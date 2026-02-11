@@ -29,7 +29,9 @@ export default function PublishForm() {
   const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
   const [selectAll, setSelectAll] = useState(false);
   const [filterBranch, setFilterBranch] = useState<string>('all');
+  const [filterDepartment, setFilterDepartment] = useState<string>('all');
   const [branches, setBranches] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<string[]>([]);
   
   // Date state
   const [startDate, setStartDate] = useState('');
