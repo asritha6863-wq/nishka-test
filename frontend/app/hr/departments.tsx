@@ -19,7 +19,7 @@ import Colors from '../../constants/Colors';
 import { departmentsAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
-type Department = {
+type DepartmentItem = {
   id: string;
   department_id: string;
   name: string;
