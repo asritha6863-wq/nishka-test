@@ -283,72 +283,7 @@ export default function DepartmentsScreen() {
       </KeyboardAvoidingView>
     </SafeAreaView>
 
-      {/* Edit Modal */}
-      <Modal
-        visible={editModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditModalVisible(false)}
-      >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => {
-            Keyboard.dismiss();
-            setEditModalVisible(false);
-          }}
-        >
-          <Pressable style={styles.modalCard} onPress={() => {}}>
-            <Text style={styles.modalTitle}>Edit Department</Text>
-            <TextInput
-              style={styles.input}
-              value={editingName}
-              onChangeText={setEditingName}
-              placeholder="Department name"
-              placeholderTextColor={Colors.textDisabled}
-              autoFocus
-            />
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={[styles.secondaryButton, saving && styles.primaryButtonDisabled]}
-                onPress={() => setEditModalVisible(false)}
-                disabled={saving}
-              >
-                <Text style={styles.secondaryButtonText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.primaryButton,
-                  (saving || !editingName.trim() || !editingDept) && styles.primaryButtonDisabled,
-                ]}
-                disabled={saving || !editingName.trim() || !editingDept}
-                onPress={async () => {
-                  if (!editingDept || !user?.employee_id) return;
-                  const name = editingName.trim();
-                  setSaving(true);
-                  try {
-                    const res = await departmentsAPI.update(
-                      editingDept.department_id,
-                      { name },
-                      user.employee_id
-                    );
-                    setItems((prev) =>
-                      prev.map((d) => (d.department_id === editingDept.department_id ? res.data : d))
-                    );
-                    setEditModalVisible(false);
-                  } catch (e: any) {
-                    Alert.alert('Error', e?.response?.data?.detail || 'Failed to update department');
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-              >
-                <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Save'}</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {/* Edit Modal (moved inside ScrollView) */}
 
   );
 }
