@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { dashboardAPI, formAPI, userAPI, branchAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
+import Colors from '../../constants/Colors';
 
 export default function HRPanel() {
   const router = useRouter();
