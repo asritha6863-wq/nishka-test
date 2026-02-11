@@ -71,11 +71,11 @@ export default function Login() {
 
           <View style={styles.form}>
             <View style={styles.inputContainer}>
-              <Ionicons name="person-outline" size={20} color="#D4AF37" style={styles.inputIcon} />
+              <Ionicons name="person-outline" size={20} color={Colors.primary} style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
                 placeholder="Employee ID"
-                placeholderTextColor="#666"
+                placeholderTextColor={Colors.textDisabled}
                 value={employeeId}
                 onChangeText={setEmployeeId}
                 autoCapitalize="none"
@@ -84,11 +84,11 @@ export default function Login() {
             </View>
 
             <View style={styles.inputContainer}>
-              <Ionicons name="lock-closed-outline" size={20} color="#D4AF37" style={styles.inputIcon} />
+              <Ionicons name="lock-closed-outline" size={20} color={Colors.primary} style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
                 placeholder="Password"
-                placeholderTextColor="#666"
+                placeholderTextColor={Colors.textDisabled}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry={!showPassword}
@@ -98,7 +98,7 @@ export default function Login() {
                 <Ionicons
                   name={showPassword ? 'eye-off-outline' : 'eye-outline'}
                   size={20}
-                  color="#666"
+                  color={Colors.textDisabled}
                 />
               </TouchableOpacity>
             </View>
@@ -109,7 +109,7 @@ export default function Login() {
               disabled={loading}
             >
               {loading ? (
-                <ActivityIndicator color="#1a1a2e" />
+                <ActivityIndicator color={Colors.white} />
               ) : (
                 <Text style={styles.loginButtonText}>Login</Text>
               )}
