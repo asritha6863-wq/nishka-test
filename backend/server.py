@@ -684,16 +684,20 @@ async def create_user(user_data: UserCreate):
     existing_user = await db.users.find_one({"employee_id": user_data.employee_id})
     if existing_user:
         raise HTTPException(status_code=400, detail="Employee ID already exists")
-    
+
     user_dict = user_data.dict()
+
+    # Validate hierarchy rules for Retail vs Head Office
+    await _validate_user_hierarchy(user_dict)
+
     user_dict["password"] = hash_password(user_data.password)
     user_dict["created_at"] = datetime.utcnow()
-    
+
     result = await db.users.insert_one(user_dict)
     user_dict["id"] = str(result.inserted_id)
     user_dict.pop("_id", None)
     user_dict.pop("password")
-    
+
     return User(**user_dict)
 
 @api_router.get("/users", response_model=List[User])
