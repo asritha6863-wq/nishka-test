@@ -25,6 +25,7 @@ export default function CreateUser() {
   const [managers, setManagers] = useState<any[]>([]);
   const [directors, setDirectors] = useState<any[]>([]);
   const [existingDepartments, setExistingDepartments] = useState<string[]>([]);
+  const [hods, setHods] = useState<any[]>([]);
 
   const [formData, setFormData] = useState({
     employee_id: '',
