@@ -33,7 +33,7 @@ export default function DepartmentsScreen() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [items, setItems] = useState<Department[]>([]);
+  const [items, setItems] = useState<DepartmentItem[]>([]);
 
   const [newName, setNewName] = useState('');
 
