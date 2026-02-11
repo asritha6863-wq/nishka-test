@@ -36,6 +36,7 @@ export default function CreateUser() {
     branch_id: '',
     manager_id: '',
     director_id: '',
+    hod_id: '',
     department: '',
   });
 
