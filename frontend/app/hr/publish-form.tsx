@@ -1,0 +1,554 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  ActivityIndicator,
+  TextInput,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { formAPI, userAPI } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import Colors from '../../constants/Colors';
+
+export default function PublishForm() {
+  const router = useRouter();
+  const params = useLocalSearchParams();
+  const user = useAuthStore((state) => state.user);
+  const { form_id } = params;
+  
+  const [loading, setLoading] = useState(true);
+  const [publishing, setPublishing] = useState(false);
+  const [form, setForm] = useState<any>(null);
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
+  const [selectAll, setSelectAll] = useState(false);
+  const [filterBranch, setFilterBranch] = useState<string>('all');
+  const [branches, setBranches] = useState<any[]>([]);
+  
+  // Date state
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  
+  useEffect(() => {
+    loadData();
+  }, [form_id]);
+  
+  const loadData = async () => {
+    try {
+      // Load form
+      const formRes = await formAPI.getForm(form_id as string);
+      setForm(formRes.data);
+      
+      // Load all employees
+      const employeesRes = await userAPI.getAllUsers('employee');
+      setEmployees(employeesRes.data);
+      
+      // Extract unique branches
+      const uniqueBranches = [...new Set(employeesRes.data.map((e: any) => e.branch_id))];
+      setBranches(uniqueBranches.filter(Boolean));
+      
+      // Set default dates (start today, end in 30 days)
+      const today = new Date();
+      const futureDate = new Date(today);
+      futureDate.setDate(today.getDate() + 30);
+      
+      setStartDate(today.toISOString().split('T')[0]);
+      setEndDate(futureDate.toISOString().split('T')[0]);
+      
+    } catch (error) {
+      console.error('Error loading data:', error);
+      Alert.alert('Error', 'Failed to load form data');
+    } finally {
+      setLoading(false);
+    }
+  };
+  
+  const toggleEmployee = (employeeId: string) => {
+    if (selectedEmployees.includes(employeeId)) {
+      setSelectedEmployees(selectedEmployees.filter(id => id !== employeeId));
+    } else {
+      setSelectedEmployees([...selectedEmployees, employeeId]);
+    }
+  };
+  
+  const handleSelectAll = () => {
+    if (selectAll) {
+      setSelectedEmployees([]);
+    } else {
+      const filteredEmpIds = getFilteredEmployees().map(e => e.employee_id);
+      setSelectedEmployees(filteredEmpIds);
+    }
+    setSelectAll(!selectAll);
+  };
+  
+  const getFilteredEmployees = () => {
+    if (filterBranch === 'all') return employees;
+    return employees.filter(e => e.branch_id === filterBranch);
+  };
+  
+  const handlePublish = async () => {
+    if (selectedEmployees.length === 0) {
+      Alert.alert('Error', 'Please select at least one employee');
+      return;
+    }
+    
+    if (!startDate || !endDate) {
+      Alert.alert('Error', 'Please select start and end dates');
+      return;
+    }
+    
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    
+    if (end <= start) {
+      Alert.alert('Error', 'End date must be after start date');
+      return;
+    }
+    
+    Alert.alert(
+      'Confirm Publication',
+      `Publish this form to ${selectedEmployees.length} employee(s)?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Publish',
+          onPress: async () => {
+            setPublishing(true);
+            try {
+              await formAPI.publishForm(
+                form_id as string,
+                {
+                  form_id: form_id as string,
+                  assigned_to: selectedEmployees,
+                  start_date: new Date(startDate),
+                  end_date: new Date(endDate),
+                },
+                user?.employee_id || ''
+              );
+              
+              Alert.alert('Success', 'Form published successfully!');
+              router.back();
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to publish form');
+            } finally {
+              setPublishing(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+  
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+  
+  const filteredEmployees = getFilteredEmployees();
+  
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Publish Form</Text>
+      </View>
+      
+      <ScrollView style={styles.scrollView}>
+        {/* Form Info */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Form Details</Text>
+          <View style={styles.formCard}>
+            <Text style={styles.formTitle}>{form?.title}</Text>
+            <Text style={styles.formDescription}>{form?.description}</Text>
+            <View style={styles.formMeta}>
+              <View style={styles.metaItem}>
+                <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                <Text style={styles.metaText}>{form?.questions?.length || 0} Questions</Text>
+              </View>
+              <View style={styles.metaItem}>
+                <Ionicons name="calendar-outline" size={16} color={Colors.textSecondary} />
+                <Text style={styles.metaText}>{form?.form_type}</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+        
+        {/* Date Selection */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Assessment Period</Text>
+          
+          <Text style={styles.label}>Start Date</Text>
+          <TextInput
+            style={styles.input}
+            value={startDate}
+            onChangeText={setStartDate}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={Colors.textDisabled}
+          />
+          
+          <Text style={styles.label}>End Date</Text>
+          <TextInput
+            style={styles.input}
+            value={endDate}
+            onChangeText={setEndDate}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={Colors.textDisabled}
+          />
+          
+          <View style={styles.dateInfo}>
+            <Ionicons name="information-circle" size={16} color={Colors.info} />
+            <Text style={styles.dateInfoText}>
+              Forms will be locked after the end date
+            </Text>
+          </View>
+        </View>
+        
+        {/* Employee Selection */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Assign to Employees</Text>
+            <TouchableOpacity onPress={handleSelectAll} style={styles.selectAllButton}>
+              <Text style={styles.selectAllText}>
+                {selectAll ? 'Deselect All' : 'Select All'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          
+          {/* Branch Filter */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
+            <TouchableOpacity
+              style={[styles.filterChip, filterBranch === 'all' && styles.filterChipActive]}
+              onPress={() => setFilterBranch('all')}
+            >
+              <Text style={[styles.filterChipText, filterBranch === 'all' && styles.filterChipTextActive]}>
+                All Branches ({employees.length})
+              </Text>
+            </TouchableOpacity>
+            {branches.map(branchId => {
+              const count = employees.filter(e => e.branch_id === branchId).length;
+              return (
+                <TouchableOpacity
+                  key={branchId}
+                  style={[styles.filterChip, filterBranch === branchId && styles.filterChipActive]}
+                  onPress={() => setFilterBranch(branchId)}
+                >
+                  <Text style={[styles.filterChipText, filterBranch === branchId && styles.filterChipTextActive]}>
+                    {branchId} ({count})
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          
+          {/* Employee List */}
+          {filteredEmployees.map(employee => {
+            const isSelected = selectedEmployees.includes(employee.employee_id);
+            return (
+              <TouchableOpacity
+                key={employee.employee_id}
+                style={[styles.employeeCard, isSelected && styles.employeeCardSelected]}
+                onPress={() => toggleEmployee(employee.employee_id)}
+              >
+                <View style={styles.employeeInfo}>
+                  <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
+                    {isSelected && <Ionicons name="checkmark" size={18} color={Colors.white} />}
+                  </View>
+                  <View style={styles.employeeDetails}>
+                    <Text style={styles.employeeName}>{employee.name}</Text>
+                    <Text style={styles.employeeMeta}>
+                      {employee.employee_id} • {employee.branch_id}
+                    </Text>
+                  </View>
+                </View>
+                <Ionicons 
+                  name={isSelected ? "checkmark-circle" : "ellipse-outline"} 
+                  size={24} 
+                  color={isSelected ? Colors.primary : Colors.textDisabled} 
+                />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        
+        {/* Selection Summary */}
+        <View style={styles.summaryCard}>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Selected Employees:</Text>
+            <Text style={styles.summaryValue}>{selectedEmployees.length}</Text>
+          </View>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Assessment Period:</Text>
+            <Text style={styles.summaryValue}>
+              {startDate && endDate ? `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()}` : 'Not set'}
+            </Text>
+          </View>
+        </View>
+        
+        <TouchableOpacity
+          style={[styles.publishButton, publishing && styles.publishButtonDisabled]}
+          onPress={handlePublish}
+          disabled={publishing}
+        >
+          <Ionicons name="send" size={20} color={Colors.white} />
+          <Text style={styles.publishButtonText}>
+            {publishing ? 'Publishing...' : 'Publish Form'}
+          </Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    marginRight: 16,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  section: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.primary,
+    marginBottom: 16,
+  },
+  formCard: {
+    backgroundColor: Colors.cardBackground,
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  formTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+  },
+  formDescription: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 16,
+    lineHeight: 20,
+  },
+  formMeta: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  metaText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  label: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+    marginTop: 12,
+  },
+  input: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 12,
+    color: Colors.textPrimary,
+    fontSize: 16,
+  },
+  dateInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    padding: 12,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.info,
+  },
+  dateInfoText: {
+    fontSize: 13,
+    color: Colors.info,
+    flex: 1,
+  },
+  selectAllButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: Colors.primary,
+    borderRadius: 6,
+  },
+  selectAllText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.white,
+  },
+  filterContainer: {
+    marginBottom: 16,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 20,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  filterChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  filterChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: Colors.white,
+  },
+  employeeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.cardBackground,
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  employeeCardSelected: {
+    borderColor: Colors.primary,
+    borderWidth: 2,
+  },
+  employeeInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  checkboxSelected: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  employeeDetails: {
+    flex: 1,
+  },
+  employeeName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 4,
+  },
+  employeeMeta: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  summaryCard: {
+    backgroundColor: Colors.cardBackground,
+    marginHorizontal: 24,
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 16,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  summaryLabel: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  summaryValue: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+  },
+  publishButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+    marginHorizontal: 24,
+    marginVertical: 24,
+    padding: 18,
+    borderRadius: 12,
+    gap: 8,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  publishButtonDisabled: {
+    opacity: 0.6,
+  },
+  publishButtonText: {
+    color: Colors.white,
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+});
