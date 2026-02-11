@@ -42,6 +42,20 @@ export default function PublishForm() {
   useEffect(() => {
     loadData();
   }, [form_id]);
+
+  // If department changes, clear selections to ensure we never publish across departments.
+  useEffect(() => {
+    setSelectedEmployees([]);
+    setSelectAll(false);
+  }, [filterDepartment]);
+
+  // Keep Select All state in sync with current filtered list.
+  useEffect(() => {
+    const filteredIds = getFilteredEmployees().map((e) => e.employee_id);
+    const allSelected =
+      filteredIds.length > 0 && filteredIds.every((id) => selectedEmployees.includes(id));
+    setSelectAll(allSelected);
+  }, [filterBranch, filterDepartment, employees, selectedEmployees]);
   
   const loadData = async () => {
     try {
@@ -112,6 +126,11 @@ export default function PublishForm() {
   };
   
   const handlePublish = async () => {
+    if (filterDepartment === 'all') {
+      Alert.alert('Error', 'Please select a department before publishing');
+      return;
+    }
+
     if (selectedEmployees.length === 0) {
       Alert.alert('Error', 'Please select at least one employee');
       return;
@@ -132,7 +151,7 @@ export default function PublishForm() {
     
     Alert.alert(
       'Confirm Publication',
-      `Publish this form to ${selectedEmployees.length} employee(s)?`,
+      `Publish this form to ${selectedEmployees.length} employee(s) in ${filterDepartment}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
