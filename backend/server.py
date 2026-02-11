@@ -630,35 +630,42 @@ async def get_my_forms(employee_id: str, role: str):
     else:
         assignments = []
     
-    # Get form details and response status
+    # Get form details and response status - BATCH FETCH to avoid N+1
     result = []
-    for assignment in assignments:
-        assignment["id"] = str(assignment["_id"])
-        assignment.pop("_id")
+    if assignments:
+        # Extract all unique form IDs
+        form_ids = list(set(a["form_id"] for a in assignments))
         
-        form = await db.forms.find_one({"form_id": assignment["form_id"]})
-        if form:
-            form["id"] = str(form["_id"])
-            form.pop("_id")
+        # Batch fetch all forms
+        forms = await db.forms.find({"form_id": {"$in": form_ids}}).to_list(1000)
+        forms_dict = {f["form_id"]: f for f in forms}
+        
+        for assignment in assignments:
+            assignment["id"] = str(assignment["_id"])
+            assignment.pop("_id")
             
-            # Check if user has already responded
-            if role == "employee":
-                response = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": employee_id,
-                    "responder_role": "employee"
+            form = forms_dict.get(assignment["form_id"])
+            if form:
+                form["id"] = str(form["_id"])
+                form.pop("_id")
+                
+                # Check if user has already responded
+                if role == "employee":
+                    response = await db.responses.find_one({
+                        "form_id": assignment["form_id"],
+                        "assignment_id": assignment["assignment_id"],
+                        "employee_id": employee_id,
+                        "responder_role": "employee"
+                    })
+                else:
+                    response = None
+                
+                result.append({
+                    "form": form,
+                    "assignment": assignment,
+                    "has_responded": response is not None if role == "employee" else False,
+                    "response_status": response.get("status") if response else None
                 })
-            else:
-                # For manager/director, we need to show all employees they need to assess
-                response = None
-            
-            result.append({
-                "form": form,
-                "assignment": assignment,
-                "has_responded": response is not None if role == "employee" else False,
-                "response_status": response.get("status") if response else None
-            })
     
     return result
 
