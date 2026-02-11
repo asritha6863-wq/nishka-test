@@ -89,16 +89,16 @@ export default function HRPanel() {
 
           <TouchableOpacity
             style={styles.actionCard}
-            onPress={() => router.push('/hr/create-form')}
+            onPress={() => router.push('/hr/enhanced-form-builder')}
           >
             <View style={styles.actionIconContainer}>
-              <Ionicons name="create-outline" size={32} color="#D4AF37" />
+              <Ionicons name="create-outline" size={32} color={Colors.primary} />
             </View>
             <View style={styles.actionContent}>
               <Text style={styles.actionTitle}>Create New Form</Text>
-              <Text style={styles.actionSubtitle}>Build performance review form</Text>
+              <Text style={styles.actionSubtitle}>Build performance review with 9 categories</Text>
             </View>
-            <Ionicons name="chevron-forward" size={24} color="#666" />
+            <Ionicons name="chevron-forward" size={24} color={Colors.textDisabled} />
           </TouchableOpacity>
 
           <TouchableOpacity
