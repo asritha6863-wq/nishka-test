@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
+import Colors from '../../constants/Colors';
 
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
@@ -9,11 +10,11 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#D4AF37',
-        tabBarInactiveTintColor: '#666',
+        tabBarActiveTintColor: Colors.primary,
+        tabBarInactiveTintColor: Colors.textDisabled,
         tabBarStyle: {
-          backgroundColor: '#16213e',
-          borderTopColor: '#2a3f5f',
+          backgroundColor: Colors.cardBackground,
+          borderTopColor: Colors.border,
         },
       }}
     >
