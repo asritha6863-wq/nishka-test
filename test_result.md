@@ -255,7 +255,7 @@ backend:
           comment: "✅ Team and branch management APIs working perfectly. Branch user retrieval, manager team queries, and director team queries all functional. Proper filtering by branch and hierarchy relationships."
 
 
-  - task: "HOD Hierarchy Backend (Head Office)"
+  - task: "Assessment Routing (HOD/COO/Chairman pending)"
     implemented: true
     working: true
     file: "backend/server.py"
