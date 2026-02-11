@@ -118,6 +118,18 @@ backend:
           comment: "✅ Branch management fully functional. Successfully created Dubai Main Store (BR001) and Abu Dhabi Store (BR002). CRUD operations working correctly with proper duplicate prevention."
 
   - task: "User Hierarchy Management"
+
+  - task: "Departments Master APIs"
+    implemented: true
+    working: "NA"
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Implemented /api/departments (list/create/update/deactivate) with HR-only enforcement for write actions, plus /api/audit-logs for COO dashboard notifications. Seeded initial departments. Needs backend testing."
     implemented: true
     working: true
     file: "backend/server.py"
