@@ -374,6 +374,14 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   input: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 12,
+    color: Colors.textPrimary,
+    fontSize: 16,
+  },
   modeRow: {
     flexDirection: 'row',
     gap: 8,
@@ -414,15 +422,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Colors.textSecondary,
     lineHeight: 18,
-  },
-
-    backgroundColor: Colors.cardBackground,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 8,
-    padding: 12,
-    color: Colors.textPrimary,
-    fontSize: 16,
   },
   roleButtons: {
     flexDirection: 'row',
