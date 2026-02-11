@@ -136,10 +136,35 @@ class FormAssignment(BaseModel):
     assigned_by: str  # HR employee_id
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
+# Target Models
+class Target(BaseModel):
+    id: Optional[str] = None
+    target_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    employee_id: str
+    question_id: str  # Which question this target is for
+    form_id: str
+    target_value: float
+    month: int
+    year: int
+    created_by: str  # HR employee_id
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class TargetCreate(BaseModel):
+    employee_id: str
+    question_id: str
+    form_id: str
+    target_value: float
+    month: int
+    year: int
+
 # Response Models
 class Answer(BaseModel):
     question_id: str
     answer: Any  # Can be string, number, or selected option
+    target_value: Optional[float] = None  # For target-based questions
+    achieved_value: Optional[float] = None  # Employee's achievement
+    achievement_percentage: Optional[float] = None  # Auto-calculated
+    calculated_marks: Optional[float] = None  # Auto-calculated based on percentage
 
 class ResponseCreate(BaseModel):
     form_id: str
