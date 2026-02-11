@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { authAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Colors from '../constants/Colors';
 
 export default function Login() {
   const router = useRouter();
