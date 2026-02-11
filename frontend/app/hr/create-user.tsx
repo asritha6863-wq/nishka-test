@@ -24,6 +24,8 @@ export default function CreateUser() {
   const [branches, setBranches] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
   const [directors, setDirectors] = useState<any[]>([]);
+  const [existingDepartments, setExistingDepartments] = useState<string[]>([]);
+  const [departmentMode, setDepartmentMode] = useState<'select' | 'custom'>('select');
 
   const [formData, setFormData] = useState({
     employee_id: '',
