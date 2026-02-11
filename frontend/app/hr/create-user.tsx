@@ -152,7 +152,7 @@ export default function CreateUser() {
             />
 
             <Text style={styles.label}>Department *</Text>
-            <View style={styles.pickerContainer}>
+            <View style={styles.departmentPicker}>
               {existingDepartments.length === 0 ? (
                 <View style={styles.emptyNotice}>
                   <Ionicons name="information-circle" size={18} color={Colors.info} />
