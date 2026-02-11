@@ -67,7 +67,7 @@ export default function CreateUser() {
   };
 
   const handleCreate = async () => {
-    if (!formData.employee_id || !formData.name || !formData.email) {
+    if (!formData.employee_id || !formData.name || !formData.email || !formData.department) {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
