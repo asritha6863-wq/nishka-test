@@ -729,15 +729,31 @@ async def get_user(employee_id: str):
 @api_router.put("/users/{employee_id}")
 async def update_user(employee_id: str, update_data: UserUpdate):
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
-    
+
+    existing = await db.users.find_one({"employee_id": employee_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Validate hierarchy rules when hierarchy-related fields change
+    merged = {**existing, **update_dict}
+    # remove Mongo _id and password before validation
+    merged.pop("_id", None)
+    merged.pop("password", None)
+    await _validate_user_hierarchy(merged)
+
+    # Ensure we persist any normalization changes from validation (e.g., HO branch_id)
+    update_dict = {k: merged.get(k) for k in merged.keys() if k in {"branch_id", "director_id", "hod_id", "manager_id", "department"}} | {
+        k: v for k, v in update_dict.items() if k not in {"branch_id", "director_id", "hod_id", "manager_id", "department"}
+    }
+
     result = await db.users.update_one(
         {"employee_id": employee_id},
         {"$set": update_dict}
     )
-    
+
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
-    
+
     updated = await db.users.find_one({"employee_id": employee_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
