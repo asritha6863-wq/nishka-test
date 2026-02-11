@@ -743,6 +743,74 @@ async def get_employee_dashboard(employee_id: str):
         "pending": pending
     }
 
+# Target Management Routes
+@api_router.post("/targets")
+async def create_target(target_data: TargetCreate, created_by: str):
+    """HR sets targets for employees"""
+    target_dict = target_data.dict()
+    target_dict["target_id"] = str(uuid.uuid4())
+    target_dict["created_by"] = created_by
+    target_dict["created_at"] = datetime.utcnow()
+    
+    result = await db.targets.insert_one(target_dict)
+    target_dict["id"] = str(result.inserted_id)
+    target_dict.pop("_id", None)
+    
+    return Target(**target_dict)
+
+@api_router.get("/targets/employee/{employee_id}")
+async def get_employee_targets(employee_id: str, form_id: Optional[str] = None):
+    """Get targets for an employee"""
+    query = {"employee_id": employee_id}
+    if form_id:
+        query["form_id"] = form_id
+    
+    targets = await db.targets.find(query).to_list(1000)
+    for target in targets:
+        target["id"] = str(target["_id"])
+        target.pop("_id")
+    return [Target(**target) for target in targets]
+
+@api_router.put("/targets/{target_id}")
+async def update_target(target_id: str, target_value: float):
+    """Update target value"""
+    result = await db.targets.update_one(
+        {"target_id": target_id},
+        {"$set": {"target_value": target_value}}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Target not found")
+    
+    updated = await db.targets.find_one({"target_id": target_id})
+    updated["id"] = str(updated["_id"])
+    updated.pop("_id")
+    return Target(**updated)
+
+@api_router.delete("/targets/{target_id}")
+async def delete_target(target_id: str):
+    """Delete target"""
+    result = await db.targets.delete_one({"target_id": target_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Target not found")
+    return {"message": "Target deleted successfully"}
+
+@api_router.post("/targets/bulk")
+async def create_bulk_targets(targets: List[TargetCreate], created_by: str):
+    """Create multiple targets at once"""
+    target_docs = []
+    for target_data in targets:
+        target_dict = target_data.dict()
+        target_dict["target_id"] = str(uuid.uuid4())
+        target_dict["created_by"] = created_by
+        target_dict["created_at"] = datetime.utcnow()
+        target_docs.append(target_dict)
+    
+    if target_docs:
+        await db.targets.insert_many(target_docs)
+    
+    return {"message": f"Created {len(target_docs)} targets successfully"}
+
 # Include the router
 app.include_router(api_router)
 
