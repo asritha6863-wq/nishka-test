@@ -425,6 +425,10 @@ async def list_departments(include_inactive: bool = False):
 
 @api_router.post("/departments", response_model=Department)
 async def create_department(data: DepartmentCreate, created_by: str):
+    # Only HR can manage departments (controlled by HR)
+    hr_user = await db.users.find_one({"employee_id": created_by})
+    if not hr_user or hr_user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can manage departments")
     name = data.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Department name is required")
