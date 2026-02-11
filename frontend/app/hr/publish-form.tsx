@@ -292,11 +292,11 @@ export default function PublishForm() {
                   onPress={() => setFilterBranch('all')}
                 >
                   <Text style={[styles.filterChipText, filterBranch === 'all' && styles.filterChipTextActive]}>
-                    All Branches ({employees.length})
+                    All Branches ({employees.filter((e) => e.department === filterDepartment).length})
                   </Text>
                 </TouchableOpacity>
                 {branches.map((branchId) => {
-                  const count = employees.filter((e) => e.branch_id === branchId).length;
+                  const count = employees.filter((e) => e.department === filterDepartment && e.branch_id === branchId).length;
                   return (
                     <TouchableOpacity
                       key={branchId}
@@ -391,9 +391,12 @@ export default function PublishForm() {
         </View>
         
         <TouchableOpacity
-          style={[styles.publishButton, publishing && styles.publishButtonDisabled]}
+          style={[
+            styles.publishButton,
+            (publishing || filterDepartment === 'all') && styles.publishButtonDisabled,
+          ]}
           onPress={handlePublish}
-          disabled={publishing}
+          disabled={publishing || filterDepartment === 'all'}
         >
           <Ionicons name="send" size={20} color={Colors.white} />
           <Text style={styles.publishButtonText}>
