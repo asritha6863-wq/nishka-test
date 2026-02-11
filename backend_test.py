@@ -343,12 +343,16 @@ class BackendTester:
         # Create a simple test form if none exists
         forms = self.get_existing_forms()
         if not forms:
+            import uuid
+            question_id = str(uuid.uuid4())
+            
             form_data = {
                 "title": "Test Performance Review",
                 "description": "Test form for pending responses workflow",
                 "form_type": "monthly",
                 "questions": [
                     {
+                        "question_id": question_id,
                         "question_text": "Rate your performance",
                         "question_type": "rating",
                         "max_marks": 10,
@@ -390,7 +394,7 @@ class BackendTester:
                                 "employee_id": employees[0]["employee_id"],
                                 "answers": [
                                     {
-                                        "question_id": form_data["questions"][0]["question_id"],
+                                        "question_id": question_id,
                                         "answer": 4
                                     }
                                 ]
