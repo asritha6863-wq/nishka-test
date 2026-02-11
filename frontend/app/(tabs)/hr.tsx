@@ -89,7 +89,7 @@ export default function HRPanel() {
 
           <TouchableOpacity
             style={styles.actionCard}
-            onPress={() => router.push('/hr/enhanced-form-builder')}
+            onPress={() => router.push('/hr/create-form')}
           >
             <View style={styles.actionIconContainer}>
               <Ionicons name="create-outline" size={32} color={Colors.primary} />
