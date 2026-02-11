@@ -332,10 +332,104 @@ class BackendTester:
             self.log_test("Invalid Employee ID Handling", False, 
                         f"Expected 404, got {response['status_code']}")
     
+    def setup_test_workflow_data(self):
+        """Set up test data to create pending responses workflow"""
+        print("\n=== Setting Up Test Workflow Data ===")
+        
+        # Get existing users
+        users = self.get_existing_users()
+        user_dict = {u["employee_id"]: u for u in users}
+        
+        # Create a simple test form if none exists
+        forms = self.get_existing_forms()
+        if not forms:
+            form_data = {
+                "title": "Test Performance Review",
+                "description": "Test form for pending responses workflow",
+                "form_type": "monthly",
+                "questions": [
+                    {
+                        "question_text": "Rate your performance",
+                        "question_type": "rating",
+                        "max_marks": 10,
+                        "weightage": 100,
+                        "rating_scale": 5,
+                        "is_mandatory": True,
+                        "order_index": 1
+                    }
+                ]
+            }
+            
+            # Use HR001 to create form
+            hr_users = [u for u in users if u.get("role") == "hr"]
+            if hr_users:
+                hr_id = hr_users[0]["employee_id"]
+                form_response = self.create_test_form(form_data, hr_id)
+                if form_response["success"]:
+                    form_id = form_response["data"]["form_id"]
+                    self.log_test("Create Test Form", True, f"Created form {form_id}")
+                    
+                    # Publish form to some employees
+                    employees = [u for u in users if u.get("role") == "employee"]
+                    if employees:
+                        assignment_data = {
+                            "form_id": form_id,
+                            "assigned_to": [employees[0]["employee_id"]],  # Assign to first employee
+                            "start_date": datetime.utcnow().isoformat(),
+                            "end_date": (datetime.utcnow() + timedelta(days=30)).isoformat()
+                        }
+                        
+                        publish_response = self.publish_form(form_id, assignment_data, hr_id)
+                        if publish_response["success"]:
+                            self.log_test("Publish Test Form", True, f"Published to {employees[0]['employee_id']}")
+                            
+                            # Submit employee response to create pending workflow
+                            response_data = {
+                                "form_id": form_id,
+                                "assignment_id": publish_response["data"]["assignment_id"],
+                                "employee_id": employees[0]["employee_id"],
+                                "answers": [
+                                    {
+                                        "question_id": form_data["questions"][0]["question_id"],
+                                        "answer": 4
+                                    }
+                                ]
+                            }
+                            
+                            submit_response = self.submit_response(
+                                response_data, 
+                                employees[0]["employee_id"], 
+                                "employee"
+                            )
+                            
+                            if submit_response["success"]:
+                                self.log_test("Submit Employee Response", True, 
+                                            f"Employee {employees[0]['employee_id']} submitted response")
+                                return True
+                            else:
+                                self.log_test("Submit Employee Response", False, 
+                                            f"Failed: {submit_response['data']}")
+                        else:
+                            self.log_test("Publish Test Form", False, f"Failed: {publish_response['data']}")
+                    else:
+                        self.log_test("Find Employees", False, "No employees found for assignment")
+                else:
+                    self.log_test("Create Test Form", False, f"Failed: {form_response['data']}")
+            else:
+                self.log_test("Find HR User", False, "No HR user found to create form")
+        else:
+            self.log_test("Use Existing Forms", True, f"Found {len(forms)} existing forms")
+            return True
+        
+        return False
+
     def run_all_tests(self):
         """Run all pending responses tests"""
         print("🔍 TESTING: Assessment Routing (Pending Responses) - /api/responses/pending/{employee_id}")
         print("=" * 80)
+        
+        # Set up test data first
+        self.setup_test_workflow_data()
         
         # Test basic endpoint functionality
         self.test_pending_responses_endpoint_basic()
