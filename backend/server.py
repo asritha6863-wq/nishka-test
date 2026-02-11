@@ -984,6 +984,10 @@ async def get_my_forms(employee_id: str, role: str):
 
 @api_router.post("/responses/submit")
 async def submit_response(response_data: ResponseCreate, responder_id: str, responder_role: str):
+    # Validate responder role to avoid invalid workflow states
+    allowed_roles = {"employee", "manager", "director", "hod", "coo", "chairman", "hr"}
+    if responder_role not in allowed_roles:
+        raise HTTPException(status_code=400, detail="Invalid responder_role")
     # Check if already submitted
     existing = await db.responses.find_one({
         "form_id": response_data.form_id,
