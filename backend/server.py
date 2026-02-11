@@ -221,7 +221,7 @@ class Response(BaseModel):
     assignment_id: str
     employee_id: str  # Person being assessed
     responder_id: str  # Person filling the form
-    responder_role: str  # employee, manager, director
+    responder_role: str  # employee, manager, director, hod, coo, chairman
     answers: List[Answer]
     status: str = "draft"  # draft, submitted
     submitted_at: Optional[datetime] = None
