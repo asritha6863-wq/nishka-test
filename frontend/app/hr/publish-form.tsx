@@ -102,28 +102,35 @@ export default function PublishForm() {
   };
   
   const handleSelectAll = () => {
+    if (filterDepartment === 'all') {
+      Alert.alert('Department Required', 'Please select a department first.');
+      return;
+    }
+
     if (selectAll) {
       setSelectedEmployees([]);
-    } else {
-      const filteredEmpIds = getFilteredEmployees().map(e => e.employee_id);
-      setSelectedEmployees(filteredEmpIds);
+      return;
     }
-    setSelectAll(!selectAll);
+
+    const filteredEmpIds = getFilteredEmployees().map((e) => e.employee_id);
+    setSelectedEmployees(filteredEmpIds);
   };
   
   const getFilteredEmployees = () => {
+    // Requirement: HR must choose exactly one department when publishing.
+    // Until a department is chosen, do not show/select employees.
+    if (filterDepartment === 'all') return [];
+
     let filtered = employees;
-    
-    // Filter by branch
-    if (filterBranch !== 'all') {
-      filtered = filtered.filter(e => e.branch_id === filterBranch);
-    }
-    
+
     // Filter by department
-    if (filterDepartment !== 'all') {
-      filtered = filtered.filter(e => e.department === filterDepartment);
+    filtered = filtered.filter((e) => e.department === filterDepartment);
+
+    // Filter by branch (optional refinement for Retail)
+    if (filterBranch !== 'all') {
+      filtered = filtered.filter((e) => e.branch_id === filterBranch);
     }
-    
+
     return filtered;
   };
   
@@ -260,7 +267,14 @@ export default function PublishForm() {
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Assign to Employees</Text>
-            <TouchableOpacity onPress={handleSelectAll} style={styles.selectAllButton}>
+            <TouchableOpacity
+              onPress={handleSelectAll}
+              style={[
+                styles.selectAllButton,
+                (filterDepartment === 'all' || filteredEmployees.length === 0) && styles.selectAllButtonDisabled,
+              ]}
+              disabled={filterDepartment === 'all' || filteredEmployees.length === 0}
+            >
               <Text style={styles.selectAllText}>
                 {selectAll ? 'Deselect All' : 'Select All'}
               </Text>
@@ -457,6 +471,10 @@ const styles = StyleSheet.create({
   metaItem: {
     flexDirection: 'row',
     alignItems: 'center',
+  selectAllButtonDisabled: {
+    opacity: 0.5,
+  },
+
     gap: 4,
   },
   metaText: {
