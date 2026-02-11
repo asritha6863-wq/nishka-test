@@ -610,6 +610,74 @@ async def delete_branch(branch_id: str):
         raise HTTPException(status_code=404, detail="Branch not found")
     return {"message": "Branch deleted successfully"}
 
+
+HEAD_OFFICE_BRANCH_ID = "HEAD_OFFICE"
+RETAIL_DEPARTMENT_NAME = "Retail Sales"
+
+def _is_head_office_user(user_dict: Dict[str, Any]) -> bool:
+    dept = (user_dict.get("department") or "").strip()
+    branch = (user_dict.get("branch_id") or "").strip()
+    if branch == HEAD_OFFICE_BRANCH_ID:
+        return True
+    # fallback: any non-retail department is treated as head office
+    return bool(dept) and dept != RETAIL_DEPARTMENT_NAME
+
+async def _validate_user_hierarchy(user_dict: Dict[str, Any]):
+    """Validate hierarchy based on department/branch.
+
+    Retail:
+      director_id required for manager/employee.
+      manager_id required for employee.
+
+    Head Office:
+      - role=hod: no hod_id required
+      - role=manager: hod_id required
+      - role=employee: hod_id + manager_id required
+    """
+
+    role = user_dict.get("role")
+    is_ho = _is_head_office_user(user_dict)
+
+    # Ensure Head Office users are consistently tagged to HEAD_OFFICE branch
+    if is_ho:
+        user_dict["branch_id"] = HEAD_OFFICE_BRANCH_ID
+
+    if not is_ho:
+        # Retail rules (existing behavior but with extra validation)
+        if role in {"director"}:
+            return
+        if role == "manager":
+            if not user_dict.get("director_id"):
+                raise HTTPException(status_code=400, detail="Retail manager must have director_id")
+            return
+        if role == "employee":
+            if not user_dict.get("director_id"):
+                raise HTTPException(status_code=400, detail="Retail employee must have director_id")
+            if not user_dict.get("manager_id"):
+                raise HTTPException(status_code=400, detail="Employee must have manager_id")
+            return
+        return
+
+    # Head Office rules
+    if role == "hod":
+        # HOD reports to COO implicitly
+        user_dict.pop("director_id", None)
+        return
+
+    if role == "manager":
+        user_dict.pop("director_id", None)
+        if not user_dict.get("hod_id"):
+            raise HTTPException(status_code=400, detail="Head Office manager must have hod_id")
+        return
+
+    if role == "employee":
+        user_dict.pop("director_id", None)
+        if not user_dict.get("hod_id"):
+            raise HTTPException(status_code=400, detail="Head Office employee must have hod_id")
+        if not user_dict.get("manager_id"):
+            raise HTTPException(status_code=400, detail="Employee must have manager_id")
+        return
+
 # User Routes
 @api_router.post("/users", response_model=User)
 async def create_user(user_data: UserCreate):
