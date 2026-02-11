@@ -29,6 +29,8 @@ export default function PublishForm() {
   const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
   const [selectAll, setSelectAll] = useState(false);
   const [filterBranch, setFilterBranch] = useState<string>('all');
+  // IMPORTANT: Nishka requirement: publish should be targeted to ONE department.
+  // We keep 'all' as the initial value so HR must explicitly choose a department.
   const [filterDepartment, setFilterDepartment] = useState<string>('all');
   const [branches, setBranches] = useState<any[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
