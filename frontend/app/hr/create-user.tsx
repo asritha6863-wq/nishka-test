@@ -56,6 +56,7 @@ export default function CreateUser() {
       setBranches(branchesRes.data);
       setManagers(managersRes.data);
       setDirectors(directorsRes.data);
+      setHods(hodsRes.data);
 
       const names = (departmentsRes.data || []).map((d: any) => d.name);
       setExistingDepartments(names);
