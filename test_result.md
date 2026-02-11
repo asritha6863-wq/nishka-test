@@ -248,10 +248,10 @@ metadata:
 
 test_plan:
   current_focus:
-    - "All NEW Dynamic Performance Management System backend tasks completed and verified"
+    - "Departments Master APIs + HR-only access"
   stuck_tasks: []
-  test_all: true
-  test_priority: "high_first"
+  test_all: false
+  test_priority: "high_first"  # or "sequential" or "stuck_first"
 
 agent_communication:
     - agent: "testing"
