@@ -130,7 +130,7 @@ export default function CreateUser() {
               value={formData.employee_id}
               onChangeText={(text) => setFormData({ ...formData, employee_id: text })}
               placeholder="e.g., EMP003"
-              placeholderTextColor="#666"
+              placeholderTextColor={Colors.textDisabled}
               autoCapitalize="characters"
             />
 
@@ -140,7 +140,7 @@ export default function CreateUser() {
               value={formData.name}
               onChangeText={(text) => setFormData({ ...formData, name: text })}
               placeholder="e.g., John Smith"
-              placeholderTextColor="#666"
+              placeholderTextColor={Colors.textDisabled}
             />
 
             <Text style={styles.label}>Email *</Text>
@@ -149,7 +149,7 @@ export default function CreateUser() {
               value={formData.email}
               onChangeText={(text) => setFormData({ ...formData, email: text })}
               placeholder="john@jewelry.ae"
-              placeholderTextColor="#666"
+              placeholderTextColor={Colors.textDisabled}
               keyboardType="email-address"
               autoCapitalize="none"
             />
