@@ -45,6 +45,37 @@ class BranchCreate(BaseModel):
     name: str
     location: str
 
+
+# Department Models
+class DepartmentCreate(BaseModel):
+    name: str
+
+class DepartmentUpdate(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class Department(BaseModel):
+    id: Optional[str] = None
+    department_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    is_active: bool = True
+    created_by: str = "system"  # employee_id
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_by: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+# Audit Log Models (for COO notifications)
+class AuditLog(BaseModel):
+    id: Optional[str] = None
+    log_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    actor_employee_id: str
+    actor_role: str
+    action: str  # create/update/deactivate
+    entity_type: str  # department
+    entity_id: str
+    details: Dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
 # User Models
 class UserCreate(BaseModel):
     employee_id: str
