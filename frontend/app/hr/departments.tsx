@@ -113,7 +113,7 @@ export default function DepartmentsScreen() {
     );
   };
 
-  const deactivate = async (dept: Department) => {
+  const deactivate = async (dept: DepartmentItem) => {
     if (!user?.employee_id) {
       Alert.alert('Error', 'Not logged in');
       return;
