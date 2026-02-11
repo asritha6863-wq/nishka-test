@@ -328,7 +328,7 @@ export default function CreateUser() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
   },
   backButton: {
     marginRight: 16,
@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
   },
   keyboardView: {
     flex: 1,
@@ -364,22 +364,22 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#D4AF37',
+    color: Colors.primary,
     marginBottom: 16,
   },
   label: {
     fontSize: 14,
-    color: '#999',
+    color: Colors.textSecondary,
     marginBottom: 8,
     marginTop: 12,
   },
   input: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
     borderRadius: 8,
     padding: 12,
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 16,
   },
   roleButtons: {
@@ -391,61 +391,63 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 16,
     borderRadius: 8,
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
     alignItems: 'center',
   },
   roleButtonActive: {
-    backgroundColor: '#D4AF37',
-    borderColor: '#D4AF37',
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
   },
   roleButtonText: {
-    color: '#999',
+    color: Colors.textSecondary,
     fontSize: 14,
     fontWeight: '600',
   },
   roleButtonTextActive: {
-    color: '#1a1a2e',
+    color: Colors.white,
   },
   pickerContainer: {
     gap: 8,
   },
   pickerItem: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
     borderRadius: 8,
     padding: 12,
   },
   pickerItemActive: {
-    backgroundColor: '#D4AF37',
-    borderColor: '#D4AF37',
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
   },
   pickerItemText: {
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 14,
   },
   pickerItemTextActive: {
-    color: '#1a1a2e',
+    color: Colors.white,
     fontWeight: '600',
   },
   infoBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     padding: 12,
     borderRadius: 8,
     marginHorizontal: 24,
     marginVertical: 16,
     gap: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
   infoText: {
-    color: '#2196F3',
+    color: Colors.info,
     fontSize: 13,
   },
   createButton: {
-    backgroundColor: '#D4AF37',
+    backgroundColor: Colors.primary,
     marginHorizontal: 24,
     marginVertical: 24,
     padding: 16,
@@ -456,7 +458,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   createButtonText: {
-    color: '#1a1a2e',
+    color: Colors.white,
     fontSize: 18,
     fontWeight: 'bold',
   },
