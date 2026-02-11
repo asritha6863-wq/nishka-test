@@ -282,9 +282,6 @@ export default function DepartmentsScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
-
-      {/* Edit Modal (moved inside ScrollView) */}
-
   );
 }
 
