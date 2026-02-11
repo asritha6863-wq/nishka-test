@@ -1017,6 +1017,53 @@ async def submit_response(response_data: ResponseCreate, responder_id: str, resp
     
     return Response(**response_dict)
 
+
+# ============ Assessment Routing Helpers ============
+
+def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) -> List[str]:
+    """Returns ordered reviewer roles (excluding self).
+
+    Based on user requirement:
+    - Retail Employee: manager -> director
+    - Retail Store Manager: director -> coo (cluster director)
+    - Retail Director: coo -> chairman
+    - Head Office Employee: manager -> hod
+    - Head Office Manager: hod -> coo
+    - HOD: coo -> chairman
+    - HR: coo
+    - COO: chairman
+
+    Note: Chairman/MD is role='chairman'. COO is role='coo'.
+    """
+
+    role = assessed_user.get("role")
+    dept = (assessed_user.get("department") or "").strip()
+    is_retail = dept == RETAIL_DEPARTMENT_NAME
+
+    if role == "employee":
+        if is_retail:
+            return ["manager", "director"]
+        return ["manager", "hod"]
+
+    if role == "manager":
+        if is_retail:
+            return ["director", "coo"]
+        return ["hod", "coo"]
+
+    if role == "director":
+        return ["coo", "chairman"]
+
+    if role == "hod":
+        return ["coo", "chairman"]
+
+    if role == "hr":
+        return ["coo"]
+
+    if role == "coo":
+        return ["chairman"]
+
+    return []
+
 @api_router.get("/responses/form/{form_id}/employee/{employee_id}")
 async def get_employee_responses(form_id: str, employee_id: str):
     """Get all responses (employee, manager, director) for a specific employee's form"""
