@@ -55,6 +55,10 @@ export default function PublishForm() {
       const uniqueBranches = [...new Set(employeesRes.data.map((e: any) => e.branch_id))];
       setBranches(uniqueBranches.filter(Boolean));
       
+      // Extract unique departments
+      const uniqueDepartments = [...new Set(employeesRes.data.map((e: any) => e.department))];
+      setDepartments(uniqueDepartments.filter(Boolean));
+      
       // Set default dates (start today, end in 30 days)
       const today = new Date();
       const futureDate = new Date(today);
