@@ -1492,32 +1492,7 @@ async def get_pending_responses(employee_id: str):
                         "employee_response": coo_self,
                     })
 
-        # Retail Director: pending forms for branch employees (Retail Employee final = Director)
-        team = await db.users.find({"branch_id": user["branch_id"], "role": "employee"}).to_list(1000)
-        employee_ids = [u["employee_id"] for u in team]
-
-        for emp_id in employee_ids:
-            assignments = await db.form_assignments.find({
-                "assigned_to": emp_id,
-                "status": "active"
-            }).to_list(100)
-
-            for assignment in assignments:
-                emp_response = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": emp_id,
-                    "responder_role": "employee",
-                    "status": "submitted"
-                })
-
-                mgr_response = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": emp_id,
-                    "responder_role": "manager",
-                    "status": "submitted"
-                })
+        # NOTE: Chairman has no branch-level pending items.
 
                 dir_response = await db.responses.find_one({
                     "form_id": assignment["form_id"],
