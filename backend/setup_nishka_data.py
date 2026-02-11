@@ -134,6 +134,27 @@ def setup_nishka_system():
         "role": "hr"
     })
     
+    # Step 2.5: Seed departments (master list)
+    print("\n[Step 2.5] Seeding Departments...")
+    print("-" * 60)
+    for dept_name in DEPARTMENTS:
+        try:
+            resp = requests.post(
+                f"{BASE_URL}/departments",
+                params={"created_by": "HR001"},
+                json={"name": dept_name},
+            )
+            if resp.status_code == 200:
+                print(f"✓ Department: {dept_name}")
+            else:
+                # Allow already exists
+                if "already" in resp.text.lower():
+                    print(f"• Department exists: {dept_name}")
+                else:
+                    print(f"✗ Failed to create department {dept_name}: {resp.text}")
+        except Exception as e:
+            print(f"✗ Error creating department {dept_name}: {e}")
+
     # Step 3: Create directors, managers, and employees for each store
     print("\n[Step 3] Creating Store Hierarchy...")
     print("-" * 60)
