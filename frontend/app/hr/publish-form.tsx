@@ -479,10 +479,6 @@ const styles = StyleSheet.create({
   metaItem: {
     flexDirection: 'row',
     alignItems: 'center',
-  selectAllButtonDisabled: {
-    opacity: 0.5,
-  },
-
     gap: 4,
   },
   metaText: {
