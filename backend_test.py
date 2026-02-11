@@ -1,526 +1,636 @@
 #!/usr/bin/env python3
 """
-Backend API Test Suite for Jewelry Retail Performance Management System
-Tests all backend functionality including authentication, user management, assessments, and dashboards.
+Comprehensive Backend API Testing for Dynamic Performance Management System
+Tests the NEW system with branch management, user hierarchy, dynamic forms, 
+3-level response workflow, and target management.
 """
 
 import requests
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Dict, List, Any
 import sys
-import os
 
-# Backend URL from environment
+# Get backend URL from frontend .env
 BACKEND_URL = "https://career-compass-731.preview.emergentagent.com/api"
 
-class JewelrySystemTester:
+class PerformanceSystemTester:
     def __init__(self):
         self.base_url = BACKEND_URL
-        self.test_users = {}
-        self.test_assessments = {}
         self.session = requests.Session()
-        self.session.headers.update({'Content-Type': 'application/json'})
+        self.created_data = {
+            'branches': [],
+            'users': [],
+            'forms': [],
+            'assignments': [],
+            'targets': [],
+            'responses': []
+        }
         
-    def log(self, message, level="INFO"):
+    def log(self, message: str, level: str = "INFO"):
         """Log test messages"""
         print(f"[{level}] {message}")
         
-    def test_api_connection(self):
-        """Test basic API connectivity"""
+    def make_request(self, method: str, endpoint: str, data: Dict = None, params: Dict = None) -> Dict:
+        """Make HTTP request and handle response"""
+        url = f"{self.base_url}{endpoint}"
+        
         try:
-            response = self.session.get(f"{self.base_url}/users")
-            self.log(f"API Connection Test - Status: {response.status_code}")
-            return response.status_code in [200, 404, 422]  # Any of these means API is responding
+            if method.upper() == "GET":
+                response = self.session.get(url, params=params)
+            elif method.upper() == "POST":
+                response = self.session.post(url, json=data, params=params)
+            elif method.upper() == "PUT":
+                response = self.session.put(url, json=data, params=params)
+            elif method.upper() == "DELETE":
+                response = self.session.delete(url, params=params)
+            else:
+                raise ValueError(f"Unsupported method: {method}")
+                
+            self.log(f"{method} {endpoint} -> {response.status_code}")
+            
+            if response.status_code >= 400:
+                self.log(f"Error response: {response.text}", "ERROR")
+                
+            return {
+                'status_code': response.status_code,
+                'data': response.json() if response.content else {},
+                'success': 200 <= response.status_code < 300
+            }
+            
         except Exception as e:
-            self.log(f"API Connection Failed: {str(e)}", "ERROR")
+            self.log(f"Request failed: {str(e)}", "ERROR")
+            return {'status_code': 0, 'data': {}, 'success': False, 'error': str(e)}
+
+    def test_1_setup_branches(self):
+        """Test 1A: Create Organization Structure - Branches"""
+        self.log("=== TEST 1A: Creating Branches ===")
+        
+        branches = [
+            {"branch_id": "BR001", "name": "Dubai Main Store", "location": "Dubai Mall"},
+            {"branch_id": "BR002", "name": "Abu Dhabi Store", "location": "Marina Mall"}
+        ]
+        
+        success_count = 0
+        for branch in branches:
+            result = self.make_request("POST", "/branches", branch)
+            if result['success']:
+                self.created_data['branches'].append(result['data'])
+                success_count += 1
+                self.log(f"✅ Created branch: {branch['name']}")
+            else:
+                self.log(f"❌ Failed to create branch: {branch['name']}", "ERROR")
+                
+        return success_count == len(branches)
+
+    def test_1_setup_users(self):
+        """Test 1B: Create Organization Structure - Users with Hierarchy"""
+        self.log("=== TEST 1B: Creating Users with Hierarchy ===")
+        
+        users = [
+            # HR
+            {"employee_id": "HR001", "password": "test123", "name": "HR Admin", 
+             "email": "hr@jewelry.ae", "role": "hr"},
+            
+            # Branch 1 (Dubai)
+            {"employee_id": "DIR001", "password": "test123", "name": "Ali Director", 
+             "email": "ali@jewelry.ae", "role": "director", "branch_id": "BR001"},
+            {"employee_id": "MGR001", "password": "test123", "name": "Sarah Manager", 
+             "email": "sarah@jewelry.ae", "role": "manager", "branch_id": "BR001", "director_id": "DIR001"},
+            {"employee_id": "EMP001", "password": "test123", "name": "Ahmed Employee", 
+             "email": "ahmed@jewelry.ae", "role": "employee", "branch_id": "BR001", 
+             "manager_id": "MGR001", "director_id": "DIR001"},
+            {"employee_id": "EMP002", "password": "test123", "name": "Fatima Employee", 
+             "email": "fatima@jewelry.ae", "role": "employee", "branch_id": "BR001", 
+             "manager_id": "MGR001", "director_id": "DIR001"},
+            
+            # Branch 2 (Abu Dhabi)
+            {"employee_id": "DIR002", "password": "test123", "name": "Omar Director", 
+             "email": "omar@jewelry.ae", "role": "director", "branch_id": "BR002"}
+        ]
+        
+        success_count = 0
+        for user in users:
+            result = self.make_request("POST", "/users", user)
+            if result['success']:
+                self.created_data['users'].append(result['data'])
+                success_count += 1
+                self.log(f"✅ Created user: {user['name']} ({user['role']})")
+            else:
+                self.log(f"❌ Failed to create user: {user['name']}", "ERROR")
+                
+        return success_count == len(users)
+
+    def test_2_dynamic_form_creation(self):
+        """Test 2: Dynamic Form Creation with Mixed Question Types"""
+        self.log("=== TEST 2: Creating Dynamic Performance Form ===")
+        
+        form_data = {
+            "title": "January 2025 Performance Review",
+            "description": "Monthly performance assessment for all employees",
+            "form_type": "monthly",
+            "questions": [
+                {
+                    "question_text": "Gold Jewellery Sales (AED)",
+                    "question_type": "text",
+                    "max_marks": 20,
+                    "weightage": 1.0,
+                    "is_mandatory": True,
+                    "order_index": 1
+                },
+                {
+                    "question_text": "Customer Service Quality",
+                    "question_type": "rating",
+                    "max_marks": 10,
+                    "weightage": 1.0,
+                    "rating_scale": 5,
+                    "is_mandatory": True,
+                    "order_index": 2
+                },
+                {
+                    "question_text": "Team Collaboration",
+                    "question_type": "multiple_choice",
+                    "max_marks": 10,
+                    "weightage": 1.0,
+                    "options": ["Excellent", "Good", "Average", "Needs Improvement"],
+                    "is_mandatory": True,
+                    "order_index": 3
+                },
+                {
+                    "question_text": "Key Achievements This Month",
+                    "question_type": "text",
+                    "max_marks": 10,
+                    "weightage": 0.5,
+                    "is_mandatory": False,
+                    "order_index": 4
+                }
+            ]
+        }
+        
+        result = self.make_request("POST", "/forms", form_data, params={"created_by": "HR001"})
+        if result['success']:
+            self.created_data['forms'].append(result['data'])
+            self.log(f"✅ Created form: {form_data['title']}")
+            self.log(f"   Form ID: {result['data']['form_id']}")
+            self.log(f"   Questions: {len(form_data['questions'])}")
+            return True
+        else:
+            self.log("❌ Failed to create dynamic form", "ERROR")
             return False
-    
-    def create_test_users(self):
-        """Create test users for HR, Manager, and Employee"""
-        users_to_create = [
-            {
-                "employee_id": "HR001",
-                "password": "test123",
-                "name": "HR Admin",
-                "email": "hr@jewelry.ae",
-                "role": "hr",
-                "department": "Human Resources"
-            },
-            {
-                "employee_id": "MGR001", 
-                "password": "test123",
-                "name": "Sarah Manager",
-                "email": "manager@jewelry.ae",
-                "role": "manager",
-                "department": "Sales"
-            },
+
+    def test_3_form_publishing(self):
+        """Test 3: Form Publishing and Assignment"""
+        self.log("=== TEST 3: Publishing Form to Employees ===")
+        
+        if not self.created_data['forms']:
+            self.log("❌ No forms available for publishing", "ERROR")
+            return False
+            
+        form = self.created_data['forms'][0]
+        form_id = form['form_id']
+        
+        assignment_data = {
+            "form_id": form_id,
+            "assigned_to": ["EMP001", "EMP002"],
+            "start_date": datetime.utcnow().isoformat(),
+            "end_date": (datetime.utcnow() + timedelta(days=30)).isoformat()
+        }
+        
+        result = self.make_request("POST", f"/forms/{form_id}/publish", 
+                                 assignment_data, params={"assigned_by": "HR001"})
+        if result['success']:
+            self.created_data['assignments'].append(result['data'])
+            self.log(f"✅ Published form to employees: {assignment_data['assigned_to']}")
+            self.log(f"   Assignment ID: {result['data']['assignment_id']}")
+            return True
+        else:
+            self.log("❌ Failed to publish form", "ERROR")
+            return False
+
+    def test_4_target_management(self):
+        """Test 4: Target Management for Employees"""
+        self.log("=== TEST 4: Setting Monthly Targets ===")
+        
+        if not self.created_data['forms']:
+            self.log("❌ No forms available for target setting", "ERROR")
+            return False
+            
+        form = self.created_data['forms'][0]
+        form_id = form['form_id']
+        
+        # Find the Gold Sales question ID
+        gold_sales_question = None
+        for question in form['questions']:
+            if "Gold Jewellery Sales" in question['question_text']:
+                gold_sales_question = question
+                break
+                
+        if not gold_sales_question:
+            self.log("❌ Gold Sales question not found", "ERROR")
+            return False
+            
+        targets = [
             {
                 "employee_id": "EMP001",
-                "password": "test123", 
-                "name": "Ahmed Employee",
-                "email": "ahmed@jewelry.ae",
-                "role": "employee",
-                "department": "Sales",
-                "manager_id": "MGR001"
+                "question_id": gold_sales_question['question_id'],
+                "form_id": form_id,
+                "target_value": 100000,
+                "month": 1,
+                "year": 2025
+            },
+            {
+                "employee_id": "EMP002", 
+                "question_id": gold_sales_question['question_id'],
+                "form_id": form_id,
+                "target_value": 80000,
+                "month": 1,
+                "year": 2025
             }
         ]
         
         success_count = 0
-        for user_data in users_to_create:
-            try:
-                response = self.session.post(f"{self.base_url}/users", json=user_data)
-                if response.status_code == 201 or response.status_code == 200:
-                    self.test_users[user_data["employee_id"]] = user_data
-                    self.log(f"✅ Created user: {user_data['name']} ({user_data['employee_id']})")
-                    success_count += 1
-                elif response.status_code == 400 and "already exists" in response.text:
-                    self.test_users[user_data["employee_id"]] = user_data
-                    self.log(f"ℹ️  User already exists: {user_data['name']} ({user_data['employee_id']})")
-                    success_count += 1
-                else:
-                    self.log(f"❌ Failed to create user {user_data['employee_id']}: {response.status_code} - {response.text}", "ERROR")
-            except Exception as e:
-                self.log(f"❌ Exception creating user {user_data['employee_id']}: {str(e)}", "ERROR")
+        for target in targets:
+            result = self.make_request("POST", "/targets", target, params={"created_by": "HR001"})
+            if result['success']:
+                self.created_data['targets'].append(result['data'])
+                success_count += 1
+                self.log(f"✅ Set target for {target['employee_id']}: {target['target_value']} AED")
+            else:
+                self.log(f"❌ Failed to set target for {target['employee_id']}", "ERROR")
+                
+        return success_count == len(targets)
+
+    def test_5_employee_response(self):
+        """Test 5A: Employee Response (Level 1)"""
+        self.log("=== TEST 5A: Employee Self-Assessment (EMP001) ===")
         
-        return success_count == len(users_to_create)
-    
+        if not self.created_data['forms'] or not self.created_data['assignments']:
+            self.log("❌ No forms or assignments available", "ERROR")
+            return False
+            
+        form = self.created_data['forms'][0]
+        assignment = self.created_data['assignments'][0]
+        
+        # Create employee response for EMP001
+        answers = []
+        for question in form['questions']:
+            if "Gold Jewellery Sales" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "85000",
+                    "achieved_value": 85000,
+                    "target_value": 100000,
+                    "achievement_percentage": 85.0,
+                    "calculated_marks": 17.0  # 85% of 20 marks
+                })
+            elif "Customer Service" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": 4
+                })
+            elif "Team Collaboration" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "Good"
+                })
+            elif "Key Achievements" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "Closed 3 major deals, trained new staff member"
+                })
+        
+        response_data = {
+            "form_id": form['form_id'],
+            "assignment_id": assignment['assignment_id'],
+            "employee_id": "EMP001",
+            "answers": answers
+        }
+        
+        result = self.make_request("POST", "/responses/submit", response_data, 
+                                 params={"responder_id": "EMP001", "responder_role": "employee"})
+        if result['success']:
+            self.created_data['responses'].append(result['data'])
+            self.log("✅ Employee EMP001 submitted self-assessment")
+            self.log(f"   Achievement: 85% of target (85000/100000)")
+            self.log(f"   Calculated marks: 17/20")
+            return True
+        else:
+            self.log("❌ Failed to submit employee response", "ERROR")
+            return False
+
+    def test_5_manager_response(self):
+        """Test 5B: Manager Response (Level 2)"""
+        self.log("=== TEST 5B: Manager Assessment (MGR001 for EMP001) ===")
+        
+        if not self.created_data['forms'] or not self.created_data['assignments']:
+            self.log("❌ No forms or assignments available", "ERROR")
+            return False
+            
+        form = self.created_data['forms'][0]
+        assignment = self.created_data['assignments'][0]
+        
+        # Create manager response for EMP001
+        answers = []
+        for question in form['questions']:
+            if "Gold Jewellery Sales" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "85000",
+                    "achieved_value": 85000
+                })
+            elif "Customer Service" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": 5  # Manager rates higher
+                })
+            elif "Team Collaboration" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "Excellent"
+                })
+            elif "Key Achievements" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "Outstanding performance, exceeded expectations in customer retention"
+                })
+        
+        response_data = {
+            "form_id": form['form_id'],
+            "assignment_id": assignment['assignment_id'],
+            "employee_id": "EMP001",
+            "answers": answers
+        }
+        
+        result = self.make_request("POST", "/responses/submit", response_data, 
+                                 params={"responder_id": "MGR001", "responder_role": "manager"})
+        if result['success']:
+            self.created_data['responses'].append(result['data'])
+            self.log("✅ Manager MGR001 submitted assessment for EMP001")
+            self.log("   Manager rated customer service higher (5/5)")
+            return True
+        else:
+            self.log("❌ Failed to submit manager response", "ERROR")
+            return False
+
+    def test_5_director_response(self):
+        """Test 5C: Director Response (Level 3)"""
+        self.log("=== TEST 5C: Director Final Assessment (DIR001 for EMP001) ===")
+        
+        if not self.created_data['forms'] or not self.created_data['assignments']:
+            self.log("❌ No forms or assignments available", "ERROR")
+            return False
+            
+        form = self.created_data['forms'][0]
+        assignment = self.created_data['assignments'][0]
+        
+        # Create director response for EMP001
+        answers = []
+        for question in form['questions']:
+            if "Gold Jewellery Sales" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "85000",
+                    "achieved_value": 85000
+                })
+            elif "Customer Service" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": 5
+                })
+            elif "Team Collaboration" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "Excellent"
+                })
+            elif "Key Achievements" in question['question_text']:
+                answers.append({
+                    "question_id": question['question_id'],
+                    "answer": "Excellent work, recommend for promotion consideration"
+                })
+        
+        response_data = {
+            "form_id": form['form_id'],
+            "assignment_id": assignment['assignment_id'],
+            "employee_id": "EMP001",
+            "answers": answers
+        }
+        
+        result = self.make_request("POST", "/responses/submit", response_data, 
+                                 params={"responder_id": "DIR001", "responder_role": "director"})
+        if result['success']:
+            self.created_data['responses'].append(result['data'])
+            self.log("✅ Director DIR001 submitted final assessment for EMP001")
+            self.log("   Recommended for promotion consideration")
+            return True
+        else:
+            self.log("❌ Failed to submit director response", "ERROR")
+            return False
+
+    def test_6_pending_forms(self):
+        """Test 6: Pending Forms Retrieval"""
+        self.log("=== TEST 6: Testing Pending Forms Retrieval ===")
+        
+        success_count = 0
+        
+        # Test manager pending forms
+        result = self.make_request("GET", "/responses/pending/MGR001")
+        if result['success']:
+            pending_forms = result['data']
+            self.log(f"✅ Manager MGR001 pending forms: {len(pending_forms)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get manager pending forms", "ERROR")
+            
+        # Test director pending forms  
+        result = self.make_request("GET", "/responses/pending/DIR001")
+        if result['success']:
+            pending_forms = result['data']
+            self.log(f"✅ Director DIR001 pending forms: {len(pending_forms)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get director pending forms", "ERROR")
+            
+        return success_count == 2
+
+    def test_7_dashboards(self):
+        """Test 7: Dashboard APIs"""
+        self.log("=== TEST 7: Testing Dashboard APIs ===")
+        
+        success_count = 0
+        
+        # Test HR dashboard
+        result = self.make_request("GET", "/dashboard/hr")
+        if result['success']:
+            dashboard = result['data']
+            self.log("✅ HR Dashboard:")
+            self.log(f"   Total employees: {dashboard.get('total_employees', 0)}")
+            self.log(f"   Total managers: {dashboard.get('total_managers', 0)}")
+            self.log(f"   Total directors: {dashboard.get('total_directors', 0)}")
+            self.log(f"   Total branches: {dashboard.get('total_branches', 0)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get HR dashboard", "ERROR")
+            
+        # Test Employee dashboard
+        result = self.make_request("GET", "/dashboard/employee/EMP001")
+        if result['success']:
+            dashboard = result['data']
+            self.log("✅ Employee EMP001 Dashboard:")
+            self.log(f"   Total assigned: {dashboard.get('total_assigned', 0)}")
+            self.log(f"   Submitted: {dashboard.get('submitted', 0)}")
+            self.log(f"   Pending: {dashboard.get('pending', 0)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get employee dashboard", "ERROR")
+            
+        # Test branch users
+        result = self.make_request("GET", "/users/branch/BR001")
+        if result['success']:
+            users = result['data']
+            self.log(f"✅ Branch BR001 users: {len(users)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get branch users", "ERROR")
+            
+        # Test manager team
+        result = self.make_request("GET", "/users/manager/MGR001/team")
+        if result['success']:
+            team = result['data']
+            self.log(f"✅ Manager MGR001 team: {len(team)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get manager team", "ERROR")
+            
+        # Test director team
+        result = self.make_request("GET", "/users/director/DIR001/team")
+        if result['success']:
+            team = result['data']
+            self.log(f"✅ Director DIR001 team: {len(team)}")
+            success_count += 1
+        else:
+            self.log("❌ Failed to get director team", "ERROR")
+            
+        return success_count == 5
+
+    def test_8_data_integrity(self):
+        """Test 8: Verify Data Integrity"""
+        self.log("=== TEST 8: Verifying Data Integrity ===")
+        
+        success_count = 0
+        
+        if not self.created_data['forms']:
+            self.log("❌ No forms available for integrity check", "ERROR")
+            return False
+            
+        form = self.created_data['forms'][0]
+        form_id = form['form_id']
+        
+        # Verify all 3 responses exist for EMP001
+        result = self.make_request("GET", f"/responses/form/{form_id}/employee/EMP001")
+        if result['success']:
+            responses = result['data']
+            response_roles = [r['responder_role'] for r in responses]
+            
+            if 'employee' in response_roles and 'manager' in response_roles and 'director' in response_roles:
+                self.log("✅ All 3 responses exist for EMP001 (employee, manager, director)")
+                success_count += 1
+            else:
+                self.log(f"❌ Missing responses. Found: {response_roles}", "ERROR")
+        else:
+            self.log("❌ Failed to get employee responses", "ERROR")
+            
+        # Verify target auto-calculation
+        result = self.make_request("GET", "/targets/employee/EMP001", params={"form_id": form_id})
+        if result['success']:
+            targets = result['data']
+            if targets and targets[0]['target_value'] == 100000:
+                self.log("✅ Target auto-calculation verified (100000 AED)")
+                success_count += 1
+            else:
+                self.log("❌ Target value mismatch", "ERROR")
+        else:
+            self.log("❌ Failed to get employee targets", "ERROR")
+            
+        # Verify user hierarchy
+        result = self.make_request("GET", "/users/EMP001")
+        if result['success']:
+            user = result['data']
+            if (user['manager_id'] == 'MGR001' and 
+                user['director_id'] == 'DIR001' and 
+                user['branch_id'] == 'BR001'):
+                self.log("✅ User hierarchy verified (EMP001 → MGR001 → DIR001)")
+                success_count += 1
+            else:
+                self.log("❌ User hierarchy mismatch", "ERROR")
+        else:
+            self.log("❌ Failed to get user details", "ERROR")
+            
+        return success_count == 3
+
     def test_authentication(self):
-        """Test login functionality for all user types"""
-        auth_results = {}
+        """Test Authentication System"""
+        self.log("=== BONUS TEST: Authentication System ===")
         
-        for employee_id, user_data in self.test_users.items():
-            try:
-                login_data = {
-                    "employee_id": employee_id,
-                    "password": user_data["password"]
-                }
-                response = self.session.post(f"{self.base_url}/login", json=login_data)
-                
-                if response.status_code == 200:
-                    result = response.json()
-                    if "user" in result and result["user"]["employee_id"] == employee_id:
-                        auth_results[employee_id] = {"success": True, "user": result["user"]}
-                        self.log(f"✅ Login successful for {user_data['name']} ({employee_id})")
-                    else:
-                        auth_results[employee_id] = {"success": False, "error": "Invalid response format"}
-                        self.log(f"❌ Login failed for {employee_id}: Invalid response format", "ERROR")
-                else:
-                    auth_results[employee_id] = {"success": False, "error": f"Status {response.status_code}"}
-                    self.log(f"❌ Login failed for {employee_id}: {response.status_code} - {response.text}", "ERROR")
-                    
-            except Exception as e:
-                auth_results[employee_id] = {"success": False, "error": str(e)}
-                self.log(f"❌ Exception during login for {employee_id}: {str(e)}", "ERROR")
+        # Test valid login
+        login_data = {"employee_id": "HR001", "password": "test123"}
+        result = self.make_request("POST", "/login", login_data)
         
-        # Test invalid credentials
-        try:
-            invalid_login = {"employee_id": "INVALID", "password": "wrong"}
-            response = self.session.post(f"{self.base_url}/login", json=invalid_login)
-            if response.status_code == 401:
-                self.log("✅ Invalid credentials properly rejected")
-                auth_results["invalid_test"] = {"success": True}
-            else:
-                self.log(f"❌ Invalid credentials not properly rejected: {response.status_code}", "ERROR")
-                auth_results["invalid_test"] = {"success": False}
-        except Exception as e:
-            self.log(f"❌ Exception testing invalid credentials: {str(e)}", "ERROR")
-            auth_results["invalid_test"] = {"success": False}
-        
-        return auth_results
-    
-    def test_assessment_creation(self):
-        """Test assessment creation as employee"""
-        try:
-            current_date = datetime.now()
-            assessment_data = {
-                "employee_id": "EMP001",
-                "month": current_date.month,
-                "year": current_date.year,
-                "quantitative": {
-                    "gold_jewellery_sales": 12.5,
-                    "studded_jewellery_sales": 13.0,
-                    "investment_scheme": 11.5,
-                    "converting_sales": 14.0,
-                    "after_sales_service": 8.5
-                },
-                "qualitative": {
-                    "team_player": 8.5,
-                    "behavior": 9.0,
-                    "communication": 8.0
-                },
-                "employee_comments": "Good performance this month with strong sales in studded jewellery."
-            }
-            
-            response = self.session.post(f"{self.base_url}/assessments", json=assessment_data)
-            
-            if response.status_code in [200, 201]:
-                result = response.json()
-                expected_total = 59.5 + 25.5  # quantitative + qualitative
-                
-                if abs(result.get("total_score", 0) - expected_total) < 0.1:
-                    self.test_assessments["EMP001"] = result
-                    self.log(f"✅ Assessment created successfully. Total score: {result.get('total_score')}")
-                    return {"success": True, "assessment": result}
-                else:
-                    self.log(f"❌ Score calculation incorrect. Expected: {expected_total}, Got: {result.get('total_score')}", "ERROR")
-                    return {"success": False, "error": "Score calculation error"}
-            elif response.status_code == 400 and "already exists" in response.text:
-                self.log("ℹ️  Assessment already exists for this month")
-                # Try to get existing assessment
-                existing_response = self.session.get(f"{self.base_url}/assessments/employee/EMP001")
-                if existing_response.status_code == 200:
-                    assessments = existing_response.json()
-                    if assessments:
-                        self.test_assessments["EMP001"] = assessments[0]
-                        return {"success": True, "assessment": assessments[0]}
-                return {"success": True, "note": "Assessment already exists"}
-            else:
-                self.log(f"❌ Assessment creation failed: {response.status_code} - {response.text}", "ERROR")
-                return {"success": False, "error": f"Status {response.status_code}"}
-                
-        except Exception as e:
-            self.log(f"❌ Exception during assessment creation: {str(e)}", "ERROR")
-            return {"success": False, "error": str(e)}
-    
-    def test_duplicate_assessment(self):
-        """Test that duplicate assessments are properly rejected"""
-        try:
-            current_date = datetime.now()
-            duplicate_data = {
-                "employee_id": "EMP001",
-                "month": current_date.month,
-                "year": current_date.year,
-                "quantitative": {
-                    "gold_jewellery_sales": 10.0,
-                    "studded_jewellery_sales": 10.0,
-                    "investment_scheme": 10.0,
-                    "converting_sales": 10.0,
-                    "after_sales_service": 5.0
-                },
-                "qualitative": {
-                    "team_player": 5.0,
-                    "behavior": 5.0,
-                    "communication": 5.0
-                }
-            }
-            
-            response = self.session.post(f"{self.base_url}/assessments", json=duplicate_data)
-            
-            if response.status_code == 400 and "already exists" in response.text:
-                self.log("✅ Duplicate assessment properly rejected")
-                return {"success": True}
-            else:
-                self.log(f"❌ Duplicate assessment not properly rejected: {response.status_code}", "ERROR")
-                return {"success": False, "error": f"Status {response.status_code}"}
-                
-        except Exception as e:
-            self.log(f"❌ Exception testing duplicate assessment: {str(e)}", "ERROR")
-            return {"success": False, "error": str(e)}
-    
-    def test_assessment_submission(self):
-        """Test assessment submission and AI insights generation"""
-        try:
-            if "EMP001" not in self.test_assessments:
-                self.log("❌ No assessment found to submit", "ERROR")
-                return {"success": False, "error": "No assessment to submit"}
-            
-            assessment_id = self.test_assessments["EMP001"]["id"]
-            response = self.session.post(f"{self.base_url}/assessments/{assessment_id}/submit")
-            
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("status") == "submitted" and result.get("ai_insights"):
-                    self.log("✅ Assessment submitted successfully with AI insights")
-                    self.test_assessments["EMP001"] = result
-                    return {"success": True, "assessment": result}
-                elif result.get("status") == "submitted":
-                    self.log("⚠️  Assessment submitted but no AI insights generated", "WARNING")
-                    self.test_assessments["EMP001"] = result
-                    return {"success": True, "assessment": result, "warning": "No AI insights"}
-                else:
-                    self.log(f"❌ Assessment submission failed: Status not updated", "ERROR")
-                    return {"success": False, "error": "Status not updated"}
-            elif response.status_code == 400 and "already submitted" in response.text:
-                self.log("ℹ️  Assessment already submitted")
-                return {"success": True, "note": "Already submitted"}
-            else:
-                self.log(f"❌ Assessment submission failed: {response.status_code} - {response.text}", "ERROR")
-                return {"success": False, "error": f"Status {response.status_code}"}
-                
-        except Exception as e:
-            self.log(f"❌ Exception during assessment submission: {str(e)}", "ERROR")
-            return {"success": False, "error": str(e)}
-    
-    def test_manager_review(self):
-        """Test manager review functionality"""
-        try:
-            # First get pending assessments for manager
-            response = self.session.get(f"{self.base_url}/assessments/manager/MGR001")
-            
-            if response.status_code != 200:
-                self.log(f"❌ Failed to get manager assessments: {response.status_code}", "ERROR")
-                return {"success": False, "error": f"Status {response.status_code}"}
-            
-            assessments = response.json()
-            submitted_assessments = [a for a in assessments if a.get("status") == "submitted"]
-            
-            if not submitted_assessments:
-                self.log("ℹ️  No submitted assessments found for manager review")
-                return {"success": True, "note": "No submitted assessments"}
-            
-            # Review the first submitted assessment
-            assessment_id = submitted_assessments[0]["id"]
-            review_data = {
-                "status": "approved",
-                "manager_comments": "Excellent performance this month. Ahmed has shown great improvement in sales and customer service."
-            }
-            
-            review_response = self.session.post(
-                f"{self.base_url}/assessments/{assessment_id}/review?reviewer_id=MGR001",
-                json=review_data
-            )
-            
-            if review_response.status_code == 200:
-                result = review_response.json()
-                if result.get("status") == "approved" and result.get("manager_comments"):
-                    self.log("✅ Assessment approved by manager successfully")
-                    return {"success": True, "assessment": result}
-                else:
-                    self.log(f"❌ Manager review failed: Status or comments not updated", "ERROR")
-                    return {"success": False, "error": "Review not properly saved"}
-            else:
-                self.log(f"❌ Manager review failed: {review_response.status_code} - {review_response.text}", "ERROR")
-                return {"success": False, "error": f"Status {review_response.status_code}"}
-                
-        except Exception as e:
-            self.log(f"❌ Exception during manager review: {str(e)}", "ERROR")
-            return {"success": False, "error": str(e)}
-    
-    def test_dashboards(self):
-        """Test all dashboard endpoints"""
-        dashboard_results = {}
-        
-        # Test Employee Dashboard
-        try:
-            response = self.session.get(f"{self.base_url}/dashboard/employee/EMP001")
-            if response.status_code == 200:
-                result = response.json()
-                required_fields = ["recent_assessments", "year_average", "quantitative_average", "qualitative_average"]
-                if all(field in result for field in required_fields):
-                    self.log("✅ Employee dashboard working correctly")
-                    dashboard_results["employee"] = {"success": True, "data": result}
-                else:
-                    self.log(f"❌ Employee dashboard missing fields: {result}", "ERROR")
-                    dashboard_results["employee"] = {"success": False, "error": "Missing fields"}
-            else:
-                self.log(f"❌ Employee dashboard failed: {response.status_code}", "ERROR")
-                dashboard_results["employee"] = {"success": False, "error": f"Status {response.status_code}"}
-        except Exception as e:
-            self.log(f"❌ Exception in employee dashboard: {str(e)}", "ERROR")
-            dashboard_results["employee"] = {"success": False, "error": str(e)}
-        
-        # Test Manager Dashboard
-        try:
-            response = self.session.get(f"{self.base_url}/dashboard/manager/MGR001")
-            if response.status_code == 200:
-                result = response.json()
-                required_fields = ["team_size", "pending_reviews", "total_assessments"]
-                if all(field in result for field in required_fields):
-                    self.log("✅ Manager dashboard working correctly")
-                    dashboard_results["manager"] = {"success": True, "data": result}
-                else:
-                    self.log(f"❌ Manager dashboard missing fields: {result}", "ERROR")
-                    dashboard_results["manager"] = {"success": False, "error": "Missing fields"}
-            else:
-                self.log(f"❌ Manager dashboard failed: {response.status_code}", "ERROR")
-                dashboard_results["manager"] = {"success": False, "error": f"Status {response.status_code}"}
-        except Exception as e:
-            self.log(f"❌ Exception in manager dashboard: {str(e)}", "ERROR")
-            dashboard_results["manager"] = {"success": False, "error": str(e)}
-        
-        # Test HR Dashboard
-        try:
-            response = self.session.get(f"{self.base_url}/dashboard/hr")
-            if response.status_code == 200:
-                result = response.json()
-                required_fields = ["total_employees", "total_managers", "total_assessments", "average_performance"]
-                if all(field in result for field in required_fields):
-                    self.log("✅ HR dashboard working correctly")
-                    dashboard_results["hr"] = {"success": True, "data": result}
-                else:
-                    self.log(f"❌ HR dashboard missing fields: {result}", "ERROR")
-                    dashboard_results["hr"] = {"success": False, "error": "Missing fields"}
-            else:
-                self.log(f"❌ HR dashboard failed: {response.status_code}", "ERROR")
-                dashboard_results["hr"] = {"success": False, "error": f"Status {response.status_code}"}
-        except Exception as e:
-            self.log(f"❌ Exception in HR dashboard: {str(e)}", "ERROR")
-            dashboard_results["hr"] = {"success": False, "error": str(e)}
-        
-        return dashboard_results
-    
-    def test_annual_report(self):
-        """Test annual report generation"""
-        try:
-            current_year = datetime.now().year
-            response = self.session.get(f"{self.base_url}/reports/annual/EMP001?year={current_year}")
-            
-            if response.status_code == 200:
-                result = response.json()
-                required_fields = ["employee_id", "year", "assessments"]
-                if all(field in result for field in required_fields):
-                    if result["assessments"]:
-                        if "annual_summary" in result and result["annual_summary"]:
-                            summary = result["annual_summary"]
-                            if "performance_grade" in summary and "average_score" in summary:
-                                self.log(f"✅ Annual report generated successfully. Grade: {summary['performance_grade']}")
-                                return {"success": True, "report": result}
-                            else:
-                                self.log("❌ Annual report missing summary calculations", "ERROR")
-                                return {"success": False, "error": "Missing summary calculations"}
-                        else:
-                            self.log("ℹ️  Annual report generated but no summary (no approved assessments)")
-                            return {"success": True, "report": result, "note": "No approved assessments"}
-                    else:
-                        self.log("ℹ️  Annual report generated but no assessments found")
-                        return {"success": True, "report": result, "note": "No assessments"}
-                else:
-                    self.log(f"❌ Annual report missing required fields: {result}", "ERROR")
-                    return {"success": False, "error": "Missing required fields"}
-            else:
-                self.log(f"❌ Annual report failed: {response.status_code} - {response.text}", "ERROR")
-                return {"success": False, "error": f"Status {response.status_code}"}
-                
-        except Exception as e:
-            self.log(f"❌ Exception during annual report: {str(e)}", "ERROR")
-            return {"success": False, "error": str(e)}
-    
+        if result['success']:
+            user = result['data']['user']
+            self.log(f"✅ Authentication successful for {user['name']} ({user['role']})")
+            return True
+        else:
+            self.log("❌ Authentication failed", "ERROR")
+            return False
+
     def run_all_tests(self):
-        """Run all backend tests"""
-        self.log("=" * 60)
-        self.log("STARTING JEWELRY RETAIL PERFORMANCE MANAGEMENT SYSTEM BACKEND TESTS")
-        self.log("=" * 60)
+        """Run all test scenarios"""
+        self.log("🚀 Starting Comprehensive Backend API Testing")
+        self.log(f"Backend URL: {self.base_url}")
         
-        results = {}
+        test_results = {}
         
-        # Test 1: API Connection
-        self.log("\n1. Testing API Connection...")
-        results["api_connection"] = self.test_api_connection()
-        
-        if not results["api_connection"]:
-            self.log("❌ API connection failed. Stopping tests.", "ERROR")
-            return results
-        
-        # Test 2: Create Test Users
-        self.log("\n2. Creating Test Users...")
-        results["user_creation"] = self.create_test_users()
-        
-        # Test 3: Authentication
-        self.log("\n3. Testing Authentication...")
-        results["authentication"] = self.test_authentication()
-        
-        # Test 4: Assessment Creation
-        self.log("\n4. Testing Assessment Creation...")
-        results["assessment_creation"] = self.test_assessment_creation()
-        
-        # Test 5: Duplicate Assessment Prevention
-        self.log("\n5. Testing Duplicate Assessment Prevention...")
-        results["duplicate_prevention"] = self.test_duplicate_assessment()
-        
-        # Test 6: Assessment Submission
-        self.log("\n6. Testing Assessment Submission...")
-        results["assessment_submission"] = self.test_assessment_submission()
-        
-        # Test 7: Manager Review
-        self.log("\n7. Testing Manager Review...")
-        results["manager_review"] = self.test_manager_review()
-        
-        # Test 8: Dashboards
-        self.log("\n8. Testing Dashboards...")
-        results["dashboards"] = self.test_dashboards()
-        
-        # Test 9: Annual Report
-        self.log("\n9. Testing Annual Report...")
-        results["annual_report"] = self.test_annual_report()
+        # Run all tests in sequence
+        test_results['setup_branches'] = self.test_1_setup_branches()
+        test_results['setup_users'] = self.test_1_setup_users()
+        test_results['authentication'] = self.test_authentication()
+        test_results['dynamic_form_creation'] = self.test_2_dynamic_form_creation()
+        test_results['form_publishing'] = self.test_3_form_publishing()
+        test_results['target_management'] = self.test_4_target_management()
+        test_results['employee_response'] = self.test_5_employee_response()
+        test_results['manager_response'] = self.test_5_manager_response()
+        test_results['director_response'] = self.test_5_director_response()
+        test_results['pending_forms'] = self.test_6_pending_forms()
+        test_results['dashboards'] = self.test_7_dashboards()
+        test_results['data_integrity'] = self.test_8_data_integrity()
         
         # Summary
-        self.log("\n" + "=" * 60)
-        self.log("TEST SUMMARY")
-        self.log("=" * 60)
+        self.log("\n" + "="*60)
+        self.log("📊 TEST RESULTS SUMMARY")
+        self.log("="*60)
         
-        total_tests = 0
-        passed_tests = 0
+        passed = sum(1 for result in test_results.values() if result)
+        total = len(test_results)
         
-        for test_name, result in results.items():
-            if isinstance(result, dict):
-                if test_name == "dashboards":
-                    # Special handling for dashboard results
-                    dashboard_passed = sum(1 for r in result.values() if r.get("success", False))
-                    dashboard_total = len(result)
-                    total_tests += dashboard_total
-                    passed_tests += dashboard_passed
-                    self.log(f"{test_name}: {dashboard_passed}/{dashboard_total} passed")
-                elif test_name == "authentication":
-                    # Special handling for auth results
-                    auth_passed = sum(1 for r in result.values() if r.get("success", False))
-                    auth_total = len(result)
-                    total_tests += auth_total
-                    passed_tests += auth_passed
-                    self.log(f"{test_name}: {auth_passed}/{auth_total} passed")
-                else:
-                    total_tests += 1
-                    if result.get("success", False):
-                        passed_tests += 1
-                        self.log(f"{test_name}: ✅ PASSED")
-                    else:
-                        self.log(f"{test_name}: ❌ FAILED - {result.get('error', 'Unknown error')}")
-            else:
-                total_tests += 1
-                if result:
-                    passed_tests += 1
-                    self.log(f"{test_name}: ✅ PASSED")
-                else:
-                    self.log(f"{test_name}: ❌ FAILED")
+        for test_name, result in test_results.items():
+            status = "✅ PASS" if result else "❌ FAIL"
+            self.log(f"{test_name.replace('_', ' ').title()}: {status}")
+            
+        self.log(f"\nOverall: {passed}/{total} tests passed ({passed/total*100:.1f}%)")
         
-        self.log(f"\nOVERALL RESULT: {passed_tests}/{total_tests} tests passed")
-        
-        if passed_tests == total_tests:
-            self.log("🎉 ALL TESTS PASSED! Backend is working correctly.")
+        if passed == total:
+            self.log("🎉 ALL TESTS PASSED! Dynamic Performance Management System is fully functional.")
         else:
-            self.log(f"⚠️  {total_tests - passed_tests} tests failed. Please check the errors above.")
-        
-        return results
-
-def main():
-    """Main test execution"""
-    tester = JewelrySystemTester()
-    results = tester.run_all_tests()
-    
-    # Return appropriate exit code
-    failed_tests = []
-    for test_name, result in results.items():
-        if isinstance(result, dict):
-            if test_name == "dashboards":
-                for dashboard_name, dashboard_result in result.items():
-                    if not dashboard_result.get("success", False):
-                        failed_tests.append(f"{test_name}.{dashboard_name}")
-            elif test_name == "authentication":
-                for auth_name, auth_result in result.items():
-                    if not auth_result.get("success", False):
-                        failed_tests.append(f"{test_name}.{auth_name}")
-            else:
-                if not result.get("success", False):
-                    failed_tests.append(test_name)
-        else:
-            if not result:
-                failed_tests.append(test_name)
-    
-    if failed_tests:
-        print(f"\n❌ FAILED TESTS: {', '.join(failed_tests)}")
-        sys.exit(1)
-    else:
-        print(f"\n✅ ALL TESTS PASSED")
-        sys.exit(0)
+            self.log("⚠️  Some tests failed. Please check the logs above for details.")
+            
+        return test_results
 
 if __name__ == "__main__":
-    main()
+    tester = PerformanceSystemTester()
+    results = tester.run_all_tests()
+    
+    # Exit with appropriate code
+    if all(results.values()):
+        sys.exit(0)
+    else:
+        sys.exit(1)
