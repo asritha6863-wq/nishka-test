@@ -486,6 +486,10 @@ async def create_department(data: DepartmentCreate, created_by: str):
 
 @api_router.put("/departments/{department_id}", response_model=Department)
 async def update_department(department_id: str, data: DepartmentUpdate, updated_by: str):
+    # Only HR can manage departments
+    hr_user = await db.users.find_one({"employee_id": updated_by})
+    if not hr_user or hr_user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can manage departments")
     existing = await db.departments.find_one({"department_id": department_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -531,6 +535,10 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
 
 @api_router.post("/departments/{department_id}/deactivate", response_model=Department)
 async def deactivate_department(department_id: str, updated_by: str):
+    # Only HR can manage departments
+    hr_user = await db.users.find_one({"employee_id": updated_by})
+    if not hr_user or hr_user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can manage departments")
     existing = await db.departments.find_one({"department_id": department_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Department not found")
