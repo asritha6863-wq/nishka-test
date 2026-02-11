@@ -347,30 +347,9 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     fontSize: 16,
   },
-  modeRow: {
-    flexDirection: 'row',
+  // Department selection (master list)
+  departmentPicker: {
     gap: 8,
-    marginBottom: 12,
-  },
-  modeChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.cardBackground,
-  },
-  modeChipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primary,
-  },
-  modeChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  modeChipTextActive: {
-    color: Colors.white,
   },
   emptyNotice: {
     flexDirection: 'row',
