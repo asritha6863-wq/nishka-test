@@ -1,0 +1,407 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { userAPI, branchAPI } from '../../services/api';
+
+export default function CreateUser() {
+  const router = useRouter();
+  const [loading, setLoading] = useState(false);
+  const [loadingData, setLoadingData] = useState(true);
+  const [branches, setBranches] = useState<any[]>([]);
+  const [managers, setManagers] = useState<any[]>([]);
+  const [directors, setDirectors] = useState<any[]>([]);
+
+  const [formData, setFormData] = useState({
+    employee_id: '',
+    name: '',
+    email: '',
+    password: 'test123', // Default password
+    role: 'employee',
+    branch_id: '',
+    manager_id: '',
+    director_id: '',
+    department: '',
+  });
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      const [branchesRes, managersRes, directorsRes] = await Promise.all([
+        branchAPI.getAllBranches(),
+        userAPI.getAllUsers('manager'),
+        userAPI.getAllUsers('director'),
+      ]);
+      setBranches(branchesRes.data);
+      setManagers(managersRes.data);
+      setDirectors(directorsRes.data);
+    } catch (error) {
+      console.error('Error loading data:', error);
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  const handleCreate = async () => {
+    if (!formData.employee_id || !formData.name || !formData.email) {
+      Alert.alert('Error', 'Please fill all required fields');
+      return;
+    }
+
+    if (formData.role === 'employee' && (!formData.branch_id || !formData.manager_id || !formData.director_id)) {
+      Alert.alert('Error', 'Please select branch, manager, and director for employee');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const payload = {
+        ...formData,
+        branch_id: formData.branch_id || undefined,
+        manager_id: formData.manager_id || undefined,
+        director_id: formData.director_id || undefined,
+        department: formData.department || undefined,
+      };
+
+      await userAPI.createUser(payload);
+      Alert.alert('Success', 'User created successfully!');
+      router.back();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to create user');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loadingData) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#D4AF37" />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#fff" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Add New Employee</Text>
+      </View>
+
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.keyboardView}
+      >
+        <ScrollView style={styles.scrollView}>
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Basic Information</Text>
+
+            <Text style={styles.label}>Employee ID *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.employee_id}
+              onChangeText={(text) => setFormData({ ...formData, employee_id: text })}
+              placeholder="e.g., EMP003"
+              placeholderTextColor="#666"
+              autoCapitalize="characters"
+            />
+
+            <Text style={styles.label}>Full Name *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.name}
+              onChangeText={(text) => setFormData({ ...formData, name: text })}
+              placeholder="e.g., John Smith"
+              placeholderTextColor="#666"
+            />
+
+            <Text style={styles.label}>Email *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.email}
+              onChangeText={(text) => setFormData({ ...formData, email: text })}
+              placeholder="john@jewelry.ae"
+              placeholderTextColor="#666"
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+
+            <Text style={styles.label}>Department</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.department}
+              onChangeText={(text) => setFormData({ ...formData, department: text })}
+              placeholder="e.g., Sales"
+              placeholderTextColor="#666"
+            />
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Role</Text>
+            <View style={styles.roleButtons}>
+              {['employee', 'manager', 'director'].map(role => (
+                <TouchableOpacity
+                  key={role}
+                  style={[
+                    styles.roleButton,
+                    formData.role === role && styles.roleButtonActive,
+                  ]}
+                  onPress={() => setFormData({ ...formData, role })}
+                >
+                  <Text style={[
+                    styles.roleButtonText,
+                    formData.role === role && styles.roleButtonTextActive,
+                  ]}>
+                    {role.charAt(0).toUpperCase() + role.slice(1)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Assignment</Text>
+
+            <Text style={styles.label}>Branch {formData.role === 'employee' && '*'}</Text>
+            <View style={styles.pickerContainer}>
+              {branches.map(branch => (
+                <TouchableOpacity
+                  key={branch.id}
+                  style={[
+                    styles.pickerItem,
+                    formData.branch_id === branch.branch_id && styles.pickerItemActive,
+                  ]}
+                  onPress={() => setFormData({ ...formData, branch_id: branch.branch_id })}
+                >
+                  <Text style={[
+                    styles.pickerItemText,
+                    formData.branch_id === branch.branch_id && styles.pickerItemTextActive,
+                  ]}>
+                    {branch.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {formData.role === 'employee' && (
+              <>
+                <Text style={styles.label}>Director *</Text>
+                <View style={styles.pickerContainer}>
+                  {directors.filter(d => d.branch_id === formData.branch_id).map(director => (
+                    <TouchableOpacity
+                      key={director.id}
+                      style={[
+                        styles.pickerItem,
+                        formData.director_id === director.employee_id && styles.pickerItemActive,
+                      ]}
+                      onPress={() => setFormData({ ...formData, director_id: director.employee_id })}
+                    >
+                      <Text style={[
+                        styles.pickerItemText,
+                        formData.director_id === director.employee_id && styles.pickerItemTextActive,
+                      ]}>
+                        {director.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={styles.label}>Manager *</Text>
+                <View style={styles.pickerContainer}>
+                  {managers.filter(m => m.branch_id === formData.branch_id).map(manager => (
+                    <TouchableOpacity
+                      key={manager.id}
+                      style={[
+                        styles.pickerItem,
+                        formData.manager_id === manager.employee_id && styles.pickerItemActive,
+                      ]}
+                      onPress={() => setFormData({ ...formData, manager_id: manager.employee_id })}
+                    >
+                      <Text style={[
+                        styles.pickerItemText,
+                        formData.manager_id === manager.employee_id && styles.pickerItemTextActive,
+                      ]}>
+                        {manager.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+
+          <View style={styles.infoBox}>
+            <Ionicons name="information-circle" size={20} color="#2196F3" />
+            <Text style={styles.infoText}>Default password: test123</Text>
+          </View>
+
+          <TouchableOpacity
+            style={[styles.createButton, loading && styles.createButtonDisabled]}
+            onPress={handleCreate}
+            disabled={loading}
+          >
+            <Text style={styles.createButtonText}>
+              {loading ? 'Creating...' : 'Create User'}
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#1a1a2e',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
+  },
+  backButton: {
+    marginRight: 16,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  keyboardView: {
+    flex: 1,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  section: {
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#D4AF37',
+    marginBottom: 16,
+  },
+  label: {
+    fontSize: 14,
+    color: '#999',
+    marginBottom: 8,
+    marginTop: 12,
+  },
+  input: {
+    backgroundColor: '#16213e',
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+    borderRadius: 8,
+    padding: 12,
+    color: '#fff',
+    fontSize: 16,
+  },
+  roleButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  roleButton: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#16213e',
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+    alignItems: 'center',
+  },
+  roleButtonActive: {
+    backgroundColor: '#D4AF37',
+    borderColor: '#D4AF37',
+  },
+  roleButtonText: {
+    color: '#999',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  roleButtonTextActive: {
+    color: '#1a1a2e',
+  },
+  pickerContainer: {
+    gap: 8,
+  },
+  pickerItem: {
+    backgroundColor: '#16213e',
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+    borderRadius: 8,
+    padding: 12,
+  },
+  pickerItemActive: {
+    backgroundColor: '#D4AF37',
+    borderColor: '#D4AF37',
+  },
+  pickerItemText: {
+    color: '#fff',
+    fontSize: 14,
+  },
+  pickerItemTextActive: {
+    color: '#1a1a2e',
+    fontWeight: '600',
+  },
+  infoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#16213e',
+    padding: 12,
+    borderRadius: 8,
+    marginHorizontal: 24,
+    marginVertical: 16,
+    gap: 8,
+  },
+  infoText: {
+    color: '#2196F3',
+    fontSize: 13,
+  },
+  createButton: {
+    backgroundColor: '#D4AF37',
+    marginHorizontal: 24,
+    marginVertical: 24,
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  createButtonDisabled: {
+    opacity: 0.6,
+  },
+  createButtonText: {
+    color: '#1a1a2e',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+});
