@@ -82,10 +82,11 @@ class UserCreate(BaseModel):
     name: str
     email: str
     password: str
-    role: str  # "hr", "chairman", "coo", "director", "manager", "employee"
+    role: str  # "hr", "chairman", "coo", "director", "manager", "hod", "employee"
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
+    hod_id: Optional[str] = None  # For Head Office hierarchy (COO -> HOD -> Manager -> Employee)
     department: Optional[str] = None
 
 class User(BaseModel):
@@ -97,6 +98,7 @@ class User(BaseModel):
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
+    hod_id: Optional[str] = None
     department: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -110,6 +112,7 @@ class UserUpdate(BaseModel):
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
+    hod_id: Optional[str] = None
     department: Optional[str] = None
 
 # Form Models
