@@ -350,7 +350,7 @@ metadata:
 
 test_plan:
   current_focus:
-    - "HOD Hierarchy (Head Office)"
+    - "HOD Hierarchy Frontend (Create User UI)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"  # or "sequential" or "stuck_first"
