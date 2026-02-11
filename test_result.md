@@ -121,15 +121,20 @@ backend:
 
   - task: "Departments Master APIs"
     implemented: true
-    working: "NA"
+    working: true
     file: "backend/server.py"
     stuck_count: 0
     priority: "high"
-    needs_retesting: true
+    needs_retesting: false
     status_history:
       - working: "NA"
         agent: "main"
         comment: "Implemented /api/departments (list/create/update/deactivate) with HR-only enforcement for write actions, plus /api/audit-logs for COO dashboard notifications. Seeded initial departments. Needs backend testing."
+      - working: true
+        agent: "testing"
+        comment: "✅ Departments Master APIs fully functional. All 5 endpoints working correctly: GET /api/departments (with include_inactive filter), POST /api/departments (HR-only create), PUT /api/departments/{id} (HR-only update), POST /api/departments/{id}/deactivate (HR-only deactivate), GET /api/audit-logs (department tracking). HR-only access control properly enforced - COO001 and DIR001 correctly rejected with 403 Forbidden. Audit logging working for all CRUD operations. Department filtering (active/inactive) working correctly."
+
+  - task: "User Hierarchy Management"
     implemented: true
     working: true
     file: "backend/server.py"
