@@ -45,14 +45,20 @@ export default function CreateUser() {
 
   const loadData = async () => {
     try {
-      const [branchesRes, managersRes, directorsRes] = await Promise.all([
+      const [branchesRes, managersRes, directorsRes, employeesRes] = await Promise.all([
         branchAPI.getAllBranches(),
         userAPI.getAllUsers('manager'),
         userAPI.getAllUsers('director'),
+        userAPI.getAllUsers('employee'),
       ]);
       setBranches(branchesRes.data);
       setManagers(managersRes.data);
       setDirectors(directorsRes.data);
+
+      const uniqueDepartments = [...new Set((employeesRes.data || []).map((u: any) => u.department))]
+        .filter(Boolean)
+        .sort((a: string, b: string) => a.localeCompare(b));
+      setExistingDepartments(uniqueDepartments);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
