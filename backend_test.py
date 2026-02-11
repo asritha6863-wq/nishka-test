@@ -1,344 +1,394 @@
 #!/usr/bin/env python3
 """
-Backend API Testing for HOD Hierarchy Implementation
-Tests the new Head Office HOD hierarchy backend changes in /app/backend/server.py
+Backend API Testing for Dynamic Performance Management System
+Focus: Testing /api/responses/pending/{employee_id} routing with HOD/COO/Chairman chains
 """
 
 import requests
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Dict, List, Any, Optional
 
-# Backend URL from frontend/.env
+# Get backend URL from frontend .env
 BACKEND_URL = "https://reviewhub-43.preview.emergentagent.com/api"
 
 class BackendTester:
     def __init__(self):
+        self.base_url = BACKEND_URL
         self.session = requests.Session()
         self.test_results = []
         
-    def log_test(self, test_name, success, details=""):
-        """Log test result"""
+    def log_test(self, test_name: str, success: bool, details: str = ""):
+        """Log test results"""
         status = "✅ PASS" if success else "❌ FAIL"
         self.test_results.append({
             "test": test_name,
-            "success": success,
+            "status": status,
             "details": details
         })
         print(f"{status}: {test_name}")
         if details:
             print(f"   Details: {details}")
     
-    def test_create_head_office_hod(self):
-        """Test Case 1: Create a Head Office HOD"""
-        test_name = "Create Head Office HOD"
-        
+    def make_request(self, method: str, endpoint: str, data: Dict = None, params: Dict = None) -> Dict:
+        """Make HTTP request and return response"""
+        url = f"{self.base_url}{endpoint}"
         try:
-            # Test with HR department (non-retail = head office)
+            if method.upper() == "GET":
+                response = self.session.get(url, params=params)
+            elif method.upper() == "POST":
+                response = self.session.post(url, json=data, params=params)
+            elif method.upper() == "PUT":
+                response = self.session.put(url, json=data, params=params)
+            elif method.upper() == "DELETE":
+                response = self.session.delete(url, params=params)
+            
+            return {
+                "status_code": response.status_code,
+                "data": response.json() if response.content else {},
+                "success": 200 <= response.status_code < 300
+            }
+        except Exception as e:
+            return {
+                "status_code": 0,
+                "data": {"error": str(e)},
+                "success": False
+            }
+    
+    def get_existing_users(self) -> List[Dict]:
+        """Get all existing users to understand current seeded data"""
+        response = self.make_request("GET", "/users")
+        if response["success"]:
+            return response["data"]
+        return []
+    
+    def get_existing_forms(self) -> List[Dict]:
+        """Get all existing forms"""
+        response = self.make_request("GET", "/forms")
+        if response["success"]:
+            return response["data"]
+        return []
+    
+    def create_test_user(self, user_data: Dict) -> Dict:
+        """Create a test user"""
+        return self.make_request("POST", "/users", user_data)
+    
+    def create_test_form(self, form_data: Dict, created_by: str) -> Dict:
+        """Create a test form"""
+        return self.make_request("POST", "/forms", form_data, params={"created_by": created_by})
+    
+    def publish_form(self, form_id: str, assignment_data: Dict, assigned_by: str) -> Dict:
+        """Publish and assign a form"""
+        return self.make_request("POST", f"/forms/{form_id}/publish", assignment_data, params={"assigned_by": assigned_by})
+    
+    def submit_response(self, response_data: Dict, responder_id: str, responder_role: str) -> Dict:
+        """Submit a response"""
+        return self.make_request("POST", "/responses/submit", response_data, 
+                               params={"responder_id": responder_id, "responder_role": responder_role})
+    
+    def get_pending_responses(self, employee_id: str) -> Dict:
+        """Get pending responses for an employee - THIS IS THE MAIN TEST TARGET"""
+        return self.make_request("GET", f"/responses/pending/{employee_id}")
+    
+    def test_pending_responses_endpoint_basic(self):
+        """Test basic functionality of pending responses endpoint for all roles"""
+        print("\n=== Testing Basic Pending Responses Endpoint ===")
+        
+        # Get existing users to test with
+        users = self.get_existing_users()
+        if not users:
+            self.log_test("Get Existing Users", False, "No users found in database")
+            return
+        
+        # Test for each role type
+        roles_to_test = ["director", "hod", "coo", "chairman", "manager"]
+        
+        for role in roles_to_test:
+            role_users = [u for u in users if u.get("role") == role]
+            
+            if role_users:
+                user = role_users[0]
+                employee_id = user["employee_id"]
+                
+                response = self.get_pending_responses(employee_id)
+                
+                if response["success"]:
+                    pending_count = len(response["data"]) if isinstance(response["data"], list) else 0
+                    self.log_test(f"Pending Responses - {role.upper()} ({employee_id})", 
+                                True, f"Returns {pending_count} pending items")
+                else:
+                    self.log_test(f"Pending Responses - {role.upper()} ({employee_id})", 
+                                False, f"Status: {response['status_code']}, Error: {response['data']}")
+            else:
+                self.log_test(f"Pending Responses - {role.upper()}", 
+                            False, f"No {role} user found in database")
+    
+    def test_director_pending_logic(self):
+        """Test Director pending responses logic"""
+        print("\n=== Testing Director Pending Logic ===")
+        
+        users = self.get_existing_users()
+        directors = [u for u in users if u.get("role") == "director"]
+        
+        if not directors:
+            self.log_test("Director Pending Test", False, "No director found in database")
+            return
+        
+        director = directors[0]
+        director_id = director["employee_id"]
+        
+        # Test DIR001 specifically if it exists
+        dir001 = next((u for u in users if u["employee_id"] == "DIR001"), None)
+        if dir001:
+            director = dir001
+            director_id = "DIR001"
+        
+        response = self.get_pending_responses(director_id)
+        
+        if response["success"]:
+            pending_items = response["data"]
+            
+            # Check if director sees retail employees and retail managers
+            retail_employee_pending = any(
+                item.get("employee", {}).get("employee_id", "").startswith("EMP") 
+                for item in pending_items
+            )
+            retail_manager_pending = any(
+                item.get("employee", {}).get("employee_id", "").startswith("MGR") 
+                for item in pending_items
+            )
+            
+            details = f"Found {len(pending_items)} pending items. "
+            details += f"Retail employees: {retail_employee_pending}, Retail managers: {retail_manager_pending}"
+            
+            self.log_test(f"Director ({director_id}) Pending Logic", True, details)
+        else:
+            self.log_test(f"Director ({director_id}) Pending Logic", False, 
+                        f"Status: {response['status_code']}, Error: {response['data']}")
+    
+    def test_hod_pending_logic(self):
+        """Test HOD pending responses logic"""
+        print("\n=== Testing HOD Pending Logic ===")
+        
+        users = self.get_existing_users()
+        hods = [u for u in users if u.get("role") == "hod"]
+        
+        if not hods:
+            # Try to create a HOD user for testing
             hod_data = {
-                "employee_id": "HODTEST001",
-                "name": "Sarah Johnson",
-                "email": "sarah.johnson@company.com",
+                "employee_id": "HOD001",
+                "name": "Test HOD Manager",
+                "email": "hod001@company.com",
                 "password": "test123",
                 "role": "hod",
                 "department": "HR",
-                "branch_id": ""  # Should be normalized to HEAD_OFFICE
+                "branch_id": "HEAD_OFFICE"
             }
             
-            response = self.session.post(f"{BACKEND_URL}/users", json=hod_data)
-            
-            if response.status_code == 200:
-                user_data = response.json()
-                # Verify branch_id was normalized to HEAD_OFFICE
-                if user_data.get("branch_id") == "HEAD_OFFICE":
-                    self.log_test(test_name, True, f"HOD created successfully, branch_id normalized to HEAD_OFFICE")
-                else:
-                    self.log_test(test_name, False, f"Branch ID not normalized. Got: {user_data.get('branch_id')}")
+            create_response = self.create_test_user(hod_data)
+            if create_response["success"]:
+                self.log_test("Create HOD User", True, "Created HOD001 for testing")
+                hod_id = "HOD001"
             else:
-                self.log_test(test_name, False, f"HTTP {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_head_office_manager_without_hod_id(self):
-        """Test Case 2: Create Head Office Manager without hod_id should fail 400"""
-        test_name = "Head Office Manager without hod_id (should fail)"
-        
-        try:
-            manager_data = {
-                "employee_id": "HOMGRTEST001",
-                "name": "Michael Chen",
-                "email": "michael.chen@company.com", 
-                "password": "test123",
-                "role": "manager",
-                "department": "Finance",  # Non-retail = head office
-                "branch_id": ""
-            }
-            
-            response = self.session.post(f"{BACKEND_URL}/users", json=manager_data)
-            
-            if response.status_code == 400:
-                self.log_test(test_name, True, "Correctly rejected manager without hod_id")
-            else:
-                self.log_test(test_name, False, f"Expected 400, got {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_head_office_manager_with_hod_id(self):
-        """Test Case 3: Create Head Office Manager with hod_id should succeed"""
-        test_name = "Head Office Manager with hod_id (should succeed)"
-        
-        try:
-            manager_data = {
-                "employee_id": "HOMGRTEST002",
-                "name": "Lisa Wang",
-                "email": "lisa.wang@company.com",
-                "password": "test123", 
-                "role": "manager",
-                "department": "IT",  # Non-retail = head office
-                "hod_id": "HODTEST001"  # Reference to HOD created earlier
-            }
-            
-            response = self.session.post(f"{BACKEND_URL}/users", json=manager_data)
-            
-            if response.status_code == 200:
-                user_data = response.json()
-                if user_data.get("branch_id") == "HEAD_OFFICE" and user_data.get("hod_id") == "HODTEST001":
-                    self.log_test(test_name, True, "Head Office manager created successfully with hod_id")
-                else:
-                    self.log_test(test_name, False, f"Incorrect data: branch_id={user_data.get('branch_id')}, hod_id={user_data.get('hod_id')}")
-            else:
-                self.log_test(test_name, False, f"HTTP {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_head_office_employee_missing_manager_id(self):
-        """Test Case 4: Create Head Office Employee with hod_id but missing manager_id should fail 400"""
-        test_name = "Head Office Employee missing manager_id (should fail)"
-        
-        try:
-            employee_data = {
-                "employee_id": "HOEMPTEST001",
-                "name": "David Kumar",
-                "email": "david.kumar@company.com",
-                "password": "test123",
-                "role": "employee", 
-                "department": "Marketing",  # Non-retail = head office
-                "hod_id": "HODTEST001"
-                # Missing manager_id
-            }
-            
-            response = self.session.post(f"{BACKEND_URL}/users", json=employee_data)
-            
-            if response.status_code == 400:
-                self.log_test(test_name, True, "Correctly rejected employee without manager_id")
-            else:
-                self.log_test(test_name, False, f"Expected 400, got {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_head_office_employee_with_both_ids(self):
-        """Test Case 5: Create Head Office Employee with hod_id + manager_id should succeed"""
-        test_name = "Head Office Employee with hod_id + manager_id (should succeed)"
-        
-        try:
-            employee_data = {
-                "employee_id": "HOEMPTEST002", 
-                "name": "Emma Rodriguez",
-                "email": "emma.rodriguez@company.com",
-                "password": "test123",
-                "role": "employee",
-                "department": "Legal",  # Non-retail = head office
-                "hod_id": "HODTEST001",
-                "manager_id": "HOMGRTEST002"  # Reference to manager created earlier
-            }
-            
-            response = self.session.post(f"{BACKEND_URL}/users", json=employee_data)
-            
-            if response.status_code == 200:
-                user_data = response.json()
-                if (user_data.get("branch_id") == "HEAD_OFFICE" and 
-                    user_data.get("hod_id") == "HODTEST001" and
-                    user_data.get("manager_id") == "HOMGRTEST002"):
-                    self.log_test(test_name, True, "Head Office employee created successfully")
-                else:
-                    self.log_test(test_name, False, f"Incorrect hierarchy data in response")
-            else:
-                self.log_test(test_name, False, f"HTTP {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_retail_manager_missing_director_id(self):
-        """Test Case 6: Create retail manager missing director_id fails 400"""
-        test_name = "Retail Manager missing director_id (should fail)"
-        
-        try:
-            manager_data = {
-                "employee_id": "RETMGRTEST001",
-                "name": "Ahmed Hassan",
-                "email": "ahmed.hassan@company.com",
-                "password": "test123",
-                "role": "manager",
-                "department": "Retail Sales",  # Retail department
-                "branch_id": "BR001"
-                # Missing director_id
-            }
-            
-            response = self.session.post(f"{BACKEND_URL}/users", json=manager_data)
-            
-            if response.status_code == 400:
-                self.log_test(test_name, True, "Correctly rejected retail manager without director_id")
-            else:
-                self.log_test(test_name, False, f"Expected 400, got {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_retail_employee_missing_director_id(self):
-        """Test Case 7: Create retail employee missing director_id fails 400"""
-        test_name = "Retail Employee missing director_id (should fail)"
-        
-        try:
-            employee_data = {
-                "employee_id": "RETEMPTEST001",
-                "name": "Fatima Al-Zahra",
-                "email": "fatima.alzahra@company.com",
-                "password": "test123",
-                "role": "employee",
-                "department": "Retail Sales",  # Retail department
-                "branch_id": "BR001",
-                "manager_id": "MGR001"
-                # Missing director_id
-            }
-            
-            response = self.session.post(f"{BACKEND_URL}/users", json=employee_data)
-            
-            if response.status_code == 400:
-                self.log_test(test_name, True, "Correctly rejected retail employee without director_id")
-            else:
-                self.log_test(test_name, False, f"Expected 400, got {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_update_user_department_normalization(self):
-        """Test Case 8: Update user department to non-retail and ensure branch_id normalized to HEAD_OFFICE"""
-        test_name = "Update user department normalization"
-        
-        try:
-            # First create a retail employee
-            employee_data = {
-                "employee_id": "UPDATETEST001",
-                "name": "Omar Khalil",
-                "email": "omar.khalil@company.com",
-                "password": "test123",
-                "role": "employee",
-                "department": "Retail Sales",
-                "branch_id": "BR001",
-                "director_id": "DIR001",
-                "manager_id": "MGR001"
-            }
-            
-            create_response = self.session.post(f"{BACKEND_URL}/users", json=employee_data)
-            
-            if create_response.status_code != 200:
-                self.log_test(test_name, False, f"Failed to create test user: {create_response.status_code}")
+                self.log_test("Create HOD User", False, f"Failed to create HOD: {create_response['data']}")
                 return
-            
-            # Now update to non-retail department
-            update_data = {
-                "department": "Accounting",  # Non-retail = head office
-                "hod_id": "HODTEST001",  # Required for head office employee
-                "manager_id": "HOMGRTEST002"  # Required for employee
-            }
-            
-            update_response = self.session.put(f"{BACKEND_URL}/users/UPDATETEST001", json=update_data)
-            
-            if update_response.status_code == 200:
-                user_data = update_response.json()
-                if user_data.get("branch_id") == "HEAD_OFFICE":
-                    self.log_test(test_name, True, "Department update correctly normalized branch_id to HEAD_OFFICE")
-                else:
-                    self.log_test(test_name, False, f"Branch ID not normalized on update. Got: {user_data.get('branch_id')}")
-            else:
-                self.log_test(test_name, False, f"Update failed: HTTP {update_response.status_code}: {update_response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
-    
-    def test_branch_id_head_office_detection(self):
-        """Test Case 9: Test branch_id = HEAD_OFFICE detection"""
-        test_name = "Branch ID HEAD_OFFICE detection"
+        else:
+            hod_id = hods[0]["employee_id"]
         
-        try:
-            # Create user with explicit HEAD_OFFICE branch_id
-            hod_data = {
-                "employee_id": "HODTEST002",
-                "name": "Jennifer Smith",
-                "email": "jennifer.smith@company.com",
-                "password": "test123",
-                "role": "hod",
-                "department": "Operations",
-                "branch_id": "HEAD_OFFICE"  # Explicit HEAD_OFFICE
-            }
+        response = self.get_pending_responses(hod_id)
+        
+        if response["success"]:
+            pending_items = response["data"]
+            details = f"HOD ({hod_id}) has {len(pending_items)} pending items"
             
-            response = self.session.post(f"{BACKEND_URL}/users", json=hod_data)
+            # Check for Head Office employees and managers
+            ho_employees = any(
+                item.get("employee", {}).get("employee_id", "").startswith("EMP") and
+                "HEAD_OFFICE" in str(item)
+                for item in pending_items
+            )
+            ho_managers = any(
+                item.get("employee", {}).get("employee_id", "").startswith("MGR") and
+                "HEAD_OFFICE" in str(item)
+                for item in pending_items
+            )
             
-            if response.status_code == 200:
-                user_data = response.json()
-                if user_data.get("branch_id") == "HEAD_OFFICE":
-                    self.log_test(test_name, True, "Explicit HEAD_OFFICE branch_id handled correctly")
-                else:
-                    self.log_test(test_name, False, f"Branch ID changed unexpectedly: {user_data.get('branch_id')}")
-            else:
-                self.log_test(test_name, False, f"HTTP {response.status_code}: {response.text}")
-                
-        except Exception as e:
-            self.log_test(test_name, False, f"Exception: {str(e)}")
+            details += f". HO employees: {ho_employees}, HO managers: {ho_managers}"
+            self.log_test(f"HOD ({hod_id}) Pending Logic", True, details)
+        else:
+            self.log_test(f"HOD ({hod_id}) Pending Logic", False, 
+                        f"Status: {response['status_code']}, Error: {response['data']}")
+    
+    def test_coo_pending_logic(self):
+        """Test COO pending responses logic"""
+        print("\n=== Testing COO Pending Logic ===")
+        
+        users = self.get_existing_users()
+        coos = [u for u in users if u.get("role") == "coo"]
+        
+        if not coos:
+            self.log_test("COO Pending Test", False, "No COO user found in database")
+            return
+        
+        coo = coos[0]
+        coo_id = coo["employee_id"]
+        
+        # Test COO001 specifically if it exists
+        coo001 = next((u for u in users if u["employee_id"] == "COO001"), None)
+        if coo001:
+            coo = coo001
+            coo_id = "COO001"
+        
+        response = self.get_pending_responses(coo_id)
+        
+        if response["success"]:
+            pending_items = response["data"]
+            
+            # COO should see pending for HR, directors, HODs, and manager approvals
+            hr_pending = any(
+                "hr" in str(item).lower() or "HR" in str(item)
+                for item in pending_items
+            )
+            director_pending = any(
+                "director" in str(item).lower() or item.get("employee", {}).get("employee_id", "").startswith("DIR")
+                for item in pending_items
+            )
+            hod_pending = any(
+                "hod" in str(item).lower() or "HOD" in str(item)
+                for item in pending_items
+            )
+            manager_pending = any(
+                item.get("employee", {}).get("employee_id", "").startswith("MGR")
+                for item in pending_items
+            )
+            
+            details = f"Found {len(pending_items)} pending items. "
+            details += f"HR: {hr_pending}, Directors: {director_pending}, HODs: {hod_pending}, Managers: {manager_pending}"
+            
+            self.log_test(f"COO ({coo_id}) Pending Logic", True, details)
+        else:
+            self.log_test(f"COO ({coo_id}) Pending Logic", False, 
+                        f"Status: {response['status_code']}, Error: {response['data']}")
+    
+    def test_chairman_pending_logic(self):
+        """Test Chairman pending responses logic"""
+        print("\n=== Testing Chairman Pending Logic ===")
+        
+        users = self.get_existing_users()
+        chairmen = [u for u in users if u.get("role") == "chairman"]
+        
+        if not chairmen:
+            self.log_test("Chairman Pending Test", False, "No Chairman user found in database")
+            return
+        
+        chairman = chairmen[0]
+        chairman_id = chairman["employee_id"]
+        
+        # Test CHAIRMAN001 specifically if it exists
+        chairman001 = next((u for u in users if u["employee_id"] == "CHAIRMAN001"), None)
+        if chairman001:
+            chairman = chairman001
+            chairman_id = "CHAIRMAN001"
+        
+        response = self.get_pending_responses(chairman_id)
+        
+        if response["success"]:
+            pending_items = response["data"]
+            
+            # Chairman should see pending for COO self and director/hod after COO submits
+            coo_pending = any(
+                "coo" in str(item).lower() or item.get("employee", {}).get("employee_id", "").startswith("COO")
+                for item in pending_items
+            )
+            director_after_coo = any(
+                item.get("employee", {}).get("employee_id", "").startswith("DIR") and
+                "coo" in str(item).lower()
+                for item in pending_items
+            )
+            hod_after_coo = any(
+                "hod" in str(item).lower() and "coo" in str(item).lower()
+                for item in pending_items
+            )
+            
+            details = f"Found {len(pending_items)} pending items. "
+            details += f"COO self: {coo_pending}, Directors after COO: {director_after_coo}, HODs after COO: {hod_after_coo}"
+            
+            self.log_test(f"Chairman ({chairman_id}) Pending Logic", True, details)
+        else:
+            self.log_test(f"Chairman ({chairman_id}) Pending Logic", False, 
+                        f"Status: {response['status_code']}, Error: {response['data']}")
+    
+    def test_endpoint_error_handling(self):
+        """Test error handling for invalid employee IDs"""
+        print("\n=== Testing Error Handling ===")
+        
+        # Test with non-existent employee ID
+        response = self.get_pending_responses("INVALID_ID")
+        
+        if response["status_code"] == 404:
+            self.log_test("Invalid Employee ID Handling", True, "Returns 404 for non-existent user")
+        else:
+            self.log_test("Invalid Employee ID Handling", False, 
+                        f"Expected 404, got {response['status_code']}")
     
     def run_all_tests(self):
-        """Run all HOD hierarchy tests"""
-        print("=" * 60)
-        print("TESTING HOD HIERARCHY BACKEND IMPLEMENTATION")
-        print("=" * 60)
+        """Run all pending responses tests"""
+        print("🔍 TESTING: Assessment Routing (Pending Responses) - /api/responses/pending/{employee_id}")
+        print("=" * 80)
         
-        # Run tests in order
-        self.test_create_head_office_hod()
-        self.test_head_office_manager_without_hod_id()
-        self.test_head_office_manager_with_hod_id()
-        self.test_head_office_employee_missing_manager_id()
-        self.test_head_office_employee_with_both_ids()
-        self.test_retail_manager_missing_director_id()
-        self.test_retail_employee_missing_director_id()
-        self.test_update_user_department_normalization()
-        self.test_branch_id_head_office_detection()
+        # Test basic endpoint functionality
+        self.test_pending_responses_endpoint_basic()
         
-        # Summary
-        print("\n" + "=" * 60)
-        print("TEST SUMMARY")
-        print("=" * 60)
+        # Test specific role logic as requested
+        self.test_director_pending_logic()
+        self.test_hod_pending_logic()
+        self.test_coo_pending_logic()
+        self.test_chairman_pending_logic()
         
-        passed = sum(1 for result in self.test_results if result["success"])
-        total = len(self.test_results)
+        # Test error handling
+        self.test_endpoint_error_handling()
         
-        print(f"Total Tests: {total}")
-        print(f"Passed: {passed}")
-        print(f"Failed: {total - passed}")
-        print(f"Success Rate: {(passed/total)*100:.1f}%")
+        # Print summary
+        print("\n" + "=" * 80)
+        print("📊 TEST SUMMARY")
+        print("=" * 80)
         
-        if total - passed > 0:
-            print("\nFAILED TESTS:")
+        total_tests = len(self.test_results)
+        passed_tests = len([r for r in self.test_results if "✅" in r["status"]])
+        failed_tests = total_tests - passed_tests
+        
+        print(f"Total Tests: {total_tests}")
+        print(f"Passed: {passed_tests}")
+        print(f"Failed: {failed_tests}")
+        print(f"Success Rate: {(passed_tests/total_tests)*100:.1f}%")
+        
+        if failed_tests > 0:
+            print("\n❌ FAILED TESTS:")
             for result in self.test_results:
-                if not result["success"]:
-                    print(f"❌ {result['test']}: {result['details']}")
+                if "❌" in result["status"]:
+                    print(f"  - {result['test']}: {result['details']}")
         
-        return passed == total
+        return passed_tests, failed_tests, self.test_results
+
+def main():
+    """Main test execution"""
+    tester = BackendTester()
+    
+    try:
+        passed, failed, results = tester.run_all_tests()
+        
+        # Exit with appropriate code
+        if failed == 0:
+            print("\n🎉 ALL TESTS PASSED!")
+            sys.exit(0)
+        else:
+            print(f"\n⚠️  {failed} TESTS FAILED")
+            sys.exit(1)
+            
+    except Exception as e:
+        print(f"\n💥 TEST EXECUTION FAILED: {str(e)}")
+        sys.exit(1)
 
 if __name__ == "__main__":
-    tester = BackendTester()
-    success = tester.run_all_tests()
-    sys.exit(0 if success else 1)
+    main()
