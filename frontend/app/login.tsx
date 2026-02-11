@@ -58,7 +58,13 @@ export default function Login() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.header}>
-            <Ionicons name="diamond" size={64} color="#D4AF37" />
+            <View style={styles.logoContainer}>
+              <View style={styles.logoIcon}>
+                <Ionicons name="diamond" size={48} color={Colors.primary} />
+              </View>
+              <Text style={styles.brandName}>NISHKA</Text>
+              <Text style={styles.brandTagline}>MOMENTOUS JEWELLERY</Text>
+            </View>
             <Text style={styles.title}>Career Compass</Text>
             <Text style={styles.subtitle}>Performance Management System</Text>
           </View>
