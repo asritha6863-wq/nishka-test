@@ -20,38 +20,77 @@ export const authAPI = {
 // User API
 export const userAPI = {
   createUser: (userData: any) => api.post('/users', userData),
-  getAllUsers: () => api.get('/users'),
+  getAllUsers: (role?: string, branch_id?: string) => {
+    let url = '/users';
+    const params = new URLSearchParams();
+    if (role) params.append('role', role);
+    if (branch_id) params.append('branch_id', branch_id);
+    if (params.toString()) url += `?${params.toString()}`;
+    return api.get(url);
+  },
   getUser: (employee_id: string) => api.get(`/users/${employee_id}`),
+  updateUser: (employee_id: string, data: any) => api.put(`/users/${employee_id}`, data),
+  deleteUser: (employee_id: string) => api.delete(`/users/${employee_id}`),
   getTeamMembers: (manager_id: string) => api.get(`/users/manager/${manager_id}`),
+  getBranchUsers: (branch_id: string) => api.get(`/users/branch/${branch_id}`),
 };
 
-// Assessment API
-export const assessmentAPI = {
-  createAssessment: (data: any) => api.post('/assessments', data),
-  getEmployeeAssessments: (employee_id: string) => 
-    api.get(`/assessments/employee/${employee_id}`),
-  getTeamAssessments: (manager_id: string) => 
-    api.get(`/assessments/manager/${manager_id}`),
-  getAllAssessments: () => api.get('/assessments'),
-  updateAssessment: (id: string, data: any) => 
-    api.put(`/assessments/${id}`, data),
-  submitAssessment: (id: string) => 
-    api.post(`/assessments/${id}/submit`),
-  reviewAssessment: (id: string, reviewer_id: string, data: any) => 
-    api.post(`/assessments/${id}/review?reviewer_id=${reviewer_id}`, data),
+// Branch API
+export const branchAPI = {
+  createBranch: (data: any) => api.post('/branches', data),
+  getAllBranches: () => api.get('/branches'),
+  updateBranch: (branch_id: string, data: any) => api.put(`/branches/${branch_id}`, data),
+  deleteBranch: (branch_id: string) => api.delete(`/branches/${branch_id}`),
+};
+
+// Form API
+export const formAPI = {
+  createForm: (data: any, created_by: string) => 
+    api.post(`/forms?created_by=${created_by}`, data),
+  getAllForms: (status?: string) => {
+    let url = '/forms';
+    if (status) url += `?status=${status}`;
+    return api.get(url);
+  },
+  getForm: (form_id: string) => api.get(`/forms/${form_id}`),
+  updateForm: (form_id: string, data: any) => api.put(`/forms/${form_id}`, data),
+  deleteForm: (form_id: string) => api.delete(`/forms/${form_id}`),
+  publishForm: (form_id: string, data: any, assigned_by: string) => 
+    api.post(`/forms/${form_id}/publish?assigned_by=${assigned_by}`, data),
+  getAssignments: (form_id: string) => api.get(`/forms/${form_id}/assignments`),
+};
+
+// Response API
+export const responseAPI = {
+  getMyForms: (employee_id: string, role: string) => 
+    api.get(`/responses/my-forms?employee_id=${employee_id}&role=${role}`),
+  submitResponse: (data: any, responder_id: string, responder_role: string) => 
+    api.post(`/responses/submit?responder_id=${responder_id}&responder_role=${responder_role}`, data),
+  getEmployeeResponses: (form_id: string, employee_id: string) => 
+    api.get(`/responses/form/${form_id}/employee/${employee_id}`),
+  getPendingResponses: (employee_id: string) => 
+    api.get(`/responses/pending/${employee_id}`),
+};
+
+// Target API
+export const targetAPI = {
+  createTarget: (data: any, created_by: string) => 
+    api.post(`/targets?created_by=${created_by}`, data),
+  getEmployeeTargets: (employee_id: string, form_id?: string) => {
+    let url = `/targets/employee/${employee_id}`;
+    if (form_id) url += `?form_id=${form_id}`;
+    return api.get(url);
+  },
+  updateTarget: (target_id: string, target_value: number) => 
+    api.put(`/targets/${target_id}?target_value=${target_value}`),
+  deleteTarget: (target_id: string) => api.delete(`/targets/${target_id}`),
+  createBulkTargets: (targets: any[], created_by: string) => 
+    api.post(`/targets/bulk?created_by=${created_by}`, targets),
 };
 
 // Dashboard API
 export const dashboardAPI = {
   getEmployeeDashboard: (employee_id: string) => 
     api.get(`/dashboard/employee/${employee_id}`),
-  getManagerDashboard: (manager_id: string) => 
-    api.get(`/dashboard/manager/${manager_id}`),
   getHRDashboard: () => api.get('/dashboard/hr'),
-};
-
-// Reports API
-export const reportsAPI = {
-  getAnnualReport: (employee_id: string, year: number) => 
-    api.get(`/reports/annual/${employee_id}?year=${year}`),
 };
