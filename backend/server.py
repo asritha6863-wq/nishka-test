@@ -387,6 +387,185 @@ async def create_branch(branch_data: BranchCreate):
     
     return Branch(**branch_dict)
 
+# ============ Departments Master Routes ============
+
+async def _create_audit_log(
+    actor_employee_id: str,
+    actor_role: str,
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    details: Optional[Dict[str, Any]] = None,
+):
+    log = {
+        "log_id": str(uuid.uuid4()),
+        "actor_employee_id": actor_employee_id,
+        "actor_role": actor_role,
+        "action": action,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+        "details": details or {},
+        "created_at": datetime.utcnow(),
+    }
+    await db.audit_logs.insert_one(log)
+
+@api_router.get("/departments", response_model=List[Department])
+async def list_departments(include_inactive: bool = False):
+    query: Dict[str, Any] = {}
+    if not include_inactive:
+        query["is_active"] = True
+
+    docs = await db.departments.find(query).sort("name", 1).to_list(2000)
+    result: List[Department] = []
+    for d in docs:
+        d["id"] = str(d["_id"])
+        d.pop("_id")
+        result.append(Department(**d))
+    return result
+
+@api_router.post("/departments", response_model=Department)
+async def create_department(data: DepartmentCreate, created_by: str):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Department name is required")
+
+    existing = await db.departments.find_one({"name": {"$regex": f"^{name}$", "$options": "i"}})
+    if existing:
+        # If it exists but inactive, reactivate it.
+        if not existing.get("is_active", True):
+            await db.departments.update_one(
+                {"_id": existing["_id"]},
+                {
+                    "$set": {
+                        "is_active": True,
+                        "updated_by": created_by,
+                        "updated_at": datetime.utcnow(),
+                    }
+                },
+            )
+            updated = await db.departments.find_one({"_id": existing["_id"]})
+            updated["id"] = str(updated["_id"])
+            updated.pop("_id")
+
+            await _create_audit_log(
+                actor_employee_id=created_by,
+                actor_role="hr",
+                action="reactivate",
+                entity_type="department",
+                entity_id=updated["department_id"],
+                details={"name": updated["name"]},
+            )
+            return Department(**updated)
+
+        raise HTTPException(status_code=400, detail="Department already exists")
+
+    doc = {
+        "department_id": str(uuid.uuid4()),
+        "name": name,
+        "is_active": True,
+        "created_by": created_by,
+        "created_at": datetime.utcnow(),
+    }
+    res = await db.departments.insert_one(doc)
+    doc["id"] = str(res.inserted_id)
+
+    await _create_audit_log(
+        actor_employee_id=created_by,
+        actor_role="hr",
+        action="create",
+        entity_type="department",
+        entity_id=doc["department_id"],
+        details={"name": name},
+    )
+
+    return Department(**doc)
+
+@api_router.put("/departments/{department_id}", response_model=Department)
+async def update_department(department_id: str, data: DepartmentUpdate, updated_by: str):
+    existing = await db.departments.find_one({"department_id": department_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Department not found")
+
+    update: Dict[str, Any] = {}
+    if data.name is not None:
+        name = data.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Department name cannot be empty")
+
+        dup = await db.departments.find_one(
+            {"department_id": {"$ne": department_id}, "name": {"$regex": f"^{name}$", "$options": "i"}}
+        )
+        if dup:
+            raise HTTPException(status_code=400, detail="Another department with same name exists")
+
+        update["name"] = name
+
+    if data.is_active is not None:
+        update["is_active"] = data.is_active
+
+    if not update:
+        raise HTTPException(status_code=400, detail="No changes provided")
+
+    update["updated_by"] = updated_by
+    update["updated_at"] = datetime.utcnow()
+
+    await db.departments.update_one({"department_id": department_id}, {"$set": update})
+    updated = await db.departments.find_one({"department_id": department_id})
+    updated["id"] = str(updated["_id"])
+    updated.pop("_id")
+
+    await _create_audit_log(
+        actor_employee_id=updated_by,
+        actor_role="hr",
+        action="update",
+        entity_type="department",
+        entity_id=department_id,
+        details=update,
+    )
+
+    return Department(**updated)
+
+@api_router.post("/departments/{department_id}/deactivate", response_model=Department)
+async def deactivate_department(department_id: str, updated_by: str):
+    existing = await db.departments.find_one({"department_id": department_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Department not found")
+
+    await db.departments.update_one(
+        {"department_id": department_id},
+        {"$set": {"is_active": False, "updated_by": updated_by, "updated_at": datetime.utcnow()}},
+    )
+
+    updated = await db.departments.find_one({"department_id": department_id})
+    updated["id"] = str(updated["_id"])
+    updated.pop("_id")
+
+    await _create_audit_log(
+        actor_employee_id=updated_by,
+        actor_role="hr",
+        action="deactivate",
+        entity_type="department",
+        entity_id=department_id,
+        details={"name": updated["name"]},
+    )
+
+    return Department(**updated)
+
+@api_router.get("/audit-logs", response_model=List[AuditLog])
+async def list_audit_logs(entity_type: Optional[str] = None, limit: int = 50):
+    query: Dict[str, Any] = {}
+    if entity_type:
+        query["entity_type"] = entity_type
+
+    docs = await db.audit_logs.find(query).sort("created_at", -1).to_list(max(1, min(limit, 200)))
+    result: List[AuditLog] = []
+    for d in docs:
+        d["id"] = str(d["_id"])
+        d.pop("_id")
+        result.append(AuditLog(**d))
+    return result
+
+
 @api_router.get("/branches", response_model=List[Branch])
 async def get_branches():
     branches = await db.branches.find().to_list(1000)
