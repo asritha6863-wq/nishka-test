@@ -292,19 +292,11 @@ export default function PublishForm() {
             })}
           </ScrollView>
           
-          {/* Department Filter */}
-          <Text style={styles.filterLabel}>Filter by Department:</Text>
+          {/* Department Filter (Required: choose one) */}
+          <Text style={styles.filterLabel}>Department (Required):</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
-            <TouchableOpacity
-              style={[styles.filterChip, filterDepartment === 'all' && styles.filterChipActive]}
-              onPress={() => setFilterDepartment('all')}
-            >
-              <Text style={[styles.filterChipText, filterDepartment === 'all' && styles.filterChipTextActive]}>
-                All Departments
-              </Text>
-            </TouchableOpacity>
-            {departments.map(dept => {
-              const count = employees.filter(e => e.department === dept).length;
+            {departments.map((dept) => {
+              const count = employees.filter((e) => e.department === dept).length;
               return (
                 <TouchableOpacity
                   key={dept}
@@ -318,6 +310,20 @@ export default function PublishForm() {
               );
             })}
           </ScrollView>
+
+          {filterDepartment === 'all' && (
+            <View style={styles.requiredNotice}>
+              <Ionicons name="alert-circle" size={16} color={Colors.warning} />
+              <Text style={styles.requiredNoticeText}>
+                Please select a department to continue.
+              </Text>
+            </View>
+          )}
+
+          <Text style={styles.showingText}>
+            Showing {filteredEmployees.length} employee(s)
+            {filterDepartment !== 'all' ? ` in ${filterDepartment}` : ''}
+          </Text>
           
           {/* Employee List */}
           {filteredEmployees.map(employee => {
