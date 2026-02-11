@@ -94,8 +94,19 @@ export default function PublishForm() {
   };
   
   const getFilteredEmployees = () => {
-    if (filterBranch === 'all') return employees;
-    return employees.filter(e => e.branch_id === filterBranch);
+    let filtered = employees;
+    
+    // Filter by branch
+    if (filterBranch !== 'all') {
+      filtered = filtered.filter(e => e.branch_id === filterBranch);
+    }
+    
+    // Filter by department
+    if (filterDepartment !== 'all') {
+      filtered = filtered.filter(e => e.department === filterDepartment);
+    }
+    
+    return filtered;
   };
   
   const handlePublish = async () => {
