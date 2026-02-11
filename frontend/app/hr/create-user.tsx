@@ -203,6 +203,80 @@ export default function CreateUser() {
             </View>
           </View>
 
+
+          {formData.department && formData.department !== 'Retail Sales' && formData.role !== 'director' && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Head Office Hierarchy</Text>
+
+              {formData.role === 'hod' ? (
+                <View style={styles.infoBox}>
+                  <Ionicons name="information-circle" size={20} color={Colors.info} />
+                  <Text style={styles.infoText}>
+                    HOD is under COO. No Manager/Director assignment needed.
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <Text style={styles.label}>HOD *</Text>
+                  <View style={styles.pickerContainer}>
+                    {hods
+                      .filter((h) => h.branch_id === 'HEAD_OFFICE')
+                      .map((hod) => (
+                        <TouchableOpacity
+                          key={hod.id}
+                          style={[
+                            styles.pickerItem,
+                            formData.hod_id === hod.employee_id && styles.pickerItemActive,
+                          ]}
+                          onPress={() => setFormData({ ...formData, hod_id: hod.employee_id })}
+                        >
+                          <Text
+                            style={[
+                              styles.pickerItemText,
+                              formData.hod_id === hod.employee_id && styles.pickerItemTextActive,
+                            ]}
+                          >
+                            {hod.name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                  </View>
+
+                  {formData.role === 'employee' && (
+                    <>
+                      <Text style={styles.label}>Manager *</Text>
+                      <View style={styles.pickerContainer}>
+                        {managers
+                          .filter(
+                            (m) => m.branch_id === 'HEAD_OFFICE' && (!formData.hod_id || m.hod_id === formData.hod_id)
+                          )
+                          .map((manager) => (
+                            <TouchableOpacity
+                              key={manager.id}
+                              style={[
+                                styles.pickerItem,
+                                formData.manager_id === manager.employee_id && styles.pickerItemActive,
+                              ]}
+                              onPress={() => setFormData({ ...formData, manager_id: manager.employee_id })}
+                            >
+                              <Text
+                                style={[
+                                  styles.pickerItemText,
+                                  formData.manager_id === manager.employee_id && styles.pickerItemTextActive,
+                                ]}
+                              >
+                                {manager.name}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                      </View>
+                    </>
+                  )}
+                </>
+              )}
+            </View>
+          )}
+
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Assignment</Text>
 
