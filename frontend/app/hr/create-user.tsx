@@ -46,10 +46,11 @@ export default function CreateUser() {
 
   const loadData = async () => {
     try {
-      const [branchesRes, managersRes, directorsRes, departmentsRes] = await Promise.all([
+      const [branchesRes, managersRes, directorsRes, hodsRes, departmentsRes] = await Promise.all([
         branchAPI.getAllBranches(),
         userAPI.getAllUsers('manager'),
         userAPI.getAllUsers('director'),
+        userAPI.getAllUsers('hod'),
         departmentsAPI.list(false),
       ]);
       setBranches(branchesRes.data);
