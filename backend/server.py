@@ -201,6 +201,100 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
+def calculate_advanced_score(question: Dict, target_value: float, achieved_value: float) -> Dict:
+    """
+    Calculate score based on question type and scoring rules
+    
+    For Sales Targets:
+    - Achievement < 100%: Proportionate marks (50% = 50% marks)
+    - Achievement = 100%: Full marks (100%)
+    - Achievement > 100%: Capped at 120% (150% achieved = 120% marks)
+    
+    For Expense Targets:
+    - 90-100% spend: 100% marks (optimal)
+    - 100-150% spend: 75% marks (overspend penalty)
+    - < 90% spend: Proportionate marks (60% spend = 60% marks)
+    """
+    
+    if target_value == 0:
+        return {
+            "achievement_percentage": 0,
+            "calculated_marks": 0,
+            "explanation": "Target is zero"
+        }
+    
+    achievement_percentage = (achieved_value / target_value) * 100
+    max_marks = question.get("max_marks", 0)
+    question_type = question.get("question_type", "")
+    
+    if question_type == "sales_target" or question_type == "gp_target":
+        # Sales/GP Target Scoring
+        cap_percentage = question.get("cap_percentage", 120.0)
+        
+        if achievement_percentage <= 100:
+            # Proportionate scoring
+            marks_percentage = achievement_percentage
+        else:
+            # Cap at maximum (default 120%)
+            marks_percentage = min(achievement_percentage, cap_percentage)
+        
+        calculated_marks = (marks_percentage / 100) * max_marks
+        
+        return {
+            "achievement_percentage": round(achievement_percentage, 2),
+            "calculated_marks": round(calculated_marks, 2),
+            "marks_percentage": round(marks_percentage, 2),
+            "explanation": f"Achieved {achievement_percentage:.1f}% (capped at {cap_percentage}%)"
+        }
+    
+    elif question_type == "expense_target":
+        # Expense Target Scoring
+        optimal_min = question.get("optimal_min", 90.0)
+        optimal_max = question.get("optimal_max", 100.0)
+        overspend_max = question.get("overspend_max", 150.0)
+        overspend_marks = question.get("overspend_marks_percentage", 75.0)
+        
+        spend_percentage = achievement_percentage
+        
+        if optimal_min <= spend_percentage <= optimal_max:
+            # Optimal range - full marks
+            marks_percentage = 100.0
+            explanation = f"Optimal spend {spend_percentage:.1f}% (within {optimal_min}-{optimal_max}%)"
+        elif spend_percentage > optimal_max:
+            # Overspend
+            if spend_percentage <= overspend_max:
+                marks_percentage = overspend_marks
+                explanation = f"Overspend {spend_percentage:.1f}% (penalty applied: {overspend_marks}% marks)"
+            else:
+                # Excessive overspend - even more penalty
+                marks_percentage = overspend_marks * 0.5
+                explanation = f"Excessive overspend {spend_percentage:.1f}% (severe penalty)"
+        else:
+            # Underspend - proportionate marks
+            marks_percentage = spend_percentage
+            explanation = f"Underspend {spend_percentage:.1f}% (proportionate marks)"
+        
+        calculated_marks = (marks_percentage / 100) * max_marks
+        
+        return {
+            "achievement_percentage": round(achievement_percentage, 2),
+            "calculated_marks": round(calculated_marks, 2),
+            "marks_percentage": round(marks_percentage, 2),
+            "explanation": explanation
+        }
+    
+    else:
+        # Default proportionate scoring
+        marks_percentage = min(achievement_percentage, 100)
+        calculated_marks = (marks_percentage / 100) * max_marks
+        
+        return {
+            "achievement_percentage": round(achievement_percentage, 2),
+            "calculated_marks": round(calculated_marks, 2),
+            "marks_percentage": round(marks_percentage, 2),
+            "explanation": f"Achieved {achievement_percentage:.1f}%"
+        }
+
 async def generate_ai_summary(form_data: Dict, responses: List[Response]) -> str:
     """Generate AI summary for annual reports"""
     try:
