@@ -132,6 +132,20 @@ export default function HRPanel() {
 
           <TouchableOpacity
             style={styles.actionCard}
+            onPress={() => router.push('/hr/departments')}
+          >
+            <View style={styles.actionIconContainer}>
+              <Ionicons name="business-outline" size={32} color={Colors.info} />
+            </View>
+            <View style={styles.actionContent}>
+              <Text style={styles.actionTitle}>Departments</Text>
+              <Text style={styles.actionSubtitle}>Add / edit / deactivate departments</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={24} color={Colors.textDisabled} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionCard}
             onPress={() => router.push('/hr/users')}
           >
             <View style={styles.actionIconContainer}>
