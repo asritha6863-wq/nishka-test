@@ -597,6 +597,34 @@ const styles = StyleSheet.create({
   summaryValue: {
     fontSize: 14,
     fontWeight: 'bold',
+  filterLabel: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+    marginTop: 8,
+  },
+  requiredNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.warning,
+    marginBottom: 12,
+  },
+  requiredNoticeText: {
+    fontSize: 13,
+    color: Colors.warning,
+    flex: 1,
+  },
+  showingText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+  },
+
     color: Colors.textPrimary,
   },
   publishButton: {
