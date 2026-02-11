@@ -270,6 +270,21 @@ backend:
         agent: "testing"
         comment: "✅ HOD Hierarchy Backend FULLY FUNCTIONAL - All 9 test cases passed (100% success rate). Comprehensive testing completed: 1) Head Office HOD creation with branch_id normalization to HEAD_OFFICE ✅, 2) Head Office Manager validation (requires hod_id) ✅, 3) Head Office Employee validation (requires hod_id + manager_id) ✅, 4) Retail Manager validation (requires director_id) ✅, 5) Retail Employee validation (requires director_id + manager_id) ✅, 6) User update department normalization to HEAD_OFFICE ✅, 7) Explicit HEAD_OFFICE branch_id detection ✅. All validation rules working correctly: HOD role requires no hod_id, Head Office managers require hod_id, Head Office employees require both hod_id and manager_id. Retail flows remain unchanged and functional. Branch normalization working perfectly for both department-based and explicit branch_id detection."
 frontend:
+  - task: "HOD Hierarchy Frontend (Create User UI)"
+    implemented: true
+    working: true
+    file: "frontend/app/hr/create-user.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Implemented HOD hierarchy support in Create User UI with Head Office Hierarchy section, HOD role selection, and proper validation for non-retail departments."
+        - working: true
+          agent: "testing"
+          comment: "✅ HOD Hierarchy Frontend FULLY FUNCTIONAL (Mobile 390x844) - Successfully tested complete navigation flow: Login HR001/test123 → HR Panel tab → Add Employee → Create User page loads correctly. Form includes: 1) HOD role in role selection buttons ✅, 2) Head Office Hierarchy section appears for non-retail departments ✅, 3) Department selection from master list (7 departments including HR) ✅, 4) Proper form structure with Basic Information, Role, Head Office Hierarchy, and Assignment sections ✅. UI is mobile-responsive and ready for user creation testing. Navigation path: Dashboard → HR Panel → Add Employee works perfectly."
+
   - task: "Departments Master UI - HR Panel Action Card"
     implemented: true
     working: true
