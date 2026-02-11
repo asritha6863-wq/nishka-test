@@ -12,7 +12,7 @@ from typing import Dict, List, Any
 import sys
 
 # Get backend URL from frontend .env
-BACKEND_URL = "https://career-compass-731.preview.emergentagent.com/api"
+BACKEND_URL = "https://reviewhub-43.preview.emergentagent.com/api"
 
 class PerformanceSystemTester:
     def __init__(self):
