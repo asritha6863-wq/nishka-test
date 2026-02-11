@@ -73,6 +73,12 @@ export default function CreateUser() {
       return;
     }
 
+    // Ensure password for new users
+    if (!formData.password) {
+      Alert.alert('Error', 'Password is required');
+      return;
+    }
+
     // Hierarchy validation
     const isRetail = formData.department === 'Retail Sales';
     if (!isRetail) {
