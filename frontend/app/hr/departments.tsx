@@ -80,7 +80,7 @@ export default function DepartmentsScreen() {
     }
 
     if (!user?.employee_id) {
-      Alert.alert('Error', 'Not logged in');
+      Alert.alert('Session required', 'Please login again as HR to manage departments.');
       return;
     }
 
