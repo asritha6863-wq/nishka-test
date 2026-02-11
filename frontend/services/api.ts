@@ -94,3 +94,24 @@ export const dashboardAPI = {
     api.get(`/dashboard/employee/${employee_id}`),
   getHRDashboard: () => api.get('/dashboard/hr'),
 };
+
+// Departments API
+export const departmentsAPI = {
+  list: (include_inactive: boolean = false) =>
+    api.get(`/departments?include_inactive=${include_inactive}`),
+  create: (name: string, created_by: string) =>
+    api.post(`/departments?created_by=${created_by}`, { name }),
+  update: (department_id: string, data: { name?: string; is_active?: boolean }, updated_by: string) =>
+    api.put(`/departments/${department_id}?updated_by=${updated_by}`, data),
+  deactivate: (department_id: string, updated_by: string) =>
+    api.post(`/departments/${department_id}/deactivate?updated_by=${updated_by}`),
+};
+
+// Audit Logs API
+export const auditLogsAPI = {
+  list: (entity_type?: string, limit: number = 50) => {
+    let url = `/audit-logs?limit=${limit}`;
+    if (entity_type) url += `&entity_type=${encodeURIComponent(entity_type)}`;
+    return api.get(url);
+  },
+};
