@@ -245,6 +245,7 @@ export default function PublishForm() {
           </View>
           
           {/* Branch Filter */}
+          <Text style={styles.filterLabel}>Filter by Branch:</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
             <TouchableOpacity
               style={[styles.filterChip, filterBranch === 'all' && styles.filterChipActive]}
@@ -264,6 +265,33 @@ export default function PublishForm() {
                 >
                   <Text style={[styles.filterChipText, filterBranch === branchId && styles.filterChipTextActive]}>
                     {branchId} ({count})
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          
+          {/* Department Filter */}
+          <Text style={styles.filterLabel}>Filter by Department:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
+            <TouchableOpacity
+              style={[styles.filterChip, filterDepartment === 'all' && styles.filterChipActive]}
+              onPress={() => setFilterDepartment('all')}
+            >
+              <Text style={[styles.filterChipText, filterDepartment === 'all' && styles.filterChipTextActive]}>
+                All Departments
+              </Text>
+            </TouchableOpacity>
+            {departments.map(dept => {
+              const count = employees.filter(e => e.department === dept).length;
+              return (
+                <TouchableOpacity
+                  key={dept}
+                  style={[styles.filterChip, filterDepartment === dept && styles.filterChipActive]}
+                  onPress={() => setFilterDepartment(dept)}
+                >
+                  <Text style={[styles.filterChipText, filterDepartment === dept && styles.filterChipTextActive]}>
+                    {dept} ({count})
                   </Text>
                 </TouchableOpacity>
               );
