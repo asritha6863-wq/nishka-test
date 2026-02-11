@@ -626,9 +626,6 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     marginBottom: 8,
   },
-
-    color: Colors.textPrimary,
-  },
   publishButton: {
     flexDirection: 'row',
     alignItems: 'center',
