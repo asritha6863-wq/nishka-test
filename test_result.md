@@ -269,6 +269,18 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ HOD Hierarchy Backend FULLY FUNCTIONAL - All 9 test cases passed (100% success rate). Comprehensive testing completed: 1) Head Office HOD creation with branch_id normalization to HEAD_OFFICE ✅, 2) Head Office Manager validation (requires hod_id) ✅, 3) Head Office Employee validation (requires hod_id + manager_id) ✅, 4) Retail Manager validation (requires director_id) ✅, 5) Retail Employee validation (requires director_id + manager_id) ✅, 6) User update department normalization to HEAD_OFFICE ✅, 7) Explicit HEAD_OFFICE branch_id detection ✅. All validation rules working correctly: HOD role requires no hod_id, Head Office managers require hod_id, Head Office employees require both hod_id and manager_id. Retail flows remain unchanged and functional. Branch normalization working perfectly for both department-based and explicit branch_id detection."
+
+  - task: "Assessment Routing (Pending Responses)"
+    implemented: true
+    working: "NA"
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Extended /api/responses/pending/{employee_id} to support new reviewer roles and chains: Director handles retail employees + retail managers pending; HOD handles HO employees + HO managers pending; COO handles retail managers + HO managers + directors + HODs + HR pending; Chairman handles HOD + director + COO pending. Also expanded responder_role documentation."
 frontend:
   - task: "HOD Hierarchy Frontend (Create User UI)"
     implemented: true
