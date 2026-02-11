@@ -80,7 +80,7 @@ export default function DepartmentsScreen() {
     }
   };
 
-  const rename = async (dept: Department) => {
+  const rename = async (dept: DepartmentItem) => {
     if (!user?.employee_id) {
       Alert.alert('Error', 'Not logged in');
       return;
