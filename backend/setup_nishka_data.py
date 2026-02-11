@@ -41,6 +41,17 @@ EXPENSE_CATEGORIES = [
     ("tea_refreshment", "Tea & Refreshments", 2000),
 ]
 
+# Departments master
+DEPARTMENTS = [
+    "Retail Sales",
+    "HR",
+    "Accounts",
+    "Marketing",
+    "Supply Chain",
+    "Investment",
+]
+
+
 def create_branch(branch_data):
     """Create a branch"""
     try:
