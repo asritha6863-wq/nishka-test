@@ -183,7 +183,7 @@ export default function CreateUser() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Role</Text>
             <View style={styles.roleButtons}>
-              {['employee', 'manager', 'director'].map(role => (
+              {['employee', 'manager', 'director', 'hod'].map(role => (
                 <TouchableOpacity
                   key={role}
                   style={[
