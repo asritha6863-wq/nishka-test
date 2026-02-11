@@ -51,7 +51,7 @@ class UserCreate(BaseModel):
     name: str
     email: str
     password: str
-    role: str  # "hr", "director", "manager", "employee"
+    role: str  # "hr", "chairman", "coo", "director", "manager", "employee"
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
