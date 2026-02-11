@@ -63,6 +63,15 @@ export default function DepartmentsScreen() {
     load();
   }, []);
 
+
+  // Safety: sometimes HR session user may not be loaded yet.
+  // Always show actionable message instead of failing silently.
+  useEffect(() => {
+    if (!user?.employee_id) {
+      console.log('[Departments] Missing user in authStore. Please login again as HR.');
+    }
+  }, [user?.employee_id]);
+
   const create = async () => {
     const name = newName.trim();
     if (!name) {
