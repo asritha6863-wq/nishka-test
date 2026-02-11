@@ -85,13 +85,21 @@ class UserUpdate(BaseModel):
 class Question(BaseModel):
     question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     question_text: str
-    question_type: str  # "text", "rating", "multiple_choice"
+    question_type: str  # "text", "rating", "multiple_choice", "sales_target", "expense_target", "gp_target"
     max_marks: float
     weightage: float
+    product_category: Optional[str] = None  # "gold", "diamond", "precia", "uncut", "platinum", "silver", "scheme", "leads", "google_reviews"
+    measurement_unit: Optional[str] = None  # "grams", "aed", "numbers"
     options: Optional[List[str]] = None  # for multiple_choice
     rating_scale: Optional[int] = None  # e.g., 5 for 1-5, 10 for 1-10
     is_mandatory: bool = True
     order_index: int = 0
+    # Scoring configuration
+    cap_percentage: Optional[float] = 120.0  # For sales targets (default 120%)
+    optimal_min: Optional[float] = 90.0  # For expense targets (default 90%)
+    optimal_max: Optional[float] = 100.0  # For expense targets (default 100%)
+    overspend_max: Optional[float] = 150.0  # For expense targets (default 150%)
+    overspend_marks_percentage: Optional[float] = 75.0  # Marks for overspend (default 75%)
 
 class FormCreate(BaseModel):
     title: str
