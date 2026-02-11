@@ -597,6 +597,8 @@ const styles = StyleSheet.create({
   summaryValue: {
     fontSize: 14,
     fontWeight: 'bold',
+    color: Colors.textPrimary,
+  },
   filterLabel: {
     fontSize: 14,
     color: Colors.textSecondary,
