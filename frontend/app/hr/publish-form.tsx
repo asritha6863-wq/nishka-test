@@ -71,10 +71,11 @@ export default function PublishForm() {
       // Extract unique branches
       const uniqueBranches = [...new Set(employeesRes.data.map((e: any) => e.branch_id))];
       setBranches(uniqueBranches.filter(Boolean));
-      
-      // Departments now come from master list; keep this screen independent of employee data.
-      // (Handled in a separate request to /api/departments below.)
-      setDepartments([]);
+
+      // Load departments (master list)
+      const departmentsRes = await departmentsAPI.list(false);
+      const deptNames = (departmentsRes.data || []).map((d: any) => d.name);
+      setDepartments(deptNames);
       
       // Set default dates (start today, end in 30 days)
       const today = new Date();
