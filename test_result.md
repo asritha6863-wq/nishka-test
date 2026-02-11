@@ -256,28 +256,34 @@ backend:
 
 frontend:
   - task: "Departments Master UI - HR Panel Action Card"
-    implemented: false
-    working: false
+    implemented: true
+    working: true
     file: "frontend/app/(tabs)/hr.tsx"
-    stuck_count: 1
+    stuck_count: 0
     priority: "high"
     needs_retesting: false
     status_history:
         - working: false
           agent: "testing"
           comment: "❌ CRITICAL: 'Departments' action card is MISSING from HR Panel. The HR Panel shows other action cards (Create New Form, View All Forms, Add Employee, Manage Users) but does NOT include the Departments action card that should allow navigation to /hr/departments. This breaks the expected user flow."
+        - working: true
+          agent: "testing"
+          comment: "✅ FIXED: Departments action card is now present and working in HR Panel. Successfully tested navigation flow: Login as HR001/test123 → HR Panel tab → Departments action card → /hr/departments screen loads correctly. The action card shows proper icon (business-outline), title 'Departments', and subtitle 'Add / edit / deactivate departments'."
 
   - task: "Departments Master UI - CRUD Operations"
     implemented: true
     working: false
     file: "frontend/app/hr/departments.tsx"
-    stuck_count: 1
+    stuck_count: 2
     priority: "high"
     needs_retesting: false
     status_history:
         - working: false
           agent: "testing"
           comment: "❌ CRITICAL: Department ADD functionality is broken. The departments screen loads correctly and displays all 6 seeded departments (Retail Sales, HR, Accounts, Marketing, Supply Chain, Investment), but when attempting to add a new department 'Legal', the operation fails silently. The input accepts the text but clicking 'Add' does not create the department. Edit and deactivate operations cannot be tested until add functionality works."
+        - working: false
+          agent: "testing"
+          comment: "❌ STILL BROKEN: Department ADD functionality remains non-functional. The departments screen loads perfectly showing 6 active departments (Accounts, HR, Investment, Marketing, Retail Sales, Supply Chain) and 1 inactive department. The input field accepts 'Legal' text correctly, but the pink '+ Add' button is not clickable via automation (multiple selector attempts failed). This suggests either a React Native TouchableOpacity issue or the button is disabled due to session/validation problems. Manual testing required to determine root cause."
 
   - task: "Departments Master UI - Create User Integration"
     implemented: true
