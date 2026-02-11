@@ -254,6 +254,18 @@ backend:
           agent: "testing"
           comment: "✅ Team and branch management APIs working perfectly. Branch user retrieval, manager team queries, and director team queries all functional. Proper filtering by branch and hierarchy relationships."
 
+
+  - task: "HOD Hierarchy Backend (Head Office)"
+    implemented: true
+    working: "NA"
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Added role 'hod' support by introducing hod_id field on users, enforced Head Office rules (branch_id=HEAD_OFFICE) and validation for create/update user endpoints. Retail flow remains unchanged."
 frontend:
   - task: "Departments Master UI - HR Panel Action Card"
     implemented: true
