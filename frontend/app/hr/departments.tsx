@@ -233,20 +233,28 @@ export default function DepartmentsScreen() {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Add Department</Text>
             <TextInput
+              testID="new-department-input"
               style={styles.input}
               value={newName}
               onChangeText={setNewName}
               placeholder="e.g., Accounts"
               placeholderTextColor={Colors.textDisabled}
             />
-            <TouchableOpacity
-              style={[styles.primaryButton, (saving || !newName.trim()) && styles.primaryButtonDisabled]}
+            <Pressable
+              testID="add-department-button"
+              accessibilityRole="button"
+              accessibilityLabel="Add department"
+              style={({ pressed }) => [
+                styles.primaryButton,
+                (saving || !newName.trim()) && styles.primaryButtonDisabled,
+                pressed && !saving && newName.trim() ? { opacity: 0.9 } : null,
+              ]}
               disabled={saving || !newName.trim()}
               onPress={create}
             >
               <Ionicons name="add" size={18} color={Colors.white} />
               <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Add'}</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
 
           <View style={styles.section}>
