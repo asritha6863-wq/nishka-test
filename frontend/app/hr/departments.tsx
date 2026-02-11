@@ -86,31 +86,18 @@ export default function DepartmentsScreen() {
       return;
     }
 
-    Alert.prompt(
-      'Edit Department',
-      'Enter new name',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Save',
-          onPress: async (value) => {
-            const name = (value || '').trim();
-            if (!name) return;
-            setSaving(true);
-            try {
-              const res = await departmentsAPI.update(dept.department_id, { name }, user.employee_id);
-              setItems((prev) => prev.map((d) => (d.department_id === dept.department_id ? res.data : d)));
-            } catch (e: any) {
-              Alert.alert('Error', e?.response?.data?.detail || 'Failed to update department');
-            } finally {
-              setSaving(false);
-            }
-          },
+    // Alert.prompt is iOS-only. Use a safe cross-platform flow.
+    Alert.alert('Edit Department', 'Please type the new name below.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Continue',
+        onPress: () => {
+          setEditingDept(dept);
+          setEditingName(dept.name);
+          setEditModalVisible(true);
         },
-      ],
-      'plain-text',
-      dept.name
-    );
+      },
+    ]);
   };
 
   const deactivate = async (dept: DepartmentItem) => {
