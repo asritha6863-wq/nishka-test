@@ -306,7 +306,7 @@ export default function CreateUser() {
           </View>
 
           <View style={styles.infoBox}>
-            <Ionicons name="information-circle" size={20} color="#2196F3" />
+            <Ionicons name="information-circle" size={20} color={Colors.info} />
             <Text style={styles.infoText}>Default password: test123</Text>
           </View>
 
