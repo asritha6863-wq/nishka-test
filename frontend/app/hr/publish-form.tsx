@@ -282,32 +282,36 @@ export default function PublishForm() {
             </TouchableOpacity>
           </View>
           
-          {/* Branch Filter */}
-          <Text style={styles.filterLabel}>Filter by Branch:</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
-            <TouchableOpacity
-              style={[styles.filterChip, filterBranch === 'all' && styles.filterChipActive]}
-              onPress={() => setFilterBranch('all')}
-            >
-              <Text style={[styles.filterChipText, filterBranch === 'all' && styles.filterChipTextActive]}>
-                All Branches ({employees.length})
-              </Text>
-            </TouchableOpacity>
-            {branches.map(branchId => {
-              const count = employees.filter(e => e.branch_id === branchId).length;
-              return (
+          {/* Branch Filter (Retail only) */}
+          {isRetailDepartment && (
+            <>
+              <Text style={styles.filterLabel}>Filter by Branch (Retail):</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
                 <TouchableOpacity
-                  key={branchId}
-                  style={[styles.filterChip, filterBranch === branchId && styles.filterChipActive]}
-                  onPress={() => setFilterBranch(branchId)}
+                  style={[styles.filterChip, filterBranch === 'all' && styles.filterChipActive]}
+                  onPress={() => setFilterBranch('all')}
                 >
-                  <Text style={[styles.filterChipText, filterBranch === branchId && styles.filterChipTextActive]}>
-                    {branchId} ({count})
+                  <Text style={[styles.filterChipText, filterBranch === 'all' && styles.filterChipTextActive]}>
+                    All Branches ({employees.length})
                   </Text>
                 </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+                {branches.map((branchId) => {
+                  const count = employees.filter((e) => e.branch_id === branchId).length;
+                  return (
+                    <TouchableOpacity
+                      key={branchId}
+                      style={[styles.filterChip, filterBranch === branchId && styles.filterChipActive]}
+                      onPress={() => setFilterBranch(branchId)}
+                    >
+                      <Text style={[styles.filterChipText, filterBranch === branchId && styles.filterChipTextActive]}>
+                        {branchId} ({count})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </>
+          )}
           
           {/* Department Filter (Required: choose one) */}
           <Text style={styles.filterLabel}>Department (Required):</Text>
