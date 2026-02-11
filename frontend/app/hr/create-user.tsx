@@ -73,6 +73,20 @@ export default function CreateUser() {
       return;
     }
 
+    // Hierarchy validation
+    const isRetail = formData.department === 'Retail Sales';
+    if (!isRetail) {
+      // Head Office
+      if (formData.role === 'manager' && !formData.hod_id) {
+        Alert.alert('Error', 'Please select HOD for Head Office Manager');
+        return;
+      }
+      if (formData.role === 'employee' && (!formData.hod_id || !formData.manager_id)) {
+        Alert.alert('Error', 'Please select HOD and Manager for Head Office Employee');
+        return;
+      }
+    }
+
     if (formData.role === 'employee' && (!formData.branch_id || !formData.manager_id || !formData.director_id)) {
       Alert.alert('Error', 'Please select branch, manager, and director for employee');
       return;
