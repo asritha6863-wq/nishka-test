@@ -152,60 +152,28 @@ export default function CreateUser() {
             />
 
             <Text style={styles.label}>Department *</Text>
-
-            <View style={styles.modeRow}>
-              <TouchableOpacity
-                style={[styles.modeChip, departmentMode === 'select' && styles.modeChipActive]}
-                onPress={() => setDepartmentMode('select')}
-              >
-                <Text style={[styles.modeChipText, departmentMode === 'select' && styles.modeChipTextActive]}>
-                  Select
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modeChip, departmentMode === 'custom' && styles.modeChipActive]}
-                onPress={() => setDepartmentMode('custom')}
-              >
-                <Text style={[styles.modeChipText, departmentMode === 'custom' && styles.modeChipTextActive]}>
-                  Custom
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {departmentMode === 'select' ? (
-              <View style={styles.pickerContainer}>
-                {existingDepartments.length === 0 ? (
-                  <View style={styles.emptyNotice}>
-                    <Ionicons name="information-circle" size={18} color={Colors.info} />
-                    <Text style={styles.emptyNoticeText}>
-                      No departments found yet. Switch to “Custom” to add one.
+            <View style={styles.pickerContainer}>
+              {existingDepartments.length === 0 ? (
+                <View style={styles.emptyNotice}>
+                  <Ionicons name="information-circle" size={18} color={Colors.info} />
+                  <Text style={styles.emptyNoticeText}>
+                    No departments configured yet. Please add departments in HR → Departments.
+                  </Text>
+                </View>
+              ) : (
+                existingDepartments.map((dept) => (
+                  <TouchableOpacity
+                    key={dept}
+                    style={[styles.pickerItem, formData.department === dept && styles.pickerItemActive]}
+                    onPress={() => setFormData({ ...formData, department: dept })}
+                  >
+                    <Text style={[styles.pickerItemText, formData.department === dept && styles.pickerItemTextActive]}>
+                      {dept}
                     </Text>
-                  </View>
-                ) : (
-                  existingDepartments.map((dept) => (
-                    <TouchableOpacity
-                      key={dept}
-                      style={[styles.pickerItem, formData.department === dept && styles.pickerItemActive]}
-                      onPress={() => setFormData({ ...formData, department: dept })}
-                    >
-                      <Text
-                        style={[styles.pickerItemText, formData.department === dept && styles.pickerItemTextActive]}
-                      >
-                        {dept}
-                      </Text>
-                    </TouchableOpacity>
-                  ))
-                )}
-              </View>
-            ) : (
-              <TextInput
-                style={styles.input}
-                value={formData.department}
-                onChangeText={(text) => setFormData({ ...formData, department: text })}
-                placeholder="e.g., Accounts, HR, Marketing"
-                placeholderTextColor={Colors.textDisabled}
-              />
-            )}
+                  </TouchableOpacity>
+                ))
+              )}
+            </View>
           </View>
 
           <View style={styles.section}>
