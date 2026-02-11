@@ -1088,17 +1088,17 @@ async def get_pending_responses(employee_id: str):
     pending = []
     
     if user["role"] == "manager":
-        # Get team members
-        team = await db.users.find({"manager_id": employee_id}).to_list(1000)
+        # Get team members (employees only)
+        team = await db.users.find({"manager_id": employee_id, "role": "employee"}).to_list(1000)
         employee_ids = [u["employee_id"] for u in team]
-        
+
         # Get active assignments for team
         for emp_id in employee_ids:
             assignments = await db.form_assignments.find({
                 "assigned_to": emp_id,
                 "status": "active"
             }).to_list(100)
-            
+
             for assignment in assignments:
                 # Check if employee has submitted
                 emp_response = await db.responses.find_one({
@@ -1108,7 +1108,7 @@ async def get_pending_responses(employee_id: str):
                     "responder_role": "employee",
                     "status": "submitted"
                 })
-                
+
                 # Check if manager has submitted
                 mgr_response = await db.responses.find_one({
                     "form_id": assignment["form_id"],
@@ -1116,7 +1116,7 @@ async def get_pending_responses(employee_id: str):
                     "employee_id": emp_id,
                     "responder_role": "manager"
                 })
-                
+
                 if emp_response and not mgr_response:
                     form = await db.forms.find_one({"form_id": assignment["form_id"]})
                     employee = await db.users.find_one({"employee_id": emp_id})
