@@ -126,7 +126,7 @@ export default function Login() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
   },
   keyboardView: {
     flex: 1,
@@ -140,15 +140,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 48,
   },
-  title: {
-    fontSize: 32,
+  logoContainer: {
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  logoIcon: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: Colors.cardBackground,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+  },
+  brandName: {
+    fontSize: 36,
     fontWeight: 'bold',
-    color: '#D4AF37',
-    marginTop: 16,
+    color: Colors.primary,
+    letterSpacing: 3,
+  },
+  brandTagline: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    letterSpacing: 2,
+    marginTop: 4,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginTop: 8,
   },
   subtitle: {
-    fontSize: 14,
-    color: '#999',
+    fontSize: 13,
+    color: Colors.textSecondary,
     marginTop: 8,
   },
   form: {
@@ -157,12 +184,12 @@ const styles = StyleSheet.create({
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 12,
     paddingHorizontal: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   inputIcon: {
     marginRight: 12,
@@ -170,28 +197,33 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     height: 56,
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 16,
   },
   loginButton: {
-    backgroundColor: '#D4AF37',
+    backgroundColor: Colors.primary,
     height: 56,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 8,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
   },
   loginButtonDisabled: {
     opacity: 0.6,
   },
   loginButtonText: {
-    color: '#1a1a2e',
+    color: Colors.white,
     fontSize: 18,
     fontWeight: 'bold',
   },
   footer: {
     textAlign: 'center',
-    color: '#666',
+    color: Colors.textDisabled,
     marginTop: 32,
     fontSize: 12,
   },
