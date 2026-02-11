@@ -6,10 +6,11 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
-from datetime import datetime
+from typing import List, Optional, Dict, Any, Union
+from datetime import datetime, timedelta
 from bson import ObjectId
 import bcrypt
+import uuid
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
@@ -31,20 +32,18 @@ api_router = APIRouter(prefix="/api")
 
 # ============ Pydantic Models ============
 
-class PyObjectId(ObjectId):
-    @classmethod
-    def __get_validators__(cls):
-        yield cls.validate
-    
-    @classmethod
-    def validate(cls, v):
-        if not ObjectId.is_valid(v):
-            raise ValueError("Invalid ObjectId")
-        return ObjectId(v)
-    
-    @classmethod
-    def __get_pydantic_json_schema__(cls, field_schema):
-        field_schema.update(type="string")
+# Branch Models
+class Branch(BaseModel):
+    id: Optional[str] = None
+    branch_id: str
+    name: str
+    location: str
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class BranchCreate(BaseModel):
+    branch_id: str
+    name: str
+    location: str
 
 # User Models
 class UserCreate(BaseModel):
@@ -52,9 +51,11 @@ class UserCreate(BaseModel):
     name: str
     email: str
     password: str
-    role: str  # "employee", "manager", "hr"
-    department: Optional[str] = None
+    role: str  # "hr", "director", "manager", "employee"
+    branch_id: Optional[str] = None
     manager_id: Optional[str] = None
+    director_id: Optional[str] = None
+    department: Optional[str] = None
 
 class User(BaseModel):
     id: Optional[str] = None
@@ -62,80 +63,102 @@ class User(BaseModel):
     name: str
     email: str
     role: str
-    department: Optional[str] = None
+    branch_id: Optional[str] = None
     manager_id: Optional[str] = None
+    director_id: Optional[str] = None
+    department: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class UserLogin(BaseModel):
     employee_id: str
     password: str
 
-# Assessment Models
-class QuantitativeMetrics(BaseModel):
-    gold_jewellery_sales: float = 0  # out of 15
-    studded_jewellery_sales: float = 0  # out of 15
-    investment_scheme: float = 0  # out of 15
-    converting_sales: float = 0  # out of 15
-    after_sales_service: float = 0  # out of 10
+class UserUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    branch_id: Optional[str] = None
+    manager_id: Optional[str] = None
+    director_id: Optional[str] = None
+    department: Optional[str] = None
 
-class QualitativeMetrics(BaseModel):
-    team_player: float = 0  # out of 10
-    behavior: float = 0  # out of 10
-    communication: float = 0  # out of 10
+# Form Models
+class Question(BaseModel):
+    question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    question_text: str
+    question_type: str  # "text", "rating", "multiple_choice"
+    max_marks: float
+    weightage: float
+    options: Optional[List[str]] = None  # for multiple_choice
+    rating_scale: Optional[int] = None  # e.g., 5 for 1-5, 10 for 1-10
+    is_mandatory: bool = True
+    order_index: int = 0
 
-class AssessmentCreate(BaseModel):
-    employee_id: str
-    month: int  # 1-12
-    year: int
-    quantitative: QuantitativeMetrics
-    qualitative: QualitativeMetrics
-    employee_comments: Optional[str] = None
+class FormCreate(BaseModel):
+    title: str
+    description: str
+    form_type: str  # "monthly", "quarterly", "annual"
+    department: Optional[str] = None  # if department-specific
+    questions: List[Question]
 
-class Assessment(BaseModel):
+class Form(BaseModel):
     id: Optional[str] = None
-    employee_id: str
-    employee_name: Optional[str] = None
-    month: int
-    year: int
-    quantitative: QuantitativeMetrics
-    qualitative: QualitativeMetrics
-    employee_comments: Optional[str] = None
-    manager_comments: Optional[str] = None
-    ai_insights: Optional[str] = None
-    status: str = "draft"  # draft, submitted, approved, rejected
-    total_score: float = 0
-    quantitative_total: float = 0
-    qualitative_total: float = 0
+    form_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    title: str
+    description: str
+    form_type: str
+    department: Optional[str] = None
+    created_by: str  # HR employee_id
+    status: str = "draft"  # draft, published, archived
+    questions: List[Question]
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    published_at: Optional[datetime] = None
+
+class FormUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    questions: Optional[List[Question]] = None
+
+# Form Assignment Models
+class FormAssignmentCreate(BaseModel):
+    form_id: str
+    assigned_to: Union[List[str], str]  # List of employee_ids or "all"
+    start_date: datetime
+    end_date: datetime
+
+class FormAssignment(BaseModel):
+    id: Optional[str] = None
+    assignment_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    form_id: str
+    assigned_to: List[str]  # List of employee_ids
+    start_date: datetime
+    end_date: datetime
+    status: str = "active"  # active, expired, completed
+    assigned_by: str  # HR employee_id
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+# Response Models
+class Answer(BaseModel):
+    question_id: str
+    answer: Any  # Can be string, number, or selected option
+
+class ResponseCreate(BaseModel):
+    form_id: str
+    assignment_id: str
+    employee_id: str  # Person being assessed
+    answers: List[Answer]
+
+class Response(BaseModel):
+    id: Optional[str] = None
+    response_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    form_id: str
+    assignment_id: str
+    employee_id: str  # Person being assessed
+    responder_id: str  # Person filling the form
+    responder_role: str  # employee, manager, director
+    answers: List[Answer]
+    status: str = "draft"  # draft, submitted
     submitted_at: Optional[datetime] = None
-    reviewed_at: Optional[datetime] = None
-    reviewed_by: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
-
-class AssessmentUpdate(BaseModel):
-    quantitative: Optional[QuantitativeMetrics] = None
-    qualitative: Optional[QualitativeMetrics] = None
-    employee_comments: Optional[str] = None
-
-class AssessmentReview(BaseModel):
-    status: str  # approved, rejected
-    manager_comments: str
-
-# Target Models
-class Target(BaseModel):
-    id: Optional[str] = None
-    employee_id: str
-    month: int
-    year: int
-    target_type: str  # gold, studded, investment, conversion, after_sales
-    target_value: float
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-
-class TargetCreate(BaseModel):
-    employee_id: str
-    month: int
-    year: int
-    target_type: str
-    target_value: float
 
 # ============ Helper Functions ============
 
@@ -145,63 +168,26 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
-def calculate_score(assessment: Assessment) -> tuple:
-    q_metrics = assessment.quantitative
-    qual_metrics = assessment.qualitative
-    
-    quantitative_total = (
-        q_metrics.gold_jewellery_sales +
-        q_metrics.studded_jewellery_sales +
-        q_metrics.investment_scheme +
-        q_metrics.converting_sales +
-        q_metrics.after_sales_service
-    )
-    
-    qualitative_total = (
-        qual_metrics.team_player +
-        qual_metrics.behavior +
-        qual_metrics.communication
-    )
-    
-    total_score = quantitative_total + qualitative_total
-    
-    return total_score, quantitative_total, qualitative_total
-
-async def generate_ai_insights(assessment: Assessment, user_name: str) -> str:
-    """Generate AI insights for performance assessment"""
+async def generate_ai_summary(form_data: Dict, responses: List[Response]) -> str:
+    """Generate AI summary for annual reports"""
     try:
         chat = LlmChat(
             api_key=EMERGENT_LLM_KEY,
-            session_id=f"assessment_{assessment.employee_id}_{assessment.month}_{assessment.year}",
-            system_message="You are an expert HR analyst for a jewelry retail company in UAE. Analyze employee performance data and provide concise, actionable insights for promotion and increment decisions."
+            session_id=f"annual_summary_{uuid.uuid4()}",
+            system_message="You are an expert HR analyst for a jewelry retail company in UAE. Analyze employee performance data and provide comprehensive insights."
         ).with_model("openai", "gpt-5.2")
         
         prompt = f"""
-Employee: {user_name}
-Month: {assessment.month}/{assessment.year}
+Analyze the following performance data and provide a comprehensive summary:
 
-QUANTITATIVE PERFORMANCE (out of 70):
-- Gold Jewellery Sales: {assessment.quantitative.gold_jewellery_sales}/15
-- Studded Jewellery Sales: {assessment.quantitative.studded_jewellery_sales}/15
-- Investment Scheme: {assessment.quantitative.investment_scheme}/15
-- Converting Sales: {assessment.quantitative.converting_sales}/15
-- After Sales Service: {assessment.quantitative.after_sales_service}/10
-Total Quantitative: {assessment.quantitative_total}/70
-
-QUALITATIVE PERFORMANCE (out of 30):
-- Team Player: {assessment.qualitative.team_player}/10
-- Behavior: {assessment.qualitative.behavior}/10
-- Communication: {assessment.qualitative.communication}/10
-Total Qualitative: {assessment.qualitative_total}/30
-
-Overall Score: {assessment.total_score}/100
-
-Employee Comments: {assessment.employee_comments or 'None'}
+Form: {form_data.get('title')}
+Period: {form_data.get('form_type')}
+Total Responses: {len(responses)}
 
 Provide a brief analysis (2-3 paragraphs) covering:
-1. Overall performance assessment
-2. Key strengths and areas for improvement
-3. Recommendation for promotion/increment eligibility
+1. Overall performance patterns
+2. Key observations across the team
+3. Recommendations for improvement
 """
         
         user_message = UserMessage(text=prompt)
@@ -209,8 +195,8 @@ Provide a brief analysis (2-3 paragraphs) covering:
         
         return response
     except Exception as e:
-        logging.error(f"Error generating AI insights: {str(e)}")
-        return "AI insights unavailable at this time."
+        logging.error(f"Error generating AI summary: {str(e)}")
+        return "AI summary unavailable at this time."
 
 # ============ API Routes ============
 
@@ -227,10 +213,54 @@ async def login(credentials: UserLogin):
     
     return {"user": user, "message": "Login successful"}
 
-# User Routes (HR only)
+# Branch Routes
+@api_router.post("/branches", response_model=Branch)
+async def create_branch(branch_data: BranchCreate):
+    existing = await db.branches.find_one({"branch_id": branch_data.branch_id})
+    if existing:
+        raise HTTPException(status_code=400, detail="Branch ID already exists")
+    
+    branch_dict = branch_data.dict()
+    branch_dict["created_at"] = datetime.utcnow()
+    
+    result = await db.branches.insert_one(branch_dict)
+    branch_dict["id"] = str(result.inserted_id)
+    branch_dict.pop("_id", None)
+    
+    return Branch(**branch_dict)
+
+@api_router.get("/branches", response_model=List[Branch])
+async def get_branches():
+    branches = await db.branches.find().to_list(1000)
+    for branch in branches:
+        branch["id"] = str(branch["_id"])
+        branch.pop("_id")
+    return [Branch(**branch) for branch in branches]
+
+@api_router.put("/branches/{branch_id}")
+async def update_branch(branch_id: str, update_data: Dict):
+    result = await db.branches.update_one(
+        {"branch_id": branch_id},
+        {"$set": update_data}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    
+    updated = await db.branches.find_one({"branch_id": branch_id})
+    updated["id"] = str(updated["_id"])
+    updated.pop("_id")
+    return Branch(**updated)
+
+@api_router.delete("/branches/{branch_id}")
+async def delete_branch(branch_id: str):
+    result = await db.branches.delete_one({"branch_id": branch_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    return {"message": "Branch deleted successfully"}
+
+# User Routes
 @api_router.post("/users", response_model=User)
 async def create_user(user_data: UserCreate):
-    # Check if employee_id already exists
     existing_user = await db.users.find_one({"employee_id": user_data.employee_id})
     if existing_user:
         raise HTTPException(status_code=400, detail="Employee ID already exists")
@@ -247,8 +277,14 @@ async def create_user(user_data: UserCreate):
     return User(**user_dict)
 
 @api_router.get("/users", response_model=List[User])
-async def get_all_users():
-    users = await db.users.find().to_list(1000)
+async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None):
+    query = {}
+    if role:
+        query["role"] = role
+    if branch_id:
+        query["branch_id"] = branch_id
+    
+    users = await db.users.find(query).to_list(1000)
     for user in users:
         user["id"] = str(user["_id"])
         user.pop("_id")
@@ -266,9 +302,42 @@ async def get_user(employee_id: str):
     user.pop("password", None)
     return User(**user)
 
-@api_router.get("/users/manager/{manager_id}")
-async def get_team_members(manager_id: str):
-    """Get all employees under a specific manager"""
+@api_router.put("/users/{employee_id}")
+async def update_user(employee_id: str, update_data: UserUpdate):
+    update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+    
+    result = await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": update_dict}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    updated = await db.users.find_one({"employee_id": employee_id})
+    updated["id"] = str(updated["_id"])
+    updated.pop("_id")
+    updated.pop("password", None)
+    return User(**updated)
+
+@api_router.delete("/users/{employee_id}")
+async def delete_user(employee_id: str):
+    result = await db.users.delete_one({"employee_id": employee_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": "User deleted successfully"}
+
+@api_router.get("/users/branch/{branch_id}")
+async def get_branch_users(branch_id: str):
+    users = await db.users.find({"branch_id": branch_id}).to_list(1000)
+    for user in users:
+        user["id"] = str(user["_id"])
+        user.pop("_id")
+        user.pop("password", None)
+    return [User(**user) for user in users]
+
+@api_router.get("/users/manager/{manager_id}/team")
+async def get_manager_team(manager_id: str):
     team = await db.users.find({"manager_id": manager_id}).to_list(1000)
     for user in team:
         user["id"] = str(user["_id"])
@@ -276,305 +345,377 @@ async def get_team_members(manager_id: str):
         user.pop("password", None)
     return [User(**user) for user in team]
 
-# Assessment Routes
-@api_router.post("/assessments", response_model=Assessment)
-async def create_assessment(assessment_data: AssessmentCreate):
-    # Check if assessment already exists for this month
-    existing = await db.assessments.find_one({
-        "employee_id": assessment_data.employee_id,
-        "month": assessment_data.month,
-        "year": assessment_data.year
-    })
-    if existing:
-        raise HTTPException(status_code=400, detail="Assessment already exists for this month")
+@api_router.get("/users/director/{director_id}/team")
+async def get_director_team(director_id: str):
+    # Get director's branch
+    director = await db.users.find_one({"employee_id": director_id, "role": "director"})
+    if not director:
+        raise HTTPException(status_code=404, detail="Director not found")
     
-    # Get user name
-    user = await db.users.find_one({"employee_id": assessment_data.employee_id})
-    employee_name = user["name"] if user else "Unknown"
-    
-    assessment_dict = assessment_data.dict()
-    assessment_dict["employee_name"] = employee_name
-    assessment_dict["status"] = "draft"
-    assessment_dict["created_at"] = datetime.utcnow()
-    
-    # Calculate scores
-    assessment_obj = Assessment(**assessment_dict)
-    total, quant, qual = calculate_score(assessment_obj)
-    assessment_dict["total_score"] = total
-    assessment_dict["quantitative_total"] = quant
-    assessment_dict["qualitative_total"] = qual
-    
-    result = await db.assessments.insert_one(assessment_dict)
-    assessment_dict["id"] = str(result.inserted_id)
-    assessment_dict.pop("_id", None)
-    
-    return Assessment(**assessment_dict)
+    # Get all users in the same branch
+    team = await db.users.find({"branch_id": director["branch_id"], "role": {"$ne": "hr"}}).to_list(1000)
+    for user in team:
+        user["id"] = str(user["_id"])
+        user.pop("_id")
+        user.pop("password", None)
+    return [User(**user) for user in team]
 
-@api_router.get("/assessments/employee/{employee_id}")
-async def get_employee_assessments(employee_id: str):
-    """Get all assessments for an employee"""
-    assessments = await db.assessments.find({"employee_id": employee_id}).sort("year", -1).sort("month", -1).to_list(1000)
-    for assessment in assessments:
-        assessment["id"] = str(assessment["_id"])
-        assessment.pop("_id")
-    return [Assessment(**assessment) for assessment in assessments]
+# Form Routes
+@api_router.post("/forms", response_model=Form)
+async def create_form(form_data: FormCreate, created_by: str):
+    form_dict = form_data.dict()
+    form_dict["form_id"] = str(uuid.uuid4())
+    form_dict["created_by"] = created_by
+    form_dict["status"] = "draft"
+    form_dict["created_at"] = datetime.utcnow()
+    
+    result = await db.forms.insert_one(form_dict)
+    form_dict["id"] = str(result.inserted_id)
+    form_dict.pop("_id", None)
+    
+    return Form(**form_dict)
 
-@api_router.get("/assessments/manager/{manager_id}")
-async def get_team_assessments(manager_id: str):
-    """Get all assessments for a manager's team"""
-    # Get team members
-    team = await db.users.find({"manager_id": manager_id}).to_list(1000)
-    employee_ids = [user["employee_id"] for user in team]
+@api_router.get("/forms", response_model=List[Form])
+async def get_forms(status: Optional[str] = None):
+    query = {}
+    if status:
+        query["status"] = status
     
-    # Get assessments for team
-    assessments = await db.assessments.find({"employee_id": {"$in": employee_ids}}).sort("year", -1).sort("month", -1).to_list(1000)
-    for assessment in assessments:
-        assessment["id"] = str(assessment["_id"])
-        assessment.pop("_id")
-    return [Assessment(**assessment) for assessment in assessments]
+    forms = await db.forms.find(query).sort("created_at", -1).to_list(1000)
+    for form in forms:
+        form["id"] = str(form["_id"])
+        form.pop("_id")
+    return [Form(**form) for form in forms]
 
-@api_router.get("/assessments")
-async def get_all_assessments():
-    """Get all assessments (HR view)"""
-    assessments = await db.assessments.find().sort("year", -1).sort("month", -1).to_list(1000)
-    for assessment in assessments:
-        assessment["id"] = str(assessment["_id"])
-        assessment.pop("_id")
-    return [Assessment(**assessment) for assessment in assessments]
+@api_router.get("/forms/{form_id}", response_model=Form)
+async def get_form(form_id: str):
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    form["id"] = str(form["_id"])
+    form.pop("_id")
+    return Form(**form)
 
-@api_router.put("/assessments/{assessment_id}")
-async def update_assessment(assessment_id: str, update_data: AssessmentUpdate):
-    """Update assessment (employee only)"""
-    assessment = await db.assessments.find_one({"_id": ObjectId(assessment_id)})
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found")
+@api_router.put("/forms/{form_id}")
+async def update_form(form_id: str, update_data: FormUpdate):
+    update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     
-    if assessment["status"] != "draft":
-        raise HTTPException(status_code=400, detail="Can only update draft assessments")
-    
-    update_dict = {}
-    if update_data.quantitative:
-        update_dict["quantitative"] = update_data.quantitative.dict()
-    if update_data.qualitative:
-        update_dict["qualitative"] = update_data.qualitative.dict()
-    if update_data.employee_comments is not None:
-        update_dict["employee_comments"] = update_data.employee_comments
-    
-    # Recalculate scores
-    if update_data.quantitative or update_data.qualitative:
-        assessment_obj = Assessment(**assessment)
-        if update_data.quantitative:
-            assessment_obj.quantitative = update_data.quantitative
-        if update_data.qualitative:
-            assessment_obj.qualitative = update_data.qualitative
-        
-        total, quant, qual = calculate_score(assessment_obj)
-        update_dict["total_score"] = total
-        update_dict["quantitative_total"] = quant
-        update_dict["qualitative_total"] = qual
-    
-    await db.assessments.update_one(
-        {"_id": ObjectId(assessment_id)},
+    result = await db.forms.update_one(
+        {"form_id": form_id},
         {"$set": update_dict}
     )
     
-    updated = await db.assessments.find_one({"_id": ObjectId(assessment_id)})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    updated = await db.forms.find_one({"form_id": form_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
-    return Assessment(**updated)
+    return Form(**updated)
 
-@api_router.post("/assessments/{assessment_id}/submit")
-async def submit_assessment(assessment_id: str):
-    """Submit assessment for manager review"""
-    assessment = await db.assessments.find_one({"_id": ObjectId(assessment_id)})
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found")
+@api_router.delete("/forms/{form_id}")
+async def delete_form(form_id: str):
+    result = await db.forms.delete_one({"form_id": form_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Form not found")
+    return {"message": "Form deleted successfully"}
+
+@api_router.post("/forms/{form_id}/publish")
+async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assigned_by: str):
+    # Check if form exists
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
     
-    if assessment["status"] != "draft":
-        raise HTTPException(status_code=400, detail="Assessment already submitted")
-    
-    # Get user info for AI insights
-    user = await db.users.find_one({"employee_id": assessment["employee_id"]})
-    employee_name = user["name"] if user else "Unknown"
-    
-    # Generate AI insights
-    assessment_obj = Assessment(**assessment)
-    ai_insights = await generate_ai_insights(assessment_obj, employee_name)
-    
-    await db.assessments.update_one(
-        {"_id": ObjectId(assessment_id)},
-        {"$set": {
-            "status": "submitted",
-            "submitted_at": datetime.utcnow(),
-            "ai_insights": ai_insights
-        }}
+    # Update form status to published
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {"status": "published", "published_at": datetime.utcnow()}}
     )
     
-    updated = await db.assessments.find_one({"_id": ObjectId(assessment_id)})
-    updated["id"] = str(updated["_id"])
-    updated.pop("_id")
-    return Assessment(**updated)
+    # Get employee list
+    if assignment_data.assigned_to == "all":
+        users = await db.users.find({"role": "employee"}).to_list(1000)
+        employee_ids = [u["employee_id"] for u in users]
+    else:
+        employee_ids = assignment_data.assigned_to if isinstance(assignment_data.assigned_to, list) else [assignment_data.assigned_to]
+    
+    # Create assignment
+    assignment_dict = {
+        "assignment_id": str(uuid.uuid4()),
+        "form_id": form_id,
+        "assigned_to": employee_ids,
+        "start_date": assignment_data.start_date,
+        "end_date": assignment_data.end_date,
+        "status": "active",
+        "assigned_by": assigned_by,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.form_assignments.insert_one(assignment_dict)
+    assignment_dict["id"] = str(result.inserted_id)
+    assignment_dict.pop("_id", None)
+    
+    return FormAssignment(**assignment_dict)
 
-@api_router.post("/assessments/{assessment_id}/review")
-async def review_assessment(assessment_id: str, review_data: AssessmentReview, reviewer_id: str):
-    """Manager reviews and approves/rejects assessment"""
-    assessment = await db.assessments.find_one({"_id": ObjectId(assessment_id)})
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found")
+@api_router.get("/forms/{form_id}/assignments")
+async def get_form_assignments(form_id: str):
+    assignments = await db.form_assignments.find({"form_id": form_id}).to_list(1000)
+    for assignment in assignments:
+        assignment["id"] = str(assignment["_id"])
+        assignment.pop("_id")
+    return [FormAssignment(**assignment) for assignment in assignments]
+
+# Response Routes
+@api_router.get("/responses/my-forms")
+async def get_my_forms(employee_id: str, role: str):
+    """Get forms assigned to user based on their role"""
+    current_time = datetime.utcnow()
     
-    if assessment["status"] != "submitted":
-        raise HTTPException(status_code=400, detail="Assessment must be submitted before review")
+    if role == "employee":
+        # Get forms assigned to this employee
+        assignments = await db.form_assignments.find({
+            "assigned_to": employee_id,
+            "status": "active",
+            "start_date": {"$lte": current_time},
+            "end_date": {"$gte": current_time}
+        }).to_list(1000)
+    elif role == "manager":
+        # Get forms for employees under this manager
+        team = await db.users.find({"manager_id": employee_id}).to_list(1000)
+        employee_ids = [u["employee_id"] for u in team]
+        
+        assignments = await db.form_assignments.find({
+            "assigned_to": {"$in": employee_ids},
+            "status": "active"
+        }).to_list(1000)
+    elif role == "director":
+        # Get forms for employees in director's branch
+        director = await db.users.find_one({"employee_id": employee_id})
+        team = await db.users.find({"branch_id": director["branch_id"], "role": "employee"}).to_list(1000)
+        employee_ids = [u["employee_id"] for u in team]
+        
+        assignments = await db.form_assignments.find({
+            "assigned_to": {"$in": employee_ids},
+            "status": "active"
+        }).to_list(1000)
+    else:
+        assignments = []
     
-    await db.assessments.update_one(
-        {"_id": ObjectId(assessment_id)},
-        {"$set": {
-            "status": review_data.status,
-            "manager_comments": review_data.manager_comments,
-            "reviewed_at": datetime.utcnow(),
-            "reviewed_by": reviewer_id
-        }}
-    )
+    # Get form details and response status
+    result = []
+    for assignment in assignments:
+        form = await db.forms.find_one({"form_id": assignment["form_id"]})
+        if form:
+            form["id"] = str(form["_id"])
+            form.pop("_id")
+            
+            # Check if user has already responded
+            if role == "employee":
+                response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "assignment_id": assignment["assignment_id"],
+                    "employee_id": employee_id,
+                    "responder_role": "employee"
+                })
+            else:
+                # For manager/director, we need to show all employees they need to assess
+                response = None
+            
+            result.append({
+                "form": form,
+                "assignment": assignment,
+                "has_responded": response is not None if role == "employee" else False,
+                "response_status": response.get("status") if response else None
+            })
     
-    updated = await db.assessments.find_one({"_id": ObjectId(assessment_id)})
-    updated["id"] = str(updated["_id"])
-    updated.pop("_id")
-    return Assessment(**updated)
+    return result
+
+@api_router.post("/responses/submit")
+async def submit_response(response_data: ResponseCreate, responder_id: str, responder_role: str):
+    # Check if already submitted
+    existing = await db.responses.find_one({
+        "form_id": response_data.form_id,
+        "assignment_id": response_data.assignment_id,
+        "employee_id": response_data.employee_id,
+        "responder_role": responder_role
+    })
+    
+    if existing and existing.get("status") == "submitted":
+        raise HTTPException(status_code=400, detail=f"{responder_role.title()} has already submitted response for this form")
+    
+    response_dict = response_data.dict()
+    response_dict["response_id"] = str(uuid.uuid4())
+    response_dict["responder_id"] = responder_id
+    response_dict["responder_role"] = responder_role
+    response_dict["status"] = "submitted"
+    response_dict["submitted_at"] = datetime.utcnow()
+    response_dict["created_at"] = datetime.utcnow()
+    
+    if existing:
+        # Update existing draft
+        await db.responses.update_one(
+            {"_id": existing["_id"]},
+            {"$set": response_dict}
+        )
+        response_dict["id"] = str(existing["_id"])
+    else:
+        result = await db.responses.insert_one(response_dict)
+        response_dict["id"] = str(result.inserted_id)
+        response_dict.pop("_id", None)
+    
+    return Response(**response_dict)
+
+@api_router.get("/responses/form/{form_id}/employee/{employee_id}")
+async def get_employee_responses(form_id: str, employee_id: str):
+    """Get all responses (employee, manager, director) for a specific employee's form"""
+    responses = await db.responses.find({
+        "form_id": form_id,
+        "employee_id": employee_id
+    }).to_list(10)
+    
+    for response in responses:
+        response["id"] = str(response["_id"])
+        response.pop("_id")
+    
+    return [Response(**response) for response in responses]
+
+@api_router.get("/responses/pending/{employee_id}")
+async def get_pending_responses(employee_id: str):
+    """Get forms pending for manager/director to fill"""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    pending = []
+    
+    if user["role"] == "manager":
+        # Get team members
+        team = await db.users.find({"manager_id": employee_id}).to_list(1000)
+        employee_ids = [u["employee_id"] for u in team]
+        
+        # Get active assignments for team
+        for emp_id in employee_ids:
+            assignments = await db.form_assignments.find({
+                "assigned_to": emp_id,
+                "status": "active"
+            }).to_list(100)
+            
+            for assignment in assignments:
+                # Check if employee has submitted
+                emp_response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "assignment_id": assignment["assignment_id"],
+                    "employee_id": emp_id,
+                    "responder_role": "employee",
+                    "status": "submitted"
+                })
+                
+                # Check if manager has submitted
+                mgr_response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "assignment_id": assignment["assignment_id"],
+                    "employee_id": emp_id,
+                    "responder_role": "manager"
+                })
+                
+                if emp_response and not mgr_response:
+                    form = await db.forms.find_one({"form_id": assignment["form_id"]})
+                    employee = await db.users.find_one({"employee_id": emp_id})
+                    pending.append({
+                        "form": form,
+                        "employee": {"employee_id": emp_id, "name": employee["name"]},
+                        "assignment": assignment
+                    })
+    
+    elif user["role"] == "director":
+        # Get branch employees
+        team = await db.users.find({"branch_id": user["branch_id"], "role": "employee"}).to_list(1000)
+        employee_ids = [u["employee_id"] for u in team]
+        
+        for emp_id in employee_ids:
+            assignments = await db.form_assignments.find({
+                "assigned_to": emp_id,
+                "status": "active"
+            }).to_list(100)
+            
+            for assignment in assignments:
+                # Check if both employee and manager have submitted
+                emp_response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "assignment_id": assignment["assignment_id"],
+                    "employee_id": emp_id,
+                    "responder_role": "employee",
+                    "status": "submitted"
+                })
+                
+                mgr_response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "assignment_id": assignment["assignment_id"],
+                    "employee_id": emp_id,
+                    "responder_role": "manager",
+                    "status": "submitted"
+                })
+                
+                dir_response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "assignment_id": assignment["assignment_id"],
+                    "employee_id": emp_id,
+                    "responder_role": "director"
+                })
+                
+                if emp_response and mgr_response and not dir_response:
+                    form = await db.forms.find_one({"form_id": assignment["form_id"]})
+                    employee = await db.users.find_one({"employee_id": emp_id})
+                    pending.append({
+                        "form": form,
+                        "employee": {"employee_id": emp_id, "name": employee["name"]},
+                        "assignment": assignment,
+                        "employee_response": emp_response,
+                        "manager_response": mgr_response
+                    })
+    
+    return pending
 
 # Dashboard Routes
-@api_router.get("/dashboard/employee/{employee_id}")
-async def get_employee_dashboard(employee_id: str):
-    """Get employee dashboard data"""
-    assessments = await db.assessments.find({"employee_id": employee_id}).sort("year", -1).sort("month", -1).to_list(12)
-    
-    # Get current year assessments
-    current_year = datetime.utcnow().year
-    year_assessments = [a for a in assessments if a["year"] == current_year]
-    
-    # Calculate averages
-    if year_assessments:
-        avg_score = sum(a["total_score"] for a in year_assessments) / len(year_assessments)
-        avg_quant = sum(a["quantitative_total"] for a in year_assessments) / len(year_assessments)
-        avg_qual = sum(a["qualitative_total"] for a in year_assessments) / len(year_assessments)
-    else:
-        avg_score = 0
-        avg_quant = 0
-        avg_qual = 0
-    
-    for assessment in assessments:
-        assessment["id"] = str(assessment["_id"])
-        assessment.pop("_id")
-    
-    return {
-        "recent_assessments": assessments[:6],
-        "year_average": round(avg_score, 2),
-        "quantitative_average": round(avg_quant, 2),
-        "qualitative_average": round(avg_qual, 2),
-        "total_assessments": len(year_assessments),
-        "approved_count": len([a for a in year_assessments if a["status"] == "approved"])
-    }
-
-@api_router.get("/dashboard/manager/{manager_id}")
-async def get_manager_dashboard(manager_id: str):
-    """Get manager dashboard data"""
-    # Get team members
-    team = await db.users.find({"manager_id": manager_id}).to_list(1000)
-    employee_ids = [user["employee_id"] for user in team]
-    
-    # Get pending assessments
-    pending = await db.assessments.find({
-        "employee_id": {"$in": employee_ids},
-        "status": "submitted"
-    }).to_list(1000)
-    
-    # Get all team assessments for current year
-    current_year = datetime.utcnow().year
-    all_assessments = await db.assessments.find({
-        "employee_id": {"$in": employee_ids},
-        "year": current_year
-    }).to_list(1000)
-    
-    for assessment in pending:
-        assessment["id"] = str(assessment["_id"])
-        assessment.pop("_id")
-    
-    return {
-        "team_size": len(team),
-        "pending_reviews": len(pending),
-        "pending_assessments": pending,
-        "total_assessments": len(all_assessments),
-        "approved_count": len([a for a in all_assessments if a["status"] == "approved"])
-    }
-
 @api_router.get("/dashboard/hr")
 async def get_hr_dashboard():
-    """Get HR dashboard data"""
-    current_year = datetime.utcnow().year
-    
-    # Get all users
-    all_users = await db.users.find().to_list(1000)
-    
-    # Get current year assessments
-    assessments = await db.assessments.find({"year": current_year}).to_list(10000)
-    
-    # Calculate statistics
-    total_employees = len([u for u in all_users if u["role"] == "employee"])
-    total_managers = len([u for u in all_users if u["role"] == "manager"])
-    
-    approved = len([a for a in assessments if a["status"] == "approved"])
-    pending = len([a for a in assessments if a["status"] == "submitted"])
-    
-    if assessments:
-        avg_performance = sum(a["total_score"] for a in assessments) / len(assessments)
-    else:
-        avg_performance = 0
+    total_employees = await db.users.count_documents({"role": "employee"})
+    total_managers = await db.users.count_documents({"role": "manager"})
+    total_directors = await db.users.count_documents({"role": "director"})
+    total_branches = await db.branches.count_documents({})
+    total_forms = await db.forms.count_documents({"status": "published"})
+    total_responses = await db.responses.count_documents({"status": "submitted"})
     
     return {
         "total_employees": total_employees,
         "total_managers": total_managers,
-        "total_assessments": len(assessments),
-        "approved_assessments": approved,
-        "pending_reviews": pending,
-        "average_performance": round(avg_performance, 2)
+        "total_directors": total_directors,
+        "total_branches": total_branches,
+        "total_forms": total_forms,
+        "total_responses": total_responses
     }
 
-# Reports Routes
-@api_router.get("/reports/annual/{employee_id}")
-async def get_annual_report(employee_id: str, year: int):
-    """Get annual report for an employee"""
-    assessments = await db.assessments.find({
+@api_router.get("/dashboard/employee/{employee_id}")
+async def get_employee_dashboard(employee_id: str):
+    # Get assigned forms count
+    assignments = await db.form_assignments.find({"assigned_to": employee_id}).to_list(1000)
+    
+    # Get submitted responses
+    submitted = await db.responses.count_documents({
         "employee_id": employee_id,
-        "year": year,
-        "status": "approved"
-    }).sort("month", 1).to_list(12)
+        "responder_role": "employee",
+        "status": "submitted"
+    })
     
-    if not assessments:
-        return {"employee_id": employee_id, "year": year, "assessments": [], "annual_summary": None}
-    
-    # Calculate annual summary
-    total_score = sum(a["total_score"] for a in assessments)
-    avg_score = total_score / len(assessments)
-    
-    quant_total = sum(a["quantitative_total"] for a in assessments)
-    avg_quant = quant_total / len(assessments)
-    
-    qual_total = sum(a["qualitative_total"] for a in assessments)
-    avg_qual = qual_total / len(assessments)
-    
-    for assessment in assessments:
-        assessment["id"] = str(assessment["_id"])
-        assessment.pop("_id")
+    # Get pending forms
+    pending = len(assignments) - submitted
     
     return {
-        "employee_id": employee_id,
-        "year": year,
-        "assessments": assessments,
-        "annual_summary": {
-            "total_assessments": len(assessments),
-            "average_score": round(avg_score, 2),
-            "average_quantitative": round(avg_quant, 2),
-            "average_qualitative": round(avg_qual, 2),
-            "performance_grade": "Excellent" if avg_score >= 85 else "Good" if avg_score >= 70 else "Average" if avg_score >= 50 else "Needs Improvement"
-        }
+        "total_assigned": len(assignments),
+        "submitted": submitted,
+        "pending": pending
     }
 
 # Include the router
