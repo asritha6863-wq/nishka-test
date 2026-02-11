@@ -531,6 +531,9 @@ async def get_my_forms(employee_id: str, role: str):
     # Get form details and response status
     result = []
     for assignment in assignments:
+        assignment["id"] = str(assignment["_id"])
+        assignment.pop("_id")
+        
         form = await db.forms.find_one({"form_id": assignment["form_id"]})
         if form:
             form["id"] = str(form["_id"])
