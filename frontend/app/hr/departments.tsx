@@ -29,6 +29,11 @@ type DepartmentItem = {
 
 export default function DepartmentsScreen() {
   const router = useRouter();
+
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editingDept, setEditingDept] = useState<DepartmentItem | null>(null);
+  const [editingName, setEditingName] = useState('');
+
   const user = useAuthStore((s) => s.user);
 
   const [loading, setLoading] = useState(true);
