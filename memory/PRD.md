@@ -309,7 +309,29 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ## Recent Changes (Feb 12, 2026)
 
-### P0 Bug Fix: Employee Form Submission Not Working on Mobile Web (FIXED)
+### P0 Bug Fix: Manager Review Form - Text Not Visible & Data Not Loading (FIXED - Feb 12, 2026)
+- **Problem**: Manager couldn't review employee submissions - text invisible (white on light), questions not loading, employee answers showing "-"
+- **Root Causes**:
+  1. Review form styles used `Colors.white` for text on the new light theme background
+  2. Navigation to review form passed wrong parameter (missing `response_id` from pending reviews API)
+  3. `getEmployeeAnswer()` function looked for `.value` but data had `.answer` key
+- **Solutions**:
+  1. Changed all text colors from `Colors.white` to `Colors.textPrimary` 
+  2. Fixed backend `/api/responses/pending/{employee_id}` to include `response_id` and `employee_response` data
+  3. Updated `assessments.tsx` navigation to pass correct `employeeResponseId`
+  4. Fixed `getEmployeeAnswer()` to check both `.value` and `.answer` keys
+- **Files Changed**:
+  - `/app/frontend/app/review-form.tsx` - Light theme styles, message banners, data loading fixes
+  - `/app/frontend/app/(tabs)/assessments.tsx` - Fixed navigation params for review flow
+  - `/app/backend/server.py` - Added response_id and employee_response to pending reviews API
+- **Result**: Manager can now see:
+  - Employee's name and info
+  - Side-by-side comparison: Employee's rating vs Manager's rating input
+  - Employee's text answers
+  - Score comparison at bottom
+  - Submit Review button works
+
+### P0 Bug Fix: Employee Form Submission Not Working on Mobile Web (FIXED - Feb 12, 2026)
 - **Problem**: Employee clicking "Submit for Review" button did nothing on mobile web preview
 - **Root Cause**: `Alert.alert()` was blocking execution on mobile web browsers
 - **Solution**: Replaced Alert.alert with inline banner messages that work across platforms
