@@ -277,11 +277,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Sales</Text>
-                    <Text style={styles.achievementValue}>د.إ {(salesData.total_sales || 0).toLocaleString()}</Text>
+                    <CurrencyValue value={salesData.total_sales || 0} size={28} color="#D4AF37" />
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Target</Text>
-                    <Text style={styles.achievementValueSmall}>د.إ {(salesData.total_target || 0).toLocaleString()}</Text>
+                    <CurrencyValue value={salesData.total_target || 0} size={18} color="#fff" />
                   </View>
                 </View>
                 
@@ -307,7 +307,7 @@ export default function Home() {
                 <Ionicons name="wallet" size={32} color="#D4AF37" />
                 <View style={styles.earningsInfo}>
                   <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
-                  <Text style={styles.earningsValue}>د.إ {(salesData.total_incentive || 0).toLocaleString()}</Text>
+                  <CurrencyValue value={salesData.total_incentive || 0} size={28} color="#4CAF50" />
                 </View>
               </View>
             </View>
@@ -324,7 +324,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <Text style={styles.categoryValue}>د.إ {(cat.sales || 0).toLocaleString()}</Text>
+                      <CurrencyValue value={cat.sales || 0} size={14} color="#D4AF37" />
                     </View>
                   ))}
                 </View>
@@ -353,7 +353,11 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No sales data available</Text>
                 )}
-                <Text style={styles.chartNote}>Values in د.إ  thousands</Text>
+                <View style={styles.chartNoteContainer}>
+                  <Text style={styles.chartNoteText}>Values in </Text>
+                  <DirhamSymbol size={10} color="#666" />
+                  <Text style={styles.chartNoteText}> thousands</Text>
+                </View>
               </View>
             </View>
 
@@ -465,7 +469,11 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No employee data</Text>
                 )}
-                <Text style={styles.chartNote}>Values in د.إ  thousands</Text>
+                <View style={styles.chartNoteContainer}>
+                  <Text style={styles.chartNoteText}>Values in </Text>
+                  <DirhamSymbol size={10} color="#666" />
+                  <Text style={styles.chartNoteText}> thousands</Text>
+                </View>
               </View>
             </View>
 
@@ -556,7 +564,11 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No store data</Text>
                 )}
-                <Text style={styles.chartNote}>Values in د.إ  thousands</Text>
+                <View style={styles.chartNoteContainer}>
+                  <Text style={styles.chartNoteText}>Values in </Text>
+                  <DirhamSymbol size={10} color="#666" />
+                  <Text style={styles.chartNoteText}> thousands</Text>
+                </View>
               </View>
             </View>
 
