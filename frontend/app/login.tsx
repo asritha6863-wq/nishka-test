@@ -152,19 +152,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 24,
   },
-  logoIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+  logoImage: {
+    width: 120,
+    height: 120,
     marginBottom: 16,
-  },
-  logoText: {
-    fontSize: 42,
-    fontWeight: 'bold',
-    color: Colors.white,
   },
   brandName: {
     fontSize: 36,
