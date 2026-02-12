@@ -610,4 +610,50 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
   },
+  // Profile Picture Styles
+  profilePictureContainer: {
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  profilePreviewContainer: {
+    position: 'relative',
+    alignSelf: 'flex-start',
+  },
+  profilePreview: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 3,
+    borderColor: Colors.primary,
+  },
+  removeImageBtn: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 14,
+  },
+  uploadBtn: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 2,
+    borderColor: Colors.border,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardBackground,
+  },
+  uploadBtnText: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  uploadBtnHint: {
+    color: Colors.textDisabled,
+    fontSize: 10,
+    marginTop: 2,
+  },
 });
