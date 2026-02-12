@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,10 +15,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { api } from '../../services/api';
+import { api, notificationsAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { BarChart, PieChart } from 'react-native-gifted-charts';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import Colors from '../../constants/Colors';
 
 const screenWidth = Dimensions.get('window').width;
 
@@ -26,7 +27,7 @@ const screenWidth = Dimensions.get('window').width;
 const CurrencyValue: React.FC<{ value: number; size?: number; textColor?: string; style?: any }> = ({ 
   value, 
   size = 14, 
-  textColor = '#D4AF37',
+  textColor = '#000000',
   style 
 }) => (
   <View style={[{ flexDirection: 'row', alignItems: 'center' }, style]}>
@@ -50,6 +51,21 @@ export default function Home() {
   const [hrDashboard, setHrDashboard] = useState<any>(null);
   const [categoryBreakdown, setCategoryBreakdown] = useState<any>(null);
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+
+  const loadNotificationCount = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const response = await notificationsAPI.getNotifications(user.employee_id, true);
+      setUnreadNotifications(response.data.unread_count || 0);
+    } catch (error) {
+      console.error('Failed to load notification count:', error);
+    }
+  }, [user?.employee_id]);
+
+  useEffect(() => {
+    loadNotificationCount();
+  }, [loadNotificationCount]);
 
   const performLogout = async () => {
     console.log('Home: Performing logout...');
