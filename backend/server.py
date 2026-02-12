@@ -1237,6 +1237,17 @@ async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assi
     assignment_dict["id"] = str(result.inserted_id)
     assignment_dict.pop("_id", None)
     
+    # Send notifications to all assigned employees
+    form_title = form.get("title", "Assessment Form")
+    await create_bulk_notifications(
+        employee_ids=employee_ids,
+        title="New Assessment Published",
+        message=f"A new assessment form '{form_title}' has been published. Please complete it before the deadline.",
+        notification_type="form_published",
+        reference_type="form",
+        reference_id=form_id
+    )
+    
     return FormAssignment(**assignment_dict)
 
 @api_router.get("/forms/{form_id}/assignments")
