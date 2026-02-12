@@ -207,7 +207,7 @@ export default function ReviewForm() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.gold} />
+          <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading review...</Text>
         </View>
       </SafeAreaView>
@@ -223,13 +223,37 @@ export default function ReviewForm() {
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.white} />
+            <Ionicons name="arrow-back" size={24} color={Colors.primary} />
           </TouchableOpacity>
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle}>Review Assessment</Text>
             <Text style={styles.headerSubtitle}>{form?.title || 'Assessment Form'}</Text>
           </View>
         </View>
+
+        {/* Message Banner */}
+        {message && (
+          <View style={[
+            styles.messageBanner,
+            message.type === 'success' && styles.successBanner,
+            message.type === 'error' && styles.errorBanner,
+            message.type === 'warning' && styles.warningBanner,
+          ]}>
+            <Ionicons 
+              name={message.type === 'success' ? 'checkmark-circle' : message.type === 'warning' ? 'warning' : 'alert-circle'} 
+              size={20} 
+              color={message.type === 'success' ? Colors.success : message.type === 'warning' ? '#F57C00' : Colors.error} 
+            />
+            <Text style={[
+              styles.messageText,
+              message.type === 'success' && styles.successText,
+              message.type === 'error' && styles.errorText,
+              message.type === 'warning' && styles.warningText,
+            ]}>
+              {message.text}
+            </Text>
+          </View>
+        )}
 
         <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
           {/* Employee Info Card */}
