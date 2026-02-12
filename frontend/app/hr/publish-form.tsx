@@ -182,6 +182,12 @@ export default function PublishForm() {
   };
 
   const handlePublish = async () => {
+    console.log('handlePublish called');
+    console.log('filterDepartment:', filterDepartment);
+    console.log('selectedEmployees:', selectedEmployees.length);
+    console.log('startDate:', startDate);
+    console.log('endDate:', endDate);
+    
     if (filterDepartment === 'all') {
       showAlert('Error', 'Please select a department before publishing');
       return;
@@ -205,21 +211,10 @@ export default function PublishForm() {
       return;
     }
     
-    // On web, use window.confirm for the confirmation dialog
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Publish this form to ${selectedEmployees.length} user(s) in ${filterDepartment}?`)) {
-        performPublish();
-      }
-    } else {
-      Alert.alert(
-        'Confirm Publication',
-        `Publish this form to ${selectedEmployees.length} user(s) in ${filterDepartment}?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Publish', onPress: performPublish },
-        ]
-      );
-    }
+    // Directly call performPublish - the confirmation was causing issues on mobile
+    // The user has already selected employees and dates, so we can proceed
+    console.log('All validations passed, calling performPublish...');
+    await performPublish();
   };
   
   if (loading) {
