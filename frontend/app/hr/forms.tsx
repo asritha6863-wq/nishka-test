@@ -7,13 +7,13 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
+import { Colors } from '../../constants/Colors';
 
 export default function FormsList() {
   const router = useRouter();
@@ -52,14 +52,14 @@ export default function FormsList() {
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'published': return '#4CAF50';
-      case 'draft': return '#FF9800';
-      case 'pending_approval': return '#2196F3';
+      case 'published': return Colors.success;
+      case 'draft': return Colors.warning;
+      case 'pending_approval': return Colors.info;
       case 'approved': return '#8BC34A';
-      case 'rejected': return '#F44336';
+      case 'rejected': return Colors.error;
       case 'recalled': return '#9C27B0';
-      case 'archived': return '#666';
-      default: return '#999';
+      case 'archived': return Colors.textDisabled;
+      default: return Colors.textDisabled;
     }
   };
 
@@ -75,6 +75,10 @@ export default function FormsList() {
 
   const handlePublish = (form: any) => {
     router.push(`/hr/publish-form?form_id=${form.form_id}`);
+  };
+
+  const handleEdit = (form: any) => {
+    router.push(`/hr/edit-form?form_id=${form.form_id}`);
   };
 
   const handleSubmitForApproval = async (form: any) => {
@@ -109,7 +113,7 @@ export default function FormsList() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#D4AF37" />
+          <ActivityIndicator size="large" color={Colors.primary} />
         </View>
       </SafeAreaView>
     );
@@ -118,8 +122,8 @@ export default function FormsList() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#fff" />
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-button">
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>All Forms</Text>
       </View>
@@ -130,7 +134,7 @@ export default function FormsList() {
           <Ionicons 
             name={message.type === 'success' ? 'checkmark-circle' : 'alert-circle'} 
             size={20} 
-            color={message.type === 'success' ? '#4CAF50' : '#F44336'} 
+            color={message.type === 'success' ? Colors.success : Colors.error} 
           />
           <Text style={[styles.messageText, message.type === 'success' ? styles.successText : styles.errorText]}>
             {message.text}
@@ -140,18 +144,20 @@ export default function FormsList() {
 
       <ScrollView
         style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D4AF37" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
         {forms.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Ionicons name="document-text-outline" size={64} color="#666" />
+            <Ionicons name="document-text-outline" size={64} color={Colors.textDisabled} />
             <Text style={styles.emptyText}>No forms yet</Text>
             <Text style={styles.emptySubtext}>Create your first performance review form</Text>
             <TouchableOpacity
               style={styles.createButton}
               onPress={() => router.push('/hr/create-form')}
+              data-testid="create-form-empty-btn"
             >
               <Text style={styles.createButtonText}>Create Form</Text>
             </TouchableOpacity>
@@ -159,7 +165,7 @@ export default function FormsList() {
         ) : (
           <View style={styles.formsContainer}>
             {forms.map((form) => (
-              <View key={form.form_id || form.id} style={styles.formCard}>
+              <View key={form.form_id || form.id} style={styles.formCard} data-testid={`form-card-${form.form_id}`}>
                 <View style={styles.formHeader}>
                   <View style={styles.formTitleRow}>
                     <Text style={styles.formTitle}>{form.title}</Text>
@@ -175,40 +181,59 @@ export default function FormsList() {
                 {/* Show rejection reason if rejected */}
                 {form.status === 'rejected' && form.rejection_reason && (
                   <View style={styles.rejectionBox}>
-                    <Ionicons name="alert-circle" size={16} color="#F44336" />
+                    <Ionicons name="alert-circle" size={16} color={Colors.error} />
                     <Text style={styles.rejectionText}>Rejected: {form.rejection_reason}</Text>
+                  </View>
+                )}
+
+                {/* Show recall reason if recalled */}
+                {form.status === 'recalled' && form.recall_reason && (
+                  <View style={styles.recallBox}>
+                    <Ionicons name="alert-circle" size={16} color="#9C27B0" />
+                    <Text style={styles.recallText}>Recalled: {form.recall_reason}</Text>
                   </View>
                 )}
 
                 <View style={styles.formStats}>
                   <View style={styles.stat}>
-                    <Ionicons name="help-circle-outline" size={16} color="#999" />
+                    <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
                     <Text style={styles.statText}>{form.questions?.length || 0} Questions</Text>
                   </View>
                 </View>
 
                 {/* Draft - Submit for Approval */}
                 {form.status === 'draft' && (
-                  <TouchableOpacity
-                    style={[styles.actionButton, styles.submitButton]}
-                    onPress={() => handleSubmitForApproval(form)}
-                    disabled={actionLoading === form.form_id}
-                  >
-                    {actionLoading === form.form_id ? (
-                      <ActivityIndicator size="small" color="#fff" />
-                    ) : (
-                      <>
-                        <Ionicons name="paper-plane" size={16} color="#fff" />
-                        <Text style={styles.actionButtonText}>Submit for Approval</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.editButton]}
+                      onPress={() => handleEdit(form)}
+                      data-testid={`edit-draft-btn-${form.form_id}`}
+                    >
+                      <Ionicons name="create" size={16} color={Colors.white} />
+                      <Text style={styles.actionButtonText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.submitButton, { flex: 2 }]}
+                      onPress={() => handleSubmitForApproval(form)}
+                      disabled={actionLoading === form.form_id}
+                      data-testid={`submit-approval-btn-${form.form_id}`}
+                    >
+                      {actionLoading === form.form_id ? (
+                        <ActivityIndicator size="small" color={Colors.white} />
+                      ) : (
+                        <>
+                          <Ionicons name="paper-plane" size={16} color={Colors.white} />
+                          <Text style={styles.actionButtonText}>Submit for Approval</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  </View>
                 )}
 
                 {/* Pending Approval - Show waiting status */}
                 {form.status === 'pending_approval' && (
                   <View style={styles.pendingInfo}>
-                    <Ionicons name="time" size={16} color="#2196F3" />
+                    <Ionicons name="time" size={16} color={Colors.info} />
                     <Text style={styles.pendingText}>Awaiting COO Approval</Text>
                   </View>
                 )}
@@ -218,34 +243,46 @@ export default function FormsList() {
                   <TouchableOpacity
                     style={[styles.actionButton, styles.publishButton]}
                     onPress={() => handlePublish(form)}
+                    data-testid={`publish-btn-${form.form_id}`}
                   >
-                    <Ionicons name="send" size={16} color="#fff" />
+                    <Ionicons name="send" size={16} color={Colors.white} />
                     <Text style={styles.actionButtonText}>Publish Form</Text>
                   </TouchableOpacity>
                 )}
 
-                {/* Rejected or Recalled - Can Resubmit */}
+                {/* Rejected or Recalled - Can Edit AND Resubmit */}
                 {(form.status === 'rejected' || form.status === 'recalled') && (
-                  <TouchableOpacity
-                    style={[styles.actionButton, styles.resubmitButton]}
-                    onPress={() => handleResubmit(form)}
-                    disabled={actionLoading === form.form_id}
-                  >
-                    {actionLoading === form.form_id ? (
-                      <ActivityIndicator size="small" color="#fff" />
-                    ) : (
-                      <>
-                        <Ionicons name="refresh" size={16} color="#fff" />
-                        <Text style={styles.actionButtonText}>Resubmit for Approval</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.editButton]}
+                      onPress={() => handleEdit(form)}
+                      data-testid={`edit-btn-${form.form_id}`}
+                    >
+                      <Ionicons name="create" size={16} color={Colors.white} />
+                      <Text style={styles.actionButtonText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.resubmitButton, { flex: 2 }]}
+                      onPress={() => handleResubmit(form)}
+                      disabled={actionLoading === form.form_id}
+                      data-testid={`resubmit-btn-${form.form_id}`}
+                    >
+                      {actionLoading === form.form_id ? (
+                        <ActivityIndicator size="small" color={Colors.white} />
+                      ) : (
+                        <>
+                          <Ionicons name="refresh" size={16} color={Colors.white} />
+                          <Text style={styles.actionButtonText}>Resubmit</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  </View>
                 )}
 
                 {/* Published */}
                 {form.status === 'published' && (
                   <View style={styles.publishedInfo}>
-                    <Ionicons name="checkmark-circle" size={16} color="#4CAF50" />
+                    <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
                     <Text style={styles.publishedText}>Published</Text>
                   </View>
                 )}
@@ -258,8 +295,9 @@ export default function FormsList() {
       <TouchableOpacity
         style={styles.fab}
         onPress={() => router.push('/hr/create-form')}
+        data-testid="create-form-fab"
       >
-        <Ionicons name="add" size={28} color="#1a1a2e" />
+        <Ionicons name="add" size={28} color={Colors.white} />
       </TouchableOpacity>
     </SafeAreaView>
   );
@@ -268,15 +306,16 @@ export default function FormsList() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
+    backgroundColor: Colors.cardBackground,
   },
   backButton: {
     marginRight: 16,
@@ -284,10 +323,13 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
   },
   scrollView: {
     flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 100,
   },
   loadingContainer: {
     flex: 1,
@@ -303,37 +345,43 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 18,
-    color: '#fff',
+    color: Colors.textPrimary,
     marginTop: 16,
+    fontWeight: '600',
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#666',
+    color: Colors.textSecondary,
     marginTop: 8,
     textAlign: 'center',
   },
   createButton: {
-    backgroundColor: '#D4AF37',
+    backgroundColor: Colors.primary,
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 8,
     marginTop: 24,
   },
   createButtonText: {
-    color: '#1a1a2e',
+    color: Colors.white,
     fontSize: 16,
     fontWeight: 'bold',
   },
   formsContainer: {
-    padding: 24,
+    padding: 20,
   },
   formCard: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 16,
     padding: 20,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
   formHeader: {
     marginBottom: 12,
@@ -348,27 +396,27 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
     marginRight: 12,
   },
   formType: {
     fontSize: 12,
-    color: '#D4AF37',
+    color: Colors.primary,
     fontWeight: '600',
   },
   statusBadge: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 6,
   },
   statusText: {
-    color: '#fff',
+    color: Colors.white,
     fontSize: 10,
     fontWeight: 'bold',
   },
   formDescription: {
     fontSize: 14,
-    color: '#999',
+    color: Colors.textSecondary,
     marginBottom: 12,
     lineHeight: 20,
   },
@@ -384,22 +432,53 @@ const styles = StyleSheet.create({
   },
   statText: {
     fontSize: 13,
-    color: '#999',
+    color: Colors.textSecondary,
   },
-  publishButton: {
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+  },
+  actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#D4AF37',
     padding: 12,
     borderRadius: 8,
     gap: 8,
+    flex: 1,
+  },
+  editButton: {
+    backgroundColor: Colors.textSecondary,
+  },
+  submitButton: {
+    backgroundColor: Colors.info,
+  },
+  publishButton: {
+    backgroundColor: Colors.primary,
     marginTop: 8,
   },
-  publishButtonText: {
-    color: '#1a1a2e',
+  resubmitButton: {
+    backgroundColor: '#9C27B0',
+  },
+  actionButtonText: {
+    color: Colors.white,
     fontSize: 14,
     fontWeight: 'bold',
+  },
+  pendingInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    backgroundColor: Colors.info + '15',
+    padding: 10,
+    borderRadius: 8,
+  },
+  pendingText: {
+    color: Colors.info,
+    fontSize: 13,
+    fontWeight: '600',
   },
   publishedInfo: {
     flexDirection: 'row',
@@ -408,27 +487,42 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   publishedText: {
-    color: '#4CAF50',
+    color: Colors.success,
     fontSize: 13,
     fontWeight: '600',
   },
-  fab: {
-    position: 'absolute',
-    bottom: 24,
-    right: 24,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#D4AF37',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+  rejectionBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFEBEE',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.error + '30',
   },
-  // New styles for approval workflow
+  rejectionText: {
+    color: Colors.error,
+    fontSize: 13,
+    flex: 1,
+  },
+  recallBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#F3E5F5',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#9C27B0' + '30',
+  },
+  recallText: {
+    color: '#9C27B0',
+    fontSize: 13,
+    flex: 1,
+  },
   messageBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -439,70 +533,39 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   successBanner: {
-    backgroundColor: '#1B5E20',
+    backgroundColor: '#E8F5E9',
+    borderWidth: 1,
+    borderColor: Colors.success + '50',
   },
   errorBanner: {
-    backgroundColor: '#3E1A1A',
+    backgroundColor: '#FFEBEE',
+    borderWidth: 1,
+    borderColor: Colors.error + '50',
   },
   messageText: {
     flex: 1,
     fontSize: 14,
   },
   successText: {
-    color: '#4CAF50',
+    color: Colors.success,
   },
   errorText: {
-    color: '#F44336',
+    color: Colors.error,
   },
-  actionButton: {
-    flexDirection: 'row',
+  fab: {
+    position: 'absolute',
+    bottom: 24,
+    right: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 12,
-    borderRadius: 8,
-    gap: 8,
-    marginTop: 8,
-  },
-  submitButton: {
-    backgroundColor: '#2196F3',
-  },
-  publishButton: {
-    backgroundColor: '#D4AF37',
-  },
-  resubmitButton: {
-    backgroundColor: '#9C27B0',
-  },
-  actionButtonText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  pendingInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 8,
-    backgroundColor: '#2196F3' + '20',
-    padding: 10,
-    borderRadius: 8,
-  },
-  pendingText: {
-    color: '#2196F3',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  rejectionBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: '#3E1A1A',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 12,
-  },
-  rejectionText: {
-    color: '#F44336',
-    fontSize: 13,
-    flex: 1,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
   },
 });
