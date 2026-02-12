@@ -309,6 +309,25 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ## Recent Changes (Feb 12, 2026)
 
+### P0 Bug Fix: Employee Form Submission Not Working on Mobile Web (FIXED)
+- **Problem**: Employee clicking "Submit for Review" button did nothing on mobile web preview
+- **Root Cause**: `Alert.alert()` was blocking execution on mobile web browsers
+- **Solution**: Replaced Alert.alert with inline banner messages that work across platforms
+- **Files Changed**:
+  - `/app/frontend/app/fill-form.tsx` - Added message banner state, removed Alert imports, added showMessage helper
+- **Testing**: Verified working - shows green success banner and redirects after submit
+
+### P0 Bug Fix: HR Forms List Not Refreshing After Publish (FIXED)
+- **Problem**: After publishing a form, HR had to manually navigate away and back to see status change
+- **Root Cause**: `useFocusEffect` was imported from `@react-navigation/native` which doesn't work with expo-router
+- **Solution**: 
+  1. Changed import to use `useFocusEffect` from `expo-router`
+  2. Changed `router.back()` to `router.replace('/hr/forms')` in publish-form.tsx for reliable navigation
+- **Files Changed**:
+  - `/app/frontend/app/hr/forms.tsx` - Fixed useFocusEffect import, added useEffect for initial load
+  - `/app/frontend/app/hr/publish-form.tsx` - Changed navigation to router.replace
+- **Testing**: Verified working - forms list auto-refreshes with correct status after publish
+
 ### P0 Bug Fix: HR Cannot Edit Recalled Forms
 - **Problem**: When COO recalled a form, HR could only see "Resubmit" button, not edit
 - **Solution**: Added "Edit" button alongside "Resubmit" for recalled/rejected forms
