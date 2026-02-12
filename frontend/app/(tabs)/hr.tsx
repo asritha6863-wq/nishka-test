@@ -11,9 +11,19 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { dashboardAPI, formAPI, userAPI, branchAPI } from '../../services/api';
+import { dashboardAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
-import Colors from '../../constants/Colors';
+import { Colors } from '../../constants/Colors';
+
+const actions = [
+  { route: '/hr/create-form', icon: 'create-outline', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories' },
+  { route: '/hr/forms', icon: 'list-outline', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms' },
+  { route: '/hr/create-user', icon: 'person-add-outline', color: Colors.success, title: 'Add Employee', sub: 'Create new user account' },
+  { route: '/hr/departments', icon: 'business-outline', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments' },
+  { route: '/hr/users', icon: 'people-outline', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees' },
+  { route: '/hr/store-targets', icon: 'flag-outline', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store' },
+  { route: '/hr/score-dashboard', icon: 'bar-chart-outline', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores' },
+];
 
 export default function HRPanel() {
   const router = useRouter();
@@ -34,9 +44,7 @@ export default function HRPanel() {
     }
   };
 
-  useEffect(() => {
-    loadDashboard();
-  }, []);
+  useEffect(() => { loadDashboard(); }, []);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -47,7 +55,7 @@ export default function HRPanel() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#D4AF37" />
+          <ActivityIndicator size="large" color={Colors.primary} />
         </View>
       </SafeAreaView>
     );
@@ -62,23 +70,23 @@ export default function HRPanel() {
       <ScrollView
         style={styles.scrollView}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D4AF37" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
         {/* Quick Stats */}
         <View style={styles.statsContainer}>
           <View style={styles.statCard}>
-            <Ionicons name="people" size={32} color="#D4AF37" />
+            <Ionicons name="people" size={28} color={Colors.primary} />
             <Text style={styles.statValue}>{dashboardData?.total_employees || 0}</Text>
             <Text style={styles.statLabel}>Employees</Text>
           </View>
           <View style={styles.statCard}>
-            <Ionicons name="business" size={32} color="#2196F3" />
+            <Ionicons name="business" size={28} color={Colors.info} />
             <Text style={styles.statValue}>{dashboardData?.total_branches || 0}</Text>
             <Text style={styles.statLabel}>Branches</Text>
           </View>
           <View style={styles.statCard}>
-            <Ionicons name="document-text" size={32} color="#4CAF50" />
+            <Ionicons name="document-text" size={28} color={Colors.success} />
             <Text style={styles.statValue}>{dashboardData?.total_forms || 0}</Text>
             <Text style={styles.statLabel}>Forms</Text>
           </View>
@@ -87,91 +95,23 @@ export default function HRPanel() {
         {/* Quick Actions */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Quick Actions</Text>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push('/hr/create-form')}
-          >
-            <View style={styles.actionIconContainer}>
-              <Ionicons name="create-outline" size={32} color={Colors.primary} />
-            </View>
-            <View style={styles.actionContent}>
-              <Text style={styles.actionTitle}>Create New Form</Text>
-              <Text style={styles.actionSubtitle}>Build performance review with 9 categories</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color={Colors.textDisabled} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push('/hr/forms')}
-          >
-            <View style={styles.actionIconContainer}>
-              <Ionicons name="list-outline" size={32} color="#2196F3" />
-            </View>
-            <View style={styles.actionContent}>
-              <Text style={styles.actionTitle}>View All Forms</Text>
-              <Text style={styles.actionSubtitle}>Manage & publish forms</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color="#666" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push('/hr/create-user')}
-          >
-            <View style={styles.actionIconContainer}>
-              <Ionicons name="person-add-outline" size={32} color="#4CAF50" />
-            </View>
-            <View style={styles.actionContent}>
-              <Text style={styles.actionTitle}>Add Employee</Text>
-              <Text style={styles.actionSubtitle}>Create new user account</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color="#666" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push('/hr/departments')}
-          >
-            <View style={styles.actionIconContainer}>
-              <Ionicons name="business-outline" size={32} color={Colors.info} />
-            </View>
-            <View style={styles.actionContent}>
-              <Text style={styles.actionTitle}>Departments</Text>
-              <Text style={styles.actionSubtitle}>Add / edit / deactivate departments</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color={Colors.textDisabled} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push('/hr/users')}
-          >
-            <View style={styles.actionIconContainer}>
-              <Ionicons name="people-outline" size={32} color="#FF9800" />
-            </View>
-            <View style={styles.actionContent}>
-              <Text style={styles.actionTitle}>Manage Users</Text>
-              <Text style={styles.actionSubtitle}>View & edit employees</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color="#666" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push('/hr/store-targets')}
-            data-testid="store-targets-btn"
-          >
-            <View style={styles.actionIconContainer}>
-              <Ionicons name="flag-outline" size={32} color="#E91E63" />
-            </View>
-            <View style={styles.actionContent}>
-              <Text style={styles.actionTitle}>Store Targets</Text>
-              <Text style={styles.actionSubtitle}>Set monthly targets per store</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color={Colors.textDisabled} />
-          </TouchableOpacity>
+          {actions.map((a) => (
+            <TouchableOpacity
+              key={a.route}
+              style={styles.actionCard}
+              onPress={() => router.push(a.route as any)}
+              data-testid={`hr-action-${a.route.split('/').pop()}`}
+            >
+              <View style={[styles.actionIconContainer, { backgroundColor: a.color + '15' }]}>
+                <Ionicons name={a.icon as any} size={26} color={a.color} />
+              </View>
+              <View style={styles.actionContent}>
+                <Text style={styles.actionTitle}>{a.title}</Text>
+                <Text style={styles.actionSubtitle}>{a.sub}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={Colors.textDisabled} />
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* System Overview */}
@@ -186,12 +126,14 @@ export default function HRPanel() {
               <Text style={styles.overviewLabel}>Total Directors</Text>
               <Text style={styles.overviewValue}>{dashboardData?.total_directors || 0}</Text>
             </View>
-            <View style={styles.overviewRow}>
+            <View style={[styles.overviewRow, { borderBottomWidth: 0 }]}>
               <Text style={styles.overviewLabel}>Total Responses</Text>
               <Text style={styles.overviewValue}>{dashboardData?.total_responses || 0}</Text>
             </View>
           </View>
         </View>
+
+        <View style={{ height: 30 }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -200,18 +142,19 @@ export default function HRPanel() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
   },
   header: {
     paddingHorizontal: 24,
     paddingVertical: 16,
+    backgroundColor: Colors.cardBackground,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
   },
   headerTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#fff',
+    fontSize: 22,
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
   scrollView: {
     flex: 1,
@@ -223,93 +166,96 @@ const styles = StyleSheet.create({
   },
   statsContainer: {
     flexDirection: 'row',
-    paddingHorizontal: 24,
+    paddingHorizontal: 16,
     paddingVertical: 16,
-    gap: 12,
+    gap: 10,
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     padding: 16,
-    borderRadius: 16,
+    borderRadius: 14,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   statValue: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginTop: 8,
+    fontSize: 22,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    marginTop: 6,
   },
   statLabel: {
     fontSize: 12,
-    color: '#999',
-    marginTop: 4,
+    color: Colors.textSecondary,
+    marginTop: 2,
+    fontWeight: '500',
   },
   section: {
-    paddingHorizontal: 24,
-    paddingVertical: 16,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginBottom: 16,
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 12,
   },
   actionCard: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 12,
-    padding: 16,
+    padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   actionIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#1a1a2e',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 16,
+    marginRight: 14,
   },
   actionContent: {
     flex: 1,
   },
   actionTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
-    color: '#fff',
-    marginBottom: 4,
+    color: Colors.textPrimary,
+    marginBottom: 2,
   },
   actionSubtitle: {
-    fontSize: 13,
-    color: '#999',
+    fontSize: 12,
+    color: Colors.textSecondary,
   },
   overviewCard: {
-    backgroundColor: '#16213e',
-    borderRadius: 16,
-    padding: 20,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 14,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   overviewRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
   },
   overviewLabel: {
     fontSize: 14,
-    color: '#999',
+    color: Colors.textSecondary,
+    fontWeight: '500',
   },
   overviewValue: {
     fontSize: 16,
-    fontWeight: 'bold',
-    color: '#fff',
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
 });
