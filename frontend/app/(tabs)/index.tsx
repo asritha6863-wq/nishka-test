@@ -1061,6 +1061,16 @@ const styles = StyleSheet.create({
     color: '#4CAF50',
     fontSize: 11,
   },
+  incentiveContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  employeeIncentivePlus: {
+    color: '#4CAF50',
+    fontSize: 11,
+    marginRight: 1,
+  },
   storeList: {
     backgroundColor: '#16213e',
     borderRadius: 16,
