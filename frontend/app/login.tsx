@@ -153,12 +153,15 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: Colors.cardBackground,
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
-    borderWidth: 2,
-    borderColor: Colors.primary,
+  },
+  logoText: {
+    fontSize: 42,
+    fontWeight: 'bold',
+    color: Colors.white,
   },
   brandName: {
     fontSize: 36,
@@ -173,10 +176,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   title: {
-    fontSize: 24,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-    marginTop: 8,
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: Colors.primary,
+    marginTop: 16,
   },
   subtitle: {
     fontSize: 13,
