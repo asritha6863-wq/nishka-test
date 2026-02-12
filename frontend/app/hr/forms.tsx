@@ -428,4 +428,81 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
   },
+  // New styles for approval workflow
+  messageBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  successBanner: {
+    backgroundColor: '#1B5E20',
+  },
+  errorBanner: {
+    backgroundColor: '#3E1A1A',
+  },
+  messageText: {
+    flex: 1,
+    fontSize: 14,
+  },
+  successText: {
+    color: '#4CAF50',
+  },
+  errorText: {
+    color: '#F44336',
+  },
+  actionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+    marginTop: 8,
+  },
+  submitButton: {
+    backgroundColor: '#2196F3',
+  },
+  publishButton: {
+    backgroundColor: '#D4AF37',
+  },
+  resubmitButton: {
+    backgroundColor: '#9C27B0',
+  },
+  actionButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  pendingInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    backgroundColor: '#2196F3' + '20',
+    padding: 10,
+    borderRadius: 8,
+  },
+  pendingText: {
+    color: '#2196F3',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  rejectionBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#3E1A1A',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  rejectionText: {
+    color: '#F44336',
+    fontSize: 13,
+    flex: 1,
+  },
 });
