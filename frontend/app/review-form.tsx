@@ -728,4 +728,41 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: Colors.background,
   },
+  messageBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  successBanner: {
+    backgroundColor: '#E8F5E9',
+    borderWidth: 1,
+    borderColor: Colors.success + '50',
+  },
+  errorBanner: {
+    backgroundColor: '#FFEBEE',
+    borderWidth: 1,
+    borderColor: Colors.error + '50',
+  },
+  warningBanner: {
+    backgroundColor: '#FFF3E0',
+    borderWidth: 1,
+    borderColor: '#F57C00' + '50',
+  },
+  messageText: {
+    flex: 1,
+    fontSize: 14,
+  },
+  successText: {
+    color: Colors.success,
+  },
+  errorText: {
+    color: Colors.error,
+  },
+  warningText: {
+    color: '#F57C00',
+  },
 });
