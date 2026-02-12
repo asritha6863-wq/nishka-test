@@ -215,6 +215,71 @@ class TargetCreate(BaseModel):
     month: int
     year: int
 
+# Store Target Models (HR sets these per store/branch)
+class StoreTarget(BaseModel):
+    id: Optional[str] = None
+    store_target_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    form_id: str
+    question_id: str
+    branch_id: str
+    target_value: float
+    month: int
+    year: int
+    created_by: str  # HR employee_id
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: Optional[datetime] = None
+
+class StoreTargetCreate(BaseModel):
+    form_id: str
+    question_id: str
+    branch_id: str
+    target_value: float
+    month: int
+    year: int
+
+class StoreTargetBulkCreate(BaseModel):
+    form_id: str
+    month: int
+    year: int
+    targets: List[Dict[str, Any]]  # [{question_id, branch_id, target_value}]
+
+# Employee Target Models (Director distributes store targets to employees)
+class EmployeeTarget(BaseModel):
+    id: Optional[str] = None
+    employee_target_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    form_id: str
+    question_id: str
+    branch_id: str
+    employee_id: str
+    target_value: float
+    store_target_id: str  # Reference to the parent store target
+    month: int
+    year: int
+    assigned_by: str  # Director employee_id
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: Optional[datetime] = None
+
+class EmployeeTargetAssign(BaseModel):
+    form_id: str
+    question_id: str
+    branch_id: str
+    store_target_id: str
+    month: int
+    year: int
+    distributions: List[Dict[str, Any]]  # [{employee_id, target_value}]
+
+# Score Calculation Model
+class ScoreResult(BaseModel):
+    question_id: str
+    question_text: str
+    target_value: float
+    achieved_value: float
+    achievement_percentage: float
+    capped_percentage: float
+    weightage: float
+    score: float
+    max_possible_score: float
+
 # Response Models
 class Answer(BaseModel):
     question_id: str
