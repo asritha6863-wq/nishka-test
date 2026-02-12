@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
 interface User {
   id: string;
@@ -9,45 +10,98 @@ interface User {
   role: string;
   department?: string;
   manager_id?: string;
+  branch_id?: string;
 }
 
 interface AuthState {
   user: User | null;
   isLoading: boolean;
+  isLoggedOut: boolean; // Flag to track logout state
   setUser: (user: User | null) => void;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
+  resetLogoutFlag: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isLoading: true,
+  isLoggedOut: false,
   
   setUser: async (user) => {
-    set({ user });
+    set({ user, isLoggedOut: false });
     if (user) {
-      await AsyncStorage.setItem('user', JSON.stringify(user));
+      try {
+        await AsyncStorage.setItem('user', JSON.stringify(user));
+      } catch (error) {
+        console.error('Error saving user:', error);
+      }
     } else {
-      await AsyncStorage.removeItem('user');
+      try {
+        await AsyncStorage.removeItem('user');
+      } catch (error) {
+        console.error('Error removing user:', error);
+      }
     }
   },
   
   logout: async () => {
-    await AsyncStorage.removeItem('user');
-    set({ user: null });
+    console.log('Logout: Starting logout process...');
+    try {
+      // Clear AsyncStorage
+      await AsyncStorage.removeItem('user');
+      console.log('Logout: AsyncStorage cleared');
+      
+      // Clear all AsyncStorage keys (belt and suspenders approach)
+      if (Platform.OS === 'web') {
+        // On web, also clear localStorage and sessionStorage
+        try {
+          localStorage.clear();
+          sessionStorage.clear();
+          console.log('Logout: Web storage cleared');
+        } catch (e) {
+          console.log('Logout: Could not clear web storage', e);
+        }
+      }
+      
+      // Update state - set user to null and flag as logged out
+      set({ user: null, isLoggedOut: true, isLoading: false });
+      console.log('Logout: State cleared, isLoggedOut set to true');
+      
+    } catch (error) {
+      console.error('Logout: Error during logout:', error);
+      // Even if there's an error, force the state to be cleared
+      set({ user: null, isLoggedOut: true, isLoading: false });
+    }
   },
   
   loadUser: async () => {
+    // If already logged out, don't try to load user
+    if (get().isLoggedOut) {
+      console.log('LoadUser: Skipping - user is logged out');
+      set({ isLoading: false });
+      return;
+    }
+    
     try {
       const userStr = await AsyncStorage.getItem('user');
+      console.log('LoadUser: Retrieved from storage:', userStr ? 'found' : 'not found');
+      
       if (userStr) {
-        set({ user: JSON.parse(userStr), isLoading: false });
+        const user = JSON.parse(userStr);
+        set({ user, isLoading: false });
+        console.log('LoadUser: User loaded:', user.employee_id);
       } else {
-        set({ isLoading: false });
+        set({ user: null, isLoading: false });
+        console.log('LoadUser: No user found');
       }
     } catch (error) {
-      console.error('Error loading user:', error);
-      set({ isLoading: false });
+      console.error('LoadUser: Error loading user:', error);
+      set({ user: null, isLoading: false });
     }
+  },
+  
+  resetLogoutFlag: () => {
+    set({ isLoggedOut: false });
   },
 }));
