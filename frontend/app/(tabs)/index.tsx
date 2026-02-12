@@ -110,7 +110,11 @@ export default function Home() {
         setTotalRetailSales(totalRes.data);
       }
       
-      // HR - No sales dashboard, just basic info
+      // HR Dashboard - Organization stats (no sales)
+      if (role === 'hr') {
+        const hrRes = await api.get('/dashboard/hr');
+        setHrDashboard(hrRes.data);
+      }
       
     } catch (error) {
       console.error('Error loading dashboard:', error);
