@@ -182,6 +182,19 @@ export default function Home() {
     }));
   };
 
+  const getRoleColor = (role: string) => {
+    switch (role) {
+      case 'chairman': return '#FFD700';
+      case 'coo': return '#FF6B6B';
+      case 'director': return '#4ECDC4';
+      case 'hod': return '#9B59B6';
+      case 'manager': return '#3498DB';
+      case 'hr': return '#E74C3C';
+      case 'employee': return '#95A5A6';
+      default: return '#666';
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
