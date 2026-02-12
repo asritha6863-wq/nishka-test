@@ -144,6 +144,24 @@ export default function Assessments() {
         <Text style={styles.headerTitle}>Assessments</Text>
       </View>
 
+      {/* Director Quick Action - Distribute Targets */}
+      {user?.role === 'director' && (
+        <TouchableOpacity
+          style={styles.directorAction}
+          onPress={() => router.push('/director/distribute-targets')}
+          data-testid="distribute-targets-btn"
+        >
+          <View style={styles.directorActionIcon}>
+            <Ionicons name="flag-outline" size={22} color={Colors.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.directorActionTitle}>Distribute Targets</Text>
+            <Text style={styles.directorActionSub}>Assign store targets to your team</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
+        </TouchableOpacity>
+      )}
+
       {/* Tab Switcher for reviewers */}
       {canReview && (
         <View style={styles.tabContainer}>
