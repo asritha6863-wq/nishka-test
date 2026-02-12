@@ -1,0 +1,735 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  TextInput,
+  Modal,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { formAPI } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import Colors from '../../constants/Colors';
+
+interface Form {
+  form_id: string;
+  title: string;
+  description: string;
+  form_type: string;
+  status: string;
+  created_by: string;
+  questions: any[];
+  created_at: string;
+  approval_status?: string;
+  rejection_reason?: string;
+}
+
+export default function FormApprovalScreen() {
+  const router = useRouter();
+  const user = useAuthStore((state) => state.user);
+  const [loading, setLoading] = useState(true);
+  const [forms, setForms] = useState<Form[]>([]);
+  const [publishedForms, setPublishedForms] = useState<Form[]>([]);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'pending' | 'published'>('pending');
+  
+  // Modal state
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [showRecallModal, setShowRecallModal] = useState(false);
+  const [selectedForm, setSelectedForm] = useState<Form | null>(null);
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    loadForms();
+  }, []);
+
+  const loadForms = async () => {
+    try {
+      setLoading(true);
+      // Load pending forms
+      const pendingRes = await formAPI.getPendingApprovals(user?.employee_id || '');
+      setForms(pendingRes.data);
+      
+      // Load published forms for recall
+      const allFormsRes = await formAPI.getAllForms('published');
+      setPublishedForms(allFormsRes.data);
+    } catch (error: any) {
+      console.error('Error loading forms:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to load forms');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const showMessage = (type: 'success' | 'error', text: string) => {
+    setMessage({ type, text });
+    setTimeout(() => setMessage(null), 4000);
+  };
+
+  const handleApprove = async (form: Form) => {
+    setActionLoading(form.form_id);
+    try {
+      await formAPI.approveForm(form.form_id, user?.employee_id || '', 'approve');
+      showMessage('success', `Form "${form.title}" approved successfully!`);
+      loadForms();
+    } catch (error: any) {
+      console.error('Error approving form:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to approve form');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!selectedForm || !reason.trim()) {
+      showMessage('error', 'Please provide a reason for rejection');
+      return;
+    }
+    
+    setActionLoading(selectedForm.form_id);
+    try {
+      await formAPI.approveForm(selectedForm.form_id, user?.employee_id || '', 'reject', reason);
+      showMessage('success', `Form "${selectedForm.title}" rejected`);
+      setShowRejectModal(false);
+      setSelectedForm(null);
+      setReason('');
+      loadForms();
+    } catch (error: any) {
+      console.error('Error rejecting form:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to reject form');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleRecall = async () => {
+    if (!selectedForm) return;
+    
+    setActionLoading(selectedForm.form_id);
+    try {
+      const result = await formAPI.recallForm(selectedForm.form_id, user?.employee_id || '', reason);
+      const data = result.data;
+      showMessage('success', `Form recalled! Deleted ${data.deleted_responses} responses and ${data.deleted_assignments} assignments.`);
+      setShowRecallModal(false);
+      setSelectedForm(null);
+      setReason('');
+      loadForms();
+    } catch (error: any) {
+      console.error('Error recalling form:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to recall form');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const openRejectModal = (form: Form) => {
+    setSelectedForm(form);
+    setReason('');
+    setShowRejectModal(true);
+  };
+
+  const openRecallModal = (form: Form) => {
+    setSelectedForm(form);
+    setReason('');
+    setShowRecallModal(true);
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'pending_approval': return '#FFA726';
+      case 'approved': return '#4CAF50';
+      case 'rejected': return '#F44336';
+      case 'published': return '#2196F3';
+      case 'recalled': return '#9C27B0';
+      default: return Colors.textSecondary;
+    }
+  };
+
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case 'pending_approval': return 'Pending Approval';
+      case 'approved': return 'Approved';
+      case 'rejected': return 'Rejected';
+      case 'published': return 'Published';
+      case 'recalled': return 'Recalled';
+      default: return status;
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>Loading forms...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Form Approvals</Text>
+        <TouchableOpacity onPress={loadForms} style={styles.refreshButton}>
+          <Ionicons name="refresh" size={24} color={Colors.primary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Message Banner */}
+      {message && (
+        <View style={[styles.messageBanner, message.type === 'success' ? styles.successBanner : styles.errorBanner]}>
+          <Ionicons 
+            name={message.type === 'success' ? 'checkmark-circle' : 'alert-circle'} 
+            size={20} 
+            color={message.type === 'success' ? '#4CAF50' : '#F44336'} 
+          />
+          <Text style={[styles.messageText, message.type === 'success' ? styles.successText : styles.errorText]}>
+            {message.text}
+          </Text>
+        </View>
+      )}
+
+      {/* Tabs */}
+      <View style={styles.tabContainer}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'pending' && styles.activeTab]}
+          onPress={() => setActiveTab('pending')}
+        >
+          <Ionicons name="time-outline" size={18} color={activeTab === 'pending' ? Colors.primary : Colors.textSecondary} />
+          <Text style={[styles.tabText, activeTab === 'pending' && styles.activeTabText]}>
+            Pending ({forms.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'published' && styles.activeTab]}
+          onPress={() => setActiveTab('published')}
+        >
+          <Ionicons name="checkmark-done-outline" size={18} color={activeTab === 'published' ? Colors.primary : Colors.textSecondary} />
+          <Text style={[styles.tabText, activeTab === 'published' && styles.activeTabText]}>
+            Published ({publishedForms.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView style={styles.scrollView}>
+        {activeTab === 'pending' ? (
+          forms.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons name="checkmark-circle-outline" size={64} color={Colors.textDisabled} />
+              <Text style={styles.emptyStateTitle}>No Pending Approvals</Text>
+              <Text style={styles.emptyStateText}>All forms have been reviewed</Text>
+            </View>
+          ) : (
+            forms.map((form) => (
+              <View key={form.form_id} style={styles.formCard}>
+                <View style={styles.formHeader}>
+                  <View style={styles.formTitleRow}>
+                    <Text style={styles.formTitle}>{form.title}</Text>
+                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                      <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
+                        {getStatusLabel(form.status)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.formType}>{form.form_type.toUpperCase()}</Text>
+                </View>
+                
+                <Text style={styles.formDescription}>{form.description}</Text>
+                
+                <View style={styles.formMeta}>
+                  <View style={styles.metaItem}>
+                    <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
+                  </View>
+                  <View style={styles.metaItem}>
+                    <Ionicons name="person-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={styles.metaText}>By: {form.created_by}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.actionButtons}>
+                  <TouchableOpacity
+                    style={[styles.actionBtn, styles.approveBtn]}
+                    onPress={() => handleApprove(form)}
+                    disabled={actionLoading === form.form_id}
+                  >
+                    {actionLoading === form.form_id ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <>
+                        <Ionicons name="checkmark" size={18} color="#fff" />
+                        <Text style={styles.actionBtnText}>Approve</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.actionBtn, styles.rejectBtn]}
+                    onPress={() => openRejectModal(form)}
+                    disabled={actionLoading === form.form_id}
+                  >
+                    <Ionicons name="close" size={18} color="#fff" />
+                    <Text style={styles.actionBtnText}>Reject</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))
+          )
+        ) : (
+          publishedForms.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons name="document-outline" size={64} color={Colors.textDisabled} />
+              <Text style={styles.emptyStateTitle}>No Published Forms</Text>
+              <Text style={styles.emptyStateText}>No forms have been published yet</Text>
+            </View>
+          ) : (
+            publishedForms.map((form) => (
+              <View key={form.form_id} style={styles.formCard}>
+                <View style={styles.formHeader}>
+                  <View style={styles.formTitleRow}>
+                    <Text style={styles.formTitle}>{form.title}</Text>
+                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                      <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
+                        {getStatusLabel(form.status)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.formType}>{form.form_type.toUpperCase()}</Text>
+                </View>
+                
+                <Text style={styles.formDescription}>{form.description}</Text>
+                
+                <View style={styles.formMeta}>
+                  <View style={styles.metaItem}>
+                    <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.recallBtn, { width: '100%' }]}
+                  onPress={() => openRecallModal(form)}
+                  disabled={actionLoading === form.form_id}
+                >
+                  {actionLoading === form.form_id ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <>
+                      <Ionicons name="arrow-undo" size={18} color="#fff" />
+                      <Text style={styles.actionBtnText}>Recall Form</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ))
+          )
+        )}
+
+        <View style={{ height: 100 }} />
+      </ScrollView>
+
+      {/* Reject Modal */}
+      <Modal visible={showRejectModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Reject Form</Text>
+            <Text style={styles.modalSubtitle}>{selectedForm?.title}</Text>
+            
+            <Text style={styles.inputLabel}>Reason for Rejection *</Text>
+            <TextInput
+              style={styles.textArea}
+              placeholder="Please provide a reason..."
+              placeholderTextColor={Colors.textDisabled}
+              value={reason}
+              onChangeText={setReason}
+              multiline
+              numberOfLines={4}
+            />
+            
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.cancelBtn]}
+                onPress={() => {
+                  setShowRejectModal(false);
+                  setSelectedForm(null);
+                  setReason('');
+                }}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.confirmRejectBtn]}
+                onPress={handleReject}
+                disabled={!reason.trim() || actionLoading !== null}
+              >
+                {actionLoading ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.confirmBtnText}>Reject Form</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Recall Modal */}
+      <Modal visible={showRecallModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.warningHeader}>
+              <Ionicons name="warning" size={32} color="#F44336" />
+              <Text style={styles.warningTitle}>Recall Form</Text>
+            </View>
+            <Text style={styles.modalSubtitle}>{selectedForm?.title}</Text>
+            
+            <View style={styles.warningBox}>
+              <Text style={styles.warningText}>
+                Warning: This will permanently delete ALL employee submissions and assignments for this form. This action cannot be undone!
+              </Text>
+            </View>
+            
+            <Text style={styles.inputLabel}>Reason for Recall (Optional)</Text>
+            <TextInput
+              style={styles.textArea}
+              placeholder="Optional reason..."
+              placeholderTextColor={Colors.textDisabled}
+              value={reason}
+              onChangeText={setReason}
+              multiline
+              numberOfLines={3}
+            />
+            
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.cancelBtn]}
+                onPress={() => {
+                  setShowRecallModal(false);
+                  setSelectedForm(null);
+                  setReason('');
+                }}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.confirmRecallBtn]}
+                onPress={handleRecall}
+                disabled={actionLoading !== null}
+              >
+                {actionLoading ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.confirmBtnText}>Recall Form</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    padding: 4,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+  },
+  refreshButton: {
+    padding: 4,
+  },
+  messageBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  successBanner: {
+    backgroundColor: '#1B5E20',
+  },
+  errorBanner: {
+    backgroundColor: '#3E1A1A',
+  },
+  messageText: {
+    flex: 1,
+    fontSize: 14,
+  },
+  successText: {
+    color: '#4CAF50',
+  },
+  errorText: {
+    color: '#F44336',
+  },
+  tabContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    gap: 12,
+  },
+  tab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 8,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 6,
+  },
+  activeTab: {
+    backgroundColor: Colors.primary + '20',
+    borderColor: Colors.primary,
+  },
+  tabText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontWeight: '500',
+  },
+  activeTabText: {
+    color: Colors.primary,
+  },
+  scrollView: {
+    flex: 1,
+    padding: 16,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  emptyStateTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginTop: 16,
+  },
+  emptyStateText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  formCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  formHeader: {
+    marginBottom: 8,
+  },
+  formTitleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 4,
+  },
+  formTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+    flex: 1,
+    marginRight: 8,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  formType: {
+    fontSize: 12,
+    color: Colors.primary,
+    fontWeight: '500',
+  },
+  formDescription: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 12,
+  },
+  formMeta: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+    marginBottom: 16,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  metaText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  actionButtons: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  actionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 6,
+  },
+  approveBtn: {
+    backgroundColor: '#4CAF50',
+  },
+  rejectBtn: {
+    backgroundColor: '#F44336',
+  },
+  recallBtn: {
+    backgroundColor: '#9C27B0',
+  },
+  actionBtnText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  // Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+    marginBottom: 4,
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 20,
+  },
+  warningHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 8,
+  },
+  warningTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#F44336',
+  },
+  warningBox: {
+    backgroundColor: '#3E1A1A',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  warningText: {
+    color: '#F44336',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  inputLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textSecondary,
+    marginBottom: 8,
+  },
+  textArea: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 12,
+    color: Colors.textPrimary,
+    fontSize: 14,
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  modalBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelBtn: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  cancelBtnText: {
+    color: Colors.textSecondary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  confirmRejectBtn: {
+    backgroundColor: '#F44336',
+  },
+  confirmRecallBtn: {
+    backgroundColor: '#9C27B0',
+  },
+  confirmBtnText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+});
