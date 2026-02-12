@@ -327,7 +327,7 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   errorText: {
-    color: Colors.white,
+    color: Colors.textPrimary,
     fontSize: 18,
     marginTop: 16,
   },
