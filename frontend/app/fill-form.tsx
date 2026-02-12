@@ -116,6 +116,7 @@ export default function FillForm() {
   };
 
   const submitForm = async () => {
+    console.log('[FillForm] submitForm started');
     setSubmitting(true);
     try {
       // Determine next reviewer based on user role
@@ -146,19 +147,19 @@ export default function FillForm() {
         submitted_at: new Date().toISOString()
       };
 
-      await api.post('/responses', responseData);
+      console.log('[FillForm] Submitting response data:', JSON.stringify(responseData));
+      const result = await api.post('/responses', responseData);
+      console.log('[FillForm] Submission successful:', result.data);
       
-      if (Platform.OS === 'web') {
-        window.alert('Assessment submitted successfully!');
+      // Show success message and navigate back after a brief delay
+      showMessage('success', 'Assessment submitted successfully!', false);
+      setTimeout(() => {
         router.back();
-      } else {
-        Alert.alert('Success', 'Assessment submitted successfully!', [
-          { text: 'OK', onPress: () => router.back() }
-        ]);
-      }
+      }, 1500);
     } catch (error: any) {
-      console.error('Error submitting form:', error);
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit assessment');
+      console.error('[FillForm] Error submitting form:', error);
+      console.error('[FillForm] Error details:', error?.response?.data);
+      showMessage('error', error.response?.data?.detail || error.message || 'Failed to submit assessment');
     } finally {
       setSubmitting(false);
     }
