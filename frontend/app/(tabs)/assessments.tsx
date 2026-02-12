@@ -192,7 +192,13 @@ export default function Assessments() {
           <View style={styles.emptyContainer}>
             <Ionicons name="document-text-outline" size={64} color="#666" />
             <Text style={styles.emptyText}>No assessments yet</Text>
-            <Text style={styles.emptySubtext}>Create your first assessment to get started</Text>
+            <Text style={styles.emptySubtext}>
+              {['hr', 'coo'].includes(user?.role || '') 
+                ? 'Create assessment forms from HR Panel'
+                : ['chairman'].includes(user?.role || '')
+                  ? 'Assessments pending review will appear here'
+                  : 'Your assigned assessments will appear here'}
+            </Text>
           </View>
         ) : (
           assessments.map((assessment) => (
