@@ -646,7 +646,7 @@ export default function Home() {
 
             {/* Quick Actions */}
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>⚡ Quick Actions</Text>
+              <Text style={styles.sectionTitle}>Quick Actions</Text>
               <View style={styles.hrQuickActions}>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/create-user')}>
                   <Ionicons name="person-add" size={24} color="#D4AF37" />
@@ -663,6 +663,14 @@ export default function Home() {
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/departments')}>
                   <Ionicons name="grid" size={24} color="#D4AF37" />
                   <Text style={styles.hrActionText}>Departments</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/metrics')}>
+                  <Ionicons name="analytics" size={24} color="#D4AF37" />
+                  <Text style={styles.hrActionText}>Add Metrics</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/publish-form')}>
+                  <Ionicons name="send" size={24} color="#D4AF37" />
+                  <Text style={styles.hrActionText}>Publish Form</Text>
                 </TouchableOpacity>
               </View>
             </View>
