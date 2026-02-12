@@ -570,7 +570,7 @@ export default function Home() {
                 <CurrencyValue value={totalRetailSales.total_sales || 0} size={36} />
                 <View style={styles.totalIncentiveRow}>
                   <Text style={styles.totalRetailLabel}>Total Incentives: </Text>
-                  <CurrencyValue value={totalRetailSales.total_incentive || 0} size={14} textColor="#888" />
+                  <CurrencyValue value={totalRetailSales.total_incentive || 0} size={14} />
                 </View>
               </View>
             </View>
@@ -618,7 +618,7 @@ export default function Home() {
                       <Text style={styles.storeId}>{store.branch_id}</Text>
                     </View>
                     <View style={styles.storeSales}>
-                      <CurrencyValue value={store.sales || 0} size={16} textColor="#D4AF37" />
+                      <CurrencyValue value={store.sales || 0} size={16} />
                     </View>
                   </View>
                 ))}
