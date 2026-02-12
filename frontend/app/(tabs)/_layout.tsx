@@ -12,7 +12,8 @@ export default function TabsLayout() {
   // - HOD: sees their respective team (managers + employees)
   // - COO: sees all teams
   // - HR: sees all employees
-  const canSeeTeam = ['manager', 'director', 'hod', 'coo', 'hr'].includes(user?.role || '');
+  // - Chairman: sees HODs, COO, and Retail Directors
+  const canSeeTeam = ['manager', 'director', 'hod', 'coo', 'hr', 'chairman'].includes(user?.role || '');
   
   // Roles that can see HR Panel:
   // - HR only
