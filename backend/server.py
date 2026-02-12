@@ -2045,6 +2045,7 @@ async def get_store_sales(branch_id: str, period: str = "month", month: int = No
             employee_sales[emp_id] = {
                 "employee_id": emp_id,
                 "name": emp.get("name", "Unknown"),
+                "profile_picture": emp.get("profile_picture"),  # Include profile picture
                 "sales": 0,
                 "incentive": 0
             }
