@@ -5,6 +5,18 @@ import Colors from '../../constants/Colors';
 
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
+  
+  // Roles that can see Team tab:
+  // - Manager: sees their employees
+  // - Director: sees managers and employees
+  // - HOD: sees their respective team (managers + employees)
+  // - COO: sees all teams
+  // - HR: sees all employees
+  const canSeeTeam = ['manager', 'director', 'hod', 'coo', 'hr'].includes(user?.role || '');
+  
+  // Roles that can see HR Panel:
+  // - HR only
+  const canSeeHRPanel = user?.role === 'hr';
 
   return (
     <Tabs
@@ -36,28 +48,26 @@ export default function TabsLayout() {
           ),
         }}
       />
-      {user?.role === 'manager' && (
-        <Tabs.Screen
-          name="team"
-          options={{
-            title: 'Team',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="people" size={size} color={color} />
-            ),
-          }}
-        />
-      )}
-      {user?.role === 'hr' && (
-        <Tabs.Screen
-          name="hr"
-          options={{
-            title: 'HR Panel',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="settings" size={size} color={color} />
-            ),
-          }}
-        />
-      )}
+      <Tabs.Screen
+        name="team"
+        options={{
+          title: 'Team',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="people" size={size} color={color} />
+          ),
+          href: canSeeTeam ? '/team' : null, // Hide tab for employees
+        }}
+      />
+      <Tabs.Screen
+        name="hr"
+        options={{
+          title: 'HR Panel',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="settings" size={size} color={color} />
+          ),
+          href: canSeeHRPanel ? '/hr' : null, // Hide tab for non-HR roles
+        }}
+      />
       <Tabs.Screen
         name="profile"
         options={{
