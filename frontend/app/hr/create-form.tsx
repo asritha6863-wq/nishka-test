@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
+import { Colors } from '../../constants/Colors';
 
 interface Question {
   question_text: string;
@@ -132,8 +133,8 @@ export default function CreateForm() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#fff" />
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-button">
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Create New Form</Text>
       </View>
@@ -141,7 +142,7 @@ export default function CreateForm() {
       {/* Success Message */}
       {successState.show && (
         <View style={styles.successBanner}>
-          <Ionicons name="checkmark-circle" size={24} color="#4CAF50" />
+          <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
           <Text style={styles.successText}>{successState.message}</Text>
         </View>
       )}
@@ -149,10 +150,10 @@ export default function CreateForm() {
       {/* Error Message */}
       {errorMessage && (
         <View style={styles.errorBanner}>
-          <Ionicons name="alert-circle" size={24} color="#F44336" />
+          <Ionicons name="alert-circle" size={24} color={Colors.error} />
           <Text style={styles.errorText}>{errorMessage}</Text>
           <TouchableOpacity onPress={() => setErrorMessage(null)}>
-            <Ionicons name="close" size={20} color="#F44336" />
+            <Ionicons name="close" size={20} color={Colors.error} />
           </TouchableOpacity>
         </View>
       )}
@@ -161,7 +162,7 @@ export default function CreateForm() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <ScrollView style={styles.scrollView}>
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
           {/* Form Details */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Form Details</Text>
@@ -172,7 +173,8 @@ export default function CreateForm() {
               value={formData.title}
               onChangeText={(text) => setFormData({ ...formData, title: text })}
               placeholder="e.g., January 2025 Performance Review"
-              placeholderTextColor="#666"
+              placeholderTextColor={Colors.textDisabled}
+              data-testid="form-title-input"
             />
 
             <Text style={styles.label}>Description *</Text>
@@ -181,9 +183,10 @@ export default function CreateForm() {
               value={formData.description}
               onChangeText={(text) => setFormData({ ...formData, description: text })}
               placeholder="Brief description of this review"
-              placeholderTextColor="#666"
+              placeholderTextColor={Colors.textDisabled}
               multiline
               numberOfLines={3}
+              data-testid="form-description-input"
             />
 
             <Text style={styles.label}>Form Type *</Text>
@@ -196,6 +199,7 @@ export default function CreateForm() {
                     formData.form_type === type && styles.typeButtonActive,
                   ]}
                   onPress={() => setFormData({ ...formData, form_type: type })}
+                  data-testid={`form-type-${type}`}
                 >
                   <Text style={[
                     styles.typeButtonText,
@@ -212,8 +216,8 @@ export default function CreateForm() {
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Questions</Text>
-              <TouchableOpacity onPress={addQuestion} style={styles.addButton}>
-                <Ionicons name="add-circle" size={28} color="#D4AF37" />
+              <TouchableOpacity onPress={addQuestion} style={styles.addButton} data-testid="add-question-btn">
+                <Ionicons name="add-circle" size={28} color={Colors.primary} />
               </TouchableOpacity>
             </View>
 
@@ -222,8 +226,8 @@ export default function CreateForm() {
                 <View style={styles.questionHeader}>
                   <Text style={styles.questionNumber}>Question {index + 1}</Text>
                   {questions.length > 1 && (
-                    <TouchableOpacity onPress={() => removeQuestion(index)}>
-                      <Ionicons name="close-circle" size={24} color="#F44336" />
+                    <TouchableOpacity onPress={() => removeQuestion(index)} data-testid={`remove-question-${index}`}>
+                      <Ionicons name="close-circle" size={24} color={Colors.error} />
                     </TouchableOpacity>
                   )}
                 </View>
@@ -234,7 +238,7 @@ export default function CreateForm() {
                   value={question.question_text}
                   onChangeText={(text) => updateQuestion(index, 'question_text', text)}
                   placeholder="Enter your question"
-                  placeholderTextColor="#666"
+                  placeholderTextColor={Colors.textDisabled}
                 />
 
                 <Text style={styles.label}>Question Type</Text>
@@ -266,7 +270,7 @@ export default function CreateForm() {
                       value={question.rating_scale || '5'}
                       onChangeText={(text) => updateQuestion(index, 'rating_scale', text)}
                       placeholder="e.g., 5 (for 1-5 scale)"
-                      placeholderTextColor="#666"
+                      placeholderTextColor={Colors.textDisabled}
                       keyboardType="number-pad"
                     />
                   </>
@@ -280,7 +284,7 @@ export default function CreateForm() {
                       value={question.max_marks}
                       onChangeText={(text) => updateQuestion(index, 'max_marks', text)}
                       placeholder="20"
-                      placeholderTextColor="#666"
+                      placeholderTextColor={Colors.textDisabled}
                       keyboardType="decimal-pad"
                     />
                   </View>
@@ -291,7 +295,7 @@ export default function CreateForm() {
                       value={question.weightage}
                       onChangeText={(text) => updateQuestion(index, 'weightage', text)}
                       placeholder="1.0"
-                      placeholderTextColor="#666"
+                      placeholderTextColor={Colors.textDisabled}
                       keyboardType="decimal-pad"
                     />
                   </View>
@@ -304,7 +308,7 @@ export default function CreateForm() {
                   <Ionicons
                     name={question.is_mandatory ? 'checkbox' : 'square-outline'}
                     size={24}
-                    color="#D4AF37"
+                    color={Colors.primary}
                   />
                   <Text style={styles.checkboxLabel}>Mandatory Question</Text>
                 </TouchableOpacity>
@@ -316,10 +320,11 @@ export default function CreateForm() {
             style={[styles.createButton, loading && styles.createButtonDisabled]}
             onPress={handleCreate}
             disabled={loading}
+            data-testid="create-form-submit-btn"
           >
             {loading ? (
               <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color="#1a1a2e" />
+                <ActivityIndicator size="small" color={Colors.white} />
                 <Text style={[styles.createButtonText, { marginLeft: 8 }]}>Creating...</Text>
               </View>
             ) : (
@@ -335,15 +340,16 @@ export default function CreateForm() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
+    backgroundColor: Colors.cardBackground,
   },
   backButton: {
     marginRight: 16,
@@ -351,7 +357,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
   },
   keyboardView: {
     flex: 1,
@@ -359,20 +365,23 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
+  scrollContent: {
+    paddingBottom: 40,
+  },
   section: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingVertical: 16,
   },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 8,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#D4AF37',
+    color: Colors.primary,
     marginBottom: 16,
   },
   addButton: {
@@ -380,17 +389,17 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 14,
-    color: '#999',
+    color: Colors.textSecondary,
     marginBottom: 8,
     marginTop: 12,
   },
   input: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
     borderRadius: 8,
     padding: 12,
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 16,
   },
   textArea: {
@@ -407,43 +416,48 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 16,
     borderRadius: 8,
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
     alignItems: 'center',
   },
   typeButtonActive: {
-    backgroundColor: '#D4AF37',
-    borderColor: '#D4AF37',
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
   },
   typeButtonText: {
-    color: '#999',
+    color: Colors.textSecondary,
     fontSize: 14,
     fontWeight: '600',
   },
   typeButtonTextActive: {
-    color: '#1a1a2e',
+    color: Colors.white,
   },
   smallTypeButton: {
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 6,
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   smallTypeButtonText: {
-    color: '#999',
+    color: Colors.textSecondary,
     fontSize: 12,
     fontWeight: '600',
   },
   questionCard: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
   },
   questionHeader: {
     flexDirection: 'row',
@@ -454,7 +468,7 @@ const styles = StyleSheet.create({
   questionNumber: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
   },
   row: {
     flexDirection: 'row',
@@ -471,11 +485,11 @@ const styles = StyleSheet.create({
   checkboxLabel: {
     marginLeft: 8,
     fontSize: 14,
-    color: '#fff',
+    color: Colors.textPrimary,
   },
   createButton: {
-    backgroundColor: '#D4AF37',
-    marginHorizontal: 24,
+    backgroundColor: Colors.primary,
+    marginHorizontal: 20,
     marginVertical: 24,
     padding: 16,
     borderRadius: 12,
@@ -485,7 +499,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   createButtonText: {
-    color: '#1a1a2e',
+    color: Colors.white,
     fontSize: 18,
     fontWeight: 'bold',
   },
@@ -497,15 +511,17 @@ const styles = StyleSheet.create({
   successBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1B5E20',
-    marginHorizontal: 24,
+    backgroundColor: '#E8F5E9',
+    marginHorizontal: 20,
     marginTop: 16,
     padding: 12,
     borderRadius: 8,
     gap: 8,
+    borderWidth: 1,
+    borderColor: Colors.success,
   },
   successText: {
-    color: '#4CAF50',
+    color: Colors.success,
     fontSize: 14,
     fontWeight: '600',
     flex: 1,
@@ -513,15 +529,17 @@ const styles = StyleSheet.create({
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#3E1A1A',
-    marginHorizontal: 24,
+    backgroundColor: '#FFEBEE',
+    marginHorizontal: 20,
     marginTop: 16,
     padding: 12,
     borderRadius: 8,
     gap: 8,
+    borderWidth: 1,
+    borderColor: Colors.error,
   },
   errorText: {
-    color: '#F44336',
+    color: Colors.error,
     fontSize: 14,
     fontWeight: '600',
     flex: 1,
