@@ -145,11 +145,16 @@ export default function FillForm() {
         submitted_at: new Date().toISOString()
       };
 
-      await api.post('/api/responses', responseData);
+      await api.post('/responses', responseData);
       
-      Alert.alert('Success', 'Assessment submitted successfully!', [
-        { text: 'OK', onPress: () => router.back() }
-      ]);
+      if (Platform.OS === 'web') {
+        window.alert('Assessment submitted successfully!');
+        router.back();
+      } else {
+        Alert.alert('Success', 'Assessment submitted successfully!', [
+          { text: 'OK', onPress: () => router.back() }
+        ]);
+      }
     } catch (error: any) {
       console.error('Error submitting form:', error);
       Alert.alert('Error', error.response?.data?.detail || 'Failed to submit assessment');
