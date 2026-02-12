@@ -22,16 +22,16 @@ import { DirhamSymbol } from '../../components/DirhamSymbol';
 
 const screenWidth = Dimensions.get('window').width;
 
-// Currency display component with Dirham symbol
-const CurrencyValue: React.FC<{ value: number; size?: number; color?: string; style?: any }> = ({ 
+// Currency display component with Dirham symbol (always black)
+const CurrencyValue: React.FC<{ value: number; size?: number; textColor?: string; style?: any }> = ({ 
   value, 
   size = 14, 
-  color = '#D4AF37',
+  textColor = '#D4AF37',
   style 
 }) => (
   <View style={[{ flexDirection: 'row', alignItems: 'center' }, style]}>
-    <DirhamSymbol size={size} color={color} />
-    <Text style={{ fontSize: size, color, marginLeft: 2, fontWeight: 'bold' }}>
+    <DirhamSymbol size={size} />
+    <Text style={{ fontSize: size, color: textColor, marginLeft: 2, fontWeight: 'bold' }}>
       {value.toLocaleString()}
     </Text>
   </View>
