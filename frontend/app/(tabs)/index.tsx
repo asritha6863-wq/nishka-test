@@ -355,7 +355,7 @@ export default function Home() {
                 )}
                 <View style={styles.chartNoteContainer}>
                   <Text style={styles.chartNoteText}>Values in </Text>
-                  <DirhamSymbol size={10} color="#666" />
+                  <DirhamSymbol size={10} />
                   <Text style={styles.chartNoteText}> thousands</Text>
                 </View>
               </View>
@@ -471,7 +471,7 @@ export default function Home() {
                 )}
                 <View style={styles.chartNoteContainer}>
                   <Text style={styles.chartNoteText}>Values in </Text>
-                  <DirhamSymbol size={10} color="#666" />
+                  <DirhamSymbol size={10} />
                   <Text style={styles.chartNoteText}> thousands</Text>
                 </View>
               </View>
@@ -570,7 +570,7 @@ export default function Home() {
                 )}
                 <View style={styles.chartNoteContainer}>
                   <Text style={styles.chartNoteText}>Values in </Text>
-                  <DirhamSymbol size={10} color="#666" />
+                  <DirhamSymbol size={10} />
                   <Text style={styles.chartNoteText}> thousands</Text>
                 </View>
               </View>
