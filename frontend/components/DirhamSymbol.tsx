@@ -20,10 +20,10 @@ export const DirhamSymbol: React.FC<DirhamSymbolProps> = ({
         { 
           width: size, 
           height: size,
-          tintColor: color,
         },
         style
       ]}
+      tintColor={color}
       resizeMode="contain"
     />
   );
