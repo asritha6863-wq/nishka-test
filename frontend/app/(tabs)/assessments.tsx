@@ -207,7 +207,7 @@ export default function Assessments() {
                 >
                   <View style={styles.formCardHeader}>
                     <View style={styles.formIcon}>
-                      <Ionicons name="document-text" size={24} color={Colors.gold} />
+                      <Ionicons name="document-text" size={24} color={Colors.primary} />
                     </View>
                     <View style={styles.formInfo}>
                       <Text style={styles.formTitle}>{form.form_title || form.title || 'Assessment Form'}</Text>
@@ -233,7 +233,7 @@ export default function Assessments() {
                     <Text style={styles.tapToFill}>
                       {form.status === 'completed' ? 'View Submission' : 'Tap to fill'}
                     </Text>
-                    <Ionicons name="chevron-forward" size={20} color={Colors.gold} />
+                    <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
                   </View>
                 </TouchableOpacity>
               ))
@@ -297,7 +297,7 @@ export default function Assessments() {
 
                   <View style={styles.reviewCardFooter}>
                     <Text style={styles.tapToReview}>Tap to review</Text>
-                    <Ionicons name="chevron-forward" size={20} color={Colors.gold} />
+                    <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
                   </View>
                 </TouchableOpacity>
               ))
