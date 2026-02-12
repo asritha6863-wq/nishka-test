@@ -277,11 +277,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Sales</Text>
-                    <Text style={styles.achievementValue}>AED {(salesData.total_sales || 0).toLocaleString()}</Text>
+                    <Text style={styles.achievementValue}>د.إ{(salesData.total_sales || 0).toLocaleString()}</Text>
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Target</Text>
-                    <Text style={styles.achievementValueSmall}>AED {(salesData.total_target || 0).toLocaleString()}</Text>
+                    <Text style={styles.achievementValueSmall}>د.إ{(salesData.total_target || 0).toLocaleString()}</Text>
                   </View>
                 </View>
                 
@@ -307,7 +307,7 @@ export default function Home() {
                 <Ionicons name="wallet" size={32} color="#D4AF37" />
                 <View style={styles.earningsInfo}>
                   <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
-                  <Text style={styles.earningsValue}>AED {(salesData.total_incentive || 0).toLocaleString()}</Text>
+                  <Text style={styles.earningsValue}>د.إ{(salesData.total_incentive || 0).toLocaleString()}</Text>
                 </View>
               </View>
             </View>
@@ -324,7 +324,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <Text style={styles.categoryValue}>AED {(cat.sales || 0).toLocaleString()}</Text>
+                      <Text style={styles.categoryValue}>د.إ{(cat.sales || 0).toLocaleString()}</Text>
                     </View>
                   ))}
                 </View>
@@ -353,7 +353,7 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No sales data available</Text>
                 )}
-                <Text style={styles.chartNote}>Values in AED thousands</Text>
+                <Text style={styles.chartNote}>Values in د.إthousands</Text>
               </View>
             </View>
 
@@ -382,7 +382,7 @@ export default function Home() {
                         >
                           <Text style={styles.rankNumber}>#{i + 1}</Text>
                           <Text style={styles.rankName}>{r.name}</Text>
-                          <Text style={styles.rankSales}>AED {(r.total_sales || 0).toLocaleString()}</Text>
+                          <Text style={styles.rankSales}>د.إ{(r.total_sales || 0).toLocaleString()}</Text>
                         </View>
                       ))}
                     </View>
@@ -403,11 +403,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Store Sales</Text>
-                    <Text style={styles.achievementValue}>AED {(storeSales.total_sales || 0).toLocaleString()}</Text>
+                    <Text style={styles.achievementValue}>د.إ{(storeSales.total_sales || 0).toLocaleString()}</Text>
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Store Target</Text>
-                    <Text style={styles.achievementValueSmall}>AED {(storeSales.store_target || 0).toLocaleString()}</Text>
+                    <Text style={styles.achievementValueSmall}>د.إ{(storeSales.store_target || 0).toLocaleString()}</Text>
                   </View>
                 </View>
                 
@@ -437,7 +437,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <Text style={styles.categoryValue}>AED {(cat.sales || 0).toLocaleString()}</Text>
+                      <Text style={styles.categoryValue}>د.إ{(cat.sales || 0).toLocaleString()}</Text>
                     </View>
                   ))}
                 </View>
@@ -465,7 +465,7 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No employee data</Text>
                 )}
-                <Text style={styles.chartNote}>Values in AED thousands</Text>
+                <Text style={styles.chartNote}>Values in د.إthousands</Text>
               </View>
             </View>
 
@@ -491,8 +491,8 @@ export default function Home() {
                       <Text style={styles.employeeId}>{emp.employee_id}</Text>
                     </View>
                     <View style={styles.employeeSales}>
-                      <Text style={styles.employeeSalesValue}>AED {(emp.sales || 0).toLocaleString()}</Text>
-                      <Text style={styles.employeeIncentive}>+AED {(emp.incentive || 0).toLocaleString()}</Text>
+                      <Text style={styles.employeeSalesValue}>د.إ{(emp.sales || 0).toLocaleString()}</Text>
+                      <Text style={styles.employeeIncentive}>+د.إ{(emp.incentive || 0).toLocaleString()}</Text>
                     </View>
                   </View>
                 ))}
@@ -528,9 +528,9 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
               <View style={styles.totalRetailCard}>
-                <Text style={styles.totalRetailValue}>AED {(totalRetailSales.total_sales || 0).toLocaleString()}</Text>
+                <Text style={styles.totalRetailValue}>د.إ{(totalRetailSales.total_sales || 0).toLocaleString()}</Text>
                 <Text style={styles.totalRetailLabel}>
-                  Total Incentives: AED {(totalRetailSales.total_incentive || 0).toLocaleString()}
+                  Total Incentives: د.إ{(totalRetailSales.total_incentive || 0).toLocaleString()}
                 </Text>
               </View>
             </View>
@@ -556,7 +556,7 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No store data</Text>
                 )}
-                <Text style={styles.chartNote}>Values in AED thousands</Text>
+                <Text style={styles.chartNote}>Values in د.إthousands</Text>
               </View>
             </View>
 
@@ -574,7 +574,7 @@ export default function Home() {
                       <Text style={styles.storeId}>{store.branch_id}</Text>
                     </View>
                     <View style={styles.storeSales}>
-                      <Text style={styles.storeSalesValue}>AED {(store.sales || 0).toLocaleString()}</Text>
+                      <Text style={styles.storeSalesValue}>د.إ{(store.sales || 0).toLocaleString()}</Text>
                     </View>
                   </View>
                 ))}
@@ -593,7 +593,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <Text style={styles.categoryValue}>AED {(cat.sales || 0).toLocaleString()}</Text>
+                      <Text style={styles.categoryValue}>د.إ{(cat.sales || 0).toLocaleString()}</Text>
                     </View>
                   ))}
                 </View>
