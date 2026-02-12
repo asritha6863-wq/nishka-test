@@ -1283,6 +1283,17 @@ async def submit_form_for_approval(form_id: str, submitted_by: str):
         }}
     )
     
+    # Notify COO about new form pending approval
+    form_title = form.get("title", "Assessment Form")
+    await create_notification(
+        recipient_role="coo",
+        title="Form Pending Approval",
+        message=f"A new form '{form_title}' is pending your approval.",
+        notification_type="form_pending_approval",
+        reference_type="form",
+        reference_id=form_id
+    )
+    
     return {"message": "Form submitted for approval", "status": "pending_approval"}
 
 # COO Approves or Rejects Form
