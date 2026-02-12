@@ -31,6 +31,7 @@ export default function Home() {
   const [ranking, setRanking] = useState<any>(null);
   const [storeSales, setStoreSales] = useState<any>(null);
   const [totalRetailSales, setTotalRetailSales] = useState<any>(null);
+  const [hrDashboard, setHrDashboard] = useState<any>(null);
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
 
   const performLogout = async () => {
