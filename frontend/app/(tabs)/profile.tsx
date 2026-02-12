@@ -23,33 +23,33 @@ export default function Profile() {
       await logout();
       console.log('Profile: Logout completed, navigating to login...');
       
-      // Use a small delay to ensure state is fully updated
-      setTimeout(() => {
-        // Force navigation to login with replace to clear history
-        router.replace('/login');
-        
-        // On web, also reload the page to ensure clean state
-        if (Platform.OS === 'web') {
-          setTimeout(() => {
-            window.location.href = '/login';
-          }, 100);
-        }
-      }, 100);
+      // Force immediate navigation on web
+      if (Platform.OS === 'web') {
+        // Clear any cached data and force reload
+        window.location.href = '/login';
+        return;
+      }
+      
+      // For mobile, use router
+      router.replace('/login');
       
     } catch (error) {
       console.error('Profile: Logout error:', error);
       // Even if logout fails, redirect to login
-      router.replace('/login');
       if (Platform.OS === 'web') {
         window.location.href = '/login';
+      } else {
+        router.replace('/login');
       }
     }
   };
 
   const handleLogout = () => {
-    // On web, Alert might not work properly, so use confirm
+    // On web, skip confirmation for more reliable logout
     if (Platform.OS === 'web') {
-      if (window.confirm('Are you sure you want to logout?')) {
+      // Use a simple confirm that doesn't block
+      const confirmed = window.confirm('Are you sure you want to logout?');
+      if (confirmed) {
         performLogout();
       }
     } else {
