@@ -13,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { dashboardAPI, assessmentAPI } from '../../services/api';
+import { dashboardAPI, assessmentAPI, targetAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { BarChart } from 'react-native-gifted-charts';
 
@@ -25,6 +25,7 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [recentAssessments, setRecentAssessments] = useState<any[]>([]);
+  const [targets, setTargets] = useState<any[]>([]);
 
   // Perform logout action
   const performLogout = async () => {
@@ -74,6 +75,23 @@ export default function Home() {
         setRecentAssessments(assessmentsRes.data.slice(0, 3));
       }
       setDashboardData(response.data);
+      
+      // Load targets for the current month (for employees, managers, directors)
+      if (['employee', 'manager', 'director', 'hod'].includes(user.role)) {
+        try {
+          const currentMonth = new Date().getMonth() + 1;
+          const currentYear = new Date().getFullYear();
+          const targetsRes = await targetAPI.getEmployeeTargets(user.employee_id);
+          // Filter for current month/year
+          const currentTargets = targetsRes.data.filter((t: any) => 
+            t.month === currentMonth && t.year === currentYear
+          );
+          setTargets(currentTargets);
+        } catch (err) {
+          console.log('No targets found');
+          setTargets([]);
+        }
+      }
     } catch (error) {
       console.error('Error loading dashboard:', error);
     } finally {
