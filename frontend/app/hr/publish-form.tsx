@@ -341,7 +341,7 @@ export default function PublishForm() {
           )}
 
           <Text style={styles.showingText}>
-            Showing {filteredEmployees.length} employee(s)
+            Showing {filteredEmployees.length} user(s)
             {filterDepartment !== 'all' ? ` in ${filterDepartment}` : ''}
           </Text>
           
@@ -361,7 +361,8 @@ export default function PublishForm() {
                   <View style={styles.employeeDetails}>
                     <Text style={styles.employeeName}>{employee.name}</Text>
                     <Text style={styles.employeeMeta}>
-                      {employee.employee_id} • {employee.branch_id}
+                      {employee.employee_id} • {employee.role?.toUpperCase() || 'EMPLOYEE'}
+                      {employee.branch_id ? ` • ${employee.branch_id}` : ''}
                     </Text>
                   </View>
                 </View>
