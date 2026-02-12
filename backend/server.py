@@ -881,6 +881,28 @@ async def delete_form(form_id: str):
         raise HTTPException(status_code=404, detail="Form not found")
     return {"message": "Form deleted successfully"}
 
+@api_router.get("/forms/{form_id}/questions")
+async def get_form_questions(form_id: str):
+    """Get all questions for a specific form"""
+    questions = await db.questions.find({"form_id": form_id}).to_list(100)
+    result = []
+    for q in questions:
+        q["id"] = str(q["_id"])
+        q.pop("_id")
+        result.append(q)
+    return result
+
+@api_router.get("/responses/employee/{employee_id}")
+async def get_employee_responses(employee_id: str):
+    """Get all responses submitted by an employee"""
+    responses = await db.responses.find({"employee_id": employee_id}).to_list(100)
+    result = []
+    for r in responses:
+        r["id"] = str(r["_id"])
+        r.pop("_id")
+        result.append(r)
+    return result
+
 @api_router.get("/forms/assigned/{employee_id}")
 async def get_assigned_forms(employee_id: str):
     """Get all forms assigned to a specific employee that they need to fill"""
