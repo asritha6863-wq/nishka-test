@@ -1851,10 +1851,19 @@ async def get_pending_responses(employee_id: str):
                 if emp_response and not mgr_response:
                     form = await db.forms.find_one({"form_id": assignment["form_id"]})
                     employee = await db.users.find_one({"employee_id": emp_id})
+                    # Include response_id for navigation to review screen
                     pending.append({
                         "form": form,
                         "employee": {"employee_id": emp_id, "name": employee["name"]},
-                        "assignment": assignment
+                        "assignment": assignment,
+                        "response_id": emp_response.get("response_id"),
+                        "employee_response": {
+                            "response_id": emp_response.get("response_id"),
+                            "answers": emp_response.get("answers", []),
+                            "comments": emp_response.get("comments"),
+                            "total_score": emp_response.get("total_score"),
+                            "submitted_at": str(emp_response.get("submitted_at", ""))
+                        }
                     })
     
     elif user["role"] == "director":
