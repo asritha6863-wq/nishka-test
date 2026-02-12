@@ -110,6 +110,36 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - Sales by Category breakdown on all dashboards
 - Department management
 
+### Session: Feb 12, 2026 (Current Fork)
+
+**P0 - Assessment Scoring & Target Distribution (COMPLETED)**
+- **Backend** (`/app/backend/server.py`):
+  - New models: `StoreTarget`, `StoreTargetCreate`, `StoreTargetBulkCreate`, `EmployeeTarget`, `EmployeeTargetAssign`, `ScoreResult`
+  - Store Target APIs:
+    - `POST /api/store-targets` - HR sets target for a store/branch/question
+    - `POST /api/store-targets/bulk` - HR bulk creates/updates store targets
+    - `GET /api/store-targets/form/{form_id}` - Get all targets for a form
+    - `GET /api/store-targets/branch/{branch_id}` - Get targets for a branch
+    - `DELETE /api/store-targets/{store_target_id}` - Delete target + distributions
+  - Employee Target Distribution APIs:
+    - `POST /api/employee-targets/distribute` - Director distributes to employees
+    - `GET /api/employee-targets/branch/{branch_id}` - Get branch distributions
+    - `GET /api/employee-targets/employee/{employee_id}` - Get individual targets
+    - `GET /api/store-targets/{id}/distribution-summary` - Summary with remaining
+  - Score Calculation APIs:
+    - `POST /api/scores/calculate` - Calculate `(Achievement / Target) * Weightage` (capped at 120%)
+    - `GET /api/scores/store-summary/{branch_id}` - All employees' scores in a store
+- **Frontend**:
+  - New API functions: `storeTargetAPI`, `employeeTargetAPI`, `scoresAPI` in `/app/frontend/services/api.ts`
+  - New HR page: `/app/frontend/app/hr/store-targets.tsx` - Set store-level targets per form/month/branch
+  - New Director page: `/app/frontend/app/director/distribute-targets.tsx` - Distribute targets to team with even-split
+  - Added "Store Targets" card to HR Panel (`hr.tsx`)
+  - Added "Distribute Targets" action to Director view in Assessments tab
+  - Updated `_layout.tsx` with new routes
+- **Scoring Logic**: `Score = (Achievement / Target) * Weightage`, achievement capped at 120%
+- **Target Flow**: HR sets store total → Director splits to employees → Score auto-calculated
+- **Testing**: 100% pass rate (18/18 backend, all frontend pages verified)
+
 ---
 
 ## Architecture
@@ -174,10 +204,12 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ### P0 (Critical)
 - [x] HR Additional Metrics UI
+- [x] Assessment Scoring & Target Distribution (Feb 12, 2026)
 
 ### P1 (High)
 - [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms
 - [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
+- [ ] HR Panel Light Theme - Update hr.tsx to match app-wide light theme
 
 ### P2 (Medium)
 - [ ] Excel Export functionality for HR
