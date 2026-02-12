@@ -156,33 +156,13 @@ export default function ReviewForm() {
 
   const handleSubmitReview = async () => {
     if (!reviewerComments.trim()) {
-      Alert.alert('Required', 'Please add your review comments before submitting.');
+      showMessage('warning', 'Please add your review comments before submitting.');
       return;
     }
 
-    const confirmSubmit = () => {
-      submitReview();
-    };
-
-    const nextReviewer = getNextReviewerLabel();
-    const message = nextReviewer === 'Final Approval' 
-      ? 'This will be the final approval for this assessment.'
-      : `This review will be sent to ${nextReviewer}.`;
-
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Submit review? ${message}`)) {
-        confirmSubmit();
-      }
-    } else {
-      Alert.alert(
-        'Submit Review',
-        message,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Submit', onPress: confirmSubmit },
-        ]
-      );
-    }
+    // Submit directly without confirmation dialog (mobile Alert.alert was causing issues)
+    console.log('[ReviewForm] Submitting review...');
+    await submitReview();
   };
 
   const submitReview = async () => {
@@ -204,27 +184,20 @@ export default function ReviewForm() {
         reviewed_at: new Date().toISOString()
       };
 
+      console.log('[ReviewForm] Review data:', JSON.stringify(reviewData));
       await api.post(`/responses/${responseId}/review`, reviewData);
       
       const successMsg = nextStatus === 'approved' 
         ? 'Assessment has been approved!' 
         : `Review submitted. Sent to ${getNextReviewerLabel()}.`;
       
-      if (Platform.OS === 'web') {
-        window.alert(successMsg);
+      showMessage('success', successMsg, false);
+      setTimeout(() => {
         router.back();
-      } else {
-        Alert.alert('Success', successMsg, [
-          { text: 'OK', onPress: () => router.back() }
-        ]);
-      }
+      }, 1500);
     } catch (error: any) {
-      console.error('Error submitting review:', error);
-      if (Platform.OS === 'web') {
-        window.alert(error.response?.data?.detail || 'Failed to submit review');
-      } else {
-        Alert.alert('Error', error.response?.data?.detail || 'Failed to submit review');
-      }
+      console.error('[ReviewForm] Error submitting review:', error);
+      showMessage('error', error.response?.data?.detail || error.message || 'Failed to submit review');
     } finally {
       setSubmitting(false);
     }
