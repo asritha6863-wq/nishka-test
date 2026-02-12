@@ -2232,20 +2232,52 @@ async def get_pending_responses(employee_id: str):
 # Dashboard Routes
 @api_router.get("/dashboard/hr")
 async def get_hr_dashboard():
+    # Count by role
     total_employees = await db.users.count_documents({"role": "employee"})
     total_managers = await db.users.count_documents({"role": "manager"})
     total_directors = await db.users.count_documents({"role": "director"})
+    total_hod = await db.users.count_documents({"role": "hod"})
+    total_hr = await db.users.count_documents({"role": "hr"})
+    total_coo = await db.users.count_documents({"role": "coo"})
+    
+    # Organization stats
     total_branches = await db.branches.count_documents({})
-    total_forms = await db.forms.count_documents({"status": "published"})
-    total_responses = await db.responses.count_documents({"status": "submitted"})
+    total_departments = await db.departments.count_documents({"is_active": True})
+    
+    # Assessment stats
+    total_forms = await db.forms.count_documents({})
+    published_forms = await db.forms.count_documents({"status": "published"})
+    pending_approval_forms = await db.forms.count_documents({"status": "pending_approval"})
+    total_responses = await db.responses.count_documents({})
+    pending_responses = await db.responses.count_documents({"status": {"$in": ["pending_manager_review", "pending_director_review", "pending_coo_review"]}})
+    
+    # Grand total of all users
+    grand_total = total_employees + total_managers + total_directors + total_hod + total_hr + total_coo
     
     return {
-        "total_employees": total_employees,
-        "total_managers": total_managers,
-        "total_directors": total_directors,
-        "total_branches": total_branches,
-        "total_forms": total_forms,
-        "total_responses": total_responses
+        "employee_stats": {
+            "total": grand_total,
+            "by_role": {
+                "employee": total_employees,
+                "manager": total_managers,
+                "director": total_directors,
+                "hod": total_hod,
+                "hr": total_hr,
+                "coo": total_coo
+            }
+        },
+        "organization": {
+            "branches": total_branches,
+            "departments": total_departments
+        },
+        "assessment_stats": {
+            "total_forms": total_forms,
+            "published_forms": published_forms,
+            "pending_approval": pending_approval_forms,
+            "total_responses": total_responses,
+            "pending_assessments": pending_responses,
+            "pending_reviews": pending_responses
+        }
     }
 
 @api_router.get("/dashboard/employee/{employee_id}")
