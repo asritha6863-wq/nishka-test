@@ -554,10 +554,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: Colors.white,
+  },
   selectAllButtonDisabled: {
     opacity: 0.5,
-  },
-
   },
   filterContainer: {
     marginBottom: 16,
