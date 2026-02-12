@@ -367,9 +367,17 @@ export default function Home() {
               <View style={styles.employeeList}>
                 {storeSales.employee_breakdown?.map((emp: any, i: number) => (
                   <View key={emp.employee_id} style={styles.employeeItem}>
-                    <View style={styles.employeeRank}>
-                      <Text style={styles.employeeRankText}>#{i + 1}</Text>
-                    </View>
+                    {/* Profile Picture or Rank */}
+                    {emp.profile_picture ? (
+                      <Image 
+                        source={{ uri: emp.profile_picture }} 
+                        style={styles.employeeAvatar}
+                      />
+                    ) : (
+                      <View style={styles.employeeRank}>
+                        <Text style={styles.employeeRankText}>#{i + 1}</Text>
+                      </View>
+                    )}
                     <View style={styles.employeeInfo}>
                       <Text style={styles.employeeName}>{emp.name}</Text>
                       <Text style={styles.employeeId}>{emp.employee_id}</Text>
