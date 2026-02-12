@@ -86,7 +86,7 @@ export default function FillForm() {
       if (q.question_type === 'rating' || q.question_type === 'number') {
         return !answer || answer === 0;
       }
-      return !answer || answer.trim() === '';
+      return !answer || answer.toString().trim() === '';
     });
 
     if (unanswered.length > 0) {
@@ -94,24 +94,9 @@ export default function FillForm() {
       return;
     }
 
-    const confirmSubmit = () => {
-      submitForm();
-    };
-
-    if (Platform.OS === 'web') {
-      if (window.confirm('Submit this assessment? It will be sent to your reviewer.')) {
-        confirmSubmit();
-      }
-    } else {
-      Alert.alert(
-        'Submit Assessment',
-        'Submit this assessment? It will be sent to your reviewer.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Submit', onPress: confirmSubmit },
-        ]
-      );
-    }
+    // Submit directly without confirmation dialog (mobile Alert.alert was causing issues)
+    console.log('Submitting form...');
+    await submitForm();
   };
 
   const submitForm = async () => {
