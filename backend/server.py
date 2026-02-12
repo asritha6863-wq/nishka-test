@@ -2147,6 +2147,74 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
         "daily_breakdown": list(daily_data.values())
     }
 
+# ========== HR DASHBOARD ==========
+@app.get("/api/dashboard/hr")
+async def get_hr_dashboard():
+    """Get HR dashboard statistics - employee counts, department stats, pending assessments"""
+    
+    # Total employees by role
+    users = await db.users.find().to_list(1000)
+    role_counts = {}
+    dept_counts = {}
+    
+    for u in users:
+        role = u.get("role", "unknown")
+        dept = u.get("department", "Unassigned")
+        
+        role_counts[role] = role_counts.get(role, 0) + 1
+        dept_counts[dept] = dept_counts.get(dept, 0) + 1
+    
+    # Pending assessments (forms assigned but not submitted)
+    total_targets = await db.targets.count_documents({})
+    completed_responses = await db.responses.count_documents({"status": {"$in": ["submitted", "approved"]}})
+    pending_assessments = total_targets - completed_responses if total_targets > completed_responses else 0
+    
+    # Recent responses pending review
+    pending_reviews = await db.responses.count_documents({"status": "pending_review"})
+    
+    # Forms count
+    total_forms = await db.forms.count_documents({})
+    published_forms = await db.forms.count_documents({"status": "published"})
+    
+    # Branches count  
+    total_branches = await db.branches.count_documents({})
+    
+    # Departments count
+    total_departments = await db.departments.count_documents({"is_active": True})
+    
+    # Recent activity - last 5 responses
+    recent_responses = await db.responses.find().sort("submitted_at", -1).limit(5).to_list(5)
+    recent_activity = []
+    for r in recent_responses:
+        user = await db.users.find_one({"employee_id": r.get("employee_id")})
+        form = await db.forms.find_one({"form_id": r.get("form_id")})
+        recent_activity.append({
+            "type": "assessment",
+            "employee_name": user.get("name") if user else "Unknown",
+            "form_name": form.get("name") if form else "Unknown Form",
+            "status": r.get("status"),
+            "date": r.get("submitted_at").isoformat() if r.get("submitted_at") else None
+        })
+    
+    return {
+        "employee_stats": {
+            "total": len(users),
+            "by_role": role_counts,
+            "by_department": dept_counts
+        },
+        "assessment_stats": {
+            "total_forms": total_forms,
+            "published_forms": published_forms,
+            "pending_assessments": pending_assessments,
+            "pending_reviews": pending_reviews
+        },
+        "organization": {
+            "branches": total_branches,
+            "departments": total_departments
+        },
+        "recent_activity": recent_activity
+    }
+
 # Include the router
 app.include_router(api_router)
 
