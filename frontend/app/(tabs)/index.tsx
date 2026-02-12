@@ -107,10 +107,14 @@ export default function Home() {
   };
 
   const loadDashboard = async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
 
     try {
       const role = user.role;
+      console.log('Loading dashboard for role:', role);
       
       // Employee Dashboard - Own sales & ranking only
       if (role === 'employee') {
