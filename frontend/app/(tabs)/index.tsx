@@ -309,7 +309,7 @@ export default function Home() {
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Target</Text>
-                    <CurrencyValue value={salesData.total_target || 0} size={18} textColor="#fff" />
+                    <CurrencyValue value={salesData.total_target || 0} size={18} />
                   </View>
                 </View>
                 
@@ -335,7 +335,7 @@ export default function Home() {
                 <Ionicons name="wallet" size={32} textColor="#D4AF37" />
                 <View style={styles.earningsInfo}>
                   <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
-                  <CurrencyValue value={salesData.total_incentive || 0} size={28} textColor="#4CAF50" />
+                  <CurrencyValue value={salesData.total_incentive || 0} size={28} />
                 </View>
               </View>
             </View>
@@ -352,7 +352,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} textColor="#D4AF37" />
+                      <CurrencyValue value={cat.sales || 0} size={14} />
                     </View>
                   ))}
                 </View>
@@ -469,7 +469,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} textColor="#D4AF37" />
+                      <CurrencyValue value={cat.sales || 0} size={14} />
                     </View>
                   ))}
                 </View>
@@ -637,7 +637,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} textColor="#D4AF37" />
+                      <CurrencyValue value={cat.sales || 0} size={14} />
                     </View>
                   ))}
                 </View>
