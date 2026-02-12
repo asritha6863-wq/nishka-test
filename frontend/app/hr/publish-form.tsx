@@ -171,7 +171,8 @@ export default function PublishForm() {
         user?.employee_id || ''
       );
       
-      showAlert('Success', `Form published to ${selectedEmployees.length} user(s)!`, () => router.back());
+      // Use router.replace to force a fresh mount of the forms list page
+      showAlert('Success', `Form published to ${selectedEmployees.length} user(s)!`, () => router.replace('/hr/forms'));
     } catch (error: any) {
       console.error('Publish error:', error);
       const errorMsg = error.response?.data?.detail || error.message || 'Failed to publish form';
