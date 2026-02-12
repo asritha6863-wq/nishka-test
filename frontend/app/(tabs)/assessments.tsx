@@ -154,7 +154,7 @@ export default function Assessments() {
             <Ionicons 
               name="document-text" 
               size={18} 
-              color={activeTab === 'my' ? Colors.gold : Colors.textSecondary} 
+              color={activeTab === 'my' ? Colors.primary : Colors.textSecondary} 
             />
             <Text style={[styles.tabText, activeTab === 'my' && styles.activeTabText]}>
               My Forms
@@ -167,7 +167,7 @@ export default function Assessments() {
             <Ionicons 
               name="checkmark-circle" 
               size={18} 
-              color={activeTab === 'review' ? Colors.gold : Colors.textSecondary} 
+              color={activeTab === 'review' ? Colors.primary : Colors.textSecondary} 
             />
             <Text style={[styles.tabText, activeTab === 'review' && styles.activeTabText]}>
               Pending Review
@@ -184,7 +184,7 @@ export default function Assessments() {
       <ScrollView
         style={styles.scrollView}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.gold} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
         {/* My Forms Tab */}
