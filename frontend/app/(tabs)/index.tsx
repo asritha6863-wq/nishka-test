@@ -1154,4 +1154,43 @@ const styles = StyleSheet.create({
     marginTop: 8,
     fontWeight: '600',
   },
+  // Category Breakdown Styles
+  categoryContainer: {
+    backgroundColor: '#16213e',
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  categoryItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
+  },
+  categoryColor: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    marginRight: 12,
+  },
+  categoryInfo: {
+    flex: 1,
+  },
+  categoryName: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  categoryPercentage: {
+    color: '#888',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  categoryValue: {
+    color: '#D4AF37',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
 });
