@@ -440,7 +440,7 @@ const styles = StyleSheet.create({
   },
   questionText: {
     fontSize: 15,
-    color: Colors.white,
+    color: Colors.textPrimary,
     lineHeight: 22,
     marginBottom: 16,
   },
