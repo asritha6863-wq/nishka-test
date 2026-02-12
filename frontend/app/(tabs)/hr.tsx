@@ -157,6 +157,21 @@ export default function HRPanel() {
             </View>
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionCard}
+            onPress={() => router.push('/hr/store-targets')}
+            data-testid="store-targets-btn"
+          >
+            <View style={styles.actionIconContainer}>
+              <Ionicons name="flag-outline" size={32} color="#E91E63" />
+            </View>
+            <View style={styles.actionContent}>
+              <Text style={styles.actionTitle}>Store Targets</Text>
+              <Text style={styles.actionSubtitle}>Set monthly targets per store</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={24} color={Colors.textDisabled} />
+          </TouchableOpacity>
         </View>
 
         {/* System Overview */}
