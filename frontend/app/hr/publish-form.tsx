@@ -147,12 +147,16 @@ export default function PublishForm() {
   const performPublish = async () => {
     setPublishing(true);
     try {
+      // Convert dates to ISO strings for proper serialization
+      const startDateISO = new Date(startDate).toISOString();
+      const endDateISO = new Date(endDate).toISOString();
+      
       console.log('Publishing form:', {
         form_id,
         assigned_to: selectedEmployees,
         target_departments: [filterDepartment],
-        start_date: startDate,
-        end_date: endDate,
+        start_date: startDateISO,
+        end_date: endDateISO,
       });
       
       await formAPI.publishForm(
@@ -161,8 +165,8 @@ export default function PublishForm() {
           form_id: form_id as string,
           assigned_to: selectedEmployees,
           target_departments: [filterDepartment],
-          start_date: new Date(startDate),
-          end_date: new Date(endDate),
+          start_date: startDateISO,
+          end_date: endDateISO,
         },
         user?.employee_id || ''
       );
@@ -170,7 +174,8 @@ export default function PublishForm() {
       showAlert('Success', `Form published to ${selectedEmployees.length} user(s)!`, () => router.back());
     } catch (error: any) {
       console.error('Publish error:', error);
-      showAlert('Error', error.response?.data?.detail || 'Failed to publish form');
+      const errorMsg = error.response?.data?.detail || error.message || 'Failed to publish form';
+      showAlert('Error', errorMsg);
     } finally {
       setPublishing(false);
     }
