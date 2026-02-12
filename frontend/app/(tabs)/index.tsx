@@ -305,7 +305,7 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Sales</Text>
-                    <CurrencyValue value={salesData.total_sales || 0} size={28} textColor="#D4AF37" />
+                    <CurrencyValue value={salesData.total_sales || 0} size={28} />
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Target</Text>
