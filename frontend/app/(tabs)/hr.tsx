@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -44,13 +44,7 @@ export default function HRPanel() {
     }
   };
 
-  useEffect(() => { loadDashboard(); }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadDashboard();
-    }, [])
-  );
+  useEffect(() => { loadDashboard(); }, [user]);
 
   const onRefresh = () => {
     setRefreshing(true);
