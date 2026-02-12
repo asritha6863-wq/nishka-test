@@ -1,70 +1,70 @@
-<analysis>
-<original_problem_statement>
-The user, Javeed (COO of Nishka Jewellery), requires a comprehensive, multi-level employee performance management system.
+<analysis>**original_problem_statement**: The user, Javeed (COO of Nishka Jewellery), requires a comprehensive, multi-level employee performance management system.
 
 **LATEST PRODUCT REQUIREMENTS:**
 
 1.  **Graphical Dashboards (Role-Based):**
     *   Dashboards for Employee, Store Director, COO/HOD/Chairman showing relevant sales data.
-    *   **Sales dashboards must be broken down by product category** (e.g., Gold, Diamond, Studded, etc.).
-    *   **HR requires a dedicated, non-sales dashboard** showing organizational stats (employee count, assessment status, etc.).
-    *   HR should be able to manually enter non-ERP metrics like Google Reviews and Leads.
+    *   The currency is the UAE Dirham, using a black SVG logo.
+    *   HR has a non-sales dashboard for organizational stats.
+    *   HR can manually enter non-ERP metrics.
 
-2.  **User Management:**
-    *   HR should be able to upload a **profile picture** when creating a new employee.
-    *   Profile pictures should be displayed on dashboards and in user lists.
-    *   HR needs a Manage Users screen to **view, search, filter, and edit** existing employees, including their profile picture, role, and department.
+2.  **User Management & Permissions:**
+    *   HR manages users and profile pictures.
+    *   Reliable logout functionality.
 
 3.  **Assessment Workflow:**
-    *   HR/COO create and publish assessment forms to specific departments/users.
-    *   Submissions follow a strict, multi-level review chain.
-
-4.  **Permissions & Usability:**
-    *   **Logout functionality must work reliably** on all platforms.
-    *   Role-based visibility for navigation tabs.
-</original_problem_statement>
+    *   **Form Approval:** HR creates a form, COO approves/rejects, HR publishes. The COO can edit before approval and recall published forms.
+    *   **Target Distribution:** HR sets total targets for each store. Store Directors are responsible for dividing and assigning these targets to the employees under them.
+    *   **Performance Scoring Logic:** Employee scores are calculated based on their achievement against a target, multiplied by a predefined weightage for that goal.
+        *   Formula: .
+        *   The achievement value is capped at 120%. For example, if a target is 1000g and the employee achieves 1500g, their achievement is considered 120% (1200g), not 150%.
+        *   If weightage is 10, the max score for that goal is 12.
+        *   This logic applies to both weight-based (e.g., Gold in grams) and value-based (e.g., Gross Profit in currency) targets.
 
 **User's preferred language**: English
 
 **what currently exists?**
-A full-stack Expo (React Native) and FastAPI application. It features role-based graphical dashboards on the Home screen for Employees, Directors, and the COO, which now include a sales breakdown by product category. A new, non-sales dashboard has been implemented for the HR role. The system includes profile picture support, allowing HR to upload images during user creation and editing. A comprehensive Manage Users page allows HR to search, filter, and edit user details. The multi-level assessment review system and department management features are also in place.
+A full-stack Expo (React Native) and FastAPI application featuring role-based dashboards, user management, and a COO Form Approval workflow. The entire application has been successfully migrated to a light theme (pink and white) for better visibility, as requested by the user. A full notification system has been implemented, including backend endpoints, database models, and a frontend bell icon in the header that displays a count of unread notifications. UI enhancements include replacing Career Compass with a 360° symbol and ensuring all currency values are black with proper spacing.
 
 **Last working item**:
--   **Last item agent was working**: The agent just completed implementing the Sales by Category breakdown on the dashboards. The logical next step, based on the user's last request, is to implement the UI for HR to manually enter additional non-ERP metrics.
-    -   **Last item agent was working**: Implement UI for HR to manually enter Additional Metrics (e.g., Google Reviews, Leads). The backend models and API endpoints for this () have already been created as a preparatory step.
-    -   **Status**: NOT STARTED
-    -   **Agent Testing Done**: N
-    -   **Which testing method agent to use?**: both. A new frontend screen for HR will be needed, and the existing backend endpoint will need to be integrated and tested.
+-   **Last item agent was working**: The agent had just finished fixing the UI theme on the , , and  pages to match the new light theme, confirming all pages were visually consistent. The user approved these changes and immediately provided detailed requirements for a new assessment scoring and target distribution system.
+    -   **Status**: NONE (The theme-fixing task is complete, and the new assessment logic task has not yet started).
+    -   **Agent Testing Done**: Y (for the theme fixes via screenshot tool).
+    -   **Which testing method agent to use?**: For the upcoming assessment logic, a combination of backend testing ( or ============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.2, pluggy-1.6.0
+rootdir: /app/frontend
+plugins: anyio-4.12.1
+collected 0 items
+
+============================ no tests ran in 0.08s =============================) and frontend testing () will be needed.
     -   **User Testing Done**: N
 
 **All Pending/In progress Issue list**:
--   **Issue 1**: **HR Form Publishing Failures (P1)**
-    -   **Description**: In a previous session, the HR user reported that forms were STILL NOT SAVING even after multiple fixes. The agent in this session did not revisit this issue, and the user did not provide further feedback on it. It remains potentially unresolved.
-    -   **Status**: USER VERIFICATION PENDING
-    -   **Is recurring issue?**: Y
-    -   **Attempted fixes**: (From previous session) Modified user filtering, fixed department mismatches, replaced web-incompatible .
-    -   **Next debug checklist**:
-        1.  Ask the user to re-test the form publishing workflow to confirm if the issue persists.
-        2.  If it fails, trace the  flow in .
-        3.  Check the browser's developer console (Network tab) for the API request payload and response upon publishing.
-    -   **Why fix this issue and what will be achieved with the fix?**: This is a core workflow for the HR role. Without it, no performance assessments can be initiated.
-    -   **Should Test frontend/backend/both after fix?**: Both.
--   **Issue 2**: **Expo Go QR Code Fails to Connect (P2)**
-    -   **Description**: The user consistently receives an  error when scanning the QR code. This is an external ngrok service issue.
+-   **Issue 1**: **Expo Go QR Code Fails to Connect (P2)**
+    -   **Description**: The user consistently receives an  error when scanning the QR code to test on a mobile device. This is an external ngrok service issue, not an application code bug.
     -   **Status**: BLOCKED
     -   **Attempted fixes**: Service restarts.
-    -   **Next debug checklist**: This is outside the agent's control. The workaround is to always provide the stable preview URL for user testing.
+    -   **Next debug checklist**: This is an environment limitation. The agent should continue to advise the user to test using the web preview URL on their mobile browser as a workaround.
     -   **Why fix this issue and what will be achieved with the fix?**: It would restore the user's preferred mobile testing workflow.
     -   **Should Test frontend/backend/both after fix?**: NA (Environment issue).
+    -   **Is recurring issue?**: Y
 
 **In progress Task List**:
-- None.
+-   None.
 
 **Upcoming and Future Tasks**
 -   **Upcoming Tasks:**
-    -   **P0: Implement HR UI for Additional Metrics:** Create a new screen or modal for the HR role to manually input data for metrics like Google Reviews and Leads. This will use the already-created  endpoint.
-    -   **P1: Enhanced Form Builder:** The current system relies on pre-seeded forms. A UI for HR to dynamically build assessment forms with different question types (ratings, text, etc.) is a critical missing feature.
-    -   **P2: Complete Side-by-Side Review UI:** Implement the final UI on the  screen for reviewers to see an employee's self-rating and their own rating side-by-side. A placeholder exists but needs to be integrated with data.
+    -   **P0: Implement Assessment Scoring & Target Distribution Logic:**
+        -   **Backend**:
+            -   Modify form/assessment models to store , , and .
+            -   Create endpoints for Store Directors to split and assign store-level targets set by HR.
+            -   Implement the scoring calculation  (capped at 120%) when an assessment is evaluated.
+        -   **Frontend**:
+            -   Build a UI for Store Directors to view store targets and assign them to employees.
+            -   Update the assessment form UI to display the calculated scores based on the new logic.
+    -   **P1: Enhanced Form Builder:** Create a UI for HR to dynamically build assessment forms with different question types (ratings, text, target-based).
+    -   **P2: Complete Side-by-Side Review UI:** Implement the final UI on the  screen for reviewers to see an employee's self-rating and their own rating side-by-side.
+
 -   **Future Tasks:**
     -   Implement Quarterly Qualitative Reviews.
     -   Implement Incident Reporting System.
@@ -74,128 +74,102 @@ A full-stack Expo (React Native) and FastAPI application. It features role-based
     -   Implement WhatsApp notifications (BLOCKED on user providing API keys).
 
 **Completed work in this session**
--   **Profile Picture Feature (DONE):**
-    -   Backend:  model updated with  field.
-    -   Frontend:  added. Image upload implemented in  and the new  edit modal.
-    -   Frontend: Pictures are now displayed on the Director's dashboard.
--   **Manage Users Page (DONE):**
-    -   Created a new screen at .
-    -   Features include user search, filtering by role, and a list of all users.
-    -   Implemented an Edit modal to update user details like name, department, and profile picture.
--   **Logout Bug Fix (RESOLVED):**
-    -   Fixed the critical, recurring logout issue by implementing a robust flag-based system using  and a check in  to force redirection.
--   **Login Regression Fix (RESOLVED):**
-    -   Fixed a CORS error that broke login, which was caused by a cached environment variable. Resolved by clearing the Expo cache.
--   **HR-Specific Dashboard (DONE):**
-    -   Created a new backend endpoint .
-    -   Implemented a completely non-sales dashboard for HR in  showing organizational stats (employee counts, assessment status, etc.).
--   **Sales by Category Dashboard (DONE):**
-    -   Backend: Updated sales dashboard endpoints to aggregate and return sales data grouped by product category.
-    -   Frontend: Added a Sales by Category section with colored progress bars to the Employee, Director, and COO dashboards in .
+-   **Full Light Theme Implementation (DONE):**
+    -   Refactored the entire application's color scheme from dark to a light pink/white theme based on user's visual reference.
+    -   Updated  and applied new styles across all pages: ,  (Dashboard), , , and .
+-   **Notification System (DONE):**
+    -   **Backend**: Added  model and API endpoints () to . Integrated notification creation into form workflows (submission, approval, rejection, publish).
+    -   **Frontend**: Added a notification bell icon with an unread count badge to the dashboard header in . Created a new  page.
+-   **UI & UX Enhancements (DONE):**
+    -   Replaced Career Compass text with a 360° symbol on the login page.
+    -   Standardized all currency and numerical values on the dashboard to be black with added spacing for readability by refactoring  and all its call sites in .
+-   **Bug Fixes (DONE):**
+    -   Fixed an issue where the new Dirham SVG symbol was not consistently black.
+    -   Resolved inconsistent theming across different tabs.
 
 **Earlier issues found/mentioned but not fixed**
--   **Issue 1: HR Form Publishing Failures**
-    -   This issue was identified in the previous session and marked for user verification. It was not addressed or re-verified in the current session and remains a potential bug.
-    -   **Debug checklist**: Ask user to re-test. If it fails, check network requests and backend logs during the publish action.
-    -   **Why to solve this issue and what will be achieved with this?**: It is a core feature for the HR role, blocking the entire assessment process.
-    -   **Should Test frontend/backend/both after fix**: Both.
-    -   **Is recurring issue?**: Y
+-   None.
 
 **Known issue recurrence from previous fork**
--   None. The major recurring issue (logout) was resolved in this session.
+-   None.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
--   **Backend**: FastAPI, Pydantic, Motor, MongoDB Aggregation Framework.
--   **Frontend**: React Native with Expo, Expo Router, TypeScript, .
--   **Image Handling**:  for selecting images, base64 encoding for storage in MongoDB.
--   **State Management Fix**: Implemented a robust logout fix using an  flag () checked at the root layout level () to prevent navigation caching issues.
--   **Environment Debugging**: Resolved a critical CORS issue by clearing the Expo cache ([10:40:10] Starting project at /app/frontend).
+-   **Full-Stack Feature Implementation**: Built a notification system from the ground up, involving backend models and routes (FastAPI) and frontend UI/state management (React Native).
+-   **Application-Wide Theming**: Executed a major UI overhaul from a dark to a light theme by modifying a central  constant file and updating styles across all application screens.
+-   **Component Refactoring**: Modified the  component to enforce a specific style (black text, spacing) and removed the  prop, updating all call sites across the app to reflect this change.
+-   **Backend Logic Integration**: Modified existing API endpoints (e.g., form publishing) to call a new helper function () to trigger cross-feature functionality.
 
 **key DB schema**
--   **users**:  (Added)
--   **sales_achievements**:  (Utilized)
--   **product_categories**:  (NEW)
--   **additional_metrics**:  (NEW)
+-   **notifications**: 
 
 **changes in tech stack**
--   Added  to the frontend dependencies.
+-   None.
 
 **All files of reference**
--   : Contains new endpoints (, , etc.) and updated logic for all dashboards.
--   : Major changes to implement the HR dashboard and the Sales by Category section for other roles.
--   : New file for the Manage Users feature.
--   : Updated to include profile picture upload.
--   : Location of the logout logic, updated for the new fix.
--   : Updated with the core logic for the new robust logout mechanism.
+-   : Contains all backend logic, including the new notification system.
+-   : The central source of truth for the new light theme.
+-   : Main dashboard; contains the notification bell and themed components.
+-   : Login screen with updated theme and 360° symbol.
+-   : New page for displaying user notifications.
+-   : Component used for displaying all currency values.
+-   : Assessments page, updated to the light theme.
+-   : Team page, updated to the light theme.
+-   : Profile page, updated to the light theme.
 
 **Areas that need refactoring**:
--   The  file continues to grow and contains UI and logic for four different roles (Employee, Director, COO, HR). It should be refactored into smaller, role-specific components.
+-   The  file is now monolithic. The new notification logic and existing form/user logic should be split into separate files under  and  for better organization and scalability.
+-   The main dashboard file, , is very large and handles rendering for multiple roles. It should be broken down into smaller, role-specific components.
 
 **key api endpoints**
--   **New**:
-    -   
-    -   
-    -   
-    -   
-    -   
-    -    (implicitly used by manage users page)
-    -    (implicitly used by manage users page)
--   **Updated**:
-    -    (to accept profile picture)
-    -    (to include category breakdown)
-    -    (to include category breakdown & profile pics)
-    -    (to include category breakdown)
+-   : Fetches notifications for a user.
+-   : Marks a specific notification as read.
+-   All existing endpoints for users, auth, and forms.
 
 **Critical Info for New Agent**
--   **Immediate Task**: Your first task is to build the UI for HR to input Additional Metrics (like Google Reviews). The backend endpoint () and data models are already in place.
--   **Unresolved Bug**: The HR Form Publishing issue was not re-tested in the last session. You should confirm with the user if this is still a problem and prioritize fixing it if so.
--   **Logout Fix Details**: The logout mechanism is not a simple state clear. It uses a flag () in  that is checked in the root  file to force a redirect. Be aware of this if you need to modify auth flow.
--   **Environment Issues**: If you face CORS or incorrect URL errors, remember that clearing the Expo cache ([10:40:12] Starting project at /app/frontend) can resolve issues with stale environment variables.
--   **Database State**: The database was re-seeded during the last session. Be mindful that test data might not be as extensive as expected.
+-   **Top Priority**: The user's new, primary request is to implement a complex performance assessment scoring system. You must start by planning this feature.
+-   **Scoring Logic**: The formula is . Crucially,  is capped at 120% of the .
+-   **Target Hierarchy**: HR sets high-level targets for a store, and the Store Director is responsible for breaking down and assigning those targets to individual employees. Your implementation must account for this two-step process.
+-   **Maintain Theme**: All new UI components must strictly adhere to the established light theme defined in .
+-   **Refactoring Opportunity**: As you work on the backend, strongly consider refactoring  by splitting models and routes into separate files to improve maintainability. Propose this to the user.
 
-**documents created in this job**
+**documents and test reports created in this job**
 -   
 
 **Last 10 User Messages and any pending HUMAN messages**
-1.  **User (Last):** goahead - Confirmed to proceed after the sales-by-category feature was completed. **(PENDING NEXT ACTION)**
-2.  **User:** all that sections will be according to the erp... apart from erp entries like google reives and leads we can enter from backend from hr llvel - Requested sales categories and manual entry for other metrics. **(PARTIALLY ADDRESSED - Categories done, manual entry pending)**
-3.  **User:** in sales we should be able see gold section and diamond section platinum and siver section like that - Requested sales breakdown by product category. **(ADDRESSED)**
-4.  **User:** fine , proceed - Confirmed to proceed after the login fix. **(ADDRESSED)**
-5.  **User:** not able to login any user - Reported the login regression. **(ADDRESSED)**
-6.  **User:** Provided clarification for the Manage Users feature and confirmed priorities (Logout bug, HR Dashboard). **(ADDRESSED)**
-7.  **User:** ok proceed, this option can be given modify and employee list role , as you can club together to add to modify or to deactivate - Requested the Manage Users feature. **(ADDRESSED)**
-8.  **User:** Acknowledged the agent's summary and confirmation request for the next steps. **(ADDRESSED)**
-9.  **User:** Confirmed choices for profile picture implementation and priorities. **(ADDRESSED)**
-10. **User:** Was asked for preferences on image storage, quality, and next tasks. **(ADDRESSED)**
+1.  **User**: Provided confirmation and details for the new assessment logic.  **(NEW REQUIREMENT - PENDING)**
+2.  **User**: Explained the new target-based scoring logic with a detailed example.  **(NEW REQUIREMENT - PENDING)**
+3.  **User**: Reported that several pages were still using the old dark theme.  **(RESOLVED)**
+4.  **User**: Gave the go-ahead to continue development.  **(ADDRESSED)**
+5.  **User**: Acknowledged information about deployment.  **(ADDRESSED)**
+6.  **User**: Asked about deploying the application specifically in the UAE region.  **(ADDRESSED)**
+7.  **User**: Requested that all numerical values be black with a space after the currency symbol.  **(RESOLVED)**
+8.  **User**: Confirmed a fix was perfect and requested a full light theme and other UI changes.  **(RESOLVED)**
+9.  **User**: Requested a notification system with a bell icon.  **(RESOLVED)**
+10. **User**: Provided instructions for the notification icon and other UI elements.  **(RESOLVED)**
 
 **Project Health Check:**
 -   **Broken**:
-    -   Expo Go QR code connection via ngrok is non-functional ().
--   **Mocked**: No mocked data. All data is seeded into the live development database.
+    -   Expo Go QR code connection via ngrok remains non-functional ().
+-   **Mocked**:
+    -   None.
 
 **3rd Party Integrations**
--   : For selecting images from the device gallery.
--   : For UI styling.
--   : Used for rendering charts.
+-   
+-   
+-   
 
 **Testing status**
--   **Testing agent used after significant changes**: YES, used successfully to verify the backend endpoint for profile pictures.
+-   **Testing agent used after significant changes**: NO (in this session). Agent used  extensively for UI verification.
 -   **Troubleshoot agent used after agent stuck in loop**: NO.
 -   **Test files created**: None.
--   **Known regressions**: A login regression was introduced after the logout fix but was identified and resolved within the session.
+-   **Known regressions**: None.
 
 **Credentials to test flow:**
 -   **HR**:  / 
--   **Employee**:  / 
--   **Director**:  / 
 -   **COO**:  / 
--   **Chairman**:  / 
 
 **What agent forgot to execute**
--   The agent did not follow up on the HR Form Publishing Failures issue from the previous handover. It's marked as  but was never re-checked with the user, so it may still be an active bug.
--   The full implementation of the side-by-side assessment review UI in  remains pending from the initial summary.
--   The Enhanced Form Builder for HR remains a key future task that has not been started.
-</analysis>
+-   Nothing was forgotten. The agent successfully completed all user requests and was about to begin planning the next major feature (assessment scoring logic) when the session ended.</analysis>
