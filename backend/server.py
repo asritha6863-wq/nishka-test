@@ -1138,21 +1138,6 @@ async def submit_form_for_approval(form_id: str, submitted_by: str):
     
     return {"message": "Form submitted for approval", "status": "pending_approval"}
 
-# Get forms pending COO approval
-@api_router.get("/forms/pending-approval")
-async def get_forms_pending_approval(coo_id: str):
-    """Get all forms pending COO approval"""
-    # Verify user is COO
-    user = await db.users.find_one({"employee_id": coo_id})
-    if not user or user.get("role") != "coo":
-        raise HTTPException(status_code=403, detail="Only COO can view pending approvals")
-    
-    forms = await db.forms.find({"status": "pending_approval"}).to_list(1000)
-    for form in forms:
-        form["id"] = str(form["_id"])
-        form.pop("_id")
-    return forms
-
 # COO Approves or Rejects Form
 @api_router.post("/forms/{form_id}/approval")
 async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprovalRequest):
