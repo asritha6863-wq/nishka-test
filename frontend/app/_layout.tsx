@@ -22,6 +22,8 @@ export default function RootLayout() {
       <Stack.Screen name="hr/forms" />
       <Stack.Screen name="hr/publish-form" />
       <Stack.Screen name="hr/comparison-preview" />
+      <Stack.Screen name="hr/store-targets" />
+      <Stack.Screen name="director/distribute-targets" />
     </Stack>
   );
 }
