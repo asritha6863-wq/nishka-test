@@ -1,0 +1,817 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  ActivityIndicator,
+  RefreshControl,
+  TextInput,
+  Modal,
+  Image,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { userAPI, branchAPI, departmentsAPI } from '../../services/api';
+import Colors from '../../constants/Colors';
+import * as ImagePicker from 'expo-image-picker';
+
+interface User {
+  id: string;
+  employee_id: string;
+  name: string;
+  email: string;
+  role: string;
+  department?: string;
+  branch_id?: string;
+  manager_id?: string;
+  director_id?: string;
+  hod_id?: string;
+  profile_picture?: string;
+}
+
+export default function ManageUsers() {
+  const router = useRouter();
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [users, setUsers] = useState<User[]>([]);
+  const [filteredUsers, setFilteredUsers] = useState<User[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedRole, setSelectedRole] = useState<string | null>(null);
+  
+  // Edit Modal State
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    email: '',
+    department: '',
+    profile_picture: null as string | null,
+  });
+  const [saving, setSaving] = useState(false);
+  
+  // Reference data
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [branches, setBranches] = useState<any[]>([]);
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  useEffect(() => {
+    filterUsers();
+  }, [users, searchQuery, selectedRole]);
+
+  const loadData = async () => {
+    try {
+      const [usersRes, deptRes, branchRes] = await Promise.all([
+        userAPI.getAllUsers(),
+        departmentsAPI.list(false),
+        branchAPI.getAllBranches(),
+      ]);
+      
+      setUsers(usersRes.data);
+      setDepartments((deptRes.data || []).map((d: any) => d.name));
+      setBranches(branchRes.data);
+    } catch (error) {
+      console.error('Error loading users:', error);
+      Alert.alert('Error', 'Failed to load users');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const filterUsers = () => {
+    let filtered = [...users];
+    
+    // Search filter
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter(u =>
+        u.name.toLowerCase().includes(query) ||
+        u.employee_id.toLowerCase().includes(query) ||
+        u.email.toLowerCase().includes(query)
+      );
+    }
+    
+    // Role filter
+    if (selectedRole) {
+      filtered = filtered.filter(u => u.role === selectedRole);
+    }
+    
+    setFilteredUsers(filtered);
+  };
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadData();
+  };
+
+  const openEditModal = (user: User) => {
+    setEditingUser(user);
+    setEditForm({
+      name: user.name,
+      email: user.email,
+      department: user.department || '',
+      profile_picture: user.profile_picture || null,
+    });
+    setEditModalVisible(true);
+  };
+
+  const pickImage = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      
+      if (!permissionResult.granted) {
+        Alert.alert('Permission Required', 'Please allow access to photos to upload a profile picture.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.5,
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        
+        if (asset.base64 && asset.base64.length > 700000) {
+          Alert.alert('Image Too Large', 'Please select a smaller image (under 500KB).');
+          return;
+        }
+        
+        const base64Image = `data:image/jpeg;base64,${asset.base64}`;
+        setEditForm({ ...editForm, profile_picture: base64Image });
+      }
+    } catch (error) {
+      console.error('Error picking image:', error);
+      Alert.alert('Error', 'Failed to select image');
+    }
+  };
+
+  const removeImage = () => {
+    setEditForm({ ...editForm, profile_picture: null });
+  };
+
+  const handleSaveUser = async () => {
+    if (!editingUser) return;
+    
+    if (!editForm.name.trim() || !editForm.email.trim()) {
+      Alert.alert('Error', 'Name and email are required');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await userAPI.updateUser(editingUser.employee_id, {
+        name: editForm.name,
+        email: editForm.email,
+        department: editForm.department || undefined,
+        profile_picture: editForm.profile_picture || undefined,
+      });
+      
+      Alert.alert('Success', 'User updated successfully');
+      setEditModalVisible(false);
+      loadData(); // Refresh list
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to update user');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeactivateUser = (user: User) => {
+    const confirmAction = () => {
+      // For now, we'll use delete. In production, you might want a soft-delete/deactivate
+      userAPI.deleteUser(user.employee_id)
+        .then(() => {
+          Alert.alert('Success', `${user.name} has been deactivated`);
+          loadData();
+        })
+        .catch((error: any) => {
+          Alert.alert('Error', error.response?.data?.detail || 'Failed to deactivate user');
+        });
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Are you sure you want to deactivate ${user.name}? This action cannot be undone.`)) {
+        confirmAction();
+      }
+    } else {
+      Alert.alert(
+        'Deactivate User',
+        `Are you sure you want to deactivate ${user.name}? This action cannot be undone.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Deactivate', style: 'destructive', onPress: confirmAction },
+        ]
+      );
+    }
+  };
+
+  const getRoleColor = (role: string) => {
+    switch (role) {
+      case 'chairman': return '#FFD700';
+      case 'coo': return '#FF6B6B';
+      case 'director': return '#4ECDC4';
+      case 'hod': return '#9B59B6';
+      case 'manager': return '#3498DB';
+      case 'hr': return '#E74C3C';
+      case 'employee': return '#95A5A6';
+      default: return '#666';
+    }
+  };
+
+  const getBranchName = (branchId: string | undefined) => {
+    if (!branchId) return '-';
+    const branch = branches.find(b => b.branch_id === branchId);
+    return branch?.name || branchId;
+  };
+
+  const getInitials = (name: string) => {
+    return name
+      .split(' ')
+      .map(n => n[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2);
+  };
+
+  const roles = ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'chairman'];
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#fff" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Manage Users</Text>
+        <TouchableOpacity onPress={() => router.push('/hr/create-user')} style={styles.addButton}>
+          <Ionicons name="add" size={24} color={Colors.primary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Search & Filter */}
+      <View style={styles.filterSection}>
+        <View style={styles.searchContainer}>
+          <Ionicons name="search" size={20} color="#888" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search by name, ID, or email..."
+            placeholderTextColor="#666"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <Ionicons name="close-circle" size={20} color="#888" />
+            </TouchableOpacity>
+          )}
+        </View>
+        
+        {/* Role Filter */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.roleFilter}>
+          <TouchableOpacity
+            style={[styles.roleChip, !selectedRole && styles.roleChipActive]}
+            onPress={() => setSelectedRole(null)}
+          >
+            <Text style={[styles.roleChipText, !selectedRole && styles.roleChipTextActive]}>
+              All ({users.length})
+            </Text>
+          </TouchableOpacity>
+          {roles.map(role => {
+            const count = users.filter(u => u.role === role).length;
+            if (count === 0) return null;
+            return (
+              <TouchableOpacity
+                key={role}
+                style={[styles.roleChip, selectedRole === role && styles.roleChipActive]}
+                onPress={() => setSelectedRole(selectedRole === role ? null : role)}
+              >
+                <Text style={[styles.roleChipText, selectedRole === role && styles.roleChipTextActive]}>
+                  {role.charAt(0).toUpperCase() + role.slice(1)} ({count})
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* User List */}
+      <ScrollView
+        style={styles.scrollView}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
+      >
+        <Text style={styles.resultsText}>{filteredUsers.length} users found</Text>
+        
+        {filteredUsers.map(user => (
+          <TouchableOpacity
+            key={user.id}
+            style={styles.userCard}
+            onPress={() => openEditModal(user)}
+            activeOpacity={0.7}
+          >
+            {/* Profile Picture or Initials */}
+            {user.profile_picture ? (
+              <Image source={{ uri: user.profile_picture }} style={styles.avatar} />
+            ) : (
+              <View style={[styles.avatarPlaceholder, { backgroundColor: getRoleColor(user.role) }]}>
+                <Text style={styles.avatarText}>{getInitials(user.name)}</Text>
+              </View>
+            )}
+            
+            {/* User Info */}
+            <View style={styles.userInfo}>
+              <Text style={styles.userName}>{user.name}</Text>
+              <Text style={styles.userEmail}>{user.email}</Text>
+              <View style={styles.userMeta}>
+                <View style={[styles.roleBadge, { backgroundColor: getRoleColor(user.role) }]}>
+                  <Text style={styles.roleBadgeText}>{user.role.toUpperCase()}</Text>
+                </View>
+                {user.department && (
+                  <Text style={styles.userDepartment}>{user.department}</Text>
+                )}
+              </View>
+            </View>
+            
+            {/* Actions */}
+            <View style={styles.userActions}>
+              <TouchableOpacity
+                style={styles.actionBtn}
+                onPress={() => openEditModal(user)}
+              >
+                <Ionicons name="pencil" size={18} color={Colors.primary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.actionBtnDanger]}
+                onPress={() => handleDeactivateUser(user)}
+              >
+                <Ionicons name="trash-outline" size={18} color="#F44336" />
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        ))}
+        
+        <View style={{ height: 40 }} />
+      </ScrollView>
+
+      {/* Edit Modal */}
+      <Modal
+        visible={editModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setEditModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Employee</Text>
+              <TouchableOpacity onPress={() => setEditModalVisible(false)}>
+                <Ionicons name="close" size={24} color="#fff" />
+              </TouchableOpacity>
+            </View>
+            
+            <ScrollView style={styles.modalBody}>
+              {/* Employee ID (Read-only) */}
+              <Text style={styles.label}>Employee ID</Text>
+              <View style={styles.readOnlyField}>
+                <Text style={styles.readOnlyText}>{editingUser?.employee_id}</Text>
+              </View>
+              
+              {/* Profile Picture */}
+              <Text style={styles.label}>Profile Picture</Text>
+              <View style={styles.profilePictureSection}>
+                {editForm.profile_picture ? (
+                  <View style={styles.profilePreviewContainer}>
+                    <Image source={{ uri: editForm.profile_picture }} style={styles.profilePreview} />
+                    <TouchableOpacity style={styles.removeImageBtn} onPress={removeImage}>
+                      <Ionicons name="close-circle" size={28} color="#F44336" />
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <TouchableOpacity style={styles.uploadBtn} onPress={pickImage}>
+                    <Ionicons name="camera" size={28} color={Colors.primary} />
+                    <Text style={styles.uploadBtnText}>Upload Photo</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              
+              {/* Name */}
+              <Text style={styles.label}>Full Name *</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.name}
+                onChangeText={(text) => setEditForm({ ...editForm, name: text })}
+                placeholder="Employee name"
+                placeholderTextColor="#666"
+              />
+              
+              {/* Email */}
+              <Text style={styles.label}>Email *</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.email}
+                onChangeText={(text) => setEditForm({ ...editForm, email: text })}
+                placeholder="Employee email"
+                placeholderTextColor="#666"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+              
+              {/* Department */}
+              <Text style={styles.label}>Department</Text>
+              <View style={styles.departmentPicker}>
+                {departments.map(dept => (
+                  <TouchableOpacity
+                    key={dept}
+                    style={[
+                      styles.deptChip,
+                      editForm.department === dept && styles.deptChipActive
+                    ]}
+                    onPress={() => setEditForm({ ...editForm, department: dept })}
+                  >
+                    <Text style={[
+                      styles.deptChipText,
+                      editForm.department === dept && styles.deptChipTextActive
+                    ]}>
+                      {dept}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              
+              {/* Role & Branch Info (Read-only) */}
+              <View style={styles.infoBox}>
+                <Ionicons name="information-circle" size={18} color={Colors.info} />
+                <Text style={styles.infoText}>
+                  Role: {editingUser?.role?.toUpperCase()} • Branch: {getBranchName(editingUser?.branch_id)}
+                </Text>
+              </View>
+            </ScrollView>
+            
+            {/* Modal Actions */}
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setEditModalVisible(false)}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+                onPress={handleSaveUser}
+                disabled={saving}
+              >
+                <Text style={styles.saveBtnText}>{saving ? 'Saving...' : 'Save Changes'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#0a0a1a',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
+  },
+  backButton: {
+    padding: 8,
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#fff',
+    marginLeft: 8,
+  },
+  addButton: {
+    padding: 8,
+  },
+  filterSection: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#16213e',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: '#fff',
+    fontSize: 14,
+  },
+  roleFilter: {
+    marginTop: 12,
+  },
+  roleChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#16213e',
+    borderRadius: 20,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  roleChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  roleChipText: {
+    color: '#888',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  roleChipTextActive: {
+    color: '#0a0a1a',
+  },
+  scrollView: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  resultsText: {
+    color: '#888',
+    fontSize: 12,
+    marginVertical: 12,
+  },
+  userCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#16213e',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+  },
+  avatarPlaceholder: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
+  userInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  userName: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  userEmail: {
+    color: '#888',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  userMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+    gap: 8,
+  },
+  roleBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  roleBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  userDepartment: {
+    color: '#666',
+    fontSize: 11,
+  },
+  userActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  actionBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#0a0a1a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionBtnDanger: {
+    backgroundColor: 'rgba(244, 67, 54, 0.1)',
+  },
+  // Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#16213e',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '90%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  modalBody: {
+    padding: 20,
+  },
+  label: {
+    color: '#888',
+    fontSize: 13,
+    marginBottom: 8,
+    marginTop: 16,
+  },
+  readOnlyField: {
+    backgroundColor: '#0a0a1a',
+    borderRadius: 8,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  readOnlyText: {
+    color: '#666',
+    fontSize: 14,
+  },
+  input: {
+    backgroundColor: '#0a0a1a',
+    borderRadius: 8,
+    padding: 12,
+    color: '#fff',
+    fontSize: 14,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  profilePictureSection: {
+    alignItems: 'flex-start',
+  },
+  profilePreviewContainer: {
+    position: 'relative',
+  },
+  profilePreview: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 3,
+    borderColor: Colors.primary,
+  },
+  removeImageBtn: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: '#16213e',
+    borderRadius: 14,
+  },
+  uploadBtn: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 2,
+    borderColor: '#2a3f5f',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0a0a1a',
+  },
+  uploadBtnText: {
+    color: Colors.primary,
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  departmentPicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  deptChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: '#0a0a1a',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  deptChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  deptChipText: {
+    color: '#888',
+    fontSize: 12,
+  },
+  deptChipTextActive: {
+    color: '#0a0a1a',
+    fontWeight: '600',
+  },
+  infoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0a0a1a',
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 16,
+    gap: 8,
+  },
+  infoText: {
+    color: Colors.info,
+    fontSize: 12,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    padding: 20,
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#2a3f5f',
+  },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 10,
+    backgroundColor: '#0a0a1a',
+    alignItems: 'center',
+  },
+  cancelBtnText: {
+    color: '#888',
+    fontWeight: '600',
+  },
+  saveBtn: {
+    flex: 2,
+    paddingVertical: 14,
+    borderRadius: 10,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+  },
+  saveBtnDisabled: {
+    opacity: 0.6,
+  },
+  saveBtnText: {
+    color: '#0a0a1a',
+    fontWeight: 'bold',
+  },
+});
