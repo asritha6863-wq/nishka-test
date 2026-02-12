@@ -46,3 +46,6 @@ export const Colors = {
 
 // Legacy compatibility (gradually replace with Colors object)
 export default Colors;
+
+// Legacy compatibility (gradually replace with Colors object)
+export default Colors;
