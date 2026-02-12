@@ -1083,6 +1083,166 @@ async def get_form_assignments(form_id: str):
         assignment.pop("_id")
     return [FormAssignment(**assignment) for assignment in assignments]
 
+# Form Submission for Approval (HR submits form for COO approval)
+@api_router.post("/forms/{form_id}/submit-for-approval")
+async def submit_form_for_approval(form_id: str, submitted_by: str):
+    """HR submits a draft form for COO approval"""
+    # Verify user is HR
+    user = await db.users.find_one({"employee_id": submitted_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can submit forms for approval")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") not in ["draft", "rejected"]:
+        raise HTTPException(status_code=400, detail="Only draft or rejected forms can be submitted for approval")
+    
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {
+            "status": "pending_approval",
+            "approval_status": "pending",
+            "rejection_reason": None
+        }}
+    )
+    
+    return {"message": "Form submitted for approval", "status": "pending_approval"}
+
+# Get forms pending COO approval
+@api_router.get("/forms/pending-approval")
+async def get_forms_pending_approval(coo_id: str):
+    """Get all forms pending COO approval"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can view pending approvals")
+    
+    forms = await db.forms.find({"status": "pending_approval"}).to_list(1000)
+    for form in forms:
+        form["id"] = str(form["_id"])
+        form.pop("_id")
+    return forms
+
+# COO Approves or Rejects Form
+@api_router.post("/forms/{form_id}/approval")
+async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprovalRequest):
+    """COO approves or rejects a form"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can approve/reject forms")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") != "pending_approval":
+        raise HTTPException(status_code=400, detail="Form is not pending approval")
+    
+    if request.action == "approve":
+        await db.forms.update_one(
+            {"form_id": form_id},
+            {"$set": {
+                "status": "approved",
+                "approval_status": "approved",
+                "approved_by": coo_id,
+                "approval_date": datetime.utcnow(),
+                "rejection_reason": None
+            }}
+        )
+        return {"message": "Form approved successfully", "status": "approved"}
+    
+    elif request.action == "reject":
+        if not request.reason:
+            raise HTTPException(status_code=400, detail="Rejection reason is required")
+        
+        await db.forms.update_one(
+            {"form_id": form_id},
+            {"$set": {
+                "status": "rejected",
+                "approval_status": "rejected",
+                "approved_by": coo_id,
+                "approval_date": datetime.utcnow(),
+                "rejection_reason": request.reason
+            }}
+        )
+        return {"message": "Form rejected", "status": "rejected", "reason": request.reason}
+    
+    else:
+        raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
+
+# COO Recalls a Published Form (deletes all submissions)
+@api_router.post("/forms/{form_id}/recall")
+async def recall_form(form_id: str, coo_id: str, request: FormRecallRequest):
+    """COO recalls a published form - deletes all submissions and assignments"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can recall forms")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") != "published":
+        raise HTTPException(status_code=400, detail="Only published forms can be recalled")
+    
+    # Delete all form responses/submissions
+    deleted_responses = await db.responses.delete_many({"form_id": form_id})
+    
+    # Delete all form assignments
+    deleted_assignments = await db.form_assignments.delete_many({"form_id": form_id})
+    
+    # Update form status to recalled
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {
+            "status": "recalled",
+            "recalled_at": datetime.utcnow(),
+            "recalled_by": coo_id,
+            "published_at": None
+        }}
+    )
+    
+    return {
+        "message": "Form recalled successfully",
+        "status": "recalled",
+        "deleted_responses": deleted_responses.deleted_count,
+        "deleted_assignments": deleted_assignments.deleted_count,
+        "reason": request.reason
+    }
+
+# Resubmit recalled form for approval
+@api_router.post("/forms/{form_id}/resubmit")
+async def resubmit_form(form_id: str, submitted_by: str):
+    """HR resubmits a recalled or rejected form for approval"""
+    # Verify user is HR
+    user = await db.users.find_one({"employee_id": submitted_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can resubmit forms")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") not in ["recalled", "rejected"]:
+        raise HTTPException(status_code=400, detail="Only recalled or rejected forms can be resubmitted")
+    
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {
+            "status": "pending_approval",
+            "approval_status": "pending",
+            "recalled_at": None,
+            "recalled_by": None,
+            "rejection_reason": None
+        }}
+    )
+    
+    return {"message": "Form resubmitted for approval", "status": "pending_approval"}
+
 # Response Routes
 @api_router.get("/responses/my-forms")
 async def get_my_forms(employee_id: str, role: str):
