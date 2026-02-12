@@ -11,8 +11,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 
-// This is a UI MOCKUP/PREVIEW screen to show the side-by-side comparison design
-// This screen demonstrates the proposed UI design for assessment comparison
+// Side-by-side assessment comparison screen
+// Shows employee's self-rating and reviewer's rating together
 
 interface RatingRowProps {
   label: string;
@@ -22,13 +22,6 @@ interface RatingRowProps {
 }
 
 const RatingRow = ({ label, selfRating, reviewerRating, maxRating }: RatingRowProps) => {
-  const difference = reviewerRating - selfRating;
-  const getDifferenceColor = () => {
-    if (difference > 0) return Colors.success;
-    if (difference < 0) return Colors.error;
-    return Colors.textSecondary;
-  };
-
   return (
     <View style={styles.ratingRow}>
       <View style={styles.ratingLabel}>
@@ -44,13 +37,6 @@ const RatingRow = ({ label, selfRating, reviewerRating, maxRating }: RatingRowPr
         {/* Reviewer Rating */}
         <View style={[styles.ratingBox, styles.reviewerBox]}>
           <Text style={styles.ratingValue}>{reviewerRating}</Text>
-        </View>
-        
-        {/* Difference Indicator */}
-        <View style={[styles.differenceBox, { backgroundColor: getDifferenceColor() + '20' }]}>
-          <Text style={[styles.differenceText, { color: getDifferenceColor() }]}>
-            {difference > 0 ? '+' : ''}{difference}
-          </Text>
         </View>
       </View>
     </View>
@@ -137,10 +123,6 @@ export default function ComparisonPreview() {
             <View style={[styles.legendDot, { backgroundColor: Colors.gold }]} />
             <Text style={styles.legendText}>Reviewer Rating</Text>
           </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: Colors.info }]} />
-            <Text style={styles.legendText}>Difference</Text>
-          </View>
         </View>
 
         {/* Column Headers */}
@@ -149,7 +131,6 @@ export default function ComparisonPreview() {
           <View style={styles.columnHeaderRatings}>
             <Text style={[styles.columnHeaderText, { color: Colors.primary }]}>Self</Text>
             <Text style={[styles.columnHeaderText, { color: Colors.gold }]}>Review</Text>
-            <Text style={[styles.columnHeaderText, { color: Colors.info }]}>Diff</Text>
           </View>
         </View>
 
@@ -237,7 +218,7 @@ export default function ComparisonPreview() {
         <View style={styles.mockupNotice}>
           <Ionicons name="information-circle" size={20} color={Colors.info} />
           <Text style={styles.mockupText}>
-            This is a UI MOCKUP showing how the side-by-side comparison will look.
+            This is a UI PREVIEW showing how the side-by-side comparison will look.
             The actual data will come from the assessment API.
           </Text>
         </View>
@@ -346,7 +327,7 @@ const styles = StyleSheet.create({
   legendContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 20,
+    gap: 24,
     marginTop: 16,
     marginBottom: 8,
   },
@@ -380,12 +361,12 @@ const styles = StyleSheet.create({
   },
   columnHeaderRatings: {
     flexDirection: 'row',
-    gap: 16,
+    gap: 20,
   },
   columnHeaderText: {
     fontSize: 12,
     fontWeight: 'bold',
-    width: 40,
+    width: 50,
     textAlign: 'center',
   },
   section: {
@@ -434,12 +415,12 @@ const styles = StyleSheet.create({
   ratingsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
   },
   ratingBox: {
-    width: 40,
-    height: 36,
-    borderRadius: 8,
+    width: 50,
+    height: 40,
+    borderRadius: 10,
     backgroundColor: Colors.primary + '30',
     alignItems: 'center',
     justifyContent: 'center',
@@ -448,20 +429,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.gold + '30',
   },
   ratingValue: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
     color: Colors.white,
-  },
-  differenceBox: {
-    width: 40,
-    height: 36,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  differenceText: {
-    fontSize: 14,
-    fontWeight: 'bold',
   },
   totalCard: {
     backgroundColor: Colors.cardBackground,
