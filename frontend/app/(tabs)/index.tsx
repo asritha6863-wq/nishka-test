@@ -88,6 +88,10 @@ export default function Home() {
         
         const rankingRes = await api.get(`/sales/team-ranking/${user.employee_id}`);
         setRanking(rankingRes.data);
+        
+        // Category breakdown for employee
+        const catRes = await api.get(`/sales/by-category?employee_id=${user.employee_id}&period=${period}`);
+        setCategoryBreakdown(catRes.data);
       }
       
       // Manager Dashboard - Can see team details
@@ -97,18 +101,30 @@ export default function Home() {
         
         const rankingRes = await api.get(`/sales/team-ranking/${user.employee_id}`);
         setRanking(rankingRes.data);
+        
+        // Category breakdown for manager
+        const catRes = await api.get(`/sales/by-category?employee_id=${user.employee_id}&period=${period}`);
+        setCategoryBreakdown(catRes.data);
       }
       
       // Director Dashboard - Store Sales
       if (role === 'director' && user.branch_id) {
         const storeRes = await api.get(`/sales/store/${user.branch_id}?period=${period}`);
         setStoreSales(storeRes.data);
+        
+        // Category breakdown for store
+        const catRes = await api.get(`/sales/by-category?branch_id=${user.branch_id}&period=${period}`);
+        setCategoryBreakdown(catRes.data);
       }
       
       // COO/HOD/Chairman - Total Retail Sales (NOT HR)
       if (['coo', 'hod', 'chairman'].includes(role)) {
         const totalRes = await api.get(`/sales/total-retail?period=${period}`);
         setTotalRetailSales(totalRes.data);
+        
+        // Category breakdown for all stores
+        const catRes = await api.get(`/sales/by-category?period=${period}`);
+        setCategoryBreakdown(catRes.data);
       }
       
       // HR Dashboard - Organization stats (no sales)
