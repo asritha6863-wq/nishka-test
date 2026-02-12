@@ -28,6 +28,7 @@ export default function CreateUser() {
   const [directors, setDirectors] = useState<any[]>([]);
   const [existingDepartments, setExistingDepartments] = useState<string[]>([]);
   const [hods, setHods] = useState<any[]>([]);
+  const [profilePicture, setProfilePicture] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     employee_id: '',
@@ -45,6 +46,48 @@ export default function CreateUser() {
   useEffect(() => {
     loadData();
   }, []);
+
+  const pickImage = async () => {
+    try {
+      // Request permission
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      
+      if (!permissionResult.granted) {
+        Alert.alert('Permission Required', 'Please allow access to photos to upload a profile picture.');
+        return;
+      }
+
+      // Launch image picker
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.5, // Medium quality to keep size under 500KB
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        
+        // Check size (base64 is ~33% larger than binary, so 500KB binary ≈ 666KB base64)
+        if (asset.base64 && asset.base64.length > 700000) {
+          Alert.alert('Image Too Large', 'Please select a smaller image (under 500KB).');
+          return;
+        }
+        
+        // Store as data URI
+        const base64Image = `data:image/jpeg;base64,${asset.base64}`;
+        setProfilePicture(base64Image);
+      }
+    } catch (error) {
+      console.error('Error picking image:', error);
+      Alert.alert('Error', 'Failed to select image');
+    }
+  };
+
+  const removeImage = () => {
+    setProfilePicture(null);
+  };
 
   const loadData = async () => {
     try {
