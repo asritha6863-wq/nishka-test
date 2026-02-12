@@ -13,7 +13,37 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ## What's Been Implemented
 
-### Session: Feb 12, 2026
+### Session: Feb 12, 2026 (Latest)
+
+**P0 - Light Theme Implementation (COMPLETED)**
+- Converted entire app from dark theme to light theme
+- Updated `/app/frontend/constants/Colors.ts` with new color palette:
+  - Background: Light pink (#FDF5F7)
+  - Cards: Pure white (#FFFFFF)
+  - Text: Dark colors for readability
+  - Primary accent: Rose (#C04365)
+- Updated all dashboard styles in `/app/frontend/app/(tabs)/index.tsx`
+- Updated login page `/app/frontend/app/login.tsx`
+- Updated tab bar styling
+
+**P0 - Branding Updates (COMPLETED)**
+- Replaced diamond icon with "N" logo (company initial)
+- Changed "Career Compass" to "360°" on login page
+- Pink circular logo container with white "N"
+
+**P0 - Notification Bell Feature (COMPLETED)**
+- Added notification bell icon in dashboard header (next to COO badge)
+- Shows unread notification count badge
+- Backend endpoints:
+  - `GET /api/notifications/{employee_id}` - Get notifications
+  - `POST /api/notifications/{notification_id}/read` - Mark as read
+  - `POST /api/notifications/{employee_id}/read-all` - Mark all as read
+  - `DELETE /api/notifications/{notification_id}` - Delete notification
+- Notification triggers:
+  - Form published → Employees notified
+  - Form approved/rejected → HR notified
+  - Form pending approval → COO notified
+- Created `/app/frontend/app/notifications.tsx` page
 
 **P0 - Official UAE Dirham Symbol Integration (COMPLETED)**
 - Created reusable `DirhamSymbol` component at `/app/frontend/components/DirhamSymbol.tsx`
