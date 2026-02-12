@@ -221,6 +221,25 @@ export default function CreateUser() {
               autoCapitalize="none"
             />
 
+            {/* Profile Picture Upload */}
+            <Text style={styles.label}>Profile Picture</Text>
+            <View style={styles.profilePictureContainer}>
+              {profilePicture ? (
+                <View style={styles.profilePreviewContainer}>
+                  <Image source={{ uri: profilePicture }} style={styles.profilePreview} />
+                  <TouchableOpacity style={styles.removeImageBtn} onPress={removeImage}>
+                    <Ionicons name="close-circle" size={28} color={Colors.error} />
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity style={styles.uploadBtn} onPress={pickImage}>
+                  <Ionicons name="camera" size={32} color={Colors.primary} />
+                  <Text style={styles.uploadBtnText}>Tap to Upload Photo</Text>
+                  <Text style={styles.uploadBtnHint}>Max 500KB • Square crop</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
             <Text style={styles.label}>Department *</Text>
             <View style={styles.departmentPicker}>
               {existingDepartments.length === 0 ? (
