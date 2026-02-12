@@ -68,7 +68,7 @@ export default function Assessments() {
 
     try {
       // Get forms assigned to this user
-      const response = await api.get(`/api/forms/assigned/${user.employee_id}`);
+      const response = await api.get(`/forms/assigned/${user.employee_id}`);
       setAssignedForms(response.data || []);
     } catch (error: any) {
       console.error('Error loading assigned forms:', error);
@@ -81,7 +81,7 @@ export default function Assessments() {
     if (!user || !canReview) return;
 
     try {
-      const response = await api.get(`/api/responses/pending/${user.employee_id}`);
+      const response = await api.get(`/responses/pending/${user.employee_id}`);
       setPendingReviews(response.data || []);
     } catch (error: any) {
       console.error('Error loading pending reviews:', error);
