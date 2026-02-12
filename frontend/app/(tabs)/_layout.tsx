@@ -28,6 +28,7 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: Colors.cardBackground,
           borderTopColor: Colors.border,
+          borderTopWidth: 1,
         },
       }}
     >
