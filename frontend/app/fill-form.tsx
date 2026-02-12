@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../store/authStore';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../constants/Colors';
-import api from '../services/api';
+import { api } from '../services/api';
 
 export default function FillForm() {
   const router = useRouter();
@@ -40,11 +40,11 @@ export default function FillForm() {
   const loadForm = async () => {
     try {
       // Get form details
-      const formResponse = await api.get(`/api/forms/${formId}`);
+      const formResponse = await api.get(`/forms/${formId}`);
       setForm(formResponse.data);
 
       // Get questions for this form
-      const questionsResponse = await api.get(`/api/forms/${formId}/questions`);
+      const questionsResponse = await api.get(`/forms/${formId}/questions`);
       setQuestions(questionsResponse.data || []);
 
       // Initialize answers
