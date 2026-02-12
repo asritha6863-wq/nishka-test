@@ -78,17 +78,17 @@ export default function HRPanel() {
         <View style={styles.statsContainer}>
           <View style={styles.statCard}>
             <Ionicons name="people" size={28} color={Colors.primary} />
-            <Text style={styles.statValue}>{dashboardData?.total_employees || 0}</Text>
+            <Text style={styles.statValue}>{dashboardData?.employee_stats?.total || 0}</Text>
             <Text style={styles.statLabel}>Employees</Text>
           </View>
           <View style={styles.statCard}>
             <Ionicons name="business" size={28} color={Colors.info} />
-            <Text style={styles.statValue}>{dashboardData?.total_branches || 0}</Text>
+            <Text style={styles.statValue}>{dashboardData?.organization?.branches || 0}</Text>
             <Text style={styles.statLabel}>Branches</Text>
           </View>
           <View style={styles.statCard}>
             <Ionicons name="document-text" size={28} color={Colors.success} />
-            <Text style={styles.statValue}>{dashboardData?.total_forms || 0}</Text>
+            <Text style={styles.statValue}>{dashboardData?.assessment_stats?.published_forms || 0}</Text>
             <Text style={styles.statLabel}>Forms</Text>
           </View>
         </View>
