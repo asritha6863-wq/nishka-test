@@ -28,9 +28,19 @@ export default function FillForm() {
   const [questions, setQuestions] = useState<any[]>([]);
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [comments, setComments] = useState('');
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
   const formId = params.formId as string;
   const assignmentId = params.assignmentId as string;
+
+  // Platform-safe alert helper that doesn't block
+  const showMessage = (type: 'success' | 'error' | 'warning', text: string, autoHide: boolean = true) => {
+    console.log(`[FillForm] ${type.toUpperCase()}: ${text}`);
+    setMessage({ type, text });
+    if (autoHide) {
+      setTimeout(() => setMessage(null), 4000);
+    }
+  };
 
   useEffect(() => {
     loadForm();
@@ -38,12 +48,14 @@ export default function FillForm() {
 
   const loadForm = async () => {
     try {
+      console.log('[FillForm] Loading form:', formId);
       // Get form details
       const formResponse = await api.get(`/forms/${formId}`);
       setForm(formResponse.data);
 
       // Get questions for this form
       const questionsResponse = await api.get(`/forms/${formId}/questions`);
+      console.log('[FillForm] Questions loaded:', questionsResponse.data?.length || 0);
       setQuestions(questionsResponse.data || []);
 
       // Initialize answers
@@ -53,9 +65,9 @@ export default function FillForm() {
       });
       setAnswers(initialAnswers);
 
-    } catch (error) {
-      console.error('Error loading form:', error);
-      Alert.alert('Error', 'Failed to load form');
+    } catch (error: any) {
+      console.error('[FillForm] Error loading form:', error);
+      showMessage('error', error?.message || 'Failed to load form');
     } finally {
       setLoading(false);
     }
@@ -79,6 +91,10 @@ export default function FillForm() {
   };
 
   const handleSubmit = async () => {
+    console.log('[FillForm] handleSubmit called');
+    console.log('[FillForm] Questions count:', questions.length);
+    console.log('[FillForm] Answers:', JSON.stringify(answers));
+    
     // Validate all required questions are answered
     const unanswered = questions.filter(q => {
       const answer = answers[q.question_id];
@@ -89,12 +105,13 @@ export default function FillForm() {
     });
 
     if (unanswered.length > 0) {
-      Alert.alert('Incomplete', 'Please answer all questions before submitting.');
+      console.log('[FillForm] Unanswered questions:', unanswered.length);
+      showMessage('warning', `Please answer all questions before submitting. (${unanswered.length} remaining)`);
       return;
     }
 
     // Submit directly without confirmation dialog (mobile Alert.alert was causing issues)
-    console.log('Submitting form...');
+    console.log('[FillForm] All validations passed, calling submitForm...');
     await submitForm();
   };
 
