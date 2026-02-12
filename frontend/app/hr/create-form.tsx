@@ -116,7 +116,10 @@ export default function CreateForm() {
       console.log('Creating form with payload:', JSON.stringify(payload));
       await formAPI.createForm(payload, user?.employee_id || '');
       console.log('Form created successfully');
-      showAlert('Success', 'Form created successfully!', () => router.back());
+      showAlert('Success', 'Form created successfully!', () => {
+        // Navigate to forms list instead of going back
+        router.replace('/hr/forms');
+      });
     } catch (error: any) {
       console.error('Form creation error:', error);
       showAlert('Error', error.response?.data?.detail || 'Failed to create form');
