@@ -42,19 +42,19 @@ export default function ReviewForm() {
   const loadReviewData = async () => {
     try {
       // Get response details
-      const responseRes = await api.get(`/api/responses/${responseId}`);
+      const responseRes = await api.get(`/responses/${responseId}`);
       setResponseData(responseRes.data);
 
       // Get form details
-      const formRes = await api.get(`/api/forms/${responseRes.data.form_id}`);
+      const formRes = await api.get(`/forms/${responseRes.data.form_id}`);
       setForm(formRes.data);
 
       // Get questions
-      const questionsRes = await api.get(`/api/forms/${responseRes.data.form_id}/questions`);
+      const questionsRes = await api.get(`/forms/${responseRes.data.form_id}/questions`);
       setQuestions(questionsRes.data || []);
 
       // Get employee info
-      const employeeRes = await api.get(`/api/users/${employeeId || responseRes.data.employee_id}`);
+      const employeeRes = await api.get(`/users/${employeeId || responseRes.data.employee_id}`);
       setEmployeeInfo(employeeRes.data);
 
       // Initialize reviewer answers with employee's answers
