@@ -1,0 +1,536 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  TextInput,
+  Alert,
+  Platform,
+  KeyboardAvoidingView,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuthStore } from '../store/authStore';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Colors } from '../constants/Colors';
+import api from '../services/api';
+
+export default function FillForm() {
+  const router = useRouter();
+  const params = useLocalSearchParams();
+  const user = useAuthStore((state) => state.user);
+  
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState<any>(null);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [answers, setAnswers] = useState<Record<string, any>>({});
+  const [comments, setComments] = useState('');
+
+  const formId = params.formId as string;
+  const assignmentId = params.assignmentId as string;
+
+  useEffect(() => {
+    loadForm();
+  }, [formId]);
+
+  const loadForm = async () => {
+    try {
+      // Get form details
+      const formResponse = await api.get(`/api/forms/${formId}`);
+      setForm(formResponse.data);
+
+      // Get questions for this form
+      const questionsResponse = await api.get(`/api/forms/${formId}/questions`);
+      setQuestions(questionsResponse.data || []);
+
+      // Initialize answers
+      const initialAnswers: Record<string, any> = {};
+      (questionsResponse.data || []).forEach((q: any) => {
+        initialAnswers[q.question_id] = q.question_type === 'rating' ? 0 : '';
+      });
+      setAnswers(initialAnswers);
+
+    } catch (error) {
+      console.error('Error loading form:', error);
+      Alert.alert('Error', 'Failed to load form');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAnswerChange = (questionId: string, value: any) => {
+    setAnswers(prev => ({
+      ...prev,
+      [questionId]: value
+    }));
+  };
+
+  const calculateTotalScore = () => {
+    let total = 0;
+    questions.forEach(q => {
+      if (q.question_type === 'rating' || q.question_type === 'number') {
+        total += parseFloat(answers[q.question_id]) || 0;
+      }
+    });
+    return total;
+  };
+
+  const handleSubmit = async () => {
+    // Validate all required questions are answered
+    const unanswered = questions.filter(q => {
+      const answer = answers[q.question_id];
+      if (q.question_type === 'rating' || q.question_type === 'number') {
+        return !answer || answer === 0;
+      }
+      return !answer || answer.trim() === '';
+    });
+
+    if (unanswered.length > 0) {
+      Alert.alert('Incomplete', 'Please answer all questions before submitting.');
+      return;
+    }
+
+    const confirmSubmit = () => {
+      submitForm();
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm('Submit this assessment? It will be sent to your reviewer.')) {
+        confirmSubmit();
+      }
+    } else {
+      Alert.alert(
+        'Submit Assessment',
+        'Submit this assessment? It will be sent to your reviewer.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Submit', onPress: confirmSubmit },
+        ]
+      );
+    }
+  };
+
+  const submitForm = async () => {
+    setSubmitting(true);
+    try {
+      // Determine next reviewer based on user role
+      let nextStatus = 'pending_manager_review';
+      
+      if (user?.role === 'manager') {
+        nextStatus = 'pending_director_review';
+      } else if (user?.role === 'director') {
+        nextStatus = 'pending_coo_review';
+      } else if (user?.role === 'hod') {
+        nextStatus = 'pending_coo_review';
+      } else if (user?.role === 'coo') {
+        nextStatus = 'pending_chairman_review';
+      }
+
+      const responseData = {
+        form_id: formId,
+        assignment_id: assignmentId,
+        employee_id: user?.employee_id,
+        responder_role: 'employee',
+        answers: Object.entries(answers).map(([questionId, value]) => ({
+          question_id: questionId,
+          value: value
+        })),
+        comments: comments,
+        total_score: calculateTotalScore(),
+        status: nextStatus,
+        submitted_at: new Date().toISOString()
+      };
+
+      await api.post('/api/responses', responseData);
+      
+      Alert.alert('Success', 'Assessment submitted successfully!', [
+        { text: 'OK', onPress: () => router.back() }
+      ]);
+    } catch (error: any) {
+      console.error('Error submitting form:', error);
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit assessment');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.gold} />
+          <Text style={styles.loadingText}>Loading form...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!form) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.errorContainer}>
+          <Ionicons name="alert-circle-outline" size={64} color={Colors.error} />
+          <Text style={styles.errorText}>Form not found</Text>
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+            <Text style={styles.backBtnText}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <KeyboardAvoidingView 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color={Colors.white} />
+          </TouchableOpacity>
+          <View style={styles.headerInfo}>
+            <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
+            <Text style={styles.headerSubtitle}>Fill your assessment</Text>
+          </View>
+        </View>
+
+        <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+          {/* Form Info Card */}
+          <View style={styles.infoCard}>
+            <Text style={styles.formDescription}>{form.description || 'Complete this assessment form'}</Text>
+            <View style={styles.infoRow}>
+              <Ionicons name="person-outline" size={16} color={Colors.textSecondary} />
+              <Text style={styles.infoText}>{user?.name} ({user?.employee_id})</Text>
+            </View>
+          </View>
+
+          {/* Questions */}
+          {questions.length === 0 ? (
+            <View style={styles.noQuestions}>
+              <Ionicons name="help-circle-outline" size={48} color={Colors.textSecondary} />
+              <Text style={styles.noQuestionsText}>No questions in this form</Text>
+            </View>
+          ) : (
+            questions.map((question, index) => (
+              <View key={question.question_id} style={styles.questionCard}>
+                <View style={styles.questionHeader}>
+                  <Text style={styles.questionNumber}>Q{index + 1}</Text>
+                  <View style={styles.maxMarks}>
+                    <Text style={styles.maxMarksText}>Max: {question.max_marks || 10}</Text>
+                  </View>
+                </View>
+                <Text style={styles.questionText}>{question.question_text}</Text>
+                
+                {question.question_type === 'rating' || question.question_type === 'number' ? (
+                  <View style={styles.ratingInput}>
+                    <TextInput
+                      style={styles.numberInput}
+                      value={answers[question.question_id]?.toString() || ''}
+                      onChangeText={(text) => {
+                        const num = parseFloat(text) || 0;
+                        const max = question.max_marks || 10;
+                        handleAnswerChange(question.question_id, Math.min(num, max));
+                      }}
+                      keyboardType="decimal-pad"
+                      placeholder="0"
+                      placeholderTextColor={Colors.textSecondary}
+                    />
+                    <Text style={styles.outOf}>/ {question.max_marks || 10}</Text>
+                  </View>
+                ) : (
+                  <TextInput
+                    style={styles.textInput}
+                    value={answers[question.question_id] || ''}
+                    onChangeText={(text) => handleAnswerChange(question.question_id, text)}
+                    placeholder="Enter your answer..."
+                    placeholderTextColor={Colors.textSecondary}
+                    multiline
+                    numberOfLines={3}
+                  />
+                )}
+              </View>
+            ))
+          )}
+
+          {/* Comments Section */}
+          <View style={styles.commentsSection}>
+            <Text style={styles.sectionTitle}>Additional Comments (Optional)</Text>
+            <TextInput
+              style={styles.commentsInput}
+              value={comments}
+              onChangeText={setComments}
+              placeholder="Add any notes or comments about your performance..."
+              placeholderTextColor={Colors.textSecondary}
+              multiline
+              numberOfLines={4}
+            />
+          </View>
+
+          {/* Total Score Preview */}
+          <View style={styles.totalCard}>
+            <Text style={styles.totalLabel}>YOUR TOTAL SCORE</Text>
+            <Text style={styles.totalValue}>{calculateTotalScore()}</Text>
+          </View>
+
+          {/* Submit Button */}
+          <TouchableOpacity 
+            style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
+            onPress={handleSubmit}
+            disabled={submitting}
+          >
+            {submitting ? (
+              <ActivityIndicator color={Colors.background} />
+            ) : (
+              <>
+                <Ionicons name="send" size={20} color={Colors.background} />
+                <Text style={styles.submitButtonText}>Submit for Review</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  errorText: {
+    color: Colors.white,
+    fontSize: 18,
+    marginTop: 16,
+  },
+  backBtn: {
+    marginTop: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    backgroundColor: Colors.primary,
+    borderRadius: 8,
+  },
+  backBtnText: {
+    color: Colors.white,
+    fontWeight: 'bold',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerInfo: {
+    flex: 1,
+    marginLeft: 8,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.white,
+  },
+  headerSubtitle: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  scrollView: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  infoCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  formDescription: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 12,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  infoText: {
+    fontSize: 14,
+    color: Colors.white,
+  },
+  noQuestions: {
+    alignItems: 'center',
+    paddingVertical: 48,
+  },
+  noQuestionsText: {
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  questionCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  questionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  questionNumber: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: Colors.gold,
+    backgroundColor: Colors.gold + '20',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  maxMarks: {
+    backgroundColor: Colors.info + '20',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  maxMarksText: {
+    fontSize: 12,
+    color: Colors.info,
+    fontWeight: '500',
+  },
+  questionText: {
+    fontSize: 15,
+    color: Colors.white,
+    lineHeight: 22,
+    marginBottom: 16,
+  },
+  ratingInput: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  numberInput: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: Colors.gold,
+    width: 80,
+    textAlign: 'center',
+  },
+  outOf: {
+    fontSize: 18,
+    color: Colors.textSecondary,
+  },
+  textInput: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: Colors.white,
+    minHeight: 80,
+    textAlignVertical: 'top',
+  },
+  commentsSection: {
+    marginTop: 24,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.white,
+    marginBottom: 12,
+  },
+  commentsInput: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: Colors.white,
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  totalCard: {
+    backgroundColor: Colors.gold + '15',
+    borderRadius: 12,
+    padding: 20,
+    marginTop: 24,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: Colors.gold,
+  },
+  totalLabel: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: Colors.textSecondary,
+    letterSpacing: 1,
+  },
+  totalValue: {
+    fontSize: 48,
+    fontWeight: 'bold',
+    color: Colors.gold,
+    marginTop: 8,
+  },
+  submitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: Colors.gold,
+    borderRadius: 12,
+    paddingVertical: 16,
+    marginTop: 24,
+  },
+  submitButtonDisabled: {
+    opacity: 0.7,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.background,
+  },
+});
