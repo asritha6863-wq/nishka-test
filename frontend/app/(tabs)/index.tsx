@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,10 +19,30 @@ import { BarChart } from 'react-native-gifted-charts';
 export default function Home() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const logout = useAuthStore((state) => state.logout);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [recentAssessments, setRecentAssessments] = useState<any[]>([]);
+
+  // Quick logout function
+  const handleQuickLogout = () => {
+    Alert.alert(
+      'Switch User',
+      'Logout and switch to another user?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Logout',
+          onPress: async () => {
+            await logout();
+            router.replace('/login');
+          },
+          style: 'destructive',
+        },
+      ]
+    );
+  };
 
   const loadDashboard = async () => {
     if (!user) return;
