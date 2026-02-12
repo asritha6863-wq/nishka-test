@@ -20,18 +20,19 @@ export default function Profile() {
   const performLogout = async () => {
     console.log('Profile: Performing logout...');
     try {
+      // Clear the auth state
       await logout();
       console.log('Profile: Logout completed, navigating to login...');
       
-      // Force immediate navigation on web
       if (Platform.OS === 'web') {
-        // Clear any cached data and force reload
+        // Force immediate navigation on web
         window.location.href = '/login';
-        return;
+      } else {
+        // For mobile (Expo Go), use router with a slight delay to ensure state is updated
+        setTimeout(() => {
+          router.replace('/login');
+        }, 100);
       }
-      
-      // For mobile, use router
-      router.replace('/login');
       
     } catch (error) {
       console.error('Profile: Logout error:', error);
@@ -45,14 +46,14 @@ export default function Profile() {
   };
 
   const handleLogout = () => {
-    // On web, skip confirmation for more reliable logout
     if (Platform.OS === 'web') {
-      // Use a simple confirm that doesn't block
+      // Web - use confirm dialog
       const confirmed = window.confirm('Are you sure you want to logout?');
       if (confirmed) {
         performLogout();
       }
     } else {
+      // Mobile - use React Native Alert
       Alert.alert(
         'Logout',
         'Are you sure you want to logout?',
