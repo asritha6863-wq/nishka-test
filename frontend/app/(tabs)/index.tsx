@@ -268,31 +268,36 @@ export default function Home() {
               </View>
             </View>
 
-            {/* Team Ranking */}
+            {/* Team Ranking - Employee sees only their rank, Manager sees team list */}
             {ranking && (
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>🏆 Team Ranking</Text>
+                <Text style={styles.sectionTitle}>🏆 Your Ranking</Text>
                 <View style={styles.rankingCard}>
                   <View style={styles.yourRank}>
-                    <Text style={styles.yourRankLabel}>Your Rank</Text>
+                    <Text style={styles.yourRankLabel}>Your Rank in Team</Text>
                     <Text style={styles.yourRankValue}>#{ranking.rank}</Text>
-                    <Text style={styles.yourRankTotal}>of {ranking.total_team_members} members</Text>
+                    <Text style={styles.yourRankTotal}>of {ranking.total_team_members} team members</Text>
                   </View>
-                  <View style={styles.rankingList}>
-                    {ranking.team_rankings?.slice(0, 5).map((r: any, i: number) => (
-                      <View 
-                        key={r.employee_id} 
-                        style={[
-                          styles.rankItem,
-                          r.employee_id === user?.employee_id && styles.rankItemHighlight
-                        ]}
-                      >
-                        <Text style={styles.rankNumber}>#{i + 1}</Text>
-                        <Text style={styles.rankName}>{r.name}</Text>
-                        <Text style={styles.rankSales}>₹{(r.total_sales || 0).toLocaleString()}</Text>
-                      </View>
-                    ))}
-                  </View>
+                  
+                  {/* Only Managers can see team rankings list */}
+                  {user?.role === 'manager' && (
+                    <View style={styles.rankingList}>
+                      <Text style={styles.rankingListTitle}>Team Performance</Text>
+                      {ranking.team_rankings?.slice(0, 5).map((r: any, i: number) => (
+                        <View 
+                          key={r.employee_id} 
+                          style={[
+                            styles.rankItem,
+                            r.employee_id === user?.employee_id && styles.rankItemHighlight
+                          ]}
+                        >
+                          <Text style={styles.rankNumber}>#{i + 1}</Text>
+                          <Text style={styles.rankName}>{r.name}</Text>
+                          <Text style={styles.rankSales}>₹{(r.total_sales || 0).toLocaleString()}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
                 </View>
               </View>
             )}
