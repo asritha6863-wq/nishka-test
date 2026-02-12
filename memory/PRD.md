@@ -13,7 +13,43 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ## What's Been Implemented
 
-### Session: Feb 12, 2026 (Latest)
+### Session: Feb 12, 2026 (Current)
+
+**P0 - Score Dashboard Build & HR Dashboard Fix (COMPLETED)**
+
+1. **Score Dashboard (COMPLETED)**
+   - Full-featured Score Dashboard at `/hr/score-dashboard.tsx`
+   - Features:
+     - Form selector showing all published assessment forms
+     - Store/Branch selector (HR/COO see all, Directors see own branch only)
+     - Month and Year selectors with navigation
+     - Employee leaderboard with:
+       - Color-coded rank badges (Gold/Silver/Bronze for top 3)
+       - Progress bars with performance-based colors (green ≥100%, yellow ≥60%, red <40%)
+       - Score display (Score: X.X / Y.Y)
+       - Status indicators: "No targets assigned" or "Pending submission"
+     - Legend showing status dot meanings
+   - Backend scoring formula: `Score = (Achievement / Target) * Weightage`, capped at 120%
+
+2. **HR Dashboard Stats Fix (COMPLETED)**
+   - Fixed `/api/dashboard/hr` endpoint response structure
+   - Changed from flat structure to nested structure:
+     ```json
+     {
+       "employee_stats": { "total": 40, "by_role": {...} },
+       "organization": { "branches": 8, "departments": 12 },
+       "assessment_stats": { "total_forms": 16, "published_forms": 11, ... }
+     }
+     ```
+   - Updated both HR Dashboard (Home tab) and HR Control Panel to use new structure
+   - Fixed Metro cache issue causing stale code to be served
+
+3. **Testing Results:**
+   - Backend: 100% (14/14 tests passed)
+   - Frontend: 100% - All pages load correctly with expected data
+   - HR Dashboard shows: 40 Employees, 8 Branches, 12 Departments, 11 Active Forms
+   - HR Panel shows: 40 Employees, 8 Branches, 11 Forms
+   - Score Dashboard: Form/Branch/Month selection all working
 
 **P0 - Light Theme Implementation (COMPLETED)**
 - Converted entire app from dark theme to light theme
