@@ -287,11 +287,12 @@ Build a comprehensive, multi-level employee performance management system for Ni
 ### P0 (Critical)
 - [x] HR Additional Metrics UI
 - [x] Assessment Scoring & Target Distribution (Feb 12, 2026)
+- [x] HR Edit Recalled Forms Bug Fix (Feb 12, 2026) - HR can now edit + resubmit recalled forms
 
 ### P1 (High)
-- [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms
+- [x] Form Pages Light Theme (Feb 12, 2026) - Updated forms list, create-form, edit-form pages
+- [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms with critical questions
 - [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
-- [ ] HR Panel Light Theme - Update hr.tsx to match app-wide light theme
 
 ### P2 (Medium)
 - [ ] Excel Export functionality for HR
@@ -306,8 +307,27 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ---
 
+## Recent Changes (Feb 12, 2026)
+
+### P0 Bug Fix: HR Cannot Edit Recalled Forms
+- **Problem**: When COO recalled a form, HR could only see "Resubmit" button, not edit
+- **Solution**: Added "Edit" button alongside "Resubmit" for recalled/rejected forms
+- **Files Changed**:
+  - `/app/frontend/app/hr/forms.tsx` - Added Edit button + light theme
+  - `/app/frontend/app/hr/edit-form.tsx` - NEW page for editing existing forms
+  - `/app/frontend/app/hr/create-form.tsx` - Updated to light theme
+  - `/app/frontend/app/_layout.tsx` - Added hr/edit-form route
+
+### P1 UI Fix: Form Pages Use Old Dark Theme
+- **Problem**: Create/Edit form pages used old dark blue theme
+- **Solution**: Updated all form-related pages to use light pink/white theme from Colors.ts
+- **Pages Updated**: forms.tsx, create-form.tsx, edit-form.tsx
+
+---
+
 ## Known Issues
 - Expo Go QR code fails (ERR_NGROK_32OO) - external ngrok issue, use preview URL instead
+- Metro cache occasionally serves stale code - clear with: `rm -rf /app/frontend/.metro-cache /tmp/metro-*`
 
 ---
 
