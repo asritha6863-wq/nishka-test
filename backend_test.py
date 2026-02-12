@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Any, Optional
 
 # Get backend URL from frontend .env
-BACKEND_URL = "https://reviewhub-43.preview.emergentagent.com/api"
+BACKEND_URL = "https://reviewchain.preview.emergentagent.com/api"
 
 class BackendTester:
     def __init__(self):

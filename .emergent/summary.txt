@@ -1,212 +1,200 @@
 <analysis>
 <original_problem_statement>
-The user, Javeed (COO of Nishka Jewellery), requires a comprehensive, multi-level employee performance management system for their UAE-based retail business. The system must support a complex hierarchy (Chairman/MD, COO, HR, Store Directors, Store Managers, Employees) across multiple store branches.
+The user, Javeed (COO of Nishka Jewellery), requires a comprehensive, multi-level employee performance management system. Initially for retail, the scope has expanded to cover all head office departments (HR, Accounts, Marketing, etc.).
 
-**PRODUCT REQUIREMENTS:**
+**LATEST PRODUCT REQUIREMENTS (Hierarchy & Workflow):**
 
-**Hierarchy & Roles:**
-- **Chairman/MD:** View-only access to high-level performance dashboards (e.g., Director performance).
-- **COO (Javeed):** View-all access to performance data across the entire organization.
-- **HR Manager:** Full system control. Creates dynamic performance forms, manages users and organizational structure (branches, departments), sets targets, and views all final reports.
-- **Store Director:** Manages a specific store. Divides store-level targets among their employees. Enters store-level data (e.g., expenses vs. budget). Reviews and finalizes assessments for their team.
-- **Store Manager:** Enters specific data points (e.g., old stock cleared, new stock replaced). Assesses their direct-report employees.
-- **Employee:** Fills out self-assessment forms, primarily entering achieved targets.
+The system must support distinct, complex hierarchies for Retail and Head Office staff, with specific assessment review chains for each role.
 
-**Core Workflow (Form Lifecycle):**
-1.  **Form Creation (HR):** HR builds dynamic forms for different review types (Monthly Quantitative, Quarterly Qualitative). Forms consist of questions with specific types (Sales Target, Expense, Rating, Text), marks, and weightages.
-2.  **Target Setting (HR/Director):** HR sets overall store targets (e.g., sales, budget). The Store Director then distributes these targets to individual employees within their branch.
-3.  **Publishing (HR):** HR publishes forms to specific departments (e.g., Retail Sales, Head Office) or all employees, with a start and end date.
-4.  **Multi-Level Data Entry:**
-    - **Employee:** Enters their achieved targets.
-    - **Manager:** Enters their specific metrics (e.g., stock clearance).
-    - **Director:** Enters their store-level metrics (e.g., expenses).
-5.  **Multi-Level Assessment:**
-    - **Employee:** Submits self-assessment.
-    - **Manager:** Submits an assessment of the employee.
-    - **Store Director:** Reviews both submissions and provides the final input/marks.
-6.  **Reporting (HR):** HR views the final, consolidated results and can export them to Excel.
+**Finalized Hierarchies & Review Chains:**
 
-**Scoring System:**
-- **Sales Targets:**
-    - Achievement &lt; 100%: Proportionate marks (e.g., 80% achievement = 80% of available marks).
-    - Achievement &gt;= 100%: Marks are capped at a maximum of 120%.
-- **Expense Targets:**
-    - Optimal Spend (90-100% of budget): 100% marks.
-    - Overspend (100-150% of budget): 75% marks.
-    - Underspend (&lt; 90%): Proportionate marks (e.g., 60% spent = 60% marks).
+*   **Retail:**
+    *   **Retail Employee:** Self-Assessment → Store Manager Review → **Retail Director (Final)**
+    *   **Store Manager:** Self-Assessment → Retail Director Review → **COO (acting as Cluster Director) (Final)**
+    *   **Retail Director:** Self-Assessment → COO Review → **Chairman/MD (Final)**
 
-**Key Features:**
-- Dynamic Form Builder.
-- Branch & Department Management.
-- Role-based dashboards and data visibility.
-- Time-based visibility (e.g., users can only fill the current month's form).
-- Automatic score calculation based on achievement vs. target.
-- Incident Reporting (Good/Bad behavior) affecting scores.
-- Annual summary reports for promotion/increment decisions.
-- Excel Export for HR.
-- Nishka Jewellery branding (colors, logo).
+*   **Head Office:**
+    *   **HO Employee:** Self-Assessment → Manager Review → **HOD (Final)**
+    *   **HO Manager:** Self-Assessment → HOD Review → **COO (Final)**
+    *   **HOD:** Self-Assessment → COO Review → **Chairman/MD (Final)**
+
+*   **Top Roles:**
+    *   **HR:** Self-Assessment → **COO (Final)**
+    *   **COO:** Self-Assessment → **Chairman/MD (Final)**
+
+**Other Key Features:**
+-   HR must manage a central list of Departments.
+-   When creating users, HR must assign them to a department from this master list.
+-   When publishing forms, HR must select a single target department from the master list.
+-   The COO requires in-app notifications (dashboard view) for HR activities like creating/editing/deactivating departments.
+-   A future UI requirement is to show an employee's self-rating and their reviewer's rating side-by-side on the same screen.
+-   WhatsApp notifications for the COO were requested but are on hold pending API keys.
 </original_problem_statement>
 
 **User's preferred language**: English
 
 **what currently exists?**
-The project is a full-stack Expo (React Native) and FastAPI application. The backend has been significantly rebuilt to support the complex requirements, including advanced roles, a seeded database with 6 branches and test users, and sophisticated scoring logic. Critical performance issues (N+1 queries) were identified and fixed using MongoDB aggregations. The frontend has a minimal but functional HR interface for creating users and basic forms. The application has been partially branded with Nishka Jewellery's colors and a text-based logo on the login screen. A major bug causing the HR Panel to crash was recently fixed.
+The project is a full-stack Expo (React Native) and FastAPI application with a seeded MongoDB database. A Departments Master feature has been fully implemented, allowing HR to add, edit, and deactivate departments via a new UI screen (). The Create User and Publish Form screens are now integrated with this master list, enforcing controlled department selection. The backend has been updated to support a new  role and a complex, dual-hierarchy system (Retail vs. Head Office) with distinct reporting lines (, , ). The backend logic for routing pending assessments according to these new, complex review chains has been implemented in the  endpoint.
 
 **Last working item**:
--   **Last item agent was working**: The agent was enhancing the **Form Publishing** screen () to allow HR to filter employees by **department** (e.g., Retail Sales, Head Office) before publishing a form. The agent had implemented the state management and data filtering logic and was about to add the department filter UI elements (chips).
+-   **Last item agent was working**: Implementing and testing the backend logic for the complex, multi-level assessment review routing in the  endpoint. This was a significant refactor to accommodate the different approval chains for Retail, Head Office, and top-level roles as specified by the user.
 -   **Status**: IN PROGRESS
--   **Agent Testing Done**: N
--   **Which testing method agent to use?**: screenshot tool (to verify the new filter UI is present and functional).
+-   **Agent Testing Done**: Y (Backend testing agent was used).
+-   **Which testing method agent to use?**: backend testing agent. The agent should first fix the known issue and then re-run the tests.
 -   **User Testing Done**: N
 
 **All Pending/In progress Issue list**:
--   **Issue 1**: **Enhanced Form Builder is non-existent (P0)**
-    -   **Description**: The agent attempted to create a new  to handle the complex question types (9 product categories, expense tracking, advanced scoring). This file had syntax errors that crashed the app. The agent's solution was to delete the file and revert to the old, basic form builder to restore functionality. The core feature of creating detailed performance reviews is therefore missing.
-    -   **Status**: NOT STARTED (since the file was deleted)
-    -   **Why fix this issue and what will be achieved with the fix?**: This is the most critical missing piece of functionality. Without it, HR cannot create the detailed forms required by the business process, blocking the entire performance review workflow.
-    -   **Next debug checklist**: Re-create the  file from scratch, building it component-by-component and testing incrementally to avoid syntax errors. Ensure all 9 product categories and expense tracking question types are supported with the correct scoring logic.
-    -   **Should Test frontend/backend/both after fix?**: Both. Frontend testing is needed to ensure the UI is functional and intuitive. Backend testing is needed to verify that forms created with these new, complex question types are saved correctly.
+-   **Issue 1**: **Potential ObjectId Serialization Error in Pending Reviews API (P0)**
+    -   **Description**: The backend testing agent reported a potential issue where the  endpoint might return nested objects containing raw MongoDB  fields. This can cause a 500 server error due to JSON serialization failure. The agent recommended fixing this before building the UI that depends on this endpoint.
+    -   **Status**: NOT STARTED
+    -   **Why fix this issue and what will be achieved with the fix?**: This is a critical bug that will prevent any of the assessment review UIs from working correctly. Fixing it will unblock the entire assessment workflow development.
+    -   **Next debug checklist**:
+        1.  Locate the data transformation logic within the  endpoint in .
+        2.  Iterate through the  list being prepared for the response.
+        3.  For each item and its nested objects (like ), explicitly convert any  fields to strings () or remove them if they are not needed by the frontend.
+        4.  Re-run the backend tests to confirm the issue is resolved.
+    -   **Should Test frontend/backend/both after fix?**: Backend.
+    -   **Is recurring issue?**: N
+-   **Issue 2**: **Enhanced Form Builder is non-existent (P1)**
+    -   **Description**: The core feature for HR to build dynamic forms with different question types (Sales, Expense, Ratings) is still missing. A previous attempt to build  failed, and the file was deleted. The current  is only a basic placeholder.
+    -   **Status**: NOT STARTED
+    -   **Why fix this issue and what will be achieved with the fix?**: This is a foundational feature. Without it, HR cannot create the necessary performance review forms, blocking the entire business workflow.
+    -   **Next debug checklist**: Re-create the  file, building it component-by-component and testing incrementally.
+    -   **Should Test frontend/backend/both after fix?**: Both.
 
 **In progress Task List**:
--   **Task 1**: **Complete Department Filtering on Publish Form Screen (P0)**
-    -   **Where to resume**: The agent needs to add the UI components (e.g., Filter chips or a dropdown) to  that allow the user to select a department. The  function is already implemented and should be wired to these new UI elements.
-    -   **What will be achieved with this?**: HR will be able to assign performance review forms to specific teams, a key user requirement.
-    -   **Status**: IN PROGRESS
-    -   **Should Test frontend/backend/both after fix?**: Frontend (using screenshot tool).
-    -   **Blocked on something**: No.
+-   **Task 1**: **Implement Side-by-Side Assessment Marks UI (P0)**
+    -   **Description**: The user wants a view where an employee can see their own submitted ratings and the reviewer's ratings side-by-side for comparison. This is the next major UI task after the backend routing and serialization bug are sorted.
+    -   **Where to resume**: This will require creating or modifying the assessment viewing screen for employees and reviewers. It will consume data from an endpoint that provides both the employee's response and the subsequent reviewer's response for a given form.
+    -   **What will be achieved with this?**: Fulfills a key user requirement for transparency in the review process.
+    -   **Status**: NOT STARTED
+    -   **Should Test frontend/backend/both after fix?**: Frontend.
+    -   **Blocked on something**: **Issue 1: Potential ObjectId Serialization Error**. The UI will depend on the API that has this bug.
 
 **Upcoming and Future Tasks**
-
-**Phase B.2 (Current Phase - In Progress):**
--   **P0:** Re-implement the **Enhanced Form Builder** (see Issue 1).
--   **P1:** Build the **Employee form-filling UI**, which must display targets and auto-calculate achievement percentages.
--   **P1:** Build the **Manager assessment UI**.
--   **P1:** Build the **Director review UI**, showing both Employee and Manager responses.
--   **P2:** Implement the **Manager's data entry** for stock tracking (old stock cleared, new stock replaced).
--   **P2:** Implement the **Director's data entry** for expenses vs. budget.
--   **P2:** Develop progress tracking **dashboards** for all roles (COO, Director, etc.).
-
-**Phase B.3 (Future Phase):**
--   **P2:** Implement **Quarterly Qualitative Reviews**.
--   **P2:** Implement **Incident Reporting System** (Good/Bad incidents affecting scores).
--   **P3:** Develop the **Annual Summary** report feature, potentially with AI insights.
--   **P3:** Implement the **Excel Export** functionality for HR.
--   **P3:** Build Till-date progress tracking views.
-
-**Branding & UI Polish:**
--   **P3:** Apply the Nishka brand theme consistently across all remaining screens that still have hardcoded default styles.
+-   **Upcoming Tasks (P1):**
+    -   Build all assessment workflow UIs (form filling, manager review, HOD review, COO review, etc.) based on the new finalized hierarchies.
+    -   Build the COO dashboard UI to display the HR activity audit logs.
+-   **Future Tasks (P2-P3):**
+    -   Implement Quarterly Qualitative Reviews.
+    -   Implement Incident Reporting System.
+    -   Develop role-specific progress tracking dashboards.
+    -   Develop the Annual Summary report feature.
+    -   Implement Excel Export functionality for HR.
+    -   Implement WhatsApp notifications (BLOCKED on user providing API keys).
+    -   Apply Nishka brand theme consistently across all older screens.
 
 **Completed work in this session**
--   Backend refactored to support a complex hierarchy (Chairman, COO, HR, Director, Manager, Employee).
--   Advanced scoring logic (120% cap on sales, optimal range for expenses) implemented in .
--   Database seeded with test data for 6 branches, multiple roles, and targets using .
--   Critical N+1 query performance issues fixed in the backend via MongoDB aggregation pipelines ().
--   Application partially rebranded with Nishka Jewellery's theme (new , updated login screen and tab navigation).
--   Fixed a critical crash on the HR Panel by adding a missing  statement in .
--   Started implementation of department-based filtering for form publishing.
+-   **Departments Master Feature**: Implemented a full CRUD (Create, Read, Update, Deactivate) system for departments, controlled by HR.
+    -   **Backend**: Added  endpoints and an  collection in .
+    -   **Frontend**: Created a new  screen for HR to manage departments. Added a link to it in the HR Panel.
+-   **System-wide Department Integration**:
+    -   : Replaced free-text department input with a mandatory dropdown populated from the master list.
+    -   : Replaced dynamic department extraction with chips populated from the master list.
+-   **HOD Hierarchy Implementation**:
+    -   **Backend**: Added  as a new user role. Updated the  model and API logic in  to handle  and enforce the new dual-hierarchy rules (Retail vs. Head Office).
+    -   **Frontend**: Updated  with conditional UI to select HODs and Managers for Head Office roles.
+-   **Assessment Routing Logic**:
+    -   Refactored the  endpoint in  to correctly route pending review tasks based on the complex, multi-level hierarchies for all roles.
+-   **Testing & Bug Fixes**:
+    -   Successfully used backend and frontend testing agents to validate new features.
+    -   Fixed numerous syntax errors and bugs in , , and  that arose during development.
 
 **Earlier issues found/mentioned but not fixed**
 -   **Issue 1: Inconsistent Branding on Older Screens**
-    -   **Description**: While the login screen, tabs, and new constants file have been updated with the Nishka branding, many of the older screens created during the initial MVP still have hardcoded colors (, , etc.). This creates a disjointed user experience.
-    -   **Why to solve this issue and what will be achieved with this?**: To provide a professional and consistent look and feel across the entire application, reinforcing the company's brand identity.
-    -   **Debug checklist**:
-        1.  List all  files in the  directory.
-        2.  For each file, search for hardcoded color hex codes or  values in  attributes.
-        3.  Replace them with the appropriate values from .
+    -   **Description**: Many older screens still use hardcoded colors instead of the central  theme file.
+    -   **Why to solve this issue and what will be achieved with this?**: To create a consistent and professional brand experience. This was explicitly deferred by the user in favor of functionality.
     -   **Should Test frontend/backend/both after fix**: Frontend.
-    -   **Is recurring issue?**: N (It's a one-time cleanup task).
-    -   **Note**: The user explicitly agreed to defer this task and prioritize functionality (Phase B.2), so this is a lower-priority cleanup item.
+    -   **Is recurring issue?**: N
 
 **Known issue recurrence from previous fork**
--   None. The agent has been dealing with new issues arising from the massive scope changes.
+-   None identified.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
--   **Backend**: FastAPI, Pydantic for models, Motor (async MongoDB driver), MongoDB Aggregation Framework () for optimizing queries.
--   **Frontend**: React Native with Expo, Expo Router for file-based routing, TypeScript.
--   **State Management**:  and  hooks for local component state.  was installed but does not appear to be actively used yet.
--   **Styling**:  with a centralized color theme in .
+-   **Backend**: FastAPI, Pydantic, Motor, MongoDB Aggregation Framework. Logic is becoming increasingly complex with dual hierarchies and role-based routing.
+-   **Frontend**: React Native with Expo, Expo Router, TypeScript. Conditional UI rendering based on role and department is a key pattern.
+-   **State Management**: Primarily  and .
+-   **Database**: MongoDB. New collections  and  have been added.
 
 **key DB schema**
 -   **users**: 
--   **branches**: 
--   **forms**: 
--   **questions**: 
--   **responses**: 
--   **targets**: 
+-   **departments**: 
+-   **audit_logs**: 
+-   (Others unchanged: , , , , )
 
 **changes in tech stack**
--   No changes to the core tech stack (FastAPI, Expo, MongoDB).
+-   None.
 
 **All files of reference**
--   : Contains the entire backend logic, including the recently added advanced scoring rules and N+1 query fixes.
--   : Crucial for understanding the test data structure, including all 6 branches and user hierarchies.
--   : The source of truth for the Nishka brand theme.
--   : The file being actively worked on for department filtering.
--   : The HR dashboard screen which recently had a crashing bug fixed.
--   : Was modified to fix a bundling issue related to asset paths.
+-   : Contains all new backend logic for departments, HODs, and the critical assessment routing.
+-   : The new department management screen.
+-   : Contains the complex conditional UI for creating users in either the Retail or Head Office hierarchy.
+-   : Updated with new API definitions for departments.
+-   : Entry point for HR to access the new department management feature.
 
 **Areas that need refactoring**:
--   The  needs to be created, as the first attempt failed. This is a priority task, not a refactor.
--   The older UI screens need to be refactored to remove hardcoded styles and use the central  constants.
+-   The non-existent  needs to be created from scratch.
+-   The  endpoint needs a small refactor to fix the ObjectId serialization issue.
 
 **key api endpoints**
--   , , : Standard CRUD endpoints.
--   : Handles user authentication.
--   , , etc.: Role-specific dashboard data endpoints.
--   : Endpoint to submit form responses.
--   : Endpoint to assign a form to users.
--   : The internal logic that applies the advanced scoring rules.
+-   **New**:
+    -   
+    -   
+    -   
+    -   
+    -   
+-   **Heavily Modified**:
+    -    (now handles dual hierarchy)
+    -    (now handles complex multi-level review routing)
 
 **Critical Info for New Agent**
--   The project's scope has massively expanded twice. The most current and accurate requirements are from user Javeed (the COO) starting from **Chat Message 92**. Refer to this as the primary source of truth.
--   The project is being developed in phases. We are in the middle of **Phase B.2**.
--   A previous attempt to build an  failed and the file was deleted to unblock the app. Re-creating this is the highest priority functional task.
--   The backend was recently optimized to fix several N+1 query issues using MongoDB aggregations. The agent should be aware of this pattern if adding new complex queries.
--   Branding is partially complete. New components should use the constants from . Full branding unification is a deferred task.
+-   The assessment approval hierarchy is now extremely specific and differs between Retail and Head Office. Refer to the  section for the exact chains. Do not deviate from them.
+-   **The immediate next step must be to fix the ObjectId serialization bug in **. This is a blocker for all subsequent UI work on assessments.
+-   The user wants to see their self-assessment score and their manager's score side-by-side. This is the next major UI feature to build after the bug fix.
+-   The  role is now part of the system. All Head Office managers and employees must be assigned to an HOD.
+-   WhatsApp notifications are blocked, waiting for the user to provide API keys. Do not attempt to implement without them.
 
 **documents created in this job**
--   : A script that populates the database with 6 stores and a full user hierarchy.
--   : A file defining the Nishka brand color palette for the app.
--   : Contains login details for all test users.
--   , , : Status update markdown files that may now be partially outdated but show historical context.
+-   
 
 **Last 10 User Messages and any pending HUMAN messages**
-1.  **User (233):** PUBLISH FORM SHOULD HAVE LIKE FOR WHICH DEPARTMENT... - **(IN PROGRESS)** User requested a new feature to filter by department on the form publishing screen.
-2.  **User (232):** PROCEED - User confirmed to continue with Phase B.2 after the HR Panel was fixed.
-3.  **User (225):** YES - User confirmed that the HR Panel was working after the agent fixed the crash.
-4.  **User (223):** WHEN I AM CLICKING HR PANEL , SOME ERROR - **(RESOLVED)** User reported a crash on the HR Panel.
-5.  **User (209):** Call Deployer Agent and Run Health Check... - **(RESOLVED)** User requested a health check, which found 4 critical issues that the agent then fixed.
-6.  **User (198):** STILL ERROR - **(RESOLVED)** User reported the app was still not working after a previous fix attempt. This led to the agent using the troubleshooter and finding the  issue.
-7.  **User (184):** I CANT SEE ANYTHING - **(RESOLVED)** User reported a blank screen, which was the start of a series of debugging steps.
-8.  **User (166):** OPTIONS B - User chose to proceed with functionality (Phase B.2) and apply full branding later.
-9.  **User (155):** All color schemes updated... - User pointed out that the branding task was not fully complete.
-10. **User (143):** OPTION A - User chose the recommended Professional Dark Theme for the Nishka branding.
+1.  **User (573):** Clarified final review chains, including adding a Cluster Director and confirming the side-by-side marks UI. **(IMPLEMENTATION PENDING)**
+2.  **User (570):** Provided a detailed breakdown of self-assessment review chains for top roles (Manager, HOD, Director, HR, COO). **(PARTIALLY IMPLEMENTED in backend)**
+3.  **User (565):** Confirmed the assessment workflow should use the SAME FLOW as retail, just with different routing. **(ADDRESSED)**
+4.  **User (547):** Confirmed to proceed with frontend testing for the HOD hierarchy feature. **(COMPLETED)**
+5.  **User (477):** Confirmed that HODs report directly to the COO. **(ADDRESSED)**
+6.  **User (474):** Confirmed all Head Office managers are under an HOD. **(ADDRESSED)**
+7.  **User (470):** Confirmed detailed hierarchy rules for Head Office (COO -> HOD -> Manager -> Employee). **(ADDRESSED)**
+8.  **User (467):** Provided multiple clarifications on the desired hierarchy for Retail vs. Head Office. **(ADDRESSED)**
+9.  **User (462):** Confirmed to proceed with implementing the HOD hierarchy. **(COMPLETED)**
+10. **User (410):** Confirmed to proceed with frontend testing. **(COMPLETED)**
+
+**Pending Human Message**: The last agent asked the user to choose between fixing the serialization issue first or building the side-by-side UI. The user's reply **YES fix serialization first** is implied by the agent's last message, but not explicitly present in the history. The next agent should proceed with the fix as it's a logical prerequisite.
 
 **Project Health Check:**
--   **Broken**: The core feature of creating detailed performance reviews is broken because  was deleted after causing the app to crash.
--   **Mocked**: No data is being mocked. The backend is connected to a live database populated with realistic test data.
+-   **Broken**:
+    -   The  endpoint is at high risk of failure due to a potential ObjectId serialization bug.
+    -   The core Enhanced Form Builder feature is still completely missing.
+-   **Mocked**: No data is mocked.
 
 **3rd Party Integrations**
--   Emergent LLM Key is planned for use for AI-powered insights in a future phase (Phase B.3) but has not been implemented yet. The  library was installed.
+-   **Emergent LLM Key**: Available but not yet used. Planned for future AI-powered insights.
+-   **Meta WhatsApp / Twilio**: Requested by the user for notifications, but **BLOCKED** as user has not provided the necessary API keys.
 
 **Testing status**
--   **Testing agent used after significant changes**: YES. The backend testing agent was used to validate the rebuilt backend, and it found a minor bug which was then fixed. The deployment agent was used for a health check, finding 4 critical issues that were also fixed.
--   **Troubleshoot agent used after agent stuck in loop**: YES. The agent used the troubleshoot agent when the Metro bundler was failing, which correctly identified an  configuration error.
--   **Test files created**: None. Testing has been manual or via the testing agents.
--   **Known regressions**: None currently known.
+-   **Testing agent used after significant changes**: YES. Both backend and frontend testing agents were used to validate the Departments Master and HOD hierarchy features. The backend agent found the critical serialization issue.
+-   **Troubleshoot agent used after agent stuck in loop**: YES. The agent used it to resolve syntax and indentation errors in .
+-   **Test files created**: None.
+-   **Known regressions**: None.
 
 **Credentials to test flow:**
--   **HR Manager**:  /  (Can create forms, users)
--   **COO**:  /  (View-all access)
--   **Chairman**:  /  (View-only)
--   **Store Director (Karama)**:  / 
--   **Manager (Karama)**:  / 
--   **Employee (Karama)**:  / 
--   (Refer to  or Chat Message 74 for a more complete list)
+-   **HR Manager**:  /  (Can create users with new HOD role, manage departments)
+-   **COO**:  /  (Will be the final approver for some roles)
+-   Other roles (, , etc.) can be used to test the new hierarchy flows. Refer to .
 
 **What agent forgot to execute**
-- The agent did not forget to execute tasks, but rather had to make a tactical retreat. The creation of  failed and was aborted. This is the main piece of unfinished work that needs to be re-attempted. The full branding unification was intentionally postponed by user agreement.
+-   The agent correctly prioritized user requests. The main forgotten item is the  from a much earlier session, which remains a critical un-started task. The newly discovered ObjectId bug in the pending reviews API is the most immediate task that was identified but not yet fixed.
 </analysis>
