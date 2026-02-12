@@ -1,38 +1,28 @@
 #!/usr/bin/env python3
 """
-Backend Test Suite for ObjectId Serialization Fix
-Testing /api/responses/pending/{employee_id} endpoint with actual pending data
-Focus: Verify HTTP 500/520 errors are resolved and ObjectId fields are properly serialized
+Backend Testing Script for Profile Picture Feature
+Tests the following endpoints:
+1. POST /api/users (with profile_picture)
+2. GET /api/users/{employee_id} (verify profile_picture inclusion)
+3. GET /api/sales/store/{branch_id} (verify profile_picture in employee_breakdown)
 """
 
 import requests
 import json
-import sys
-from datetime import datetime, timedelta
-from typing import Dict, List, Any, Optional
+import base64
+import uuid
+from datetime import datetime
 
-# Get backend URL from frontend .env
-BACKEND_URL = "https://hr-portal-49.preview.emergentagent.com/api"
+# Base URL for API testing
+BASE_URL = "https://hr-portal-49.preview.emergentagent.com/api"
 
-# Test credentials as specified in review request
-CREDENTIALS = {
-    "HR001": "test123",
-    "EMP001": "test123", 
-    "MGR001": "test123",
-    "DIR001": "test123",
-    "COO001": "test123",
-    "CHAIRMAN001": "test123"
-}
-
-class ObjectIdSerializationTester:
+class ProfilePictureTests:
     def __init__(self):
-        self.base_url = BACKEND_URL
         self.session = requests.Session()
         self.test_results = []
-        self.created_form_id = None
-        self.created_assignment_id = None
+        self.created_users = []  # Track users created during testing
         
-    def log_test(self, test_name: str, success: bool, details: str = ""):
+    def log_result(self, test_name, success, details=""):
         """Log test results"""
         status = "✅ PASS" if success else "❌ FAIL"
         self.test_results.append({
@@ -43,446 +33,253 @@ class ObjectIdSerializationTester:
         print(f"{status}: {test_name}")
         if details:
             print(f"   Details: {details}")
+        print()
     
-    def login(self, employee_id: str, password: str) -> Optional[Dict]:
-        """Login and return user data"""
+    def generate_test_image_base64(self):
+        """Generate a small test image in base64 format (1x1 pixel PNG)"""
+        # This is a minimal 1x1 pixel transparent PNG in base64
+        return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    
+    def login_hr_user(self):
+        """Login as HR user to get authentication"""
         try:
-            response = self.session.post(f"{self.base_url}/login", json={
-                "employee_id": employee_id,
-                "password": password
+            response = self.session.post(f"{BASE_URL}/auth/login", json={
+                "employee_id": "HR001",
+                "password": "test123"
             })
             
             if response.status_code == 200:
-                data = response.json()
-                self.log_test(f"Login {employee_id}", True, f"Role: {data['user']['role']}")
-                return data["user"]
-            else:
-                self.log_test(f"Login {employee_id}", False, f"Status: {response.status_code}")
-                return None
-        except Exception as e:
-            self.log_test(f"Login {employee_id}", False, f"Error: {str(e)}")
-            return None
-    
-    def create_assessment_form(self, hr_user: Dict) -> Optional[str]:
-        """Create a test form for assessment workflow"""
-        try:
-            form_data = {
-                "title": "ObjectId Serialization Test Form",
-                "description": "Testing ObjectId serialization fix in pending responses",
-                "form_type": "monthly",
-                "department": None,
-                "questions": [
-                    {
-                        "question_text": "Rate your overall performance this month",
-                        "question_type": "rating",
-                        "max_marks": 10.0,
-                        "weightage": 60.0,
-                        "rating_scale": 5,
-                        "is_mandatory": True,
-                        "order_index": 1
-                    },
-                    {
-                        "question_text": "Describe your key achievements",
-                        "question_type": "text", 
-                        "max_marks": 10.0,
-                        "weightage": 40.0,
-                        "is_mandatory": True,
-                        "order_index": 2
-                    }
-                ]
-            }
-            
-            response = self.session.post(
-                f"{self.base_url}/forms?created_by={hr_user['employee_id']}", 
-                json=form_data
-            )
-            
-            if response.status_code == 200:
-                form = response.json()
-                form_id = form["form_id"]
-                self.created_form_id = form_id
-                self.log_test("Create Assessment Form", True, f"Form ID: {form_id}")
-                return form_id
-            else:
-                self.log_test("Create Assessment Form", False, f"Status: {response.status_code}, Response: {response.text}")
-                return None
-        except Exception as e:
-            self.log_test("Create Assessment Form", False, f"Error: {str(e)}")
-            return None
-    
-    def publish_form_to_employee(self, form_id: str, hr_user: Dict, employee_id: str = "EMP001") -> Optional[str]:
-        """Publish form and assign to employee"""
-        try:
-            start_date = datetime.utcnow()
-            end_date = start_date + timedelta(days=30)
-            
-            assignment_data = {
-                "form_id": form_id,
-                "assigned_to": [employee_id],
-                "start_date": start_date.isoformat(),
-                "end_date": end_date.isoformat()
-            }
-            
-            response = self.session.post(
-                f"{self.base_url}/forms/{form_id}/publish?assigned_by={hr_user['employee_id']}", 
-                json=assignment_data
-            )
-            
-            if response.status_code == 200:
-                assignment = response.json()
-                assignment_id = assignment["assignment_id"]
-                self.created_assignment_id = assignment_id
-                self.log_test("Publish Form", True, f"Assignment ID: {assignment_id}, Assigned to: {employee_id}")
-                return assignment_id
-            else:
-                self.log_test("Publish Form", False, f"Status: {response.status_code}, Response: {response.text}")
-                return None
-        except Exception as e:
-            self.log_test("Publish Form", False, f"Error: {str(e)}")
-            return None
-    
-    def submit_employee_response(self, form_id: str, assignment_id: str, emp_user: Dict) -> bool:
-        """Submit employee response to create pending workflow"""
-        try:
-            # Get form details to get actual question IDs
-            form_response = self.session.get(f"{self.base_url}/forms/{form_id}")
-            if form_response.status_code != 200:
-                self.log_test("Get Form for Response", False, f"Status: {form_response.status_code}")
-                return False
-            
-            form_data = form_response.json()
-            questions = form_data.get("questions", [])
-            
-            if len(questions) < 2:
-                self.log_test("Validate Form Questions", False, "Form doesn't have expected questions")
-                return False
-            
-            # Create answers using actual question IDs
-            answers = []
-            for i, question in enumerate(questions):
-                if question["question_type"] == "rating":
-                    answers.append({
-                        "question_id": question["question_id"],
-                        "answer": 4  # Rating 4/5
-                    })
-                elif question["question_type"] == "text":
-                    answers.append({
-                        "question_id": question["question_id"],
-                        "answer": "Exceeded monthly sales targets by 15% and improved customer satisfaction scores"
-                    })
-            
-            response_data = {
-                "form_id": form_id,
-                "assignment_id": assignment_id,
-                "employee_id": emp_user["employee_id"],
-                "answers": answers
-            }
-            
-            response = self.session.post(
-                f"{self.base_url}/responses/submit?responder_id={emp_user['employee_id']}&responder_role=employee",
-                json=response_data
-            )
-            
-            if response.status_code == 200:
-                self.log_test("Submit Employee Response", True, f"Employee {emp_user['employee_id']} submitted response")
+                self.log_result("HR Login", True, "Successfully logged in as HR001")
                 return True
             else:
-                self.log_test("Submit Employee Response", False, f"Status: {response.status_code}, Response: {response.text}")
+                self.log_result("HR Login", False, f"HTTP {response.status_code}: {response.text}")
                 return False
         except Exception as e:
-            self.log_test("Submit Employee Response", False, f"Error: {str(e)}")
+            self.log_result("HR Login", False, f"Exception: {str(e)}")
             return False
     
-    def test_pending_endpoint_serialization(self, employee_id: str, role_name: str) -> Dict:
-        """Test the pending responses endpoint for ObjectId serialization"""
+    def test_create_user_with_profile_picture(self):
+        """Test POST /api/users with profile_picture field"""
+        test_name = "POST /api/users with profile_picture"
+        
         try:
-            response = self.session.get(f"{self.base_url}/responses/pending/{employee_id}")
+            # Generate unique employee ID for testing
+            test_employee_id = f"TESTPROF{uuid.uuid4().hex[:6].upper()}"
+            test_image_base64 = self.generate_test_image_base64()
             
-            result = {
-                "employee_id": employee_id,
-                "role": role_name,
-                "status_code": response.status_code,
-                "success": False,
-                "has_pending": False,
-                "serialization_issues": [],
-                "data": None
+            user_data = {
+                "employee_id": test_employee_id,
+                "name": "Profile Test User", 
+                "email": f"{test_employee_id.lower()}@jewelry.com",
+                "password": "testpass123",
+                "role": "employee",
+                "branch_id": "BRANCH_001",
+                "manager_id": "MGR001",
+                "director_id": "DIR001",
+                "department": "Retail Sales",
+                "profile_picture": test_image_base64
             }
             
+            response = self.session.post(f"{BASE_URL}/users", json=user_data)
+            
             if response.status_code == 200:
-                try:
-                    data = response.json()
-                    result["data"] = data
-                    result["success"] = True
-                    result["has_pending"] = len(data) > 0 if isinstance(data, list) else False
+                response_data = response.json()
+                
+                # Verify the response contains the profile_picture
+                if "profile_picture" in response_data and response_data["profile_picture"] == test_image_base64:
+                    self.created_users.append(test_employee_id)
+                    self.log_result(test_name, True, 
+                                  f"User created successfully with profile_picture. Employee ID: {test_employee_id}")
+                    return test_employee_id
+                else:
+                    self.log_result(test_name, False, 
+                                  "User created but profile_picture missing or incorrect in response")
+                    return None
+            else:
+                self.log_result(test_name, False, 
+                              f"HTTP {response.status_code}: {response.text}")
+                return None
+                
+        except Exception as e:
+            self.log_result(test_name, False, f"Exception: {str(e)}")
+            return None
+    
+    def test_get_user_with_profile_picture(self, employee_id):
+        """Test GET /api/users/{employee_id} includes profile_picture"""
+        test_name = f"GET /api/users/{employee_id} (profile_picture inclusion)"
+        
+        try:
+            response = self.session.get(f"{BASE_URL}/users/{employee_id}")
+            
+            if response.status_code == 200:
+                user_data = response.json()
+                
+                if "profile_picture" in user_data and user_data["profile_picture"]:
+                    self.log_result(test_name, True, 
+                                  f"Profile picture field present and populated")
+                    return True
+                else:
+                    self.log_result(test_name, False, 
+                                  "Profile picture field missing or empty in response")
+                    return False
+            else:
+                self.log_result(test_name, False, 
+                              f"HTTP {response.status_code}: {response.text}")
+                return False
+                
+        except Exception as e:
+            self.log_result(test_name, False, f"Exception: {str(e)}")
+            return False
+    
+    def test_sales_store_employee_breakdown(self):
+        """Test GET /api/sales/store/{branch_id} includes profile_picture in employee_breakdown"""
+        test_name = "GET /api/sales/store/BRANCH_001 (employee_breakdown profile_picture)"
+        
+        try:
+            # Test with the specified branch_id and parameters
+            response = self.session.get(f"{BASE_URL}/sales/store/BRANCH_001", 
+                                      params={"period": "month"})
+            
+            if response.status_code == 200:
+                sales_data = response.json()
+                
+                if "employee_breakdown" in sales_data:
+                    employee_breakdown = sales_data["employee_breakdown"]
                     
-                    # Check for ObjectId serialization issues
-                    serialization_issues = self._check_objectid_serialization(data)
-                    result["serialization_issues"] = serialization_issues
-                    
-                    if serialization_issues:
-                        self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
-                                    f"ObjectId serialization issues: {serialization_issues}")
+                    if len(employee_breakdown) > 0:
+                        # Check if any employee has profile_picture field
+                        has_profile_picture_field = any(
+                            "profile_picture" in emp for emp in employee_breakdown
+                        )
+                        
+                        if has_profile_picture_field:
+                            # Count employees with actual profile pictures
+                            employees_with_pics = [
+                                emp for emp in employee_breakdown 
+                                if emp.get("profile_picture") is not None
+                            ]
+                            
+                            self.log_result(test_name, True, 
+                                          f"Employee breakdown includes profile_picture field. "
+                                          f"Found {len(employees_with_pics)} employees with profile pictures "
+                                          f"out of {len(employee_breakdown)} total employees")
+                            return True
+                        else:
+                            self.log_result(test_name, False, 
+                                          "Employee breakdown missing profile_picture field")
+                            return False
                     else:
-                        self.log_test(f"Pending Endpoint {role_name} ({employee_id})", True, 
-                                    f"Returns {len(data) if isinstance(data, list) else 0} pending items, all IDs properly serialized")
-                    
-                except json.JSONDecodeError as e:
-                    result["serialization_issues"].append(f"Invalid JSON response: {str(e)}")
-                    self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
-                                f"Invalid JSON response: {str(e)}")
-            
-            elif response.status_code == 404:
-                self.log_test(f"Pending Endpoint {role_name} ({employee_id})", True, 
-                            "Returns 404 for non-existent user (expected)")
-                result["success"] = True
-            
-            elif response.status_code in [500, 520]:
-                self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
-                            f"HTTP {response.status_code} - ObjectId serialization bug still exists!")
-                result["serialization_issues"].append(f"HTTP {response.status_code} error - likely ObjectId serialization issue")
-            
+                        self.log_result(test_name, True, 
+                                      "No employees in breakdown (empty branch), but endpoint working")
+                        return True
+                else:
+                    self.log_result(test_name, False, 
+                                  "Response missing employee_breakdown field")
+                    return False
             else:
-                self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
-                            f"Unexpected status code: {response.status_code}")
-            
-            return result
-            
+                self.log_result(test_name, False, 
+                              f"HTTP {response.status_code}: {response.text}")
+                return False
+                
         except Exception as e:
-            self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, f"Error: {str(e)}")
-            return {
-                "employee_id": employee_id,
-                "role": role_name,
-                "success": False,
-                "error": str(e)
-            }
+            self.log_result(test_name, False, f"Exception: {str(e)}")
+            return False
     
-    def _check_objectid_serialization(self, data: Any) -> List[str]:
-        """Recursively check for ObjectId serialization issues"""
-        issues = []
+    def test_existing_user_profile_picture(self):
+        """Test existing users to see if any have profile pictures"""
+        test_name = "Check existing users for profile pictures"
         
-        def check_recursive(obj, path=""):
-            if isinstance(obj, dict):
-                for key, value in obj.items():
-                    current_path = f"{path}.{key}" if path else key
-                    
-                    # Check for non-serialized _id fields
-                    if key == "_id":
-                        issues.append(f"Found non-serialized _id field at {current_path}")
-                    
-                    # Check for ObjectId string representations
-                    if isinstance(value, str) and value.startswith("ObjectId("):
-                        issues.append(f"Found ObjectId string representation at {current_path}")
-                    
-                    # Check for BSON ObjectId objects (would appear as dict with special structure)
-                    if isinstance(value, dict) and "$oid" in value:
-                        issues.append(f"Found BSON ObjectId at {current_path}")
-                    
-                    check_recursive(value, current_path)
-                    
-            elif isinstance(obj, list):
-                for i, item in enumerate(obj):
-                    check_recursive(item, f"{path}[{i}]")
-        
-        check_recursive(data)
-        return issues
-    
-    def verify_response_structure(self, data: List[Dict], role: str) -> bool:
-        """Verify the response structure has proper field names and types"""
         try:
-            if not data:
-                self.log_test(f"Response Structure {role}", True, "Empty response (no pending items)")
+            # Try to get some existing users
+            existing_employee_ids = ["EMP001", "MGR001", "DIR001", "HR001"]
+            
+            users_with_pics = 0
+            total_checked = 0
+            
+            for emp_id in existing_employee_ids:
+                try:
+                    response = self.session.get(f"{BASE_URL}/users/{emp_id}")
+                    if response.status_code == 200:
+                        user_data = response.json()
+                        total_checked += 1
+                        
+                        if user_data.get("profile_picture"):
+                            users_with_pics += 1
+                            
+                except Exception:
+                    continue  # Skip if user doesn't exist
+            
+            if total_checked > 0:
+                self.log_result(test_name, True, 
+                              f"Checked {total_checked} existing users. "
+                              f"{users_with_pics} have profile pictures")
                 return True
-            
-            # Check first item structure
-            item = data[0]
-            
-            # Verify required fields exist
-            required_fields = ["form", "employee", "assignment"]
-            missing_fields = [f for f in required_fields if f not in item]
-            
-            if missing_fields:
-                self.log_test(f"Response Structure {role}", False, f"Missing fields: {missing_fields}")
+            else:
+                self.log_result(test_name, False, "No existing users found to check")
                 return False
-            
-            # Verify form has proper ID field (should be "id", not "_id")
-            form = item.get("form", {})
-            if "_id" in form:
-                self.log_test(f"Response Structure {role}", False, "Form contains non-serialized _id field")
-                return False
-            
-            if "id" not in form or not isinstance(form["id"], str):
-                self.log_test(f"Response Structure {role}", False, "Form missing string id field")
-                return False
-            
-            # Verify employee has proper structure
-            employee = item.get("employee", {})
-            if isinstance(employee, dict) and "_id" in employee:
-                self.log_test(f"Response Structure {role}", False, "Employee contains non-serialized _id field")
-                return False
-            
-            # Verify assignment has proper structure
-            assignment = item.get("assignment", {})
-            if "_id" in assignment:
-                self.log_test(f"Response Structure {role}", False, "Assignment contains non-serialized _id field")
-                return False
-            
-            if "id" not in assignment or not isinstance(assignment["id"], str):
-                self.log_test(f"Response Structure {role}", False, "Assignment missing string id field")
-                return False
-            
-            self.log_test(f"Response Structure {role}", True, "All fields properly structured with string IDs")
-            return True
-            
+                
         except Exception as e:
-            self.log_test(f"Response Structure {role}", False, f"Error: {str(e)}")
+            self.log_result(test_name, False, f"Exception: {str(e)}")
             return False
-
-    def run_complete_objectid_test(self):
-        """Run the complete ObjectId serialization test workflow"""
-        print("=" * 80)
-        print("🔍 TESTING OBJECTID SERIALIZATION FIX")
-        print("Testing /api/responses/pending/{employee_id} endpoint")
-        print("=" * 80)
+    
+    def run_all_tests(self):
+        """Run all profile picture tests"""
+        print("🧪 PROFILE PICTURE FEATURE TESTING")
+        print("=" * 50)
         
-        # Step 1: Create complete assessment workflow with actual pending data
-        print("\n1️⃣ CREATING ASSESSMENT WORKFLOW WITH ACTUAL PENDING DATA")
-        print("-" * 60)
+        # Step 1: Login as HR
+        if not self.login_hr_user():
+            print("❌ Cannot proceed without HR authentication")
+            return
         
-        # Login as HR001 to create/publish form
-        hr_user = self.login("HR001", CREDENTIALS["HR001"])
-        if not hr_user:
-            print("❌ Cannot proceed without HR user")
-            return False
+        # Step 2: Test user creation with profile picture
+        created_employee_id = self.test_create_user_with_profile_picture()
         
-        # Create assessment form
-        form_id = self.create_assessment_form(hr_user)
-        if not form_id:
-            print("❌ Cannot proceed without form")
-            return False
+        # Step 3: Test retrieving user with profile picture
+        if created_employee_id:
+            self.test_get_user_with_profile_picture(created_employee_id)
         
-        # Publish form and assign to EMP001
-        assignment_id = self.publish_form_to_employee(form_id, hr_user, "EMP001")
-        if not assignment_id:
-            print("❌ Cannot proceed without assignment")
-            return False
+        # Step 4: Test existing users for profile pictures
+        self.test_existing_user_profile_picture()
         
-        # Login as EMP001 and submit response
-        emp_user = self.login("EMP001", CREDENTIALS["EMP001"])
-        if not emp_user:
-            print("❌ Cannot proceed without employee user")
-            return False
+        # Step 5: Test sales store endpoint
+        self.test_sales_store_employee_breakdown()
         
-        # Submit employee response to create pending workflow
-        if not self.submit_employee_response(form_id, assignment_id, emp_user):
-            print("❌ Cannot proceed without employee response")
-            return False
-        
-        print("✅ Assessment workflow created successfully - MGR001 should now have pending reviews")
-        
-        # Step 2: Test pending endpoints for each role
-        print("\n2️⃣ TESTING PENDING ENDPOINTS FOR OBJECTID SERIALIZATION")
-        print("-" * 60)
-        
-        test_roles = [
-            ("MGR001", "Manager"),
-            ("DIR001", "Director"), 
-            ("COO001", "COO"),
-            ("CHAIRMAN001", "Chairman")
-        ]
-        
-        all_results = []
-        
-        for employee_id, role_name in test_roles:
-            result = self.test_pending_endpoint_serialization(employee_id, role_name)
-            all_results.append(result)
-        
-        # Step 3: Test error handling
-        print("\n3️⃣ TESTING ERROR HANDLING")
-        print("-" * 60)
-        
-        # Test non-existent user (should return 404, not 500)
-        nonexistent_result = self.test_pending_endpoint_serialization("NONEXISTENT", "Non-existent User")
-        all_results.append(nonexistent_result)
-        
-        # Step 4: Verify response structure for successful cases
-        print("\n4️⃣ VERIFYING RESPONSE STRUCTURE")
-        print("-" * 60)
-        
-        for result in all_results:
-            if result.get("success") and result.get("has_pending") and result.get("data"):
-                self.verify_response_structure(result["data"], result["role"])
-        
-        # Step 5: Summary and analysis
-        print("\n5️⃣ OBJECTID SERIALIZATION TEST SUMMARY")
-        print("=" * 80)
+        # Print summary
+        self.print_summary()
+    
+    def print_summary(self):
+        """Print test summary"""
+        print("\n" + "=" * 50)
+        print("📋 TEST SUMMARY")
+        print("=" * 50)
         
         total_tests = len(self.test_results)
-        passed_tests = len([r for r in self.test_results if "✅" in r["status"]])
+        passed_tests = sum(1 for result in self.test_results if "✅" in result["status"])
         failed_tests = total_tests - passed_tests
         
-        print(f"Total Tests: {total_tests}")
-        print(f"Passed: {passed_tests}")
-        print(f"Failed: {failed_tests}")
-        print(f"Success Rate: {(passed_tests/total_tests)*100:.1f}%")
+        for result in self.test_results:
+            print(f"{result['status']}: {result['test']}")
+            
+        print(f"\n📊 RESULTS: {passed_tests}/{total_tests} tests passed")
         
-        # Analyze ObjectId serialization issues
-        serialization_issues = []
-        http_500_errors = []
+        if failed_tests > 0:
+            print(f"❌ {failed_tests} tests failed")
+            print("\n🔧 FAILED TEST DETAILS:")
+            for result in self.test_results:
+                if "❌" in result["status"] and result["details"]:
+                    print(f"- {result['test']}: {result['details']}")
+        else:
+            print("✅ All tests passed!")
         
-        for result in all_results:
-            if result.get("serialization_issues"):
-                serialization_issues.extend(result["serialization_issues"])
-            if result.get("status_code") in [500, 520]:
-                http_500_errors.append(f"{result['role']} ({result['employee_id']})")
-        
-        if http_500_errors:
-            print(f"\n❌ CRITICAL: HTTP 500/520 ERRORS DETECTED")
-            print("The ObjectId serialization fix is NOT working for:")
-            for error in http_500_errors:
-                print(f"  - {error}")
-            print("These endpoints are still returning server errors when pending data exists.")
-        
-        if serialization_issues:
-            print(f"\n⚠️  SERIALIZATION ISSUES DETECTED:")
-            for issue in set(serialization_issues):  # Remove duplicates
-                print(f"  - {issue}")
-        
-        if not http_500_errors and not serialization_issues:
-            print(f"\n🎉 OBJECTID SERIALIZATION FIX VERIFIED!")
-            print("✅ All endpoints return HTTP 200 (not 500/520)")
-            print("✅ All ObjectId fields properly converted to string IDs")
-            print("✅ No raw BSON ObjectId in JSON responses")
-        
-        # Show failed tests details
-        failed_test_results = [r for r in self.test_results if "❌" in r["status"]]
-        if failed_test_results:
-            print(f"\n❌ FAILED TESTS DETAILS:")
-            for test in failed_test_results:
-                print(f"  - {test['test']}: {test['details']}")
-        
-        return failed_tests == 0 and not http_500_errors
+        if self.created_users:
+            print(f"\n🗑️  Test users created: {', '.join(self.created_users)}")
+            print("   (These can be cleaned up if needed)")
 
 def main():
     """Main test execution"""
-    tester = ObjectIdSerializationTester()
-    
-    try:
-        success = tester.run_complete_objectid_test()
-        
-        if success:
-            print("\n🎉 OBJECTID SERIALIZATION FIX VERIFICATION: SUCCESS")
-            print("The serialize_doc() helper function is working correctly!")
-            sys.exit(0)
-        else:
-            print("\n⚠️  OBJECTID SERIALIZATION FIX VERIFICATION: FAILED")
-            print("The ObjectId serialization issues may still persist.")
-            sys.exit(1)
-            
-    except Exception as e:
-        print(f"\n💥 TEST EXECUTION FAILED: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        sys.exit(1)
+    tester = ProfilePictureTests()
+    tester.run_all_tests()
 
 if __name__ == "__main__":
     main()
