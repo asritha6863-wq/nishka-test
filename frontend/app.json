@@ -39,7 +39,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://employee-scores-2.preview.emergentagent.com"
+      "EXPO_PUBLIC_BACKEND_URL": "https://employee-assess-hub.preview.emergentagent.com"
     }
   }
 }
