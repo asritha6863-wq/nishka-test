@@ -1518,7 +1518,23 @@ async def get_pending_responses(employee_id: str):
 
         # NOTE: Chairman has no branch-level pending items.
     
-    return pending
+    # Serialize all pending items to convert ObjectId to string
+    serialized_pending = []
+    for item in pending:
+        serialized_item = {}
+        if item.get("form"):
+            serialized_item["form"] = serialize_doc(item["form"])
+        if item.get("employee"):
+            serialized_item["employee"] = serialize_doc(item["employee"]) if isinstance(item["employee"], dict) else item["employee"]
+        if item.get("assignment"):
+            serialized_item["assignment"] = serialize_doc(item["assignment"])
+        if item.get("employee_response"):
+            serialized_item["employee_response"] = serialize_doc(item["employee_response"])
+        if item.get("manager_response"):
+            serialized_item["manager_response"] = serialize_doc(item["manager_response"])
+        serialized_pending.append(serialized_item)
+    
+    return serialized_pending
 
 # Dashboard Routes
 @api_router.get("/dashboard/hr")
