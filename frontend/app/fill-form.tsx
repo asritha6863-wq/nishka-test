@@ -394,7 +394,7 @@ const styles = StyleSheet.create({
   },
   infoText: {
     fontSize: 14,
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   noQuestions: {
     alignItems: 'center',
