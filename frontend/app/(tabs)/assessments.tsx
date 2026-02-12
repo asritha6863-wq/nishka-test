@@ -319,16 +319,20 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: 24,
     paddingVertical: 16,
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
   },
   headerTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   tabContainer: {
     flexDirection: 'row',
     paddingHorizontal: 24,
     marginBottom: 16,
+    marginTop: 16,
     gap: 12,
   },
   tab: {
@@ -344,8 +348,8 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   activeTab: {
-    borderColor: Colors.gold,
-    backgroundColor: Colors.gold + '15',
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryLight,
   },
   tabText: {
     fontSize: 14,
@@ -353,7 +357,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   activeTabText: {
-    color: Colors.gold,
+    color: Colors.primary,
     fontWeight: 'bold',
   },
   badge: {
@@ -391,7 +395,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 18,
-    color: Colors.white,
+    color: Colors.textPrimary,
     marginTop: 16,
   },
   emptySubtext: {
@@ -408,6 +412,11 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
   },
   formCardHeader: {
     flexDirection: 'row',
@@ -417,7 +426,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 12,
-    backgroundColor: Colors.gold + '20',
+    backgroundColor: Colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -428,7 +437,7 @@ const styles = StyleSheet.create({
   formTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   formPeriod: {
     fontSize: 13,
@@ -468,7 +477,7 @@ const styles = StyleSheet.create({
   },
   tapToFill: {
     fontSize: 14,
-    color: Colors.gold,
+    color: Colors.primary,
     fontWeight: '500',
   },
   reviewCard: {
@@ -478,6 +487,11 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
   },
   reviewCardHeader: {
     flexDirection: 'row',
@@ -503,7 +517,7 @@ const styles = StyleSheet.create({
   employeeName: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   employeeId: {
     fontSize: 13,
@@ -548,7 +562,7 @@ const styles = StyleSheet.create({
   },
   tapToReview: {
     fontSize: 14,
-    color: Colors.gold,
+    color: Colors.primary,
     fontWeight: '500',
   },
 });
