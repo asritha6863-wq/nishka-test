@@ -881,6 +881,81 @@ async def delete_form(form_id: str):
         raise HTTPException(status_code=404, detail="Form not found")
     return {"message": "Form deleted successfully"}
 
+@api_router.get("/forms/assigned/{employee_id}")
+async def get_assigned_forms(employee_id: str):
+    """Get all forms assigned to a specific employee that they need to fill"""
+    current_time = datetime.utcnow()
+    
+    # Get user info
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    user_role = user.get("role", "employee")
+    user_department = user.get("department", "")
+    user_branch = user.get("branch_id", "")
+    
+    # Find all active assignments that include this employee
+    assignments = await db.form_assignments.find({
+        "status": "active"
+    }).to_list(1000)
+    
+    assigned_forms = []
+    
+    for assignment in assignments:
+        assigned_to = assignment.get("assigned_to", [])
+        target_departments = assignment.get("target_departments", [])
+        
+        # Check if user is in the assigned list
+        is_assigned = False
+        
+        if isinstance(assigned_to, list):
+            if employee_id in assigned_to or "all" in assigned_to:
+                is_assigned = True
+        elif assigned_to == "all" or assigned_to == employee_id:
+            is_assigned = True
+        
+        # Also check by department if target_departments is specified
+        if target_departments and user_department:
+            if user_department in target_departments:
+                is_assigned = True
+        
+        if not is_assigned:
+            continue
+        
+        # Get form details
+        form = await db.forms.find_one({"form_id": assignment["form_id"]})
+        if not form:
+            continue
+        
+        # Check if user has already submitted a response
+        existing_response = await db.responses.find_one({
+            "form_id": assignment["form_id"],
+            "assignment_id": assignment["assignment_id"],
+            "employee_id": employee_id,
+            "responder_role": "employee"
+        })
+        
+        status = "pending"
+        if existing_response:
+            status = existing_response.get("status", "completed")
+        
+        assigned_forms.append({
+            "form_id": form["form_id"],
+            "assignment_id": assignment["assignment_id"],
+            "title": form.get("title", "Assessment Form"),
+            "form_title": form.get("title", "Assessment Form"),
+            "description": form.get("description", ""),
+            "period": f"{assignment.get('start_date', '').strftime('%b %Y') if assignment.get('start_date') else 'Current'}",
+            "start_date": assignment.get("start_date"),
+            "end_date": assignment.get("end_date"),
+            "due_date": assignment.get("end_date"),
+            "status": status,
+            "response_id": str(existing_response["_id"]) if existing_response else None
+        })
+    
+    return assigned_forms
+
 @api_router.post("/forms/{form_id}/publish")
 async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assigned_by: str):
     # Check if form exists
