@@ -544,6 +544,25 @@ export default function Home() {
                 ))}
               </View>
             </View>
+
+            {/* Category Breakdown for Total Sales */}
+            {categoryBreakdown && categoryBreakdown.breakdown?.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>💎 Total Sales by Category</Text>
+                <View style={styles.categoryContainer}>
+                  {categoryBreakdown.breakdown.map((cat: any, i: number) => (
+                    <View key={cat.category || i} style={styles.categoryItem}>
+                      <View style={[styles.categoryColor, { backgroundColor: cat.color || '#888' }]} />
+                      <View style={styles.categoryInfo}>
+                        <Text style={styles.categoryName}>{cat.display_name}</Text>
+                        <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
+                      </View>
+                      <Text style={styles.categoryValue}>₹{(cat.sales || 0).toLocaleString()}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
           </>
         )}
 
