@@ -60,8 +60,17 @@ export default function Home() {
     try {
       const role = user.role;
       
-      // Employee & Manager Dashboard
-      if (['employee', 'manager'].includes(role)) {
+      // Employee Dashboard - Own sales & ranking only
+      if (role === 'employee') {
+        const salesRes = await api.get(`/sales/employee/${user.employee_id}?period=${period}`);
+        setSalesData(salesRes.data);
+        
+        const rankingRes = await api.get(`/sales/team-ranking/${user.employee_id}`);
+        setRanking(rankingRes.data);
+      }
+      
+      // Manager Dashboard - Can see team details
+      if (role === 'manager') {
         const salesRes = await api.get(`/sales/employee/${user.employee_id}?period=${period}`);
         setSalesData(salesRes.data);
         
@@ -75,11 +84,13 @@ export default function Home() {
         setStoreSales(storeRes.data);
       }
       
-      // COO/HOD/Chairman - Total Retail Sales
-      if (['coo', 'hod', 'chairman', 'hr'].includes(role)) {
+      // COO/HOD/Chairman - Total Retail Sales (NOT HR)
+      if (['coo', 'hod', 'chairman'].includes(role)) {
         const totalRes = await api.get(`/sales/total-retail?period=${period}`);
         setTotalRetailSales(totalRes.data);
       }
+      
+      // HR - No sales dashboard, just basic info
       
     } catch (error) {
       console.error('Error loading dashboard:', error);
