@@ -743,6 +743,13 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 12,
   },
+  employeeAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: '#D4AF37',
+  },
   employeeInfo: {
     flex: 1,
     marginLeft: 12,
