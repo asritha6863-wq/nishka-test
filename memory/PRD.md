@@ -113,6 +113,24 @@ Build a comprehensive, multi-level employee performance management system for Ni
 ### Session: Feb 12, 2026 (Current Fork)
 
 **P0 - Assessment Scoring & Target Distribution (COMPLETED)**
+
+**HR Panel Light Theme Fix (COMPLETED - Feb 12, 2026)**
+- Rewrote `/app/frontend/app/(tabs)/hr.tsx` with full light theme using Colors.ts
+- Fixed stat cards showing 0 (was due to stale Metro cache with old BACKEND_URL)
+- Added `contentContainerStyle={{ paddingBottom: 100 }}` for scroll past tab bar
+- Fixed `useFocusEffect` import error (was importing from `@react-navigation/native` instead of using `useEffect` with user dependency)
+- Added Score Dashboard action card to HR Panel
+
+**Score Dashboard (COMPLETED - Feb 12, 2026)**
+- Created `/app/frontend/app/hr/score-dashboard.tsx` - Visual leaderboard with:
+  - Form selector, branch selector (HR/COO), month/year pickers
+  - Employee rankings with color-coded rank badges (gold/silver/bronze)
+  - Progress bars with performance-based colors
+  - Status indicators (targets set / response submitted)
+  - Legend for status dots
+  - Auto-selects Director's branch when accessed by Director
+- Added route in `_layout.tsx`
+- Added Score Dashboard button for Directors in Assessments tab
 - **Backend** (`/app/backend/server.py`):
   - New models: `StoreTarget`, `StoreTargetCreate`, `StoreTargetBulkCreate`, `EmployeeTarget`, `EmployeeTargetAssign`, `ScoreResult`
   - Store Target APIs:
