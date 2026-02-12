@@ -152,3 +152,15 @@ export const metricsAPI = {
   getEmployeeSummary: (employee_id: string) =>
     api.get(`/metrics/summary/${employee_id}`),
 };
+
+// Notifications API
+export const notificationsAPI = {
+  getNotifications: (employee_id: string, unread_only: boolean = false) =>
+    api.get(`/notifications/${employee_id}?unread_only=${unread_only}`),
+  markAsRead: (notification_id: string) =>
+    api.post(`/notifications/${notification_id}/read`),
+  markAllAsRead: (employee_id: string) =>
+    api.post(`/notifications/${employee_id}/read-all`),
+  deleteNotification: (notification_id: string) =>
+    api.delete(`/notifications/${notification_id}`),
+};
