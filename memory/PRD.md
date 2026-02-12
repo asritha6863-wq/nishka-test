@@ -148,6 +148,7 @@ Build a comprehensive, multi-level employee performance management system for Ni
 /app
 ├── backend/
 │   ├── server.py             # FastAPI: All endpoints, models, logic
+│   ├── tests/                # pytest test files
 │   ├── requirements.txt
 │   └── .env                  # MONGO_URL, DB_NAME, EMERGENT_LLM_KEY
 └── frontend/
@@ -155,19 +156,25 @@ Build a comprehensive, multi-level employee performance management system for Ni
     │   ├── (tabs)/
     │   │   ├── _layout.tsx   # Role-based tab navigation
     │   │   ├── index.tsx     # Main dashboard (role-specific)
-    │   │   ├── assessments.tsx
+    │   │   ├── assessments.tsx  # + Director distribute targets button
+    │   │   ├── hr.tsx        # HR Control Panel + Store Targets link
     │   │   ├── team.tsx
     │   │   └── profile.tsx
     │   ├── hr/
-    │   │   ├── metrics.tsx   # NEW: Additional metrics entry
-    │   │   ├── users.tsx     # User management
+    │   │   ├── store-targets.tsx  # NEW: HR sets store-level targets
+    │   │   ├── metrics.tsx
+    │   │   ├── users.tsx
     │   │   ├── create-user.tsx
     │   │   ├── forms.tsx
     │   │   ├── publish-form.tsx
     │   │   └── departments.tsx
-    │   ├── _layout.tsx       # Root layout with logout check
+    │   ├── director/
+    │   │   └── distribute-targets.tsx  # NEW: Director distributes to team
+    │   ├── coo/
+    │   │   └── form-approvals.tsx
+    │   ├── _layout.tsx       # Root layout with all routes
     │   └── login.tsx
-    ├── services/api.ts       # API client
+    ├── services/api.ts       # API client + storeTargetAPI, employeeTargetAPI, scoresAPI
     ├── store/authStore.ts    # Zustand auth store
     └── .env                  # EXPO_PUBLIC_BACKEND_URL
 ```
