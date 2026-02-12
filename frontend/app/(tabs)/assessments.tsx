@@ -130,7 +130,7 @@ export default function Assessments() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.gold} />
+          <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading assessments...</Text>
         </View>
       </SafeAreaView>
