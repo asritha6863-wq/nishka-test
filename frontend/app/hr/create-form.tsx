@@ -294,9 +294,14 @@ export default function CreateForm() {
             onPress={handleCreate}
             disabled={loading}
           >
-            <Text style={styles.createButtonText}>
-              {loading ? 'Creating...' : 'Create Form'}
-            </Text>
+            {loading ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator size="small" color="#1a1a2e" />
+                <Text style={[styles.createButtonText, { marginLeft: 8 }]}>Creating...</Text>
+              </View>
+            ) : (
+              <Text style={styles.createButtonText}>Create Form</Text>
+            )}
           </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
