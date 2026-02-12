@@ -43,7 +43,7 @@ class ProfilePictureTests:
     def login_hr_user(self):
         """Login as HR user to get authentication"""
         try:
-            response = self.session.post(f"{BASE_URL}/auth/login", json={
+            response = self.session.post(f"{BASE_URL}/login", json={
                 "employee_id": "HR001",
                 "password": "test123"
             })
