@@ -103,7 +103,8 @@ export default function ReviewForm() {
 
   const getEmployeeAnswer = (questionId: string) => {
     const answer = responseData?.answers?.find((a: any) => a.question_id === questionId);
-    return answer?.value || '-';
+    // The answer could be stored as .value or .answer depending on submission format
+    return answer?.value ?? answer?.answer ?? '-';
   };
 
   const getNextStatus = () => {
