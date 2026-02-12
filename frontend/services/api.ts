@@ -92,7 +92,15 @@ export const targetAPI = {
 export const dashboardAPI = {
   getEmployeeDashboard: (employee_id: string) => 
     api.get(`/dashboard/employee/${employee_id}`),
+  getManagerDashboard: (manager_id: string) =>
+    api.get(`/dashboard/manager/${manager_id}`),
   getHRDashboard: () => api.get('/dashboard/hr'),
+};
+
+// Assessment API
+export const assessmentAPI = {
+  getEmployeeAssessments: (employee_id: string) =>
+    api.get(`/responses/employee/${employee_id}`),
 };
 
 // Departments API
