@@ -39,7 +39,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-eval.preview.emergentagent.com"
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-assess-hub.preview.emergentagent.com"
     }
   }
 }
