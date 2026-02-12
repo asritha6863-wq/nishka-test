@@ -24,11 +24,13 @@ CREDENTIALS = {
     "CHAIRMAN001": "test123"
 }
 
-class BackendTester:
+class ObjectIdSerializationTester:
     def __init__(self):
         self.base_url = BACKEND_URL
         self.session = requests.Session()
         self.test_results = []
+        self.created_form_id = None
+        self.created_assignment_id = None
         
     def log_test(self, test_name: str, success: bool, details: str = ""):
         """Log test results"""
@@ -42,401 +44,298 @@ class BackendTester:
         if details:
             print(f"   Details: {details}")
     
-    def make_request(self, method: str, endpoint: str, data: Dict = None, params: Dict = None) -> Dict:
-        """Make HTTP request and return response"""
-        url = f"{self.base_url}{endpoint}"
+    def login(self, employee_id: str, password: str) -> Optional[Dict]:
+        """Login and return user data"""
         try:
-            if method.upper() == "GET":
-                response = self.session.get(url, params=params)
-            elif method.upper() == "POST":
-                response = self.session.post(url, json=data, params=params)
-            elif method.upper() == "PUT":
-                response = self.session.put(url, json=data, params=params)
-            elif method.upper() == "DELETE":
-                response = self.session.delete(url, params=params)
+            response = self.session.post(f"{self.base_url}/login", json={
+                "employee_id": employee_id,
+                "password": password
+            })
             
-            return {
-                "status_code": response.status_code,
-                "data": response.json() if response.content else {},
-                "success": 200 <= response.status_code < 300
-            }
+            if response.status_code == 200:
+                data = response.json()
+                self.log_test(f"Login {employee_id}", True, f"Role: {data['user']['role']}")
+                return data["user"]
+            else:
+                self.log_test(f"Login {employee_id}", False, f"Status: {response.status_code}")
+                return None
         except Exception as e:
-            return {
-                "status_code": 0,
-                "data": {"error": str(e)},
-                "success": False
-            }
+            self.log_test(f"Login {employee_id}", False, f"Error: {str(e)}")
+            return None
     
-    def get_existing_users(self) -> List[Dict]:
-        """Get all existing users to understand current seeded data"""
-        response = self.make_request("GET", "/users")
-        if response["success"]:
-            return response["data"]
-        return []
-    
-    def get_existing_forms(self) -> List[Dict]:
-        """Get all existing forms"""
-        response = self.make_request("GET", "/forms")
-        if response["success"]:
-            return response["data"]
-        return []
-    
-    def create_test_user(self, user_data: Dict) -> Dict:
-        """Create a test user"""
-        return self.make_request("POST", "/users", user_data)
-    
-    def create_test_form(self, form_data: Dict, created_by: str) -> Dict:
-        """Create a test form"""
-        return self.make_request("POST", "/forms", form_data, params={"created_by": created_by})
-    
-    def publish_form(self, form_id: str, assignment_data: Dict, assigned_by: str) -> Dict:
-        """Publish and assign a form"""
-        return self.make_request("POST", f"/forms/{form_id}/publish", assignment_data, params={"assigned_by": assigned_by})
-    
-    def submit_response(self, response_data: Dict, responder_id: str, responder_role: str) -> Dict:
-        """Submit a response"""
-        return self.make_request("POST", "/responses/submit", response_data, 
-                               params={"responder_id": responder_id, "responder_role": responder_role})
-    
-    def get_pending_responses(self, employee_id: str) -> Dict:
-        """Get pending responses for an employee - THIS IS THE MAIN TEST TARGET"""
-        return self.make_request("GET", f"/responses/pending/{employee_id}")
-    
-    def test_pending_responses_endpoint_basic(self):
-        """Test basic functionality of pending responses endpoint for all roles"""
-        print("\n=== Testing Basic Pending Responses Endpoint ===")
-        
-        # Get existing users to test with
-        users = self.get_existing_users()
-        if not users:
-            self.log_test("Get Existing Users", False, "No users found in database")
-            return
-        
-        # Test for each role type
-        roles_to_test = ["director", "hod", "coo", "chairman", "manager"]
-        
-        for role in roles_to_test:
-            role_users = [u for u in users if u.get("role") == role]
-            
-            if role_users:
-                user = role_users[0]
-                employee_id = user["employee_id"]
-                
-                response = self.get_pending_responses(employee_id)
-                
-                if response["success"]:
-                    pending_count = len(response["data"]) if isinstance(response["data"], list) else 0
-                    self.log_test(f"Pending Responses - {role.upper()} ({employee_id})", 
-                                True, f"Returns {pending_count} pending items")
-                else:
-                    self.log_test(f"Pending Responses - {role.upper()} ({employee_id})", 
-                                False, f"Status: {response['status_code']}, Error: {response['data']}")
-            else:
-                self.log_test(f"Pending Responses - {role.upper()}", 
-                            False, f"No {role} user found in database")
-    
-    def test_director_pending_logic(self):
-        """Test Director pending responses logic"""
-        print("\n=== Testing Director Pending Logic ===")
-        
-        users = self.get_existing_users()
-        directors = [u for u in users if u.get("role") == "director"]
-        
-        if not directors:
-            self.log_test("Director Pending Test", False, "No director found in database")
-            return
-        
-        director = directors[0]
-        director_id = director["employee_id"]
-        
-        # Test DIR001 specifically if it exists
-        dir001 = next((u for u in users if u["employee_id"] == "DIR001"), None)
-        if dir001:
-            director = dir001
-            director_id = "DIR001"
-        
-        response = self.get_pending_responses(director_id)
-        
-        if response["success"]:
-            pending_items = response["data"]
-            
-            # Check if director sees retail employees and retail managers
-            retail_employee_pending = any(
-                item.get("employee", {}).get("employee_id", "").startswith("EMP") 
-                for item in pending_items
-            )
-            retail_manager_pending = any(
-                item.get("employee", {}).get("employee_id", "").startswith("MGR") 
-                for item in pending_items
-            )
-            
-            details = f"Found {len(pending_items)} pending items. "
-            details += f"Retail employees: {retail_employee_pending}, Retail managers: {retail_manager_pending}"
-            
-            self.log_test(f"Director ({director_id}) Pending Logic", True, details)
-        else:
-            self.log_test(f"Director ({director_id}) Pending Logic", False, 
-                        f"Status: {response['status_code']}, Error: {response['data']}")
-    
-    def test_hod_pending_logic(self):
-        """Test HOD pending responses logic"""
-        print("\n=== Testing HOD Pending Logic ===")
-        
-        users = self.get_existing_users()
-        hods = [u for u in users if u.get("role") == "hod"]
-        
-        if not hods:
-            # Try to create a HOD user for testing
-            hod_data = {
-                "employee_id": "HOD001",
-                "name": "Test HOD Manager",
-                "email": "hod001@company.com",
-                "password": "test123",
-                "role": "hod",
-                "department": "HR",
-                "branch_id": "HEAD_OFFICE"
-            }
-            
-            create_response = self.create_test_user(hod_data)
-            if create_response["success"]:
-                self.log_test("Create HOD User", True, "Created HOD001 for testing")
-                hod_id = "HOD001"
-            else:
-                self.log_test("Create HOD User", False, f"Failed to create HOD: {create_response['data']}")
-                return
-        else:
-            hod_id = hods[0]["employee_id"]
-        
-        response = self.get_pending_responses(hod_id)
-        
-        if response["success"]:
-            pending_items = response["data"]
-            details = f"HOD ({hod_id}) has {len(pending_items)} pending items"
-            
-            # Check for Head Office employees and managers
-            ho_employees = any(
-                item.get("employee", {}).get("employee_id", "").startswith("EMP") and
-                "HEAD_OFFICE" in str(item)
-                for item in pending_items
-            )
-            ho_managers = any(
-                item.get("employee", {}).get("employee_id", "").startswith("MGR") and
-                "HEAD_OFFICE" in str(item)
-                for item in pending_items
-            )
-            
-            details += f". HO employees: {ho_employees}, HO managers: {ho_managers}"
-            self.log_test(f"HOD ({hod_id}) Pending Logic", True, details)
-        else:
-            self.log_test(f"HOD ({hod_id}) Pending Logic", False, 
-                        f"Status: {response['status_code']}, Error: {response['data']}")
-    
-    def test_coo_pending_logic(self):
-        """Test COO pending responses logic"""
-        print("\n=== Testing COO Pending Logic ===")
-        
-        users = self.get_existing_users()
-        coos = [u for u in users if u.get("role") == "coo"]
-        
-        if not coos:
-            self.log_test("COO Pending Test", False, "No COO user found in database")
-            return
-        
-        coo = coos[0]
-        coo_id = coo["employee_id"]
-        
-        # Test COO001 specifically if it exists
-        coo001 = next((u for u in users if u["employee_id"] == "COO001"), None)
-        if coo001:
-            coo = coo001
-            coo_id = "COO001"
-        
-        response = self.get_pending_responses(coo_id)
-        
-        if response["success"]:
-            pending_items = response["data"]
-            
-            # COO should see pending for HR, directors, HODs, and manager approvals
-            hr_pending = any(
-                "hr" in str(item).lower() or "HR" in str(item)
-                for item in pending_items
-            )
-            director_pending = any(
-                "director" in str(item).lower() or item.get("employee", {}).get("employee_id", "").startswith("DIR")
-                for item in pending_items
-            )
-            hod_pending = any(
-                "hod" in str(item).lower() or "HOD" in str(item)
-                for item in pending_items
-            )
-            manager_pending = any(
-                item.get("employee", {}).get("employee_id", "").startswith("MGR")
-                for item in pending_items
-            )
-            
-            details = f"Found {len(pending_items)} pending items. "
-            details += f"HR: {hr_pending}, Directors: {director_pending}, HODs: {hod_pending}, Managers: {manager_pending}"
-            
-            self.log_test(f"COO ({coo_id}) Pending Logic", True, details)
-        else:
-            self.log_test(f"COO ({coo_id}) Pending Logic", False, 
-                        f"Status: {response['status_code']}, Error: {response['data']}")
-    
-    def test_chairman_pending_logic(self):
-        """Test Chairman pending responses logic"""
-        print("\n=== Testing Chairman Pending Logic ===")
-        
-        users = self.get_existing_users()
-        chairmen = [u for u in users if u.get("role") == "chairman"]
-        
-        if not chairmen:
-            self.log_test("Chairman Pending Test", False, "No Chairman user found in database")
-            return
-        
-        chairman = chairmen[0]
-        chairman_id = chairman["employee_id"]
-        
-        # Test CHAIRMAN001 specifically if it exists
-        chairman001 = next((u for u in users if u["employee_id"] == "CHAIRMAN001"), None)
-        if chairman001:
-            chairman = chairman001
-            chairman_id = "CHAIRMAN001"
-        
-        response = self.get_pending_responses(chairman_id)
-        
-        if response["success"]:
-            pending_items = response["data"]
-            
-            # Chairman should see pending for COO self and director/hod after COO submits
-            coo_pending = any(
-                "coo" in str(item).lower() or item.get("employee", {}).get("employee_id", "").startswith("COO")
-                for item in pending_items
-            )
-            director_after_coo = any(
-                item.get("employee", {}).get("employee_id", "").startswith("DIR") and
-                "coo" in str(item).lower()
-                for item in pending_items
-            )
-            hod_after_coo = any(
-                "hod" in str(item).lower() and "coo" in str(item).lower()
-                for item in pending_items
-            )
-            
-            details = f"Found {len(pending_items)} pending items. "
-            details += f"COO self: {coo_pending}, Directors after COO: {director_after_coo}, HODs after COO: {hod_after_coo}"
-            
-            self.log_test(f"Chairman ({chairman_id}) Pending Logic", True, details)
-        else:
-            self.log_test(f"Chairman ({chairman_id}) Pending Logic", False, 
-                        f"Status: {response['status_code']}, Error: {response['data']}")
-    
-    def test_endpoint_error_handling(self):
-        """Test error handling for invalid employee IDs"""
-        print("\n=== Testing Error Handling ===")
-        
-        # Test with non-existent employee ID
-        response = self.get_pending_responses("INVALID_ID")
-        
-        if response["status_code"] == 404:
-            self.log_test("Invalid Employee ID Handling", True, "Returns 404 for non-existent user")
-        else:
-            self.log_test("Invalid Employee ID Handling", False, 
-                        f"Expected 404, got {response['status_code']}")
-    
-    def setup_test_workflow_data(self):
-        """Set up test data to create pending responses workflow"""
-        print("\n=== Setting Up Test Workflow Data ===")
-        
-        # Get existing users
-        users = self.get_existing_users()
-        user_dict = {u["employee_id"]: u for u in users}
-        
-        # Create a simple test form if none exists
-        forms = self.get_existing_forms()
-        if not forms:
-            import uuid
-            question_id = str(uuid.uuid4())
-            
+    def create_assessment_form(self, hr_user: Dict) -> Optional[str]:
+        """Create a test form for assessment workflow"""
+        try:
             form_data = {
-                "title": "Test Performance Review",
-                "description": "Test form for pending responses workflow",
+                "title": "ObjectId Serialization Test Form",
+                "description": "Testing ObjectId serialization fix in pending responses",
                 "form_type": "monthly",
+                "department": None,
                 "questions": [
                     {
-                        "question_id": question_id,
-                        "question_text": "Rate your performance",
+                        "question_text": "Rate your overall performance this month",
                         "question_type": "rating",
-                        "max_marks": 10,
-                        "weightage": 100,
+                        "max_marks": 10.0,
+                        "weightage": 60.0,
                         "rating_scale": 5,
                         "is_mandatory": True,
                         "order_index": 1
+                    },
+                    {
+                        "question_text": "Describe your key achievements",
+                        "question_type": "text", 
+                        "max_marks": 10.0,
+                        "weightage": 40.0,
+                        "is_mandatory": True,
+                        "order_index": 2
                     }
                 ]
             }
             
-            # Use HR001 to create form
-            hr_users = [u for u in users if u.get("role") == "hr"]
-            if hr_users:
-                hr_id = hr_users[0]["employee_id"]
-                form_response = self.create_test_form(form_data, hr_id)
-                if form_response["success"]:
-                    form_id = form_response["data"]["form_id"]
-                    self.log_test("Create Test Form", True, f"Created form {form_id}")
-                    
-                    # Publish form to some employees
-                    employees = [u for u in users if u.get("role") == "employee"]
-                    if employees:
-                        assignment_data = {
-                            "form_id": form_id,
-                            "assigned_to": [employees[0]["employee_id"]],  # Assign to first employee
-                            "start_date": datetime.utcnow().isoformat(),
-                            "end_date": (datetime.utcnow() + timedelta(days=30)).isoformat()
-                        }
-                        
-                        publish_response = self.publish_form(form_id, assignment_data, hr_id)
-                        if publish_response["success"]:
-                            self.log_test("Publish Test Form", True, f"Published to {employees[0]['employee_id']}")
-                            
-                            # Submit employee response to create pending workflow
-                            response_data = {
-                                "form_id": form_id,
-                                "assignment_id": publish_response["data"]["assignment_id"],
-                                "employee_id": employees[0]["employee_id"],
-                                "answers": [
-                                    {
-                                        "question_id": question_id,
-                                        "answer": 4
-                                    }
-                                ]
-                            }
-                            
-                            submit_response = self.submit_response(
-                                response_data, 
-                                employees[0]["employee_id"], 
-                                "employee"
-                            )
-                            
-                            if submit_response["success"]:
-                                self.log_test("Submit Employee Response", True, 
-                                            f"Employee {employees[0]['employee_id']} submitted response")
-                                return True
-                            else:
-                                self.log_test("Submit Employee Response", False, 
-                                            f"Failed: {submit_response['data']}")
-                        else:
-                            self.log_test("Publish Test Form", False, f"Failed: {publish_response['data']}")
-                    else:
-                        self.log_test("Find Employees", False, "No employees found for assignment")
-                else:
-                    self.log_test("Create Test Form", False, f"Failed: {form_response['data']}")
+            response = self.session.post(
+                f"{self.base_url}/forms?created_by={hr_user['employee_id']}", 
+                json=form_data
+            )
+            
+            if response.status_code == 200:
+                form = response.json()
+                form_id = form["form_id"]
+                self.created_form_id = form_id
+                self.log_test("Create Assessment Form", True, f"Form ID: {form_id}")
+                return form_id
             else:
-                self.log_test("Find HR User", False, "No HR user found to create form")
-        else:
-            self.log_test("Use Existing Forms", True, f"Found {len(forms)} existing forms")
-            return True
+                self.log_test("Create Assessment Form", False, f"Status: {response.status_code}, Response: {response.text}")
+                return None
+        except Exception as e:
+            self.log_test("Create Assessment Form", False, f"Error: {str(e)}")
+            return None
+    
+    def publish_form_to_employee(self, form_id: str, hr_user: Dict, employee_id: str = "EMP001") -> Optional[str]:
+        """Publish form and assign to employee"""
+        try:
+            start_date = datetime.utcnow()
+            end_date = start_date + timedelta(days=30)
+            
+            assignment_data = {
+                "form_id": form_id,
+                "assigned_to": [employee_id],
+                "start_date": start_date.isoformat(),
+                "end_date": end_date.isoformat()
+            }
+            
+            response = self.session.post(
+                f"{self.base_url}/forms/{form_id}/publish?assigned_by={hr_user['employee_id']}", 
+                json=assignment_data
+            )
+            
+            if response.status_code == 200:
+                assignment = response.json()
+                assignment_id = assignment["assignment_id"]
+                self.created_assignment_id = assignment_id
+                self.log_test("Publish Form", True, f"Assignment ID: {assignment_id}, Assigned to: {employee_id}")
+                return assignment_id
+            else:
+                self.log_test("Publish Form", False, f"Status: {response.status_code}, Response: {response.text}")
+                return None
+        except Exception as e:
+            self.log_test("Publish Form", False, f"Error: {str(e)}")
+            return None
+    
+    def submit_employee_response(self, form_id: str, assignment_id: str, emp_user: Dict) -> bool:
+        """Submit employee response to create pending workflow"""
+        try:
+            # Get form details to get actual question IDs
+            form_response = self.session.get(f"{self.base_url}/forms/{form_id}")
+            if form_response.status_code != 200:
+                self.log_test("Get Form for Response", False, f"Status: {form_response.status_code}")
+                return False
+            
+            form_data = form_response.json()
+            questions = form_data.get("questions", [])
+            
+            if len(questions) < 2:
+                self.log_test("Validate Form Questions", False, "Form doesn't have expected questions")
+                return False
+            
+            # Create answers using actual question IDs
+            answers = []
+            for i, question in enumerate(questions):
+                if question["question_type"] == "rating":
+                    answers.append({
+                        "question_id": question["question_id"],
+                        "answer": 4  # Rating 4/5
+                    })
+                elif question["question_type"] == "text":
+                    answers.append({
+                        "question_id": question["question_id"],
+                        "answer": "Exceeded monthly sales targets by 15% and improved customer satisfaction scores"
+                    })
+            
+            response_data = {
+                "form_id": form_id,
+                "assignment_id": assignment_id,
+                "employee_id": emp_user["employee_id"],
+                "answers": answers
+            }
+            
+            response = self.session.post(
+                f"{self.base_url}/responses/submit?responder_id={emp_user['employee_id']}&responder_role=employee",
+                json=response_data
+            )
+            
+            if response.status_code == 200:
+                self.log_test("Submit Employee Response", True, f"Employee {emp_user['employee_id']} submitted response")
+                return True
+            else:
+                self.log_test("Submit Employee Response", False, f"Status: {response.status_code}, Response: {response.text}")
+                return False
+        except Exception as e:
+            self.log_test("Submit Employee Response", False, f"Error: {str(e)}")
+            return False
+    
+    def test_pending_endpoint_serialization(self, employee_id: str, role_name: str) -> Dict:
+        """Test the pending responses endpoint for ObjectId serialization"""
+        try:
+            response = self.session.get(f"{self.base_url}/responses/pending/{employee_id}")
+            
+            result = {
+                "employee_id": employee_id,
+                "role": role_name,
+                "status_code": response.status_code,
+                "success": False,
+                "has_pending": False,
+                "serialization_issues": [],
+                "data": None
+            }
+            
+            if response.status_code == 200:
+                try:
+                    data = response.json()
+                    result["data"] = data
+                    result["success"] = True
+                    result["has_pending"] = len(data) > 0 if isinstance(data, list) else False
+                    
+                    # Check for ObjectId serialization issues
+                    serialization_issues = self._check_objectid_serialization(data)
+                    result["serialization_issues"] = serialization_issues
+                    
+                    if serialization_issues:
+                        self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
+                                    f"ObjectId serialization issues: {serialization_issues}")
+                    else:
+                        self.log_test(f"Pending Endpoint {role_name} ({employee_id})", True, 
+                                    f"Returns {len(data) if isinstance(data, list) else 0} pending items, all IDs properly serialized")
+                    
+                except json.JSONDecodeError as e:
+                    result["serialization_issues"].append(f"Invalid JSON response: {str(e)}")
+                    self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
+                                f"Invalid JSON response: {str(e)}")
+            
+            elif response.status_code == 404:
+                self.log_test(f"Pending Endpoint {role_name} ({employee_id})", True, 
+                            "Returns 404 for non-existent user (expected)")
+                result["success"] = True
+            
+            elif response.status_code in [500, 520]:
+                self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
+                            f"HTTP {response.status_code} - ObjectId serialization bug still exists!")
+                result["serialization_issues"].append(f"HTTP {response.status_code} error - likely ObjectId serialization issue")
+            
+            else:
+                self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, 
+                            f"Unexpected status code: {response.status_code}")
+            
+            return result
+            
+        except Exception as e:
+            self.log_test(f"Pending Endpoint {role_name} ({employee_id})", False, f"Error: {str(e)}")
+            return {
+                "employee_id": employee_id,
+                "role": role_name,
+                "success": False,
+                "error": str(e)
+            }
+    
+    def _check_objectid_serialization(self, data: Any) -> List[str]:
+        """Recursively check for ObjectId serialization issues"""
+        issues = []
         
-        return False
+        def check_recursive(obj, path=""):
+            if isinstance(obj, dict):
+                for key, value in obj.items():
+                    current_path = f"{path}.{key}" if path else key
+                    
+                    # Check for non-serialized _id fields
+                    if key == "_id":
+                        issues.append(f"Found non-serialized _id field at {current_path}")
+                    
+                    # Check for ObjectId string representations
+                    if isinstance(value, str) and value.startswith("ObjectId("):
+                        issues.append(f"Found ObjectId string representation at {current_path}")
+                    
+                    # Check for BSON ObjectId objects (would appear as dict with special structure)
+                    if isinstance(value, dict) and "$oid" in value:
+                        issues.append(f"Found BSON ObjectId at {current_path}")
+                    
+                    check_recursive(value, current_path)
+                    
+            elif isinstance(obj, list):
+                for i, item in enumerate(obj):
+                    check_recursive(item, f"{path}[{i}]")
+        
+        check_recursive(data)
+        return issues
+    
+    def verify_response_structure(self, data: List[Dict], role: str) -> bool:
+        """Verify the response structure has proper field names and types"""
+        try:
+            if not data:
+                self.log_test(f"Response Structure {role}", True, "Empty response (no pending items)")
+                return True
+            
+            # Check first item structure
+            item = data[0]
+            
+            # Verify required fields exist
+            required_fields = ["form", "employee", "assignment"]
+            missing_fields = [f for f in required_fields if f not in item]
+            
+            if missing_fields:
+                self.log_test(f"Response Structure {role}", False, f"Missing fields: {missing_fields}")
+                return False
+            
+            # Verify form has proper ID field (should be "id", not "_id")
+            form = item.get("form", {})
+            if "_id" in form:
+                self.log_test(f"Response Structure {role}", False, "Form contains non-serialized _id field")
+                return False
+            
+            if "id" not in form or not isinstance(form["id"], str):
+                self.log_test(f"Response Structure {role}", False, "Form missing string id field")
+                return False
+            
+            # Verify employee has proper structure
+            employee = item.get("employee", {})
+            if isinstance(employee, dict) and "_id" in employee:
+                self.log_test(f"Response Structure {role}", False, "Employee contains non-serialized _id field")
+                return False
+            
+            # Verify assignment has proper structure
+            assignment = item.get("assignment", {})
+            if "_id" in assignment:
+                self.log_test(f"Response Structure {role}", False, "Assignment contains non-serialized _id field")
+                return False
+            
+            if "id" not in assignment or not isinstance(assignment["id"], str):
+                self.log_test(f"Response Structure {role}", False, "Assignment missing string id field")
+                return False
+            
+            self.log_test(f"Response Structure {role}", True, "All fields properly structured with string IDs")
+            return True
+            
+        except Exception as e:
+            self.log_test(f"Response Structure {role}", False, f"Error: {str(e)}")
+            return False
 
     def run_all_tests(self):
         """Run all pending responses tests"""
