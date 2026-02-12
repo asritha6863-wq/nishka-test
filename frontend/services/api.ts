@@ -153,6 +153,67 @@ export const metricsAPI = {
     api.get(`/metrics/summary/${employee_id}`),
 };
 
+// Store Targets API (HR sets store-level targets)
+export const storeTargetAPI = {
+  create: (data: any, created_by: string) =>
+    api.post(`/store-targets?created_by=${created_by}`, data),
+  createBulk: (data: any, created_by: string) =>
+    api.post(`/store-targets/bulk?created_by=${created_by}`, data),
+  getByForm: (form_id: string, month?: number, year?: number) => {
+    let url = `/store-targets/form/${form_id}`;
+    const params = new URLSearchParams();
+    if (month !== undefined) params.append('month', String(month));
+    if (year !== undefined) params.append('year', String(year));
+    if (params.toString()) url += `?${params.toString()}`;
+    return api.get(url);
+  },
+  getByBranch: (branch_id: string, form_id?: string, month?: number, year?: number) => {
+    let url = `/store-targets/branch/${branch_id}`;
+    const params = new URLSearchParams();
+    if (form_id) params.append('form_id', form_id);
+    if (month !== undefined) params.append('month', String(month));
+    if (year !== undefined) params.append('year', String(year));
+    if (params.toString()) url += `?${params.toString()}`;
+    return api.get(url);
+  },
+  delete: (store_target_id: string, deleted_by: string) =>
+    api.delete(`/store-targets/${store_target_id}?deleted_by=${deleted_by}`),
+  getDistributionSummary: (store_target_id: string) =>
+    api.get(`/store-targets/${store_target_id}/distribution-summary`),
+};
+
+// Employee Targets API (Director distributes)
+export const employeeTargetAPI = {
+  distribute: (data: any, assigned_by: string) =>
+    api.post(`/employee-targets/distribute?assigned_by=${assigned_by}`, data),
+  getByBranch: (branch_id: string, form_id?: string, month?: number, year?: number) => {
+    let url = `/employee-targets/branch/${branch_id}`;
+    const params = new URLSearchParams();
+    if (form_id) params.append('form_id', form_id);
+    if (month !== undefined) params.append('month', String(month));
+    if (year !== undefined) params.append('year', String(year));
+    if (params.toString()) url += `?${params.toString()}`;
+    return api.get(url);
+  },
+  getByEmployee: (employee_id: string, form_id?: string, month?: number, year?: number) => {
+    let url = `/employee-targets/employee/${employee_id}`;
+    const params = new URLSearchParams();
+    if (form_id) params.append('form_id', form_id);
+    if (month !== undefined) params.append('month', String(month));
+    if (year !== undefined) params.append('year', String(year));
+    if (params.toString()) url += `?${params.toString()}`;
+    return api.get(url);
+  },
+};
+
+// Scores API
+export const scoresAPI = {
+  calculate: (form_id: string, employee_id: string, month: number, year: number) =>
+    api.post(`/scores/calculate?form_id=${form_id}&employee_id=${employee_id}&month=${month}&year=${year}`),
+  getStoreSummary: (branch_id: string, form_id: string, month: number, year: number) =>
+    api.get(`/scores/store-summary/${branch_id}?form_id=${form_id}&month=${month}&year=${year}`),
+};
+
 // Notifications API
 export const notificationsAPI = {
   getNotifications: (employee_id: string, unread_only: boolean = false) =>
