@@ -479,6 +479,109 @@ export default function Home() {
           </>
         )}
 
+        {/* ============ HR DASHBOARD ============ */}
+        {user?.role === 'hr' && hrDashboard && (
+          <>
+            {/* Organization Overview */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>👥 Organization Overview</Text>
+              <View style={styles.hrStatsGrid}>
+                <View style={styles.hrStatCard}>
+                  <Ionicons name="people" size={28} color="#4ECDC4" />
+                  <Text style={styles.hrStatValue}>{hrDashboard.employee_stats?.total || 0}</Text>
+                  <Text style={styles.hrStatLabel}>Total Employees</Text>
+                </View>
+                <View style={styles.hrStatCard}>
+                  <Ionicons name="business" size={28} color="#9B59B6" />
+                  <Text style={styles.hrStatValue}>{hrDashboard.organization?.branches || 0}</Text>
+                  <Text style={styles.hrStatLabel}>Branches</Text>
+                </View>
+                <View style={styles.hrStatCard}>
+                  <Ionicons name="grid" size={28} color="#3498DB" />
+                  <Text style={styles.hrStatValue}>{hrDashboard.organization?.departments || 0}</Text>
+                  <Text style={styles.hrStatLabel}>Departments</Text>
+                </View>
+                <View style={styles.hrStatCard}>
+                  <Ionicons name="document-text" size={28} color="#E67E22" />
+                  <Text style={styles.hrStatValue}>{hrDashboard.assessment_stats?.published_forms || 0}</Text>
+                  <Text style={styles.hrStatLabel}>Active Forms</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Assessment Stats */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📋 Assessment Status</Text>
+              <View style={styles.hrAssessmentStats}>
+                <View style={styles.hrAssessmentItem}>
+                  <View style={[styles.hrAssessmentDot, { backgroundColor: '#F39C12' }]} />
+                  <Text style={styles.hrAssessmentLabel}>Pending Assessments</Text>
+                  <Text style={styles.hrAssessmentValue}>{hrDashboard.assessment_stats?.pending_assessments || 0}</Text>
+                </View>
+                <View style={styles.hrAssessmentItem}>
+                  <View style={[styles.hrAssessmentDot, { backgroundColor: '#E74C3C' }]} />
+                  <Text style={styles.hrAssessmentLabel}>Awaiting Review</Text>
+                  <Text style={styles.hrAssessmentValue}>{hrDashboard.assessment_stats?.pending_reviews || 0}</Text>
+                </View>
+                <View style={styles.hrAssessmentItem}>
+                  <View style={[styles.hrAssessmentDot, { backgroundColor: '#2ECC71' }]} />
+                  <Text style={styles.hrAssessmentLabel}>Total Forms</Text>
+                  <Text style={styles.hrAssessmentValue}>{hrDashboard.assessment_stats?.total_forms || 0}</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Employee Distribution by Role */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📊 Employees by Role</Text>
+              <View style={styles.hrRoleList}>
+                {hrDashboard.employee_stats?.by_role && Object.entries(hrDashboard.employee_stats.by_role).map(([role, count]) => (
+                  <View key={role} style={styles.hrRoleItem}>
+                    <View style={[styles.hrRoleBadge, { backgroundColor: getRoleColor(role) }]}>
+                      <Text style={styles.hrRoleBadgeText}>{role.toUpperCase()}</Text>
+                    </View>
+                    <View style={styles.hrRoleBar}>
+                      <View 
+                        style={[
+                          styles.hrRoleBarFill, 
+                          { 
+                            width: `${Math.min((Number(count) / (hrDashboard.employee_stats?.total || 1)) * 100, 100)}%`,
+                            backgroundColor: getRoleColor(role)
+                          }
+                        ]} 
+                      />
+                    </View>
+                    <Text style={styles.hrRoleCount}>{String(count)}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            {/* Quick Actions */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>⚡ Quick Actions</Text>
+              <View style={styles.hrQuickActions}>
+                <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/create-user')}>
+                  <Ionicons name="person-add" size={24} color="#D4AF37" />
+                  <Text style={styles.hrActionText}>Add Employee</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/users')}>
+                  <Ionicons name="people" size={24} color="#D4AF37" />
+                  <Text style={styles.hrActionText}>Manage Users</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/forms')}>
+                  <Ionicons name="document-text" size={24} color="#D4AF37" />
+                  <Text style={styles.hrActionText}>View Forms</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/departments')}>
+                  <Ionicons name="grid" size={24} color="#D4AF37" />
+                  <Text style={styles.hrActionText}>Departments</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </>
+        )}
+
         <View style={{ height: 40 }} />
       </ScrollView>
     </SafeAreaView>
