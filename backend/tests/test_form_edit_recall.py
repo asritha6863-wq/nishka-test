@@ -14,8 +14,8 @@ from datetime import datetime
 
 BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://employee-assess-hub.preview.emergentagent.com')
 
-# Test form ID - recalled form for testing
-TEST_RECALLED_FORM_ID = "dad9d0ad-06fc-4698-a32f-79fd9ac10b3d"
+# Test form ID - recalled form for testing (hr testing form)
+TEST_RECALLED_FORM_ID = "3cf32f49-8a02-461c-907e-b628af122670"
 
 
 class TestHRLogin:
