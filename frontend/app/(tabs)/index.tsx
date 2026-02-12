@@ -34,11 +34,29 @@ export default function Home() {
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
 
   const performLogout = async () => {
+    console.log('Home: Performing logout...');
     try {
       await logout();
-      router.replace('/login');
+      console.log('Home: Logout completed, navigating to login...');
+      
+      // Use a small delay to ensure state is fully updated
+      setTimeout(() => {
+        router.replace('/login');
+        
+        // On web, also reload the page to ensure clean state
+        if (Platform.OS === 'web') {
+          setTimeout(() => {
+            window.location.href = '/login';
+          }, 100);
+        }
+      }, 100);
+      
     } catch (error) {
+      console.error('Home: Logout error:', error);
       router.replace('/login');
+      if (Platform.OS === 'web') {
+        window.location.href = '/login';
+      }
     }
   };
 
