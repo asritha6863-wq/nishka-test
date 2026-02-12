@@ -121,15 +121,15 @@ export default function HRPanel() {
           <View style={styles.overviewCard}>
             <View style={styles.overviewRow}>
               <Text style={styles.overviewLabel}>Total Managers</Text>
-              <Text style={styles.overviewValue}>{dashboardData?.total_managers || 0}</Text>
+              <Text style={styles.overviewValue}>{dashboardData?.employee_stats?.by_role?.manager || 0}</Text>
             </View>
             <View style={styles.overviewRow}>
               <Text style={styles.overviewLabel}>Total Directors</Text>
-              <Text style={styles.overviewValue}>{dashboardData?.total_directors || 0}</Text>
+              <Text style={styles.overviewValue}>{dashboardData?.employee_stats?.by_role?.director || 0}</Text>
             </View>
             <View style={[styles.overviewRow, { borderBottomWidth: 0 }]}>
               <Text style={styles.overviewLabel}>Total Responses</Text>
-              <Text style={styles.overviewValue}>{dashboardData?.total_responses || 0}</Text>
+              <Text style={styles.overviewValue}>{dashboardData?.assessment_stats?.total_responses || 0}</Text>
             </View>
           </View>
         </View>
