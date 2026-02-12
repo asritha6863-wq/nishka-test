@@ -337,7 +337,7 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No sales data available</Text>
                 )}
-                <Text style={styles.chartNote}>Values in AED  thousands</Text>
+                <Text style={styles.chartNote}>Values in AED thousands</Text>
               </View>
             </View>
 
@@ -449,7 +449,7 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No employee data</Text>
                 )}
-                <Text style={styles.chartNote}>Values in AED  thousands</Text>
+                <Text style={styles.chartNote}>Values in AED thousands</Text>
               </View>
             </View>
 
@@ -540,7 +540,7 @@ export default function Home() {
                 ) : (
                   <Text style={styles.noDataText}>No store data</Text>
                 )}
-                <Text style={styles.chartNote}>Values in AED  thousands</Text>
+                <Text style={styles.chartNote}>Values in AED thousands</Text>
               </View>
             </View>
 
