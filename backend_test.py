@@ -337,29 +337,83 @@ class ObjectIdSerializationTester:
             self.log_test(f"Response Structure {role}", False, f"Error: {str(e)}")
             return False
 
-    def run_all_tests(self):
-        """Run all pending responses tests"""
-        print("🔍 TESTING: Assessment Routing (Pending Responses) - /api/responses/pending/{employee_id}")
+    def run_complete_objectid_test(self):
+        """Run the complete ObjectId serialization test workflow"""
+        print("=" * 80)
+        print("🔍 TESTING OBJECTID SERIALIZATION FIX")
+        print("Testing /api/responses/pending/{employee_id} endpoint")
         print("=" * 80)
         
-        # Set up test data first
-        self.setup_test_workflow_data()
+        # Step 1: Create complete assessment workflow with actual pending data
+        print("\n1️⃣ CREATING ASSESSMENT WORKFLOW WITH ACTUAL PENDING DATA")
+        print("-" * 60)
         
-        # Test basic endpoint functionality
-        self.test_pending_responses_endpoint_basic()
+        # Login as HR001 to create/publish form
+        hr_user = self.login("HR001", CREDENTIALS["HR001"])
+        if not hr_user:
+            print("❌ Cannot proceed without HR user")
+            return False
         
-        # Test specific role logic as requested
-        self.test_director_pending_logic()
-        self.test_hod_pending_logic()
-        self.test_coo_pending_logic()
-        self.test_chairman_pending_logic()
+        # Create assessment form
+        form_id = self.create_assessment_form(hr_user)
+        if not form_id:
+            print("❌ Cannot proceed without form")
+            return False
         
-        # Test error handling
-        self.test_endpoint_error_handling()
+        # Publish form and assign to EMP001
+        assignment_id = self.publish_form_to_employee(form_id, hr_user, "EMP001")
+        if not assignment_id:
+            print("❌ Cannot proceed without assignment")
+            return False
         
-        # Print summary
-        print("\n" + "=" * 80)
-        print("📊 TEST SUMMARY")
+        # Login as EMP001 and submit response
+        emp_user = self.login("EMP001", CREDENTIALS["EMP001"])
+        if not emp_user:
+            print("❌ Cannot proceed without employee user")
+            return False
+        
+        # Submit employee response to create pending workflow
+        if not self.submit_employee_response(form_id, assignment_id, emp_user):
+            print("❌ Cannot proceed without employee response")
+            return False
+        
+        print("✅ Assessment workflow created successfully - MGR001 should now have pending reviews")
+        
+        # Step 2: Test pending endpoints for each role
+        print("\n2️⃣ TESTING PENDING ENDPOINTS FOR OBJECTID SERIALIZATION")
+        print("-" * 60)
+        
+        test_roles = [
+            ("MGR001", "Manager"),
+            ("DIR001", "Director"), 
+            ("COO001", "COO"),
+            ("CHAIRMAN001", "Chairman")
+        ]
+        
+        all_results = []
+        
+        for employee_id, role_name in test_roles:
+            result = self.test_pending_endpoint_serialization(employee_id, role_name)
+            all_results.append(result)
+        
+        # Step 3: Test error handling
+        print("\n3️⃣ TESTING ERROR HANDLING")
+        print("-" * 60)
+        
+        # Test non-existent user (should return 404, not 500)
+        nonexistent_result = self.test_pending_endpoint_serialization("NONEXISTENT", "Non-existent User")
+        all_results.append(nonexistent_result)
+        
+        # Step 4: Verify response structure for successful cases
+        print("\n4️⃣ VERIFYING RESPONSE STRUCTURE")
+        print("-" * 60)
+        
+        for result in all_results:
+            if result.get("success") and result.get("has_pending") and result.get("data"):
+                self.verify_response_structure(result["data"], result["role"])
+        
+        # Step 5: Summary and analysis
+        print("\n5️⃣ OBJECTID SERIALIZATION TEST SUMMARY")
         print("=" * 80)
         
         total_tests = len(self.test_results)
@@ -371,31 +425,63 @@ class ObjectIdSerializationTester:
         print(f"Failed: {failed_tests}")
         print(f"Success Rate: {(passed_tests/total_tests)*100:.1f}%")
         
-        if failed_tests > 0:
-            print("\n❌ FAILED TESTS:")
-            for result in self.test_results:
-                if "❌" in result["status"]:
-                    print(f"  - {result['test']}: {result['details']}")
+        # Analyze ObjectId serialization issues
+        serialization_issues = []
+        http_500_errors = []
         
-        return passed_tests, failed_tests, self.test_results
+        for result in all_results:
+            if result.get("serialization_issues"):
+                serialization_issues.extend(result["serialization_issues"])
+            if result.get("status_code") in [500, 520]:
+                http_500_errors.append(f"{result['role']} ({result['employee_id']})")
+        
+        if http_500_errors:
+            print(f"\n❌ CRITICAL: HTTP 500/520 ERRORS DETECTED")
+            print("The ObjectId serialization fix is NOT working for:")
+            for error in http_500_errors:
+                print(f"  - {error}")
+            print("These endpoints are still returning server errors when pending data exists.")
+        
+        if serialization_issues:
+            print(f"\n⚠️  SERIALIZATION ISSUES DETECTED:")
+            for issue in set(serialization_issues):  # Remove duplicates
+                print(f"  - {issue}")
+        
+        if not http_500_errors and not serialization_issues:
+            print(f"\n🎉 OBJECTID SERIALIZATION FIX VERIFIED!")
+            print("✅ All endpoints return HTTP 200 (not 500/520)")
+            print("✅ All ObjectId fields properly converted to string IDs")
+            print("✅ No raw BSON ObjectId in JSON responses")
+        
+        # Show failed tests details
+        failed_test_results = [r for r in self.test_results if "❌" in r["status"]]
+        if failed_test_results:
+            print(f"\n❌ FAILED TESTS DETAILS:")
+            for test in failed_test_results:
+                print(f"  - {test['test']}: {test['details']}")
+        
+        return failed_tests == 0 and not http_500_errors
 
 def main():
     """Main test execution"""
-    tester = BackendTester()
+    tester = ObjectIdSerializationTester()
     
     try:
-        passed, failed, results = tester.run_all_tests()
+        success = tester.run_complete_objectid_test()
         
-        # Exit with appropriate code
-        if failed == 0:
-            print("\n🎉 ALL TESTS PASSED!")
+        if success:
+            print("\n🎉 OBJECTID SERIALIZATION FIX VERIFICATION: SUCCESS")
+            print("The serialize_doc() helper function is working correctly!")
             sys.exit(0)
         else:
-            print(f"\n⚠️  {failed} TESTS FAILED")
+            print("\n⚠️  OBJECTID SERIALIZATION FIX VERIFICATION: FAILED")
+            print("The ObjectId serialization issues may still persist.")
             sys.exit(1)
             
     except Exception as e:
         print(f"\n💥 TEST EXECUTION FAILED: {str(e)}")
+        import traceback
+        traceback.print_exc()
         sys.exit(1)
 
 if __name__ == "__main__":
