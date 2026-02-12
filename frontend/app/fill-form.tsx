@@ -363,7 +363,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.primary,
   },
   headerSubtitle: {
     fontSize: 13,
