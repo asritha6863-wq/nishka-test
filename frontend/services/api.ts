@@ -123,3 +123,20 @@ export const auditLogsAPI = {
     return api.get(url);
   },
 };
+
+// Metrics API
+export const metricsAPI = {
+  getMetrics: (params?: { employee_id?: string; branch_id?: string; metric_type?: string }) => {
+    let url = '/metrics';
+    const searchParams = new URLSearchParams();
+    if (params?.employee_id) searchParams.append('employee_id', params.employee_id);
+    if (params?.branch_id) searchParams.append('branch_id', params.branch_id);
+    if (params?.metric_type) searchParams.append('metric_type', params.metric_type);
+    if (searchParams.toString()) url += `?${searchParams.toString()}`;
+    return api.get(url);
+  },
+  addMetric: (data: any, entered_by: string) =>
+    api.post(`/metrics?entered_by=${entered_by}`, data),
+  getEmployeeSummary: (employee_id: string) =>
+    api.get(`/metrics/summary/${employee_id}`),
+};
