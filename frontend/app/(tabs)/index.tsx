@@ -915,6 +915,16 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
   },
+  chartNoteContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  chartNoteText: {
+    color: '#666',
+    fontSize: 10,
+  },
   noDataText: {
     color: '#888',
     textAlign: 'center',
@@ -989,6 +999,11 @@ const styles = StyleSheet.create({
   totalRetailLabel: {
     color: '#888',
     fontSize: 14,
+    marginTop: 8,
+  },
+  totalIncentiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     marginTop: 8,
   },
   employeeList: {
