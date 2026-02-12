@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   TextInput,
-  Alert,
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
@@ -31,9 +30,19 @@ export default function ReviewForm() {
   const [employeeInfo, setEmployeeInfo] = useState<any>(null);
   const [reviewerAnswers, setReviewerAnswers] = useState<Record<string, any>>({});
   const [reviewerComments, setReviewerComments] = useState('');
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
   const responseId = params.responseId as string;
   const employeeId = params.employeeId as string;
+
+  // Platform-safe message helper
+  const showMessage = (type: 'success' | 'error' | 'warning', text: string, autoHide: boolean = true) => {
+    console.log(`[ReviewForm] ${type.toUpperCase()}: ${text}`);
+    setMessage({ type, text });
+    if (autoHide) {
+      setTimeout(() => setMessage(null), 4000);
+    }
+  };
 
   useEffect(() => {
     loadReviewData();
@@ -41,8 +50,10 @@ export default function ReviewForm() {
 
   const loadReviewData = async () => {
     try {
+      console.log('[ReviewForm] Loading review data for responseId:', responseId);
       // Get response details
       const responseRes = await api.get(`/responses/${responseId}`);
+      console.log('[ReviewForm] Response data:', responseRes.data);
       setResponseData(responseRes.data);
 
       // Get form details
@@ -51,6 +62,7 @@ export default function ReviewForm() {
 
       // Get questions
       const questionsRes = await api.get(`/forms/${responseRes.data.form_id}/questions`);
+      console.log('[ReviewForm] Questions:', questionsRes.data?.length);
       setQuestions(questionsRes.data || []);
 
       // Get employee info
@@ -64,9 +76,9 @@ export default function ReviewForm() {
       });
       setReviewerAnswers(initialAnswers);
 
-    } catch (error) {
-      console.error('Error loading review data:', error);
-      Alert.alert('Error', 'Failed to load review data');
+    } catch (error: any) {
+      console.error('[ReviewForm] Error loading review data:', error);
+      showMessage('error', error?.message || 'Failed to load review data');
     } finally {
       setLoading(false);
     }
