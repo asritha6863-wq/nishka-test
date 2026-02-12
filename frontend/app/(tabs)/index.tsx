@@ -296,6 +296,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 24,
   },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  logoutBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#16213e',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#F44336',
+  },
   greeting: {
     fontSize: 16,
     color: '#999',
