@@ -286,6 +286,29 @@ class AdditionalMetricCreate(BaseModel):
     details: Optional[str] = None
     date: datetime
 
+# Notification Models
+class Notification(BaseModel):
+    id: Optional[str] = None
+    notification_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    recipient_employee_id: str
+    recipient_role: Optional[str] = None  # Target specific role (e.g., all HRs)
+    title: str
+    message: str
+    notification_type: str  # form_published, form_approved, form_rejected, assessment_assigned, etc.
+    reference_type: Optional[str] = None  # form, assessment, user
+    reference_id: Optional[str] = None
+    is_read: bool = False
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class NotificationCreate(BaseModel):
+    recipient_employee_id: Optional[str] = None  # Specific user
+    recipient_role: Optional[str] = None  # Target role (e.g., 'hr', 'coo')
+    title: str
+    message: str
+    notification_type: str
+    reference_type: Optional[str] = None
+    reference_id: Optional[str] = None
+
 # ============ Helper Functions ============
 
 def serialize_doc(doc: Dict) -> Dict:
