@@ -365,8 +365,6 @@ const styles = StyleSheet.create({
   directorAction: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginTop: 12,
     padding: 14,
     backgroundColor: Colors.cardBackground,
     borderRadius: 12,
