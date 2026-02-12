@@ -24,19 +24,19 @@
 **User's preferred language**: English
 
 **what currently exists?**
-A full-stack Expo (React Native) and FastAPI application featuring role-based dashboards, user management, and a COO Form Approval workflow. The entire application has been successfully migrated to a light theme (pink and white) for better visibility, as requested by the user. A full notification system has been implemented, including backend endpoints, database models, and a frontend bell icon in the header that displays a count of unread notifications. UI enhancements include replacing Career Compass with a 360° symbol and ensuring all currency values are black with proper spacing.
+A full-stack Expo (React Native) and FastAPI application. The core features include role-based dashboards, user management, and a form approval workflow. The entire UI is based on a light pink/white theme.
+
+The system for assessment scoring and target distribution has been partially built:
+*   **Backend**: The  file now contains new Pydantic models and FastAPI endpoints for creating and managing store-level targets (set by HR) and employee-level targets (assigned by Store Directors).
+*   **Frontend**: New pages have been created for HR to set store targets () and for Directors to distribute them (). A placeholder  page also exists for Directors. Navigation links to these new pages have been added.
+
+The HR dashboard has been fixed to adhere to the light theme, and a data loading bug (stats showing as '0') has been resolved.
 
 **Last working item**:
--   **Last item agent was working**: The agent had just finished fixing the UI theme on the , , and  pages to match the new light theme, confirming all pages were visually consistent. The user approved these changes and immediately provided detailed requirements for a new assessment scoring and target distribution system.
-    -   **Status**: NONE (The theme-fixing task is complete, and the new assessment logic task has not yet started).
-    -   **Agent Testing Done**: Y (for the theme fixes via screenshot tool).
-    -   **Which testing method agent to use?**: For the upcoming assessment logic, a combination of backend testing ( or ============================= test session starts ==============================
-platform linux -- Python 3.11.14, pytest-9.0.2, pluggy-1.6.0
-rootdir: /app/frontend
-plugins: anyio-4.12.1
-collected 0 items
-
-============================ no tests ran in 0.08s =============================) and frontend testing () will be needed.
+-   **Last item agent was working**: Fixing a bug on the HR dashboard where key statistics (Total Employees, Branches, etc.) were incorrectly displaying 0. The root cause was a combination of React state management issues with tab navigation and stale data in the Expo Metro cache. The agent resolved this by adding the  object as a dependency to the  hook that fetches dashboard data, ensuring data is re-fetched after login.
+    -   **Status**: USER VERIFICATION PENDING
+    -   **Agent Testing Done**: Y
+    -   **Which testing method agent to use?**: NA (The fix was verified with ).
     -   **User Testing Done**: N
 
 **All Pending/In progress Issue list**:
@@ -50,18 +50,16 @@ collected 0 items
     -   **Is recurring issue?**: Y
 
 **In progress Task List**:
--   None.
+-   **Task 1**: **Implement Assessment Scoring & Target Distribution System (P0)**
+    -   **Where to resume**: The backend APIs and basic frontend pages are complete. The next step is to make the Score Dashboard () functional by fetching and displaying employee scores.
+    -   **What will be achieved with this?**: Directors will be able to see a dashboard of their team's performance scores, a core requirement.
+    -   **Status**: IN PROGRESS
+    -   **Should Test frontend/backend/both after fix?**: Both
+    -   **Blocked on something**: No
 
 **Upcoming and Future Tasks**
 -   **Upcoming Tasks:**
-    -   **P0: Implement Assessment Scoring & Target Distribution Logic:**
-        -   **Backend**:
-            -   Modify form/assessment models to store , , and .
-            -   Create endpoints for Store Directors to split and assign store-level targets set by HR.
-            -   Implement the scoring calculation  (capped at 120%) when an assessment is evaluated.
-        -   **Frontend**:
-            -   Build a UI for Store Directors to view store targets and assign them to employees.
-            -   Update the assessment form UI to display the calculated scores based on the new logic.
+    -   **P0: Implement Scoring Calculation in Assessment Flow:** Integrate the backend scoring logic (, capped at 120%) into the actual assessment submission and review process.
     -   **P1: Enhanced Form Builder:** Create a UI for HR to dynamically build assessment forms with different question types (ratings, text, target-based).
     -   **P2: Complete Side-by-Side Review UI:** Implement the final UI on the  screen for reviewers to see an employee's self-rating and their own rating side-by-side.
 
@@ -74,18 +72,17 @@ collected 0 items
     -   Implement WhatsApp notifications (BLOCKED on user providing API keys).
 
 **Completed work in this session**
--   **Full Light Theme Implementation (DONE):**
-    -   Refactored the entire application's color scheme from dark to a light pink/white theme based on user's visual reference.
-    -   Updated  and applied new styles across all pages: ,  (Dashboard), , , and .
--   **Notification System (DONE):**
-    -   **Backend**: Added  model and API endpoints () to . Integrated notification creation into form workflows (submission, approval, rejection, publish).
-    -   **Frontend**: Added a notification bell icon with an unread count badge to the dashboard header in . Created a new  page.
--   **UI & UX Enhancements (DONE):**
-    -   Replaced Career Compass text with a 360° symbol on the login page.
-    -   Standardized all currency and numerical values on the dashboard to be black with added spacing for readability by refactoring  and all its call sites in .
--   **Bug Fixes (DONE):**
-    -   Fixed an issue where the new Dirham SVG symbol was not consistently black.
-    -   Resolved inconsistent theming across different tabs.
+-   **Assessment Target System Backend (DONE):**
+    -   Added  and  Pydantic models to .
+    -   Created FastAPI endpoints to create/read store and employee targets.
+-   **Assessment Target System Frontend (DONE):**
+    -   Created HR page to set store targets ().
+    -   Created Director page to distribute targets ().
+    -   Created a placeholder Score Dashboard page for Directors ().
+    -   Added navigation buttons for the new pages to the HR Dashboard and Director's Assessment tab.
+-   **UI Fixes and Enhancements (DONE):**
+    -   Refactored the HR Dashboard in  to use the application-wide light theme.
+    -   Fixed a bug causing HR dashboard stats to display '0' by ensuring data is re-fetched upon user login.
 
 **Earlier issues found/mentioned but not fixed**
 -   None.
@@ -97,58 +94,54 @@ collected 0 items
 
 
 **Key Technical Concepts**
--   **Full-Stack Feature Implementation**: Built a notification system from the ground up, involving backend models and routes (FastAPI) and frontend UI/state management (React Native).
--   **Application-Wide Theming**: Executed a major UI overhaul from a dark to a light theme by modifying a central  constant file and updating styles across all application screens.
--   **Component Refactoring**: Modified the  component to enforce a specific style (black text, spacing) and removed the  prop, updating all call sites across the app to reflect this change.
--   **Backend Logic Integration**: Modified existing API endpoints (e.g., form publishing) to call a new helper function () to trigger cross-feature functionality.
+-   **Full-Stack Development**: Implemented a feature requiring backend models (Pydantic), API endpoints (FastAPI), and corresponding frontend pages (React Native/Expo).
+-   **Expo Router**: Used file-based routing to create new pages and nested layouts (e.g., ).
+-   **State Management & Data Fetching**: Used Zustand for global state () and  with dependencies to manage data fetching and component lifecycle, fixing a race condition.
+-   **Debugging Environment Issues**: Diagnosed and resolved problems related to the Expo Metro bundler cache, which was serving stale environment variables and causing API calls to fail.
 
 **key DB schema**
 -   **notifications**: 
+-   **store_targets**: 
+-   **employee_targets**: 
 
 **changes in tech stack**
 -   None.
 
 **All files of reference**
--   : Contains all backend logic, including the new notification system.
--   : The central source of truth for the new light theme.
--   : Main dashboard; contains the notification bell and themed components.
--   : Login screen with updated theme and 360° symbol.
--   : New page for displaying user notifications.
--   : Component used for displaying all currency values.
--   : Assessments page, updated to the light theme.
--   : Team page, updated to the light theme.
--   : Profile page, updated to the light theme.
+-   : Contains all backend logic, including the new target management system.
+-   : Contains frontend service calls for the new endpoints.
+-   : The main dashboard; modified for UI fixes and navigation.
+-   : Modified to add new navigation for Directors.
+-   : **New file** for HR to manage targets.
+-   : **New file** for Directors to assign targets.
+-   : **New file** placeholder for the score dashboard.
 
 **Areas that need refactoring**:
--   The  file is now monolithic. The new notification logic and existing form/user logic should be split into separate files under  and  for better organization and scalability.
--   The main dashboard file, , is very large and handles rendering for multiple roles. It should be broken down into smaller, role-specific components.
+-   The  file is now over 2700 lines long and urgently needs to be broken down. The user, form, target, and notification logic should be split into separate files under  and  to improve maintainability.
 
 **key api endpoints**
--   : Fetches notifications for a user.
--   : Marks a specific notification as read.
--   All existing endpoints for users, auth, and forms.
+-   : Create a new set of targets for a store for a given month/year.
+-   : Fetches all store targets.
+-   : Assigns targets to a specific employee.
+-   : Fetches all employee target assignments for a given store target.
+-   : Fetches employees belonging to a specific store.
+-   : Fetches questions for a specific assessment form.
 
 **Critical Info for New Agent**
--   **Top Priority**: The user's new, primary request is to implement a complex performance assessment scoring system. You must start by planning this feature.
--   **Scoring Logic**: The formula is . Crucially,  is capped at 120% of the .
--   **Target Hierarchy**: HR sets high-level targets for a store, and the Store Director is responsible for breaking down and assigning those targets to individual employees. Your implementation must account for this two-step process.
--   **Maintain Theme**: All new UI components must strictly adhere to the established light theme defined in .
--   **Refactoring Opportunity**: As you work on the backend, strongly consider refactoring  by splitting models and routes into separate files to improve maintainability. Propose this to the user.
+-   **Top Priority**: The user wants to see the scoring system completed. Your immediate task is to build out the  page to display calculated employee scores. After that, you must integrate the scoring logic into the live assessment workflow.
+-   **Refactoring**: The monolithic  is becoming a significant technical debt. Propose a refactoring plan to the user to split it into a more scalable structure (, ).
+-   **Environment Caching**: Be mindful of the Expo Metro cache. It can cause hard-to-debug issues by serving stale code or environment variables. If the app behaves unexpectedly after a change, clearing the cache () and restarting the frontend service is a good first step.
 
 **documents and test reports created in this job**
 -   
+-   
+-    (updated)
 
 **Last 10 User Messages and any pending HUMAN messages**
-1.  **User**: Provided confirmation and details for the new assessment logic.  **(NEW REQUIREMENT - PENDING)**
-2.  **User**: Explained the new target-based scoring logic with a detailed example.  **(NEW REQUIREMENT - PENDING)**
-3.  **User**: Reported that several pages were still using the old dark theme.  **(RESOLVED)**
-4.  **User**: Gave the go-ahead to continue development.  **(ADDRESSED)**
-5.  **User**: Acknowledged information about deployment.  **(ADDRESSED)**
-6.  **User**: Asked about deploying the application specifically in the UAE region.  **(ADDRESSED)**
-7.  **User**: Requested that all numerical values be black with a space after the currency symbol.  **(RESOLVED)**
-8.  **User**: Confirmed a fix was perfect and requested a full light theme and other UI changes.  **(RESOLVED)**
-9.  **User**: Requested a notification system with a bell icon.  **(RESOLVED)**
-10. **User**: Provided instructions for the notification icon and other UI elements.  **(RESOLVED)**
+1.  **User**: YES (Confirmed the agent's summary of completed work). **(ADDRESSED)**
+2.  **User**: lets fix theme and score dashboard (Gave the next set of tasks). **(ADDRESSED)**
+3.  **User**: ok proceed (Approved the agent's plan to implement the score dashboard). **(ADDRESSED)**
+4.  **User**: lets with 1, by then i will work on 2 how easy we can make (Approved the agent's initial plan to build the Target/Scoring system). **(ADDRESSED)**
 
 **Project Health Check:**
 -   **Broken**:
@@ -162,7 +155,7 @@ collected 0 items
 -   
 
 **Testing status**
--   **Testing agent used after significant changes**: NO (in this session). Agent used  extensively for UI verification.
+-   **Testing agent used after significant changes**: YES. The testing agent was used to verify the new target management APIs and frontend pages, and again to verify the HR dashboard theme fix and Score Dashboard page creation.
 -   **Troubleshoot agent used after agent stuck in loop**: NO.
 -   **Test files created**: None.
 -   **Known regressions**: None.
@@ -170,6 +163,8 @@ collected 0 items
 **Credentials to test flow:**
 -   **HR**:  / 
 -   **COO**:  / 
+-   **Director**:  / 
+-   **Employee**:  / 
 
 **What agent forgot to execute**
--   Nothing was forgotten. The agent successfully completed all user requests and was about to begin planning the next major feature (assessment scoring logic) when the session ended.</analysis>
+-   Nothing was forgotten. The agent implemented the user's requests sequentially and was in the middle of the larger Assessment Scoring feature when the last session ended.</analysis>
