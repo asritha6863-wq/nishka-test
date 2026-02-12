@@ -7,152 +7,122 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  TextInput,
-  Alert,
-  Modal,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { assessmentAPI } from '../../services/api';
+import { useRouter } from 'expo-router';
+import { Colors } from '../../constants/Colors';
+import api from '../../services/api';
+
+// Status colors
+const getStatusColor = (status: string) => {
+  switch (status?.toLowerCase()) {
+    case 'completed':
+    case 'approved':
+      return Colors.success;
+    case 'pending':
+    case 'in_progress':
+      return Colors.warning;
+    case 'rejected':
+      return Colors.error;
+    case 'draft':
+      return Colors.textSecondary;
+    default:
+      return Colors.textSecondary;
+  }
+};
+
+// Status display text
+const getStatusText = (status: string) => {
+  switch (status?.toLowerCase()) {
+    case 'pending':
+      return 'PENDING';
+    case 'in_progress':
+      return 'IN PROGRESS';
+    case 'completed':
+      return 'COMPLETED';
+    case 'approved':
+      return 'APPROVED';
+    case 'rejected':
+      return 'REJECTED';
+    default:
+      return status?.toUpperCase() || 'UNKNOWN';
+  }
+};
 
 export default function Assessments() {
+  const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [assessments, setAssessments] = useState<any[]>([]);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [selectedAssessment, setSelectedAssessment] = useState<any>(null);
-  const [editMode, setEditMode] = useState(false);
+  const [assignedForms, setAssignedForms] = useState<any[]>([]);
+  const [pendingReviews, setPendingReviews] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<'my' | 'review'>('my');
 
-  // Form state
-  const [formData, setFormData] = useState({
-    month: new Date().getMonth() + 1,
-    year: new Date().getFullYear(),
-    quantitative: {
-      gold_jewellery_sales: '',
-      studded_jewellery_sales: '',
-      investment_scheme: '',
-      converting_sales: '',
-      after_sales_service: '',
-    },
-    qualitative: {
-      team_player: '',
-      behavior: '',
-      communication: '',
-    },
-    employee_comments: '',
-  });
+  // Check if user can review others' assessments
+  const canReview = ['manager', 'director', 'hod', 'coo', 'chairman', 'hr'].includes(user?.role || '');
 
-  const loadAssessments = async () => {
+  const loadAssignedForms = async () => {
     if (!user) return;
 
     try {
-      const response = await assessmentAPI.getEmployeeAssessments(user.employee_id);
-      setAssessments(response.data);
-    } catch (error) {
-      console.error('Error loading assessments:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      // Get forms assigned to this user
+      const response = await api.get(`/api/forms/assigned/${user.employee_id}`);
+      setAssignedForms(response.data || []);
+    } catch (error: any) {
+      console.error('Error loading assigned forms:', error);
+      // If endpoint doesn't exist yet, show empty state
+      setAssignedForms([]);
     }
   };
 
+  const loadPendingReviews = async () => {
+    if (!user || !canReview) return;
+
+    try {
+      const response = await api.get(`/api/responses/pending/${user.employee_id}`);
+      setPendingReviews(response.data || []);
+    } catch (error: any) {
+      console.error('Error loading pending reviews:', error);
+      setPendingReviews([]);
+    }
+  };
+
+  const loadData = async () => {
+    await Promise.all([loadAssignedForms(), loadPendingReviews()]);
+    setLoading(false);
+    setRefreshing(false);
+  };
+
   useEffect(() => {
-    loadAssessments();
+    loadData();
   }, [user]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadAssessments();
+    loadData();
   };
 
-  const getMonthName = (month: number) => {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return months[month - 1];
+  const handleOpenForm = (form: any) => {
+    // Navigate to form filling screen
+    router.push({
+      pathname: '/fill-form',
+      params: { 
+        formId: form.form_id || form.id,
+        assignmentId: form.assignment_id,
+      }
+    });
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved': return '#4CAF50';
-      case 'submitted': return '#FF9800';
-      case 'rejected': return '#F44336';
-      default: return '#666';
-    }
-  };
-
-  const handleCreateAssessment = async () => {
-    try {
-      const data = {
-        employee_id: user?.employee_id,
-        month: formData.month,
-        year: formData.year,
-        quantitative: {
-          gold_jewellery_sales: parseFloat(formData.quantitative.gold_jewellery_sales) || 0,
-          studded_jewellery_sales: parseFloat(formData.quantitative.studded_jewellery_sales) || 0,
-          investment_scheme: parseFloat(formData.quantitative.investment_scheme) || 0,
-          converting_sales: parseFloat(formData.quantitative.converting_sales) || 0,
-          after_sales_service: parseFloat(formData.quantitative.after_sales_service) || 0,
-        },
-        qualitative: {
-          team_player: parseFloat(formData.qualitative.team_player) || 0,
-          behavior: parseFloat(formData.qualitative.behavior) || 0,
-          communication: parseFloat(formData.qualitative.communication) || 0,
-        },
-        employee_comments: formData.employee_comments,
-      };
-
-      await assessmentAPI.createAssessment(data);
-      Alert.alert('Success', 'Assessment created successfully');
-      setShowCreateModal(false);
-      resetForm();
-      loadAssessments();
-    } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to create assessment');
-    }
-  };
-
-  const handleSubmitAssessment = async (id: string) => {
-    Alert.alert(
-      'Submit Assessment',
-      'Are you sure you want to submit this assessment? You won\'t be able to edit it after submission.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Submit',
-          onPress: async () => {
-            try {
-              await assessmentAPI.submitAssessment(id);
-              Alert.alert('Success', 'Assessment submitted for review');
-              loadAssessments();
-            } catch (error: any) {
-              Alert.alert('Error', error.response?.data?.detail || 'Failed to submit assessment');
-            }
-          },
-        },
-      ]
-    );
-  };
-
-  const resetForm = () => {
-    setFormData({
-      month: new Date().getMonth() + 1,
-      year: new Date().getFullYear(),
-      quantitative: {
-        gold_jewellery_sales: '',
-        studded_jewellery_sales: '',
-        investment_scheme: '',
-        converting_sales: '',
-        after_sales_service: '',
-      },
-      qualitative: {
-        team_player: '',
-        behavior: '',
-        communication: '',
-      },
-      employee_comments: '',
+  const handleReviewForm = (review: any) => {
+    // Navigate to review screen
+    router.push({
+      pathname: '/review-form',
+      params: {
+        responseId: review.response_id,
+        employeeId: review.employee_id,
+      }
     });
   };
 
@@ -160,7 +130,8 @@ export default function Assessments() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#D4AF37" />
+          <ActivityIndicator size="large" color={Colors.gold} />
+          <Text style={styles.loadingText}>Loading assessments...</Text>
         </View>
       </SafeAreaView>
     );
@@ -168,268 +139,174 @@ export default function Assessments() {
 
   return (
     <SafeAreaView style={styles.container}>
+      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>My Assessments</Text>
-        {/* Only show add button for roles that can fill self-assessments */}
-        {/* HR and COO create forms via HR Panel, Chairman/MD only review */}
-        {!['hr', 'coo', 'chairman'].includes(user?.role || '') && (
-          <TouchableOpacity
-            style={styles.addButton}
-            onPress={() => setShowCreateModal(true)}
-          >
-            <Ionicons name="add" size={24} color="#1a1a2e" />
-          </TouchableOpacity>
-        )}
+        <Text style={styles.headerTitle}>Assessments</Text>
       </View>
+
+      {/* Tab Switcher for reviewers */}
+      {canReview && (
+        <View style={styles.tabContainer}>
+          <TouchableOpacity
+            style={[styles.tab, activeTab === 'my' && styles.activeTab]}
+            onPress={() => setActiveTab('my')}
+          >
+            <Ionicons 
+              name="document-text" 
+              size={18} 
+              color={activeTab === 'my' ? Colors.gold : Colors.textSecondary} 
+            />
+            <Text style={[styles.tabText, activeTab === 'my' && styles.activeTabText]}>
+              My Forms
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tab, activeTab === 'review' && styles.activeTab]}
+            onPress={() => setActiveTab('review')}
+          >
+            <Ionicons 
+              name="checkmark-circle" 
+              size={18} 
+              color={activeTab === 'review' ? Colors.gold : Colors.textSecondary} 
+            />
+            <Text style={[styles.tabText, activeTab === 'review' && styles.activeTabText]}>
+              Pending Review
+            </Text>
+            {pendingReviews.length > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{pendingReviews.length}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
 
       <ScrollView
         style={styles.scrollView}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D4AF37" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.gold} />
         }
       >
-        {assessments.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons name="document-text-outline" size={64} color="#666" />
-            <Text style={styles.emptyText}>No assessments yet</Text>
-            <Text style={styles.emptySubtext}>
-              {['hr', 'coo'].includes(user?.role || '') 
-                ? 'Create assessment forms from HR Panel'
-                : ['chairman'].includes(user?.role || '')
-                  ? 'Assessments pending review will appear here'
-                  : 'Your assigned assessments will appear here'}
-            </Text>
-          </View>
-        ) : (
-          assessments.map((assessment) => (
-            <View key={assessment.id} style={styles.assessmentCard}>
-              <View style={styles.cardHeader}>
-                <View>
-                  <Text style={styles.cardMonth}>{getMonthName(assessment.month)} {assessment.year}</Text>
-                  <Text style={styles.cardScore}>Score: {assessment.total_score}/100</Text>
-                </View>
-                <View style={[styles.statusBadge, { backgroundColor: getStatusColor(assessment.status) }]}>
-                  <Text style={styles.statusText}>{assessment.status.toUpperCase()}</Text>
-                </View>
+        {/* My Forms Tab */}
+        {activeTab === 'my' && (
+          <>
+            {assignedForms.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Ionicons name="document-text-outline" size={64} color={Colors.textSecondary} />
+                <Text style={styles.emptyText}>No forms assigned</Text>
+                <Text style={styles.emptySubtext}>
+                  Forms published by HR will appear here for you to fill
+                </Text>
               </View>
-
-              <View style={styles.scoreBreakdown}>
-                <View style={styles.scoreItem}>
-                  <Text style={styles.scoreLabel}>Quantitative</Text>
-                  <Text style={styles.scoreValue}>{assessment.quantitative_total}/70</Text>
-                </View>
-                <View style={styles.scoreItem}>
-                  <Text style={styles.scoreLabel}>Qualitative</Text>
-                  <Text style={styles.scoreValue}>{assessment.qualitative_total}/30</Text>
-                </View>
-              </View>
-
-              {assessment.status === 'draft' && (
+            ) : (
+              assignedForms.map((form, index) => (
                 <TouchableOpacity
-                  style={styles.submitButton}
-                  onPress={() => handleSubmitAssessment(assessment.id)}
+                  key={form.assignment_id || index}
+                  style={styles.formCard}
+                  onPress={() => handleOpenForm(form)}
                 >
-                  <Text style={styles.submitButtonText}>Submit for Review</Text>
+                  <View style={styles.formCardHeader}>
+                    <View style={styles.formIcon}>
+                      <Ionicons name="document-text" size={24} color={Colors.gold} />
+                    </View>
+                    <View style={styles.formInfo}>
+                      <Text style={styles.formTitle}>{form.form_title || form.title || 'Assessment Form'}</Text>
+                      <Text style={styles.formPeriod}>
+                        {form.period || `${form.month}/${form.year}` || 'Current Period'}
+                      </Text>
+                    </View>
+                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                      <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
+                        {getStatusText(form.status || 'pending')}
+                      </Text>
+                    </View>
+                  </View>
+                  
+                  {form.due_date && (
+                    <View style={styles.dueDate}>
+                      <Ionicons name="calendar-outline" size={14} color={Colors.textSecondary} />
+                      <Text style={styles.dueDateText}>Due: {new Date(form.due_date).toLocaleDateString()}</Text>
+                    </View>
+                  )}
+
+                  <View style={styles.formCardFooter}>
+                    <Text style={styles.tapToFill}>
+                      {form.status === 'completed' ? 'View Submission' : 'Tap to fill'}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={20} color={Colors.gold} />
+                  </View>
                 </TouchableOpacity>
-              )}
-
-              {assessment.ai_insights && (
-                <View style={styles.insightsContainer}>
-                  <Text style={styles.insightsTitle}>AI Insights</Text>
-                  <Text style={styles.insightsText}>{assessment.ai_insights}</Text>
-                </View>
-              )}
-
-              {assessment.manager_comments && (
-                <View style={styles.commentsContainer}>
-                  <Text style={styles.commentsTitle}>Manager Feedback</Text>
-                  <Text style={styles.commentsText}>{assessment.manager_comments}</Text>
-                </View>
-              )}
-            </View>
-          ))
+              ))
+            )}
+          </>
         )}
-      </ScrollView>
 
-      {/* Create Assessment Modal */}
-      <Modal
-        visible={showCreateModal}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setShowCreateModal(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalContainer}
-        >
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>New Assessment</Text>
-              <TouchableOpacity onPress={() => setShowCreateModal(false)}>
-                <Ionicons name="close" size={28} color="#fff" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.modalScroll}>
-              {/* Period Selection */}
-              <Text style={styles.sectionTitle}>Period</Text>
-              <View style={styles.periodRow}>
-                <View style={styles.periodInput}>
-                  <Text style={styles.inputLabel}>Month</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={formData.month.toString()}
-                    onChangeText={(text) => setFormData({ ...formData, month: parseInt(text) || 1 })}
-                    keyboardType="number-pad"
-                    placeholder="1-12"
-                    placeholderTextColor="#666"
-                  />
-                </View>
-                <View style={styles.periodInput}>
-                  <Text style={styles.inputLabel}>Year</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={formData.year.toString()}
-                    onChangeText={(text) => setFormData({ ...formData, year: parseInt(text) || 2025 })}
-                    keyboardType="number-pad"
-                    placeholder="2025"
-                    placeholderTextColor="#666"
-                  />
-                </View>
+        {/* Pending Review Tab */}
+        {activeTab === 'review' && canReview && (
+          <>
+            {pendingReviews.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Ionicons name="checkmark-done-outline" size={64} color={Colors.textSecondary} />
+                <Text style={styles.emptyText}>No pending reviews</Text>
+                <Text style={styles.emptySubtext}>
+                  Assessments submitted by your team will appear here for review
+                </Text>
               </View>
+            ) : (
+              pendingReviews.map((review, index) => (
+                <TouchableOpacity
+                  key={review.response_id || index}
+                  style={styles.reviewCard}
+                  onPress={() => handleReviewForm(review)}
+                >
+                  <View style={styles.reviewCardHeader}>
+                    <View style={styles.employeeAvatar}>
+                      <Text style={styles.avatarText}>
+                        {(review.employee_name || review.employee?.name || 'U').charAt(0)}
+                      </Text>
+                    </View>
+                    <View style={styles.reviewInfo}>
+                      <Text style={styles.employeeName}>
+                        {review.employee_name || review.employee?.name || 'Unknown Employee'}
+                      </Text>
+                      <Text style={styles.employeeId}>
+                        {review.employee_id || review.employee?.employee_id}
+                      </Text>
+                    </View>
+                    <View style={styles.pendingBadge}>
+                      <Text style={styles.pendingText}>PENDING</Text>
+                    </View>
+                  </View>
 
-              {/* Quantitative Metrics */}
-              <Text style={styles.sectionTitle}>Quantitative (70 marks)</Text>
-              
-              <Text style={styles.inputLabel}>Gold Jewellery Sales (out of 15)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.quantitative.gold_jewellery_sales}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  quantitative: { ...formData.quantitative, gold_jewellery_sales: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-15"
-                placeholderTextColor="#666"
-              />
+                  <View style={styles.reviewDetails}>
+                    <View style={styles.reviewDetailItem}>
+                      <Ionicons name="document-text-outline" size={16} color={Colors.textSecondary} />
+                      <Text style={styles.reviewDetailText}>
+                        {review.form?.title || review.form_title || 'Assessment Form'}
+                      </Text>
+                    </View>
+                    {review.submitted_at && (
+                      <View style={styles.reviewDetailItem}>
+                        <Ionicons name="time-outline" size={16} color={Colors.textSecondary} />
+                        <Text style={styles.reviewDetailText}>
+                          Submitted: {new Date(review.submitted_at).toLocaleDateString()}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
 
-              <Text style={styles.inputLabel}>Studded Jewellery Sales (out of 15)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.quantitative.studded_jewellery_sales}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  quantitative: { ...formData.quantitative, studded_jewellery_sales: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-15"
-                placeholderTextColor="#666"
-              />
+                  <View style={styles.reviewCardFooter}>
+                    <Text style={styles.tapToReview}>Tap to review</Text>
+                    <Ionicons name="chevron-forward" size={20} color={Colors.gold} />
+                  </View>
+                </TouchableOpacity>
+              ))
+            )}
+          </>
+        )}
 
-              <Text style={styles.inputLabel}>Investment Scheme (out of 15)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.quantitative.investment_scheme}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  quantitative: { ...formData.quantitative, investment_scheme: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-15"
-                placeholderTextColor="#666"
-              />
-
-              <Text style={styles.inputLabel}>Converting Sales (out of 15)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.quantitative.converting_sales}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  quantitative: { ...formData.quantitative, converting_sales: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-15"
-                placeholderTextColor="#666"
-              />
-
-              <Text style={styles.inputLabel}>After Sales Service (out of 10)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.quantitative.after_sales_service}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  quantitative: { ...formData.quantitative, after_sales_service: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-10"
-                placeholderTextColor="#666"
-              />
-
-              {/* Qualitative Metrics */}
-              <Text style={styles.sectionTitle}>Qualitative (30 marks)</Text>
-
-              <Text style={styles.inputLabel}>Team Player (out of 10)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.qualitative.team_player}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  qualitative: { ...formData.qualitative, team_player: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-10"
-                placeholderTextColor="#666"
-              />
-
-              <Text style={styles.inputLabel}>Behavior (out of 10)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.qualitative.behavior}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  qualitative: { ...formData.qualitative, behavior: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-10"
-                placeholderTextColor="#666"
-              />
-
-              <Text style={styles.inputLabel}>Communication (out of 10)</Text>
-              <TextInput
-                style={styles.input}
-                value={formData.qualitative.communication}
-                onChangeText={(text) => setFormData({
-                  ...formData,
-                  qualitative: { ...formData.qualitative, communication: text },
-                })}
-                keyboardType="decimal-pad"
-                placeholder="0-10"
-                placeholderTextColor="#666"
-              />
-
-              {/* Comments */}
-              <Text style={styles.inputLabel}>Your Comments</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                value={formData.employee_comments}
-                onChangeText={(text) => setFormData({ ...formData, employee_comments: text })}
-                multiline
-                numberOfLines={4}
-                placeholder="Share your achievements and notes..."
-                placeholderTextColor="#666"
-              />
-
-              <TouchableOpacity
-                style={styles.createButton}
-                onPress={handleCreateAssessment}
-              >
-                <Text style={styles.createButtonText}>Create Assessment</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        <View style={{ height: 40 }} />
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -437,27 +314,61 @@ export default function Assessments() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
     paddingHorizontal: 24,
     paddingVertical: 16,
   },
   headerTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.white,
   },
-  addButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#D4AF37',
+  tabContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 24,
+    marginBottom: 16,
+    gap: 12,
+  },
+  tab: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  activeTab: {
+    borderColor: Colors.gold,
+    backgroundColor: Colors.gold + '15',
+  },
+  tabText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontWeight: '500',
+  },
+  activeTabText: {
+    color: Colors.gold,
+    fontWeight: 'bold',
+  },
+  badge: {
+    backgroundColor: Colors.error,
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  badgeText: {
+    color: Colors.white,
+    fontSize: 11,
+    fontWeight: 'bold',
   },
   scrollView: {
     flex: 1,
@@ -468,196 +379,176 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  loadingText: {
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingTop: 100,
+    paddingTop: 80,
   },
   emptyText: {
     fontSize: 18,
-    color: '#fff',
+    color: Colors.white,
     marginTop: 16,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#666',
+    color: Colors.textSecondary,
     marginTop: 8,
+    textAlign: 'center',
+    paddingHorizontal: 32,
   },
-  assessmentCard: {
-    backgroundColor: '#16213e',
+  formCard: {
+    backgroundColor: Colors.cardBackground,
     borderRadius: 16,
-    padding: 20,
+    padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
-  cardHeader: {
+  formCardHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
+    alignItems: 'center',
   },
-  cardMonth: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#fff',
+  formIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: Colors.gold + '20',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  cardScore: {
-    fontSize: 24,
+  formInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  formTitle: {
+    fontSize: 16,
     fontWeight: 'bold',
-    color: '#D4AF37',
-    marginTop: 4,
+    color: Colors.white,
+  },
+  formPeriod: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 2,
   },
   statusBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 8,
   },
   statusText: {
-    color: '#fff',
     fontSize: 11,
     fontWeight: 'bold',
   },
-  scoreBreakdown: {
+  dueDate: {
     flexDirection: 'row',
-    gap: 16,
-    marginBottom: 16,
-  },
-  scoreItem: {
-    flex: 1,
-    backgroundColor: '#1a1a2e',
-    padding: 12,
-    borderRadius: 8,
-  },
-  scoreLabel: {
-    fontSize: 12,
-    color: '#999',
-    marginBottom: 4,
-  },
-  scoreValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#fff',
-  },
-  submitButton: {
-    backgroundColor: '#D4AF37',
-    padding: 14,
-    borderRadius: 8,
     alignItems: 'center',
-    marginTop: 8,
-  },
-  submitButtonText: {
-    color: '#1a1a2e',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  insightsContainer: {
-    backgroundColor: '#1a1a2e',
-    padding: 12,
-    borderRadius: 8,
+    gap: 6,
     marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
   },
-  insightsTitle: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#D4AF37',
-    marginBottom: 8,
-  },
-  insightsText: {
+  dueDateText: {
     fontSize: 13,
-    color: '#ccc',
-    lineHeight: 20,
+    color: Colors.textSecondary,
   },
-  commentsContainer: {
-    backgroundColor: '#1a1a2e',
-    padding: 12,
-    borderRadius: 8,
-    marginTop: 12,
-  },
-  commentsTitle: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#4CAF50',
-    marginBottom: 8,
-  },
-  commentsText: {
-    fontSize: 13,
-    color: '#ccc',
-    lineHeight: 20,
-  },
-  modalContainer: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#16213e',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    height: '90%',
-  },
-  modalHeader: {
+  formCardFooter: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
   },
-  modalTitle: {
+  tapToFill: {
+    fontSize: 14,
+    color: Colors.gold,
+    fontWeight: '500',
+  },
+  reviewCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  reviewCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  employeeAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.white,
   },
-  modalScroll: {
+  reviewInfo: {
     flex: 1,
-    padding: 24,
+    marginLeft: 12,
   },
-  sectionTitle: {
+  employeeName: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#D4AF37',
-    marginTop: 16,
-    marginBottom: 12,
+    color: Colors.white,
   },
-  periodRow: {
-    flexDirection: 'row',
-    gap: 12,
+  employeeId: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 2,
   },
-  periodInput: {
-    flex: 1,
-  },
-  inputLabel: {
-    fontSize: 14,
-    color: '#999',
-    marginBottom: 8,
-    marginTop: 12,
-  },
-  input: {
-    backgroundColor: '#1a1a2e',
-    borderWidth: 1,
-    borderColor: '#2a3f5f',
+  pendingBadge: {
+    backgroundColor: Colors.warning + '20',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 8,
-    padding: 12,
-    color: '#fff',
-    fontSize: 16,
   },
-  textArea: {
-    height: 100,
-    textAlignVertical: 'top',
-  },
-  createButton: {
-    backgroundColor: '#D4AF37',
-    padding: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 24,
-    marginBottom: 32,
-  },
-  createButtonText: {
-    color: '#1a1a2e',
-    fontSize: 18,
+  pendingText: {
+    fontSize: 11,
     fontWeight: 'bold',
+    color: Colors.warning,
+  },
+  reviewDetails: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    gap: 8,
+  },
+  reviewDetailItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reviewDetailText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  reviewCardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  tapToReview: {
+    fontSize: 14,
+    color: Colors.gold,
+    fontWeight: '500',
   },
 });
