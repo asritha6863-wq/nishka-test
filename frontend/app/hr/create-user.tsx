@@ -151,6 +151,7 @@ export default function CreateUser() {
         manager_id: formData.manager_id || undefined,
         director_id: formData.director_id || undefined,
         department: formData.department || undefined,
+        profile_picture: profilePicture || undefined, // Include profile picture
       };
 
       await userAPI.createUser(payload);
