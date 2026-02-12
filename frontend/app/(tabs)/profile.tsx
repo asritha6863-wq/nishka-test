@@ -25,8 +25,15 @@ export default function Profile() {
         {
           text: 'Logout',
           onPress: async () => {
-            await logout();
-            router.replace('/login');
+            try {
+              await logout();
+              // Force navigation to login
+              router.replace('/login');
+            } catch (error) {
+              console.error('Logout error:', error);
+              // Even if logout fails, redirect to login
+              router.replace('/login');
+            }
           },
           style: 'destructive',
         },
