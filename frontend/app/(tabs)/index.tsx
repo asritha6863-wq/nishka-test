@@ -186,6 +186,55 @@ export default function Home() {
               </View>
             </View>
 
+            {/* Monthly Targets Section */}
+            {targets.length > 0 && (
+              <View style={styles.section}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>🎯 Monthly Targets</Text>
+                  <Text style={styles.monthLabel}>
+                    {new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}
+                  </Text>
+                </View>
+                <View style={styles.targetsCard}>
+                  {targets.map((target, index) => (
+                    <View key={target.id || index} style={styles.targetRow}>
+                      <View style={styles.targetInfo}>
+                        <Ionicons name="flag" size={20} color="#D4AF37" />
+                        <Text style={styles.targetLabel}>
+                          Target {index + 1}
+                        </Text>
+                      </View>
+                      <View style={styles.targetValueContainer}>
+                        <Text style={styles.targetValue}>
+                          ₹{target.target_value?.toLocaleString() || '0'}
+                        </Text>
+                        <Text style={styles.targetSubtext}>to achieve</Text>
+                      </View>
+                    </View>
+                  ))}
+                  <View style={styles.targetNote}>
+                    <Ionicons name="information-circle-outline" size={16} color="#888" />
+                    <Text style={styles.targetNoteText}>
+                      Weekly achievements will be updated from ERP/backend
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {targets.length === 0 && (
+              <View style={styles.section}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>🎯 Monthly Targets</Text>
+                </View>
+                <View style={styles.noTargetsCard}>
+                  <Ionicons name="flag-outline" size={32} color="#888" />
+                  <Text style={styles.noTargetsText}>No targets set for this month</Text>
+                  <Text style={styles.noTargetsSubtext}>Contact HR to set your monthly targets</Text>
+                </View>
+              </View>
+            )}
+
             {/* Performance Breakdown */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Performance Overview</Text>
