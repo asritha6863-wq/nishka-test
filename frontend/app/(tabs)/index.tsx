@@ -414,7 +414,7 @@ export default function Home() {
                           >
                             <Text style={styles.rankNumber}>#{i + 1}</Text>
                             <Text style={styles.rankName}>{r.name}</Text>
-                            <CurrencyValue value={r.total_sales || 0} size={14} textColor="#4CAF50" />
+                            <CurrencyValue value={r.total_sales || 0} size={14} />
                           </View>
                       ))}
                     </View>
@@ -435,11 +435,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Store Sales</Text>
-                    <CurrencyValue value={storeSales.total_sales || 0} size={28} textColor="#D4AF37" />
+                    <CurrencyValue value={storeSales.total_sales || 0} size={28} />
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Store Target</Text>
-                    <CurrencyValue value={storeSales.store_target || 0} size={18} textColor="#fff" />
+                    <CurrencyValue value={storeSales.store_target || 0} size={18} />
                   </View>
                 </View>
                 
