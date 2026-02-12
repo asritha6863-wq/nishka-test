@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
-import api from '../../services/api';
+import { api } from '../../services/api';
 
 // Status colors
 const getStatusColor = (status: string) => {
