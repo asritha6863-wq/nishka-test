@@ -5,17 +5,18 @@ import { useAuthStore } from '../store/authStore';
 
 export default function Index() {
   const router = useRouter();
-  const { user, isLoading } = useAuthStore();
+  const { user, isLoading, isLoggedOut } = useAuthStore();
 
   useEffect(() => {
     if (!isLoading) {
-      if (user) {
-        router.replace('/(tabs)');
-      } else {
+      // If user explicitly logged out, always go to login
+      if (isLoggedOut || !user) {
         router.replace('/login');
+      } else {
+        router.replace('/(tabs)');
       }
     }
-  }, [user, isLoading]);
+  }, [user, isLoading, isLoggedOut]);
 
   return (
     <View style={styles.container}>
