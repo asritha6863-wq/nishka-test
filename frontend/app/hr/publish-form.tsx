@@ -135,19 +135,60 @@ export default function PublishForm() {
     return filtered;
   };
   
+  const showAlert = (title: string, message: string, onOk?: () => void) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}: ${message}`);
+      if (onOk) onOk();
+    } else {
+      Alert.alert(title, message, onOk ? [{ text: 'OK', onPress: onOk }] : undefined);
+    }
+  };
+
+  const performPublish = async () => {
+    setPublishing(true);
+    try {
+      console.log('Publishing form:', {
+        form_id,
+        assigned_to: selectedEmployees,
+        target_departments: [filterDepartment],
+        start_date: startDate,
+        end_date: endDate,
+      });
+      
+      await formAPI.publishForm(
+        form_id as string,
+        {
+          form_id: form_id as string,
+          assigned_to: selectedEmployees,
+          target_departments: [filterDepartment],
+          start_date: new Date(startDate),
+          end_date: new Date(endDate),
+        },
+        user?.employee_id || ''
+      );
+      
+      showAlert('Success', `Form published to ${selectedEmployees.length} user(s)!`, () => router.back());
+    } catch (error: any) {
+      console.error('Publish error:', error);
+      showAlert('Error', error.response?.data?.detail || 'Failed to publish form');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const handlePublish = async () => {
     if (filterDepartment === 'all') {
-      Alert.alert('Error', 'Please select a department before publishing');
+      showAlert('Error', 'Please select a department before publishing');
       return;
     }
 
     if (selectedEmployees.length === 0) {
-      Alert.alert('Error', 'Please select at least one employee');
+      showAlert('Error', 'Please select at least one employee');
       return;
     }
     
     if (!startDate || !endDate) {
-      Alert.alert('Error', 'Please select start and end dates');
+      showAlert('Error', 'Please select start and end dates');
       return;
     }
     
@@ -155,44 +196,25 @@ export default function PublishForm() {
     const end = new Date(endDate);
     
     if (end <= start) {
-      Alert.alert('Error', 'End date must be after start date');
+      showAlert('Error', 'End date must be after start date');
       return;
     }
     
-    Alert.alert(
-      'Confirm Publication',
-      `Publish this form to ${selectedEmployees.length} user(s) in ${filterDepartment}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Publish',
-          onPress: async () => {
-            setPublishing(true);
-            try {
-              await formAPI.publishForm(
-                form_id as string,
-                {
-                  form_id: form_id as string,
-                  assigned_to: selectedEmployees,
-                  target_departments: [filterDepartment],
-                  start_date: new Date(startDate),
-                  end_date: new Date(endDate),
-                },
-                user?.employee_id || ''
-              );
-              
-              Alert.alert('Success', `Form published to ${selectedEmployees.length} user(s)!`, [
-                { text: 'OK', onPress: () => router.back() }
-              ]);
-            } catch (error: any) {
-              Alert.alert('Error', error.response?.data?.detail || 'Failed to publish form');
-            } finally {
-              setPublishing(false);
-            }
-          },
-        },
-      ]
-    );
+    // On web, use window.confirm for the confirmation dialog
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Publish this form to ${selectedEmployees.length} user(s) in ${filterDepartment}?`)) {
+        performPublish();
+      }
+    } else {
+      Alert.alert(
+        'Confirm Publication',
+        `Publish this form to ${selectedEmployees.length} user(s) in ${filterDepartment}?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Publish', onPress: performPublish },
+        ]
+      );
+    }
   };
   
   if (loading) {
