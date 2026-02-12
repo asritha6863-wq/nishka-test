@@ -160,7 +160,7 @@ export default function PublishForm() {
     
     Alert.alert(
       'Confirm Publication',
-      `Publish this form to ${selectedEmployees.length} employee(s) in ${filterDepartment}?`,
+      `Publish this form to ${selectedEmployees.length} user(s) in ${filterDepartment}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -173,14 +173,16 @@ export default function PublishForm() {
                 {
                   form_id: form_id as string,
                   assigned_to: selectedEmployees,
+                  target_departments: [filterDepartment],
                   start_date: new Date(startDate),
                   end_date: new Date(endDate),
                 },
                 user?.employee_id || ''
               );
               
-              Alert.alert('Success', 'Form published successfully!');
-              router.back();
+              Alert.alert('Success', `Form published to ${selectedEmployees.length} user(s)!`, [
+                { text: 'OK', onPress: () => router.back() }
+              ]);
             } catch (error: any) {
               Alert.alert('Error', error.response?.data?.detail || 'Failed to publish form');
             } finally {
