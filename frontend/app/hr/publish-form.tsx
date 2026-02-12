@@ -64,8 +64,8 @@ export default function PublishForm() {
       const formRes = await formAPI.getForm(form_id as string);
       setForm(formRes.data);
       
-      // Load all employees
-      const employeesRes = await userAPI.getAllUsers('employee');
+      // Load ALL users (not just employees) - HR needs to assign to any role
+      const employeesRes = await userAPI.getAllUsers();
       setEmployees(employeesRes.data);
       
       // Extract unique branches
