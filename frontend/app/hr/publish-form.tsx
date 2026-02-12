@@ -338,11 +338,15 @@ export default function PublishForm() {
           )}
           
           {/* Department Filter (Required: choose one) */}
-          <Text style={styles.filterLabel}>Department (Required):</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
-            {departments.map((dept) => {
-              const count = employees.filter((e) => e.department === dept).length;
-              return (
+          <Text style={styles.filterLabel}>Department (Required) - Scroll to see all:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={true} style={styles.filterContainer}>
+            {departments
+              .map((dept) => ({
+                name: dept,
+                count: employees.filter((e) => e.department === dept).length
+              }))
+              .sort((a, b) => b.count - a.count) // Sort by count descending
+              .map(({ name: dept, count }) => (
                 <TouchableOpacity
                   key={dept}
                   style={[styles.filterChip, filterDepartment === dept && styles.filterChipActive]}
@@ -352,8 +356,7 @@ export default function PublishForm() {
                     {dept} ({count})
                   </Text>
                 </TouchableOpacity>
-              );
-            })}
+              ))}
           </ScrollView>
 
           {filterDepartment === 'all' && (
