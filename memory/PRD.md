@@ -45,6 +45,20 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - Backend API confirmed fast (< 1 second response time)
 - Multiple test forms verified as saved in database
 
+**COO Form Approval Workflow (COMPLETED)**
+- Implemented full approval workflow: draft → pending_approval → approved → published
+- New backend endpoints:
+  - `POST /api/forms/{form_id}/submit-for-approval` - HR submits form for COO review
+  - `GET /api/forms/pending-approval` - Get forms pending COO approval
+  - `POST /api/forms/{form_id}/approval` - COO approves/rejects form
+  - `POST /api/forms/{form_id}/recall` - COO recalls published form (deletes all submissions)
+  - `POST /api/forms/{form_id}/resubmit` - HR resubmits rejected/recalled form
+- New frontend pages:
+  - `/app/frontend/app/coo/form-approvals.tsx` - COO approval dashboard
+  - Updated `/app/frontend/app/hr/forms.tsx` - Shows approval status and appropriate actions
+- COO Dashboard shows "Form Approvals" card for quick access
+- Form statuses: draft, pending_approval, approved, rejected, published, recalled
+
 ### Previous Sessions (Reference)
 - Profile Picture feature (upload during user creation/editing)
 - Manage Users page (`/hr/users.tsx`)
