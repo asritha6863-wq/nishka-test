@@ -2247,6 +2247,150 @@ async def get_hr_dashboard():
         "recent_activity": recent_activity
     }
 
+# ========== PRODUCT CATEGORIES ==========
+@app.get("/api/categories")
+async def get_categories():
+    """Get all product categories"""
+    categories = await db.product_categories.find().sort("sort_order", 1).to_list(100)
+    return [serialize_doc(c) for c in categories]
+
+@app.post("/api/categories")
+async def create_category(name: str, display_name: str, color: str = "#D4AF37"):
+    """Create a new product category (HR only)"""
+    category = {
+        "category_id": str(uuid.uuid4()),
+        "name": name.lower(),
+        "display_name": display_name,
+        "color": color,
+        "is_active": True,
+        "sort_order": await db.product_categories.count_documents({}) + 1,
+        "created_at": datetime.utcnow()
+    }
+    result = await db.product_categories.insert_one(category)
+    category["id"] = str(result.inserted_id)
+    return category
+
+# ========== ADDITIONAL METRICS (Google Reviews, Leads) ==========
+@app.get("/api/metrics")
+async def get_metrics(employee_id: Optional[str] = None, branch_id: Optional[str] = None, metric_type: Optional[str] = None):
+    """Get additional metrics with optional filters"""
+    query = {}
+    if employee_id:
+        query["employee_id"] = employee_id
+    if branch_id:
+        query["branch_id"] = branch_id
+    if metric_type:
+        query["metric_type"] = metric_type
+    
+    metrics = await db.additional_metrics.find(query).sort("date", -1).to_list(500)
+    return [serialize_doc(m) for m in metrics]
+
+@app.post("/api/metrics")
+async def create_metric(metric: AdditionalMetricCreate, entered_by: str):
+    """Create a new additional metric (HR entry)"""
+    metric_doc = {
+        "metric_id": str(uuid.uuid4()),
+        "employee_id": metric.employee_id,
+        "branch_id": metric.branch_id,
+        "metric_type": metric.metric_type,
+        "value": metric.value,
+        "details": metric.details,
+        "date": metric.date,
+        "entered_by": entered_by,
+        "created_at": datetime.utcnow()
+    }
+    result = await db.additional_metrics.insert_one(metric_doc)
+    metric_doc["id"] = str(result.inserted_id)
+    return serialize_doc(metric_doc)
+
+@app.get("/api/metrics/summary/{employee_id}")
+async def get_employee_metrics_summary(employee_id: str):
+    """Get metrics summary for an employee (reviews, leads, etc.)"""
+    # Google Reviews
+    reviews = await db.additional_metrics.find({
+        "employee_id": employee_id,
+        "metric_type": "google_review"
+    }).to_list(500)
+    
+    avg_rating = sum(r.get("value", 0) for r in reviews) / len(reviews) if reviews else 0
+    
+    # Leads
+    leads = await db.additional_metrics.find({
+        "employee_id": employee_id,
+        "metric_type": "lead"
+    }).to_list(500)
+    
+    total_leads = sum(l.get("value", 0) for l in leads)
+    
+    return {
+        "google_reviews": {
+            "count": len(reviews),
+            "average_rating": round(avg_rating, 2)
+        },
+        "leads": {
+            "total": int(total_leads)
+        }
+    }
+
+# ========== SALES BY CATEGORY ==========
+@app.get("/api/sales/by-category")
+async def get_sales_by_category(employee_id: Optional[str] = None, branch_id: Optional[str] = None, period: str = "month"):
+    """Get sales breakdown by product category"""
+    # Build date filter
+    now = datetime.utcnow()
+    if period == "day":
+        start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    elif period == "month":
+        start_date = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    elif period == "year":
+        start_date = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    else:
+        start_date = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    
+    # Build query
+    query = {"date": {"$gte": start_date}}
+    if employee_id:
+        query["employee_id"] = employee_id
+    if branch_id:
+        query["branch_id"] = branch_id
+    
+    # Get sales
+    sales = await db.sales_achievements.find(query).to_list(10000)
+    
+    # Get categories
+    categories = await db.product_categories.find({"is_active": True}).sort("sort_order", 1).to_list(100)
+    category_colors = {c["name"]: c.get("color", "#D4AF37") for c in categories}
+    
+    # Aggregate by category
+    category_sales = {}
+    total_sales = 0
+    
+    for s in sales:
+        cat = s.get("category", "other").lower()
+        if cat not in category_sales:
+            category_sales[cat] = {
+                "category": cat,
+                "display_name": cat.title(),
+                "sales": 0,
+                "count": 0,
+                "color": category_colors.get(cat, "#888888")
+            }
+        category_sales[cat]["sales"] += s.get("sales_amount", 0)
+        category_sales[cat]["count"] += 1
+        total_sales += s.get("sales_amount", 0)
+    
+    # Calculate percentages
+    breakdown = []
+    for cat_data in sorted(category_sales.values(), key=lambda x: x["sales"], reverse=True):
+        cat_data["percentage"] = round((cat_data["sales"] / total_sales * 100) if total_sales > 0 else 0, 1)
+        breakdown.append(cat_data)
+    
+    return {
+        "period": period,
+        "total_sales": total_sales,
+        "breakdown": breakdown
+    }
+
 # Include the router
 app.include_router(api_router)
 
