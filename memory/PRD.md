@@ -195,6 +195,15 @@ Build a comprehensive, multi-level employee performance management system for Ni
 | `/api/dashboard/hr` | GET | HR dashboard stats |
 | `/api/sales/by-category` | GET | Sales breakdown by category |
 | `/api/departments` | GET/POST | Department management |
+| `/api/store-targets` | POST | HR sets store-level target |
+| `/api/store-targets/bulk` | POST | HR bulk creates store targets |
+| `/api/store-targets/form/{form_id}` | GET | Get store targets for a form |
+| `/api/store-targets/branch/{branch_id}` | GET | Get store targets for a branch |
+| `/api/store-targets/{id}/distribution-summary` | GET | Distribution summary |
+| `/api/employee-targets/distribute` | POST | Director distributes targets |
+| `/api/employee-targets/employee/{id}` | GET | Get individual employee targets |
+| `/api/scores/calculate` | POST | Calculate employee scores |
+| `/api/scores/store-summary/{branch_id}` | GET | Store-wide score summary |
 
 ---
 
