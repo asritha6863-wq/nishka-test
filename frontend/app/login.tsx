@@ -21,6 +21,7 @@ import Colors from '../constants/Colors';
 export default function Login() {
   const router = useRouter();
   const setUser = useAuthStore((state) => state.setUser);
+  const resetLogoutFlag = useAuthStore((state) => state.resetLogoutFlag);
   const [employeeId, setEmployeeId] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,8 +35,12 @@ export default function Login() {
 
     setLoading(true);
     try {
+      // Reset logout flag before attempting login
+      resetLogoutFlag();
+      
       const response = await authAPI.login(employeeId, password);
       await setUser(response.data.user);
+      console.log('Login: Success, navigating to tabs...');
       router.replace('/(tabs)');
     } catch (error: any) {
       Alert.alert(
