@@ -515,6 +515,156 @@ export default function FormApprovalScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* View Form Modal */}
+      <Modal visible={showViewModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, styles.largeModal]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>View Form</Text>
+              <TouchableOpacity onPress={() => setShowViewModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            
+            <ScrollView style={styles.modalScroll}>
+              <Text style={styles.viewFormTitle}>{selectedForm?.title}</Text>
+              <Text style={styles.viewFormType}>{selectedForm?.form_type?.toUpperCase()}</Text>
+              <Text style={styles.viewFormDescription}>{selectedForm?.description}</Text>
+              
+              <Text style={styles.questionsHeader}>Questions ({selectedForm?.questions?.length || 0})</Text>
+              
+              {selectedForm?.questions?.map((q, index) => (
+                <View key={index} style={styles.questionCard}>
+                  <View style={styles.questionHeader}>
+                    <Text style={styles.questionNumber}>Q{index + 1}</Text>
+                    <View style={styles.questionTypeBadge}>
+                      <Text style={styles.questionTypeText}>{q.question_type}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.questionText}>{q.question_text}</Text>
+                  <View style={styles.questionMeta}>
+                    <Text style={styles.questionMetaText}>Max Marks: {q.max_marks}</Text>
+                    <Text style={styles.questionMetaText}>Weightage: {q.weightage}</Text>
+                    {q.is_mandatory && <Text style={styles.mandatoryBadge}>Mandatory</Text>}
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            
+            <TouchableOpacity
+              style={styles.closeModalBtn}
+              onPress={() => setShowViewModal(false)}
+            >
+              <Text style={styles.closeModalBtnText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Edit Form Modal */}
+      <Modal visible={showEditModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, styles.largeModal]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Form</Text>
+              <TouchableOpacity onPress={() => setShowEditModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            
+            <ScrollView style={styles.modalScroll}>
+              <Text style={styles.inputLabel}>Title</Text>
+              <TextInput
+                style={styles.input}
+                value={editTitle}
+                onChangeText={setEditTitle}
+                placeholder="Form title"
+                placeholderTextColor={Colors.textDisabled}
+              />
+              
+              <Text style={styles.inputLabel}>Description</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={editDescription}
+                onChangeText={setEditDescription}
+                placeholder="Form description"
+                placeholderTextColor={Colors.textDisabled}
+                multiline
+                numberOfLines={3}
+              />
+              
+              <Text style={styles.questionsHeader}>Questions ({editQuestions.length})</Text>
+              
+              {editQuestions.map((q, index) => (
+                <View key={index} style={styles.editQuestionCard}>
+                  <View style={styles.questionHeader}>
+                    <Text style={styles.questionNumber}>Q{index + 1}</Text>
+                    <View style={styles.questionTypeBadge}>
+                      <Text style={styles.questionTypeText}>{q.question_type}</Text>
+                    </View>
+                  </View>
+                  
+                  <Text style={styles.inputLabel}>Question Text</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={q.question_text}
+                    onChangeText={(text) => updateQuestion(index, 'question_text', text)}
+                    placeholder="Question text"
+                    placeholderTextColor={Colors.textDisabled}
+                    multiline
+                  />
+                  
+                  <View style={styles.questionMetaInputs}>
+                    <View style={styles.metaInput}>
+                      <Text style={styles.metaInputLabel}>Max Marks</Text>
+                      <TextInput
+                        style={styles.smallInput}
+                        value={String(q.max_marks)}
+                        onChangeText={(text) => updateQuestion(index, 'max_marks', parseInt(text) || 0)}
+                        keyboardType="numeric"
+                        placeholder="10"
+                        placeholderTextColor={Colors.textDisabled}
+                      />
+                    </View>
+                    <View style={styles.metaInput}>
+                      <Text style={styles.metaInputLabel}>Weightage</Text>
+                      <TextInput
+                        style={styles.smallInput}
+                        value={String(q.weightage)}
+                        onChangeText={(text) => updateQuestion(index, 'weightage', parseFloat(text) || 1)}
+                        keyboardType="numeric"
+                        placeholder="1"
+                        placeholderTextColor={Colors.textDisabled}
+                      />
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.cancelBtn]}
+                onPress={() => setShowEditModal(false)}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.saveBtn]}
+                onPress={handleSaveEdit}
+                disabled={actionLoading !== null}
+              >
+                {actionLoading ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.confirmBtnText}>Save Changes</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
