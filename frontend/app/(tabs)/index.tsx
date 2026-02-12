@@ -1144,11 +1144,11 @@ const styles = StyleSheet.create({
   hrQuickActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 12,
   },
   hrActionBtn: {
-    width: '48%',
+    width: '31%',
     backgroundColor: '#16213e',
     borderRadius: 12,
     padding: 16,
