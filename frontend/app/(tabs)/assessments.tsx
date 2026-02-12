@@ -116,12 +116,19 @@ export default function Assessments() {
   };
 
   const handleReviewForm = (review: any) => {
-    // Navigate to review screen
+    // Navigate to review screen with the employee's response data
+    const employeeResponseId = review.employee_response?.response_id || review.response_id;
+    console.log('Navigating to review with:', {
+      employeeResponseId,
+      employeeId: review.employee?.employee_id,
+      formId: review.form?.form_id || review.form?.id
+    });
     router.push({
       pathname: '/review-form',
       params: {
-        responseId: review.response_id,
-        employeeId: review.employee_id,
+        responseId: employeeResponseId,
+        employeeId: review.employee?.employee_id,
+        formId: review.form?.form_id || review.form?.id,
       }
     });
   };
