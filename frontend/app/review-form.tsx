@@ -444,7 +444,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.primary,
   },
   headerSubtitle: {
     fontSize: 13,
@@ -485,7 +485,7 @@ const styles = StyleSheet.create({
   employeeName: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   employeeId: {
     fontSize: 14,
@@ -554,7 +554,7 @@ const styles = StyleSheet.create({
   },
   questionText: {
     fontSize: 15,
-    color: Colors.white,
+    color: Colors.textPrimary,
     lineHeight: 22,
     marginBottom: 16,
   },
@@ -587,13 +587,13 @@ const styles = StyleSheet.create({
     borderColor: Colors.gold,
     fontSize: 24,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
     textAlign: 'center',
   },
   ratingValue: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   textAnswers: {
     gap: 12,
@@ -610,7 +610,7 @@ const styles = StyleSheet.create({
   },
   textAnswerValue: {
     fontSize: 14,
-    color: Colors.white,
+    color: Colors.textPrimary,
   },
   employeeCommentsSection: {
     marginTop: 24,
@@ -618,7 +618,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
     marginBottom: 12,
   },
   employeeCommentsBox: {
@@ -630,7 +630,7 @@ const styles = StyleSheet.create({
   },
   employeeCommentsText: {
     fontSize: 14,
-    color: Colors.textSecondary,
+    color: Colors.textPrimary,
     lineHeight: 20,
   },
   reviewerCommentsSection: {
@@ -644,7 +644,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     fontSize: 14,
-    color: Colors.white,
+    color: Colors.textPrimary,
     minHeight: 100,
     textAlignVertical: 'top',
   },
