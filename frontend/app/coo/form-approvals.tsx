@@ -17,6 +17,18 @@ import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
+interface Question {
+  question_id?: string;
+  question_text: string;
+  question_type: string;
+  max_marks: number;
+  weightage: number;
+  is_mandatory: boolean;
+  order_index: number;
+  rating_scale?: number;
+  options?: string[];
+}
+
 interface Form {
   form_id: string;
   title: string;
@@ -24,7 +36,7 @@ interface Form {
   form_type: string;
   status: string;
   created_by: string;
-  questions: any[];
+  questions: Question[];
   created_at: string;
   approval_status?: string;
   rejection_reason?: string;
@@ -42,9 +54,16 @@ export default function FormApprovalScreen() {
   // Modal state
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [showRecallModal, setShowRecallModal] = useState(false);
+  const [showViewModal, setShowViewModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
   const [selectedForm, setSelectedForm] = useState<Form | null>(null);
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  
+  // Edit form state
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editQuestions, setEditQuestions] = useState<Question[]>([]);
 
   useEffect(() => {
     loadForms();
