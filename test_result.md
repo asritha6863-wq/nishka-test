@@ -368,12 +368,14 @@ metadata:
 
 test_plan:
   current_focus:
-    - "HOD Hierarchy Frontend (Create User UI)"
+    - "Assessment Routing (Pending Responses) - ObjectId serialization fix verification"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"  # or "sequential" or "stuck_first"
 
 agent_communication:
+    - agent: "main"
+      message: "FIXED ObjectId serialization bug in /api/responses/pending/{employee_id}. Added serialize_doc() helper to convert MongoDB _id to strings. Please test the endpoint with actual pending assessment data to verify HTTP 500/520 errors are now resolved. Key test: call GET /api/responses/pending/{employee_id} for a role that has actual pending items (e.g., create an assignment, submit employee response, then check manager's pending)."
     - agent: "testing"
       message: "Comprehensive testing completed for the NEW Dynamic Performance Management System. All 11 core backend features are fully functional including: Branch management (2 branches created), User hierarchy (HR→Director→Manager→Employee), Authentication (all roles), Dynamic form creation (4 question types), Form publishing & assignment, Target management (auto-calculation working), Complete 3-level response workflow (Employee→Manager→Director), Pending forms retrieval, All dashboard APIs (HR/Employee/Team), Data integrity validation, and Team/Branch management APIs. Minor issue found: /responses/my-forms endpoint has ObjectId serialization error (500 status) but this doesn't affect core functionality. System is production-ready for the jewelry retail performance management use case."
     - agent: "testing"
