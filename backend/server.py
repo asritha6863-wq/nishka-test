@@ -1116,6 +1116,124 @@ async def submit_response(response_data: ResponseCreate, responder_id: str, resp
     
     return Response(**response_dict)
 
+@api_router.post("/responses")
+async def create_response(response_data: dict):
+    """Create a new assessment response from employee"""
+    # Determine initial status based on employee's role
+    employee = await db.users.find_one({"employee_id": response_data.get("employee_id")})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    response_dict = {
+        "response_id": str(uuid.uuid4()),
+        "form_id": response_data.get("form_id"),
+        "assignment_id": response_data.get("assignment_id"),
+        "employee_id": response_data.get("employee_id"),
+        "responder_role": "employee",
+        "answers": response_data.get("answers", []),
+        "comments": response_data.get("comments", ""),
+        "total_score": response_data.get("total_score", 0),
+        "status": response_data.get("status", "pending_manager_review"),
+        "submitted_at": datetime.utcnow(),
+        "created_at": datetime.utcnow()
+    }
+    
+    # Check if already exists
+    existing = await db.responses.find_one({
+        "form_id": response_dict["form_id"],
+        "assignment_id": response_dict["assignment_id"],
+        "employee_id": response_dict["employee_id"],
+        "responder_role": "employee"
+    })
+    
+    if existing:
+        # Update existing
+        await db.responses.update_one(
+            {"_id": existing["_id"]},
+            {"$set": response_dict}
+        )
+        response_dict["id"] = str(existing["_id"])
+    else:
+        result = await db.responses.insert_one(response_dict)
+        response_dict["id"] = str(result.inserted_id)
+    
+    response_dict.pop("_id", None)
+    return response_dict
+
+@api_router.get("/responses/{response_id}")
+async def get_response(response_id: str):
+    """Get a specific response by ID"""
+    # Try to find by response_id field first
+    response = await db.responses.find_one({"response_id": response_id})
+    
+    # If not found, try by _id
+    if not response:
+        try:
+            from bson import ObjectId
+            response = await db.responses.find_one({"_id": ObjectId(response_id)})
+        except:
+            pass
+    
+    if not response:
+        raise HTTPException(status_code=404, detail="Response not found")
+    
+    response["id"] = str(response["_id"])
+    response.pop("_id")
+    return response
+
+@api_router.post("/responses/{response_id}/review")
+async def submit_review(response_id: str, review_data: dict):
+    """Submit a review for an assessment response - updates status for next reviewer"""
+    # Find the original response
+    response = await db.responses.find_one({"response_id": response_id})
+    if not response:
+        try:
+            from bson import ObjectId
+            response = await db.responses.find_one({"_id": ObjectId(response_id)})
+        except:
+            pass
+    
+    if not response:
+        raise HTTPException(status_code=404, detail="Response not found")
+    
+    # Store reviewer's review data
+    review_record = {
+        "review_id": str(uuid.uuid4()),
+        "response_id": response_id,
+        "reviewer_id": review_data.get("reviewer_id"),
+        "reviewer_role": review_data.get("reviewer_role"),
+        "reviewer_answers": review_data.get("reviewer_answers", []),
+        "reviewer_comments": review_data.get("reviewer_comments", ""),
+        "reviewer_total_score": review_data.get("reviewer_total_score", 0),
+        "reviewed_at": datetime.utcnow()
+    }
+    
+    # Save review to reviews collection
+    await db.reviews.insert_one(review_record)
+    
+    # Update the response status to next step
+    next_status = review_data.get("next_status", "approved")
+    
+    update_data = {
+        "status": next_status,
+        "last_reviewed_by": review_data.get("reviewer_id"),
+        "last_reviewed_at": datetime.utcnow(),
+        "updated_at": datetime.utcnow()
+    }
+    
+    # If final approval, mark as approved
+    if next_status == "approved":
+        update_data["approved_at"] = datetime.utcnow()
+        update_data["approved_by"] = review_data.get("reviewer_id")
+        update_data["final_score"] = review_data.get("reviewer_total_score", response.get("total_score", 0))
+    
+    await db.responses.update_one(
+        {"_id": response["_id"]},
+        {"$set": update_data}
+    )
+    
+    return {"message": "Review submitted successfully", "next_status": next_status}
+
 
 # ============ Assessment Routing Helpers ============
 
