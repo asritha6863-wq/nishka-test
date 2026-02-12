@@ -1,97 +1,70 @@
 <analysis>
 <original_problem_statement>
-The user, Javeed (COO of Nishka Jewellery), requires a comprehensive, multi-level employee performance management system. The scope includes complex review hierarchies, department management, and role-based access control.
+The user, Javeed (COO of Nishka Jewellery), requires a comprehensive, multi-level employee performance management system.
 
 **LATEST PRODUCT REQUIREMENTS:**
 
 1.  **Graphical Dashboards (Role-Based):**
-    *   **Employee:** Should see a dashboard with a graphical representation of their sales target vs. achievement, their calculated incentive earnings, and their team ranking (only their rank number, not the full list of other employees).
-    *   **Store Director:** Should see a dashboard for their store's total sales vs. target, a bar chart of top-performing employees (with names and profile pictures), and a list of all their employees' sales. This view needs day/month/year filters.
-    *   **COO/HOD/Chairman:** Should see a high-level dashboard of total retail sales, total incentives paid, and a store-wise performance chart. This view also needs day/month/year filters.
-    *   **HR:** Should **NOT** see any sales-related dashboards. They need a specific, non-sales-related view on the home page.
+    *   Dashboards for Employee, Store Director, COO/HOD/Chairman showing relevant sales data.
+    *   **Sales dashboards must be broken down by product category** (e.g., Gold, Diamond, Studded, etc.).
+    *   **HR requires a dedicated, non-sales dashboard** showing organizational stats (employee count, assessment status, etc.).
+    *   HR should be able to manually enter non-ERP metrics like Google Reviews and Leads.
 
-2.  **Profile Pictures:**
-    *   HR should be able to upload a profile picture when creating a new employee.
-    *   These profile pictures should be displayed on the Director's dashboard in the employee sales chart.
+2.  **User Management:**
+    *   HR should be able to upload a **profile picture** when creating a new employee.
+    *   Profile pictures should be displayed on dashboards and in user lists.
+    *   HR needs a Manage Users screen to **view, search, filter, and edit** existing employees, including their profile picture, role, and department.
 
 3.  **Assessment Workflow:**
     *   HR/COO create and publish assessment forms to specific departments/users.
-    *   Employees/Managers/etc. fill out their assigned forms.
-    *   Submissions follow a strict, multi-level review chain (e.g., Employee → Manager → Director).
+    *   Submissions follow a strict, multi-level review chain.
 
 4.  **Permissions & Usability:**
-    *   Logout functionality must work reliably on all platforms (web and mobile).
-    *   The Team and HR Panel tabs in the bottom navigation must only be visible to authorized roles.
+    *   **Logout functionality must work reliably** on all platforms.
+    *   Role-based visibility for navigation tabs.
 </original_problem_statement>
 
 **User's preferred language**: English
 
 **what currently exists?**
-The application is a full-stack Expo (React Native) and FastAPI project. It features a complex, multi-level assessment review system with corresponding backend logic and frontend screens (, ). A Departments Master feature allows HR to manage departments.
-
-Most recently, comprehensive, role-based graphical dashboards have been implemented on the Home screen (). These dashboards use bar charts to display sales data differently for Employees, Directors, and the COO. The backend has been significantly expanded with new endpoints () and a  collection to support these dashboards. The system also now has role-based visibility for the bottom navigation tabs.
+A full-stack Expo (React Native) and FastAPI application. It features role-based graphical dashboards on the Home screen for Employees, Directors, and the COO, which now include a sales breakdown by product category. A new, non-sales dashboard has been implemented for the HR role. The system includes profile picture support, allowing HR to upload images during user creation and editing. A comprehensive Manage Users page allows HR to search, filter, and edit user details. The multi-level assessment review system and department management features are also in place.
 
 **Last working item**:
--   **Last item agent was working**: Implementing the user's request for profile pictures. The agent acknowledged the requirement to add profile picture upload functionality for HR during user creation and to display these images in the Director's dashboard chart. The agent was at the planning stage, starting with backend modifications.
--   **Status**: NOT STARTED
--   **Agent Testing Done**: N
--   **Which testing method agent to use?**: both. The agent will need to implement backend changes for image storage and frontend changes for upload and display, followed by testing.
--   **User Testing Done**: N
+-   **Last item agent was working**: The agent just completed implementing the Sales by Category breakdown on the dashboards. The logical next step, based on the user's last request, is to implement the UI for HR to manually enter additional non-ERP metrics.
+    -   **Last item agent was working**: Implement UI for HR to manually enter Additional Metrics (e.g., Google Reviews, Leads). The backend models and API endpoints for this () have already been created as a preparatory step.
+    -   **Status**: NOT STARTED
+    -   **Agent Testing Done**: N
+    -   **Which testing method agent to use?**: both. A new frontend screen for HR will be needed, and the existing backend endpoint will need to be integrated and tested.
+    -   **User Testing Done**: N
 
 **All Pending/In progress Issue list**:
--   **Issue 1**: **Unreliable Logout Functionality (P0)**
-    -   **Description**: Users have repeatedly reported being unable to log out, especially on the web. The agent attempted fixes by replacing the React Native  with  for web, but the issue was reported again. This suggests the problem might be deeper, possibly related to state management () or routing cache not clearing correctly on logout.
-    -   **Status**: IN PROGRESS
-    -   **Is recurring issue?**: Y
-    -   **Attempted fixes**: Replaced  with a  check to use  on web. This did not fully resolve the issue.
-    -   **Next debug checklist**:
-        1.  In , ensure the  function completely clears all user state and tokens from both  and .
-        2.  Use  to ensure the navigation stack is fully reset, preventing users from going back to a protected screen.
-        3.  Add extensive  statements in the  functions in both  and the UI components (, ) to trace the execution flow and state changes.
-        4.  Verify on both web and a fresh Expo Go session.
-    -   **Why fix this issue and what will be achieved with the fix?**: This is a critical usability issue that prevents users from switching accounts to test different roles, which is essential for this multi-role application.
-    -   **Should Test frontend/backend/both after fix?**: Frontend.
--   **Issue 2**: **Expo Go QR Code Fails to Connect (P1)**
-    -   **Description**: The user consistently receives an  error when scanning the QR code to run the app on their mobile device via Expo Go. The agent determined this is an issue with the ngrok tunnel service for the specific subdomain.
-    -   **Status**: BLOCKED
-    -   **Attempted fixes**: Multiple restarts of the expo service, clearing cache, attempting to regenerate the tunnel.
-    -   **Next debug checklist**: This appears to be an external service issue. The agent should inform the user that the stable preview URL is the primary method for testing, and the ngrok issue is outside its direct control. No further debugging by the agent is likely to succeed.
-    -   **Why fix this issue and what will be achieved with the fix?**: Fixes the primary intended mobile testing workflow for the user.
-    -   **Should Test frontend/backend/both after fix?**: NA (Environment issue).
--   **Issue 3**: **HR Form Publishing Failures (P1)**
-    -   **Description**: The HR user faced multiple issues publishing forms. While several root causes were fixed (filtering only employee roles, department name mismatches, web  component), the user's last report was STILL NOT SAVING. This suggests there might be an undiscovered issue in the submission logic.
+-   **Issue 1**: **HR Form Publishing Failures (P1)**
+    -   **Description**: In a previous session, the HR user reported that forms were STILL NOT SAVING even after multiple fixes. The agent in this session did not revisit this issue, and the user did not provide further feedback on it. It remains potentially unresolved.
     -   **Status**: USER VERIFICATION PENDING
     -   **Is recurring issue?**: Y
-    -   **Attempted fixes**:
-        1.  Modified  to fetch all users, not just 'employees'.
-        2.  Added missing departments to the backend master list.
-        3.  Sorted department chips by user count to improve UX.
-        4.  Replaced web-incompatible  with .
+    -   **Attempted fixes**: (From previous session) Modified user filtering, fixed department mismatches, replaced web-incompatible .
     -   **Next debug checklist**:
-        1.  Re-trace the entire  flow in .
-        2.  Add  to check the  being sent to the  endpoint.
-        3.  Check browser developer console network tab for the API request when publishing, and inspect its response.
-    -   **Why fix this issue and what will be achieved with the fix?**: This is a core workflow for the HR role. Without it, no assessments can be initiated.
+        1.  Ask the user to re-test the form publishing workflow to confirm if the issue persists.
+        2.  If it fails, trace the  flow in .
+        3.  Check the browser's developer console (Network tab) for the API request payload and response upon publishing.
+    -   **Why fix this issue and what will be achieved with the fix?**: This is a core workflow for the HR role. Without it, no performance assessments can be initiated.
     -   **Should Test frontend/backend/both after fix?**: Both.
+-   **Issue 2**: **Expo Go QR Code Fails to Connect (P2)**
+    -   **Description**: The user consistently receives an  error when scanning the QR code. This is an external ngrok service issue.
+    -   **Status**: BLOCKED
+    -   **Attempted fixes**: Service restarts.
+    -   **Next debug checklist**: This is outside the agent's control. The workaround is to always provide the stable preview URL for user testing.
+    -   **Why fix this issue and what will be achieved with the fix?**: It would restore the user's preferred mobile testing workflow.
+    -   **Should Test frontend/backend/both after fix?**: NA (Environment issue).
 
 **In progress Task List**:
--   **Task 1**: **Implement Profile Pictures (P0)**
-    -   **Description**: Allow HR to upload a profile picture during user creation and display it on dashboards.
-    -   **Where to resume**:
-        1.  **Backend**: Modify the  Pydantic model in  to include . The database schema will update implicitly.
-        2.  **Backend**: Decide on a storage strategy (e.g., save as base64 string in MongoDB, or upload to a file service and save the URL). Given the environment, saving as a base64 string directly in the user document might be simplest.
-        3.  **Backend**: Update the  endpoint to accept the new image field.
-        4.  **Frontend**: Modify  to add a file input/image picker component for uploading the picture.
-        5.  **Frontend**: Update the Director's dashboard in  to display the  component using the .
-    -   **What will be achieved with this?**: Fulfills a direct user request for richer user profiles and more engaging dashboards.
-    -   **Status**: NOT STARTED
-    -   **Should Test frontend/backend/both after fix?**: Both.
+- None.
 
 **Upcoming and Future Tasks**
 -   **Upcoming Tasks:**
-    -   **P0: Refine Dashboard Permissions:** Implement a proper, non-sales dashboard for the HR role on the home page as requested. The current implementation just hides the sales data.
-    -   **P1: Enhanced Form Builder:** The original  was deleted and never rebuilt. The current system relies on pre-seeded forms and questions. A proper UI for HR to dynamically build forms with different question types (ratings, text, etc.) is a critical missing feature.
-    -   **P2: Complete Side-by-Side UI:** Implement the UI for reviewers to see an employee's self-rating and their own rating side-by-side on the  screen. A placeholder exists but needs to be fully integrated with data.
+    -   **P0: Implement HR UI for Additional Metrics:** Create a new screen or modal for the HR role to manually input data for metrics like Google Reviews and Leads. This will use the already-created  endpoint.
+    -   **P1: Enhanced Form Builder:** The current system relies on pre-seeded forms. A UI for HR to dynamically build assessment forms with different question types (ratings, text, etc.) is a critical missing feature.
+    -   **P2: Complete Side-by-Side Review UI:** Implement the final UI on the  screen for reviewers to see an employee's self-rating and their own rating side-by-side. A placeholder exists but needs to be integrated with data.
 -   **Future Tasks:**
     -   Implement Quarterly Qualitative Reviews.
     -   Implement Incident Reporting System.
@@ -101,57 +74,65 @@ Most recently, comprehensive, role-based graphical dashboards have been implemen
     -   Implement WhatsApp notifications (BLOCKED on user providing API keys).
 
 **Completed work in this session**
--   **Graphical Sales Dashboards**: Implemented role-based dashboards on the Home screen for Employees, Directors, and COO, featuring bar charts and key metrics.
--   **Backend Sales API**: Created new models () and endpoints () to serve data for the new dashboards.
--   **Assessment Flow Correction**: Reworked the Assessments tab to show a list of assigned forms to be filled, instead of allowing self-creation. Created a new backend endpoint () to support this.
--   **Multi-Level Review Chain**: Implemented backend logic and frontend screens (, ) to handle the multi-step approval process (e.g., Employee -> Manager -> Director).
--   **Publish Form Bug Fixes**: Resolved multiple issues in the HR Publish Form screen, including incorrect user filtering and department mismatches.
--   **Assessment Visibility Bug Fix**: Fixed a critical bug where assigned forms were not showing up for users due to incorrect API paths and import statements in .
--   **Role-Based Tab Navigation**: Implemented logic in  to show/hide the Team and HR Panel tabs based on the logged-in user's role.
--   **Backend Serialization Fix**: Fixed the critical  serialization bug in the  endpoint.
--   **Logout Header Button**: Added a quick-logout button to the Home screen header as requested.
+-   **Profile Picture Feature (DONE):**
+    -   Backend:  model updated with  field.
+    -   Frontend:  added. Image upload implemented in  and the new  edit modal.
+    -   Frontend: Pictures are now displayed on the Director's dashboard.
+-   **Manage Users Page (DONE):**
+    -   Created a new screen at .
+    -   Features include user search, filtering by role, and a list of all users.
+    -   Implemented an Edit modal to update user details like name, department, and profile picture.
+-   **Logout Bug Fix (RESOLVED):**
+    -   Fixed the critical, recurring logout issue by implementing a robust flag-based system using  and a check in  to force redirection.
+-   **Login Regression Fix (RESOLVED):**
+    -   Fixed a CORS error that broke login, which was caused by a cached environment variable. Resolved by clearing the Expo cache.
+-   **HR-Specific Dashboard (DONE):**
+    -   Created a new backend endpoint .
+    -   Implemented a completely non-sales dashboard for HR in  showing organizational stats (employee counts, assessment status, etc.).
+-   **Sales by Category Dashboard (DONE):**
+    -   Backend: Updated sales dashboard endpoints to aggregate and return sales data grouped by product category.
+    -   Frontend: Added a Sales by Category section with colored progress bars to the Employee, Director, and COO dashboards in .
 
 **Earlier issues found/mentioned but not fixed**
--   The main recurring issues (Logout, ngrok) are listed in the All Pending/In progress Issue list as they were actively worked on but not fully resolved.
+-   **Issue 1: HR Form Publishing Failures**
+    -   This issue was identified in the previous session and marked for user verification. It was not addressed or re-verified in the current session and remains a potential bug.
+    -   **Debug checklist**: Ask user to re-test. If it fails, check network requests and backend logs during the publish action.
+    -   **Why to solve this issue and what will be achieved with this?**: It is a core feature for the HR role, blocking the entire assessment process.
+    -   **Should Test frontend/backend/both after fix**: Both.
+    -   **Is recurring issue?**: Y
 
 **Known issue recurrence from previous fork**
--   None.
+-   None. The major recurring issue (logout) was resolved in this session.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
 -   **Backend**: FastAPI, Pydantic, Motor, MongoDB Aggregation Framework.
--   **Frontend**: React Native with Expo, Expo Router, TypeScript,  for state management.
--   **Data Visualization**: Using  and custom components to render bar charts for sales data on the dashboards.
--   **Styling**:  was added for UI enhancements.
--   **Architecture**: The Home screen () now acts as a router, displaying different dashboard components based on user role.
+-   **Frontend**: React Native with Expo, Expo Router, TypeScript, .
+-   **Image Handling**:  for selecting images, base64 encoding for storage in MongoDB.
+-   **State Management Fix**: Implemented a robust logout fix using an  flag () checked at the root layout level () to prevent navigation caching issues.
+-   **Environment Debugging**: Resolved a critical CORS issue by clearing the Expo cache ([10:40:10] Starting project at /app/frontend).
 
 **key DB schema**
--   **users**: 
--   **departments**: 
--   **audit_logs**: 
--   **forms**: 
--   **questions**: 
--   **responses**: 
--   **targets**: 
--   **sales_achievements**:  (NEW)
+-   **users**:  (Added)
+-   **sales_achievements**:  (Utilized)
+-   **product_categories**:  (NEW)
+-   **additional_metrics**:  (NEW)
 
 **changes in tech stack**
 -   Added  to the frontend dependencies.
 
 **All files of reference**
--   : Completely rewritten to be the main dashboard hub. All new graphical UI logic is here.
--   : Contains all new dashboard endpoints, review chain logic, and numerous bug fixes.
--   : New screen for the core assessment workflow.
--   : New screen for the core review workflow.
--   : Was the subject of extensive debugging and multiple fixes.
--   : Was rewritten to fit the correct user flow.
--   : Location of the recurring logout issue.
+-   : Contains new endpoints (, , etc.) and updated logic for all dashboards.
+-   : Major changes to implement the HR dashboard and the Sales by Category section for other roles.
+-   : New file for the Manage Users feature.
+-   : Updated to include profile picture upload.
+-   : Location of the logout logic, updated for the new fix.
+-   : Updated with the core logic for the new robust logout mechanism.
 
 **Areas that need refactoring**:
--   The  file has become very large, containing the logic and UI for all role-based dashboards. It could be broken down into smaller, role-specific component files (e.g., ).
--   The logout logic is fragile and needs a robust, definitive fix.
+-   The  file continues to grow and contains UI and logic for four different roles (Employee, Director, COO, HR). It should be refactored into smaller, role-specific components.
 
 **key api endpoints**
 -   **New**:
@@ -160,50 +141,51 @@ Most recently, comprehensive, role-based graphical dashboards have been implemen
     -   
     -   
     -   
-    -   
-    -   
-    -   
-    -   
+    -    (implicitly used by manage users page)
+    -    (implicitly used by manage users page)
+-   **Updated**:
+    -    (to accept profile picture)
+    -    (to include category breakdown)
+    -    (to include category breakdown & profile pics)
+    -    (to include category breakdown)
 
 **Critical Info for New Agent**
--   The immediate priority is implementing the profile picture feature, starting with the backend model and API, then moving to the  and dashboard UIs.
--   Be aware that the logout functionality is flaky. When testing, you may need to manually clear application data in the browser or restart the Expo Go app. This is the highest priority bug.
--   The user tests primarily via the QR code, which is broken due to an  issue. Always provide the stable preview URL () for testing.
--   The home screen at  is now a complex, role-based dashboard. Do not treat it as a simple static page.
--   The assessment workflow is: HR publishes -> Employee fills -> Review chain. Employees do not create their own assessments.
+-   **Immediate Task**: Your first task is to build the UI for HR to input Additional Metrics (like Google Reviews). The backend endpoint () and data models are already in place.
+-   **Unresolved Bug**: The HR Form Publishing issue was not re-tested in the last session. You should confirm with the user if this is still a problem and prioritize fixing it if so.
+-   **Logout Fix Details**: The logout mechanism is not a simple state clear. It uses a flag () in  that is checked in the root  file to force a redirect. Be aware of this if you need to modify auth flow.
+-   **Environment Issues**: If you face CORS or incorrect URL errors, remember that clearing the Expo cache ([10:40:12] Starting project at /app/frontend) can resolve issues with stale environment variables.
+-   **Database State**: The database was re-seeded during the last session. Be mindful that test data might not be as extensive as expected.
 
 **documents created in this job**
 -   
--   
--    (Temporary mockup, can be deleted)
 
 **Last 10 User Messages and any pending HUMAN messages**
-1.  **User (Last):** Requested profile picture upload for new employees and display in charts. **(IN PROGRESS - last working item)**
-2.  **User:** Clarified dashboard permissions: no sales for HR, employees only see their own rank. **(ADDRESSED)**
-3.  **User:** Requested comprehensive graphical dashboards for sales performance by role. **(ADDRESSED)**
-4.  **User:** Reported that the form filling page goes blank, and requested sales targets on the home page. **(ADDRESSED)**
-5.  **User:** Reported that nothing can be seen in EMP001's portal. **(ADDRESSED - fixed API import)**
-6.  **User:** Reported that published forms are not showing up for EMP001. **(ADDRESSED - fixed API path)**
-7.  **User:** Reported they are still not able to select EMP001 or publish. **(ADDRESSED - fixed department mismatch)**
-8.  **User:** Reported that after selecting employees, the form is not publishing. **(PARTIALLY ADDRESSED - multiple fixes applied, but user reported it still fails)**
-9.  **User:** Provided clarification on a publishing failure involving . **(ADDRESSED - fixed user role filtering)**
-10. **User:** Reported that HR cannot publish a form. **(IN PROGRESS - this started a long debugging chain)**
+1.  **User (Last):** goahead - Confirmed to proceed after the sales-by-category feature was completed. **(PENDING NEXT ACTION)**
+2.  **User:** all that sections will be according to the erp... apart from erp entries like google reives and leads we can enter from backend from hr llvel - Requested sales categories and manual entry for other metrics. **(PARTIALLY ADDRESSED - Categories done, manual entry pending)**
+3.  **User:** in sales we should be able see gold section and diamond section platinum and siver section like that - Requested sales breakdown by product category. **(ADDRESSED)**
+4.  **User:** fine , proceed - Confirmed to proceed after the login fix. **(ADDRESSED)**
+5.  **User:** not able to login any user - Reported the login regression. **(ADDRESSED)**
+6.  **User:** Provided clarification for the Manage Users feature and confirmed priorities (Logout bug, HR Dashboard). **(ADDRESSED)**
+7.  **User:** ok proceed, this option can be given modify and employee list role , as you can club together to add to modify or to deactivate - Requested the Manage Users feature. **(ADDRESSED)**
+8.  **User:** Acknowledged the agent's summary and confirmation request for the next steps. **(ADDRESSED)**
+9.  **User:** Confirmed choices for profile picture implementation and priorities. **(ADDRESSED)**
+10. **User:** Was asked for preferences on image storage, quality, and next tasks. **(ADDRESSED)**
 
 **Project Health Check:**
 -   **Broken**:
-    -   Logout functionality is unreliable, especially on web.
     -   Expo Go QR code connection via ngrok is non-functional ().
--   **Mocked**: No mocked data. Sample sales data was seeded into the actual database for development.
+-   **Mocked**: No mocked data. All data is seeded into the live development database.
 
 **3rd Party Integrations**
+-   : For selecting images from the device gallery.
 -   : For UI styling.
 -   : Used for rendering charts.
 
 **Testing status**
--   **Testing agent used after significant changes**: YES, used successfully to verify the backend  serialization fix.
+-   **Testing agent used after significant changes**: YES, used successfully to verify the backend endpoint for profile pictures.
 -   **Troubleshoot agent used after agent stuck in loop**: NO.
 -   **Test files created**: None.
--   **Known regressions**: Logout functionality seems to have regressed or was never fully fixed.
+-   **Known regressions**: A login regression was introduced after the logout fix but was identified and resolved within the session.
 
 **Credentials to test flow:**
 -   **HR**:  / 
@@ -213,6 +195,7 @@ Most recently, comprehensive, role-based graphical dashboards have been implemen
 -   **Chairman**:  / 
 
 **What agent forgot to execute**
--   The major pending feature from the original problem statement that has not been started is the **Enhanced Form Builder** for HR. All other tasks were either addressed or are new requests that are now in the immediate backlog.
--   The side-by-side assessment review UI in  has a basic structure but the full implementation (showing both sets of scores) was not completed.
+-   The agent did not follow up on the HR Form Publishing Failures issue from the previous handover. It's marked as  but was never re-checked with the user, so it may still be an active bug.
+-   The full implementation of the side-by-side assessment review UI in  remains pending from the initial summary.
+-   The Enhanced Form Builder for HR remains a key future task that has not been started.
 </analysis>
