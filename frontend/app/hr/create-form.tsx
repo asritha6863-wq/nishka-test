@@ -82,7 +82,7 @@ export default function CreateForm() {
   const handleCreate = async () => {
     // Validation
     if (!formData.title || !formData.description) {
-      Alert.alert('Error', 'Please fill form title and description');
+      showAlert('Error', 'Please fill form title and description');
       return;
     }
 
@@ -90,7 +90,7 @@ export default function CreateForm() {
       q => !q.question_text || !q.max_marks
     );
     if (invalidQuestions.length > 0) {
-      Alert.alert('Error', 'Please fill all question details');
+      showAlert('Error', 'Please fill all question details');
       return;
     }
 
@@ -113,11 +113,13 @@ export default function CreateForm() {
         questions: transformedQuestions,
       };
 
+      console.log('Creating form with payload:', JSON.stringify(payload));
       await formAPI.createForm(payload, user?.employee_id || '');
-      Alert.alert('Success', 'Form created successfully!');
-      router.back();
+      console.log('Form created successfully');
+      showAlert('Success', 'Form created successfully!', () => router.back());
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to create form');
+      console.error('Form creation error:', error);
+      showAlert('Error', error.response?.data?.detail || 'Failed to create form');
     } finally {
       setLoading(false);
     }
