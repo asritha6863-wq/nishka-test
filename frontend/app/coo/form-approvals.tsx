@@ -319,6 +319,24 @@ export default function FormApprovalScreen() {
                   </View>
                 </View>
 
+                {/* View & Edit Buttons */}
+                <View style={styles.viewEditButtons}>
+                  <TouchableOpacity
+                    style={[styles.viewEditBtn, styles.viewBtn]}
+                    onPress={() => openViewModal(form)}
+                  >
+                    <Ionicons name="eye" size={16} color="#2196F3" />
+                    <Text style={[styles.viewEditBtnText, { color: '#2196F3' }]}>View Form</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.viewEditBtn, styles.editBtn]}
+                    onPress={() => openEditModal(form)}
+                  >
+                    <Ionicons name="create" size={16} color="#FF9800" />
+                    <Text style={[styles.viewEditBtnText, { color: '#FF9800' }]}>Edit Form</Text>
+                  </TouchableOpacity>
+                </View>
+
                 <View style={styles.actionButtons}>
                   <TouchableOpacity
                     style={[styles.actionBtn, styles.approveBtn]}
