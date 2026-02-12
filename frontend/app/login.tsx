@@ -65,9 +65,11 @@ export default function Login() {
         >
           <View style={styles.header}>
             <View style={styles.logoContainer}>
-              <View style={styles.logoIcon}>
-                <Text style={styles.logoText}>N</Text>
-              </View>
+              <Image 
+                source={require('../assets/images/nishka_logo.png')} 
+                style={styles.logoImage}
+                resizeMode="contain"
+              />
               <Text style={styles.brandName}>NISHKA</Text>
               <Text style={styles.brandTagline}>MOMENTOUS JEWELLERY</Text>
             </View>
