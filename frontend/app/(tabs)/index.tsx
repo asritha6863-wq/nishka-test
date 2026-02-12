@@ -164,7 +164,9 @@ export default function Home() {
       
       // HR Dashboard - Organization stats (no sales)
       if (role === 'hr') {
+        console.log('Fetching HR dashboard data...');
         const hrRes = await api.get('/dashboard/hr');
+        console.log('HR dashboard response:', hrRes.data);
         setHrDashboard(hrRes.data);
       }
       
