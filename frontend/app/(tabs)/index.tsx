@@ -563,4 +563,77 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#fff',
   },
+  // Targets section styles
+  monthLabel: {
+    fontSize: 12,
+    color: '#D4AF37',
+    fontWeight: '500',
+  },
+  targetsCard: {
+    backgroundColor: '#16213e',
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#D4AF37',
+  },
+  targetRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
+  },
+  targetInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  targetLabel: {
+    fontSize: 14,
+    color: '#fff',
+    fontWeight: '500',
+  },
+  targetValueContainer: {
+    alignItems: 'flex-end',
+  },
+  targetValue: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#D4AF37',
+  },
+  targetSubtext: {
+    fontSize: 11,
+    color: '#888',
+  },
+  targetNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+  },
+  targetNoteText: {
+    fontSize: 12,
+    color: '#888',
+    flex: 1,
+  },
+  noTargetsCard: {
+    backgroundColor: '#16213e',
+    padding: 24,
+    borderRadius: 16,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  noTargetsText: {
+    fontSize: 16,
+    color: '#fff',
+    marginTop: 12,
+  },
+  noTargetsSubtext: {
+    fontSize: 12,
+    color: '#888',
+    marginTop: 4,
+  },
 });
