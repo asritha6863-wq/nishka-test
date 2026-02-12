@@ -1,0 +1,656 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { formAPI } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { Colors } from '../../constants/Colors';
+
+interface Question {
+  question_id?: string;
+  question_text: string;
+  question_type: string;
+  max_marks: string;
+  weightage: string;
+  is_mandatory: boolean;
+  rating_scale?: string;
+  options?: string[];
+  order_index?: number;
+}
+
+type SuccessState = {
+  show: boolean;
+  message: string;
+};
+
+export default function EditForm() {
+  const router = useRouter();
+  const { form_id } = useLocalSearchParams<{ form_id: string }>();
+  const user = useAuthStore((state) => state.user);
+  
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [successState, setSuccessState] = useState<SuccessState>({ show: false, message: '' });
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  
+  const [formData, setFormData] = useState({
+    title: '',
+    description: '',
+    form_type: 'monthly',
+  });
+  
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [originalFormStatus, setOriginalFormStatus] = useState<string>('');
+
+  // Load form data
+  useEffect(() => {
+    const loadForm = async () => {
+      if (!form_id) {
+        setErrorMessage('No form ID provided');
+        setLoading(false);
+        return;
+      }
+      
+      try {
+        const response = await formAPI.getForm(form_id);
+        const form = response.data;
+        
+        setFormData({
+          title: form.title || '',
+          description: form.description || '',
+          form_type: form.form_type || 'monthly',
+        });
+        
+        setOriginalFormStatus(form.status);
+        
+        // Transform questions for editing
+        const transformedQuestions: Question[] = (form.questions || []).map((q: any) => ({
+          question_id: q.question_id,
+          question_text: q.question_text || '',
+          question_type: q.question_type || 'text',
+          max_marks: String(q.max_marks || ''),
+          weightage: String(q.weightage || '1'),
+          is_mandatory: q.is_mandatory !== false,
+          rating_scale: q.rating_scale ? String(q.rating_scale) : '5',
+          options: q.options || [],
+          order_index: q.order_index,
+        }));
+        
+        setQuestions(transformedQuestions.length > 0 ? transformedQuestions : [{
+          question_text: '',
+          question_type: 'text',
+          max_marks: '',
+          weightage: '1',
+          is_mandatory: true,
+        }]);
+        
+      } catch (error: any) {
+        console.error('Error loading form:', error);
+        setErrorMessage(error.response?.data?.detail || 'Failed to load form');
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    loadForm();
+  }, [form_id]);
+
+  const addQuestion = () => {
+    setQuestions([...questions, {
+      question_text: '',
+      question_type: 'text',
+      max_marks: '',
+      weightage: '1',
+      is_mandatory: true,
+    }]);
+  };
+
+  const removeQuestion = (index: number) => {
+    if (questions.length > 1) {
+      const newQuestions = questions.filter((_, i) => i !== index);
+      setQuestions(newQuestions);
+    }
+  };
+
+  const updateQuestion = (index: number, field: string, value: any) => {
+    const newQuestions = [...questions];
+    newQuestions[index] = { ...newQuestions[index], [field]: value };
+    setQuestions(newQuestions);
+  };
+
+  const handleSave = async () => {
+    setErrorMessage(null);
+    
+    // Validation
+    if (!formData.title || !formData.description) {
+      setErrorMessage('Please fill form title and description');
+      return;
+    }
+
+    const invalidQuestions = questions.filter(
+      q => !q.question_text || !q.max_marks
+    );
+    if (invalidQuestions.length > 0) {
+      setErrorMessage('Please fill all question details');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      // Transform questions for API
+      const transformedQuestions = questions.map((q, index) => ({
+        question_id: q.question_id,
+        question_text: q.question_text,
+        question_type: q.question_type,
+        max_marks: parseFloat(q.max_marks),
+        weightage: parseFloat(q.weightage),
+        is_mandatory: q.is_mandatory,
+        order_index: index,
+        ...(q.question_type === 'rating' && { rating_scale: parseInt(q.rating_scale || '5') }),
+        ...(q.question_type === 'multiple_choice' && { options: q.options || [] }),
+      }));
+
+      const payload = {
+        title: formData.title,
+        description: formData.description,
+        questions: transformedQuestions,
+      };
+
+      await formAPI.updateForm(form_id!, payload);
+      
+      setSuccessState({ show: true, message: 'Form updated successfully! Redirecting...' });
+      setTimeout(() => {
+        router.replace('/hr/forms');
+      }, 1500);
+    } catch (error: any) {
+      console.error('Form update error:', error);
+      setErrorMessage(error.response?.data?.detail || 'Failed to update form');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>Loading form...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={styles.headerContent}>
+          <Text style={styles.headerTitle}>Edit Form</Text>
+          {originalFormStatus && (
+            <View style={[styles.statusBadge, { backgroundColor: getStatusColor(originalFormStatus) }]}>
+              <Text style={styles.statusText}>{originalFormStatus.toUpperCase()}</Text>
+            </View>
+          )}
+        </View>
+      </View>
+
+      {/* Success Message */}
+      {successState.show && (
+        <View style={styles.successBanner}>
+          <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
+          <Text style={styles.successText}>{successState.message}</Text>
+        </View>
+      )}
+
+      {/* Error Message */}
+      {errorMessage && (
+        <View style={styles.errorBanner}>
+          <Ionicons name="alert-circle" size={24} color={Colors.error} />
+          <Text style={styles.errorText}>{errorMessage}</Text>
+          <TouchableOpacity onPress={() => setErrorMessage(null)}>
+            <Ionicons name="close" size={20} color={Colors.error} />
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.keyboardView}
+      >
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+          {/* Form Details */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Form Details</Text>
+            
+            <Text style={styles.label}>Title *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.title}
+              onChangeText={(text) => setFormData({ ...formData, title: text })}
+              placeholder="e.g., January 2025 Performance Review"
+              placeholderTextColor={Colors.textDisabled}
+            />
+
+            <Text style={styles.label}>Description *</Text>
+            <TextInput
+              style={[styles.input, styles.textArea]}
+              value={formData.description}
+              onChangeText={(text) => setFormData({ ...formData, description: text })}
+              placeholder="Brief description of this review"
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={3}
+            />
+
+            <Text style={styles.label}>Form Type</Text>
+            <View style={styles.typeButtons}>
+              {['monthly', 'quarterly', 'annual'].map(type => (
+                <TouchableOpacity
+                  key={type}
+                  style={[
+                    styles.typeButton,
+                    formData.form_type === type && styles.typeButtonActive,
+                  ]}
+                  onPress={() => setFormData({ ...formData, form_type: type })}
+                >
+                  <Text style={[
+                    styles.typeButtonText,
+                    formData.form_type === type && styles.typeButtonTextActive,
+                  ]}>
+                    {type.charAt(0).toUpperCase() + type.slice(1)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* Questions */}
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Questions</Text>
+              <TouchableOpacity onPress={addQuestion} style={styles.addButton}>
+                <Ionicons name="add-circle" size={28} color={Colors.primary} />
+              </TouchableOpacity>
+            </View>
+
+            {questions.map((question, index) => (
+              <View key={index} style={styles.questionCard}>
+                <View style={styles.questionHeader}>
+                  <Text style={styles.questionNumber}>Question {index + 1}</Text>
+                  {questions.length > 1 && (
+                    <TouchableOpacity onPress={() => removeQuestion(index)}>
+                      <Ionicons name="close-circle" size={24} color={Colors.error} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                <Text style={styles.label}>Question Text *</Text>
+                <TextInput
+                  style={styles.input}
+                  value={question.question_text}
+                  onChangeText={(text) => updateQuestion(index, 'question_text', text)}
+                  placeholder="Enter your question"
+                  placeholderTextColor={Colors.textDisabled}
+                />
+
+                <Text style={styles.label}>Question Type</Text>
+                <View style={styles.typeButtons}>
+                  {['text', 'rating', 'multiple_choice'].map(type => (
+                    <TouchableOpacity
+                      key={type}
+                      style={[
+                        styles.smallTypeButton,
+                        question.question_type === type && styles.typeButtonActive,
+                      ]}
+                      onPress={() => updateQuestion(index, 'question_type', type)}
+                    >
+                      <Text style={[
+                        styles.smallTypeButtonText,
+                        question.question_type === type && styles.typeButtonTextActive,
+                      ]}>
+                        {type === 'multiple_choice' ? 'Choice' : type.charAt(0).toUpperCase() + type.slice(1)}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                {question.question_type === 'rating' && (
+                  <>
+                    <Text style={styles.label}>Rating Scale</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={question.rating_scale || '5'}
+                      onChangeText={(text) => updateQuestion(index, 'rating_scale', text)}
+                      placeholder="e.g., 5 (for 1-5 scale)"
+                      placeholderTextColor={Colors.textDisabled}
+                      keyboardType="number-pad"
+                    />
+                  </>
+                )}
+
+                <View style={styles.row}>
+                  <View style={styles.halfInput}>
+                    <Text style={styles.label}>Max Marks *</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={question.max_marks}
+                      onChangeText={(text) => updateQuestion(index, 'max_marks', text)}
+                      placeholder="20"
+                      placeholderTextColor={Colors.textDisabled}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                  <View style={styles.halfInput}>
+                    <Text style={styles.label}>Weightage</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={question.weightage}
+                      onChangeText={(text) => updateQuestion(index, 'weightage', text)}
+                      placeholder="1.0"
+                      placeholderTextColor={Colors.textDisabled}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.checkboxRow}
+                  onPress={() => updateQuestion(index, 'is_mandatory', !question.is_mandatory)}
+                >
+                  <Ionicons
+                    name={question.is_mandatory ? 'checkbox' : 'square-outline'}
+                    size={24}
+                    color={Colors.primary}
+                  />
+                  <Text style={styles.checkboxLabel}>Mandatory Question</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+
+          <TouchableOpacity
+            style={[styles.saveButton, saving && styles.saveButtonDisabled]}
+            onPress={handleSave}
+            disabled={saving}
+          >
+            {saving ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator size="small" color={Colors.white} />
+                <Text style={[styles.saveButtonText, { marginLeft: 8 }]}>Saving...</Text>
+              </View>
+            ) : (
+              <>
+                <Ionicons name="save" size={20} color={Colors.white} />
+                <Text style={styles.saveButtonText}>Save Changes</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const getStatusColor = (status: string) => {
+  switch (status) {
+    case 'published': return Colors.success;
+    case 'draft': return Colors.warning;
+    case 'pending_approval': return Colors.info;
+    case 'approved': return '#8BC34A';
+    case 'rejected': return Colors.error;
+    case 'recalled': return '#9C27B0';
+    default: return Colors.textDisabled;
+  }
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: Colors.textSecondary,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    backgroundColor: Colors.cardBackground,
+  },
+  backButton: {
+    marginRight: 16,
+  },
+  headerContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  statusText: {
+    color: Colors.white,
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  keyboardView: {
+    flex: 1,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 40,
+  },
+  section: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.primary,
+    marginBottom: 16,
+  },
+  addButton: {
+    padding: 4,
+  },
+  label: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+    marginTop: 12,
+  },
+  input: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 12,
+    color: Colors.textPrimary,
+    fontSize: 16,
+  },
+  textArea: {
+    height: 80,
+    textAlignVertical: 'top',
+  },
+  typeButtons: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  typeButton: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  typeButtonActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  typeButtonText: {
+    color: Colors.textSecondary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  typeButtonTextActive: {
+    color: Colors.white,
+  },
+  smallTypeButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  smallTypeButtonText: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  questionCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  questionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  questionNumber: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.textPrimary,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  halfInput: {
+    flex: 1,
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  checkboxLabel: {
+    marginLeft: 8,
+    fontSize: 14,
+    color: Colors.textPrimary,
+  },
+  saveButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+    marginHorizontal: 20,
+    marginVertical: 24,
+    padding: 16,
+    borderRadius: 12,
+    gap: 8,
+  },
+  saveButtonDisabled: {
+    opacity: 0.6,
+  },
+  saveButtonText: {
+    color: Colors.white,
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    marginHorizontal: 20,
+    marginTop: 16,
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: Colors.success,
+  },
+  successText: {
+    color: Colors.success,
+    fontSize: 14,
+    fontWeight: '600',
+    flex: 1,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFEBEE',
+    marginHorizontal: 20,
+    marginTop: 16,
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: Colors.error,
+  },
+  errorText: {
+    color: Colors.error,
+    fontSize: 14,
+    fontWeight: '600',
+    flex: 1,
+  },
+});
