@@ -18,8 +18,24 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { BarChart, PieChart } from 'react-native-gifted-charts';
+import { DirhamSymbol } from '../../components/DirhamSymbol';
 
 const screenWidth = Dimensions.get('window').width;
+
+// Currency display component with Dirham symbol
+const CurrencyValue: React.FC<{ value: number; size?: number; color?: string; style?: any }> = ({ 
+  value, 
+  size = 14, 
+  color = '#D4AF37',
+  style 
+}) => (
+  <View style={[{ flexDirection: 'row', alignItems: 'center' }, style]}>
+    <DirhamSymbol size={size} color={color} />
+    <Text style={{ fontSize: size, color, marginLeft: 2, fontWeight: 'bold' }}>
+      {value.toLocaleString()}
+    </Text>
+  </View>
+);
 
 export default function Home() {
   const router = useRouter();
