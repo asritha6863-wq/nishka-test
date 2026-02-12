@@ -65,12 +65,12 @@ export default function Login() {
           <View style={styles.header}>
             <View style={styles.logoContainer}>
               <View style={styles.logoIcon}>
-                <Ionicons name="diamond" size={48} color={Colors.primary} />
+                <Text style={styles.logoText}>N</Text>
               </View>
               <Text style={styles.brandName}>NISHKA</Text>
               <Text style={styles.brandTagline}>MOMENTOUS JEWELLERY</Text>
             </View>
-            <Text style={styles.title}>Career Compass</Text>
+            <Text style={styles.title}>360°</Text>
             <Text style={styles.subtitle}>Performance Management System</Text>
           </View>
 
