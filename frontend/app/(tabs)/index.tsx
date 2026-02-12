@@ -257,11 +257,24 @@ export default function Home() {
             <Text style={styles.userName}>{user?.name}</Text>
           </View>
           <View style={styles.headerRight}>
+            <TouchableOpacity 
+              style={styles.notificationBtn} 
+              onPress={() => router.push('/notifications')}
+            >
+              <Ionicons name="notifications-outline" size={24} color={Colors.textPrimary} />
+              {unreadNotifications > 0 && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText}>
+                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <View style={styles.roleContainer}>
               <Text style={styles.roleText}>{user?.role?.toUpperCase()}</Text>
             </View>
             <TouchableOpacity style={styles.logoutBtn} onPress={handleQuickLogout}>
-              <Ionicons name="log-out-outline" size={22} color="#F44336" />
+              <Ionicons name="log-out-outline" size={22} color={Colors.error} />
             </TouchableOpacity>
           </View>
         </View>
