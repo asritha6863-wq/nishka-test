@@ -170,12 +170,16 @@ export default function Assessments() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>My Assessments</Text>
-        <TouchableOpacity
-          style={styles.addButton}
-          onPress={() => setShowCreateModal(true)}
-        >
-          <Ionicons name="add" size={24} color="#1a1a2e" />
-        </TouchableOpacity>
+        {/* Only show add button for roles that can fill self-assessments */}
+        {/* HR and COO create forms via HR Panel, Chairman/MD only review */}
+        {!['hr', 'coo', 'chairman'].includes(user?.role || '') && (
+          <TouchableOpacity
+            style={styles.addButton}
+            onPress={() => setShowCreateModal(true)}
+          >
+            <Ionicons name="add" size={24} color="#1a1a2e" />
+          </TouchableOpacity>
+        )}
       </View>
 
       <ScrollView
