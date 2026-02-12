@@ -88,6 +88,7 @@ class UserCreate(BaseModel):
     director_id: Optional[str] = None
     hod_id: Optional[str] = None  # For Head Office hierarchy (COO -> HOD -> Manager -> Employee)
     department: Optional[str] = None
+    profile_picture: Optional[str] = None  # Base64 encoded image (< 500KB)
 
 class User(BaseModel):
     id: Optional[str] = None
@@ -100,6 +101,7 @@ class User(BaseModel):
     director_id: Optional[str] = None
     hod_id: Optional[str] = None
     department: Optional[str] = None
+    profile_picture: Optional[str] = None  # Base64 encoded image
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class UserLogin(BaseModel):
@@ -114,6 +116,7 @@ class UserUpdate(BaseModel):
     director_id: Optional[str] = None
     hod_id: Optional[str] = None
     department: Optional[str] = None
+    profile_picture: Optional[str] = None  # Base64 encoded image (< 500KB)
 
 # Form Models
 class Question(BaseModel):
