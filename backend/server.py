@@ -227,6 +227,17 @@ class Response(BaseModel):
     submitted_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
+# Sales Achievement Models (ERP Integration)
+class SalesAchievement(BaseModel):
+    id: Optional[str] = None
+    employee_id: str
+    branch_id: str
+    date: datetime
+    sales_amount: float
+    category: str  # gold, studded, investment, etc.
+    incentive_earned: float = 0.0
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
 # ============ Helper Functions ============
 
 def serialize_doc(doc: Dict) -> Dict:
