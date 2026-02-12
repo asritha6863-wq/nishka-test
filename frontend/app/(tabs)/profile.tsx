@@ -18,14 +18,31 @@ export default function Profile() {
   const { user, logout } = useAuthStore();
 
   const performLogout = async () => {
+    console.log('Profile: Performing logout...');
     try {
       await logout();
-      // Force navigation to login
-      router.replace('/login');
+      console.log('Profile: Logout completed, navigating to login...');
+      
+      // Use a small delay to ensure state is fully updated
+      setTimeout(() => {
+        // Force navigation to login with replace to clear history
+        router.replace('/login');
+        
+        // On web, also reload the page to ensure clean state
+        if (Platform.OS === 'web') {
+          setTimeout(() => {
+            window.location.href = '/login';
+          }, 100);
+        }
+      }, 100);
+      
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error('Profile: Logout error:', error);
       // Even if logout fails, redirect to login
       router.replace('/login');
+      if (Platform.OS === 'web') {
+        window.location.href = '/login';
+      }
     }
   };
 
