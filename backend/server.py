@@ -906,6 +906,21 @@ async def get_forms(status: Optional[str] = None):
         form.pop("_id")
     return [Form(**form) for form in forms]
 
+# Get forms pending COO approval (MUST be before /forms/{form_id})
+@api_router.get("/forms/pending-approval")
+async def get_forms_pending_approval(coo_id: str):
+    """Get all forms pending COO approval"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can view pending approvals")
+    
+    forms = await db.forms.find({"status": "pending_approval"}).to_list(1000)
+    for form in forms:
+        form["id"] = str(form["_id"])
+        form.pop("_id")
+    return forms
+
 @api_router.get("/forms/{form_id}", response_model=Form)
 async def get_form(form_id: str):
     form = await db.forms.find_one({"form_id": form_id})
