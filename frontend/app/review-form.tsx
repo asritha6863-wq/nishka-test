@@ -1,0 +1,713 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  TextInput,
+  Alert,
+  Platform,
+  KeyboardAvoidingView,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuthStore } from '../store/authStore';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Colors } from '../constants/Colors';
+import api from '../services/api';
+
+export default function ReviewForm() {
+  const router = useRouter();
+  const params = useLocalSearchParams();
+  const user = useAuthStore((state) => state.user);
+  
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [responseData, setResponseData] = useState<any>(null);
+  const [form, setForm] = useState<any>(null);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [employeeInfo, setEmployeeInfo] = useState<any>(null);
+  const [reviewerAnswers, setReviewerAnswers] = useState<Record<string, any>>({});
+  const [reviewerComments, setReviewerComments] = useState('');
+
+  const responseId = params.responseId as string;
+  const employeeId = params.employeeId as string;
+
+  useEffect(() => {
+    loadReviewData();
+  }, [responseId]);
+
+  const loadReviewData = async () => {
+    try {
+      // Get response details
+      const responseRes = await api.get(`/api/responses/${responseId}`);
+      setResponseData(responseRes.data);
+
+      // Get form details
+      const formRes = await api.get(`/api/forms/${responseRes.data.form_id}`);
+      setForm(formRes.data);
+
+      // Get questions
+      const questionsRes = await api.get(`/api/forms/${responseRes.data.form_id}/questions`);
+      setQuestions(questionsRes.data || []);
+
+      // Get employee info
+      const employeeRes = await api.get(`/api/users/${employeeId || responseRes.data.employee_id}`);
+      setEmployeeInfo(employeeRes.data);
+
+      // Initialize reviewer answers with employee's answers
+      const initialAnswers: Record<string, any> = {};
+      (responseRes.data.answers || []).forEach((a: any) => {
+        initialAnswers[a.question_id] = a.value;
+      });
+      setReviewerAnswers(initialAnswers);
+
+    } catch (error) {
+      console.error('Error loading review data:', error);
+      Alert.alert('Error', 'Failed to load review data');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleReviewerAnswerChange = (questionId: string, value: any) => {
+    setReviewerAnswers(prev => ({
+      ...prev,
+      [questionId]: value
+    }));
+  };
+
+  const calculateTotalScore = () => {
+    let total = 0;
+    questions.forEach(q => {
+      if (q.question_type === 'rating' || q.question_type === 'number') {
+        total += parseFloat(reviewerAnswers[q.question_id]) || 0;
+      }
+    });
+    return total;
+  };
+
+  const getEmployeeAnswer = (questionId: string) => {
+    const answer = responseData?.answers?.find((a: any) => a.question_id === questionId);
+    return answer?.value || '-';
+  };
+
+  const getNextStatus = () => {
+    // Determine next status based on current user's role and employee's role
+    const employeeRole = employeeInfo?.role || 'employee';
+    const reviewerRole = user?.role;
+
+    // Retail flow: Employee -> Manager -> Director (Final)
+    // Manager flow: Manager -> Director -> COO (Final)
+    // Director flow: Director -> COO -> Chairman (Final)
+    // HOD flow: HOD -> COO -> Chairman (Final)
+
+    if (reviewerRole === 'manager') {
+      return 'pending_director_review';
+    } else if (reviewerRole === 'director') {
+      if (employeeRole === 'employee') {
+        return 'approved'; // Final for retail employees
+      } else {
+        return 'pending_coo_review';
+      }
+    } else if (reviewerRole === 'hod') {
+      return 'pending_coo_review';
+    } else if (reviewerRole === 'coo') {
+      if (['manager', 'director', 'hod'].includes(employeeRole)) {
+        return 'approved'; // Final for managers going through director
+      }
+      return 'pending_chairman_review';
+    } else if (reviewerRole === 'chairman') {
+      return 'approved'; // Chairman is always final
+    }
+    
+    return 'approved';
+  };
+
+  const getNextReviewerLabel = () => {
+    const nextStatus = getNextStatus();
+    switch (nextStatus) {
+      case 'pending_director_review':
+        return 'Retail Director';
+      case 'pending_coo_review':
+        return 'COO';
+      case 'pending_chairman_review':
+        return 'Chairman/MD';
+      case 'approved':
+        return 'Final Approval';
+      default:
+        return 'Next Reviewer';
+    }
+  };
+
+  const handleSubmitReview = async () => {
+    if (!reviewerComments.trim()) {
+      Alert.alert('Required', 'Please add your review comments before submitting.');
+      return;
+    }
+
+    const confirmSubmit = () => {
+      submitReview();
+    };
+
+    const nextReviewer = getNextReviewerLabel();
+    const message = nextReviewer === 'Final Approval' 
+      ? 'This will be the final approval for this assessment.'
+      : `This review will be sent to ${nextReviewer}.`;
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Submit review? ${message}`)) {
+        confirmSubmit();
+      }
+    } else {
+      Alert.alert(
+        'Submit Review',
+        message,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Submit', onPress: confirmSubmit },
+        ]
+      );
+    }
+  };
+
+  const submitReview = async () => {
+    setSubmitting(true);
+    try {
+      const nextStatus = getNextStatus();
+
+      const reviewData = {
+        response_id: responseId,
+        reviewer_id: user?.employee_id,
+        reviewer_role: user?.role,
+        reviewer_answers: Object.entries(reviewerAnswers).map(([questionId, value]) => ({
+          question_id: questionId,
+          value: value
+        })),
+        reviewer_comments: reviewerComments,
+        reviewer_total_score: calculateTotalScore(),
+        next_status: nextStatus,
+        reviewed_at: new Date().toISOString()
+      };
+
+      await api.post(`/api/responses/${responseId}/review`, reviewData);
+      
+      const successMsg = nextStatus === 'approved' 
+        ? 'Assessment has been approved!' 
+        : `Review submitted. Sent to ${getNextReviewerLabel()}.`;
+      
+      Alert.alert('Success', successMsg, [
+        { text: 'OK', onPress: () => router.back() }
+      ]);
+    } catch (error: any) {
+      console.error('Error submitting review:', error);
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit review');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.gold} />
+          <Text style={styles.loadingText}>Loading review...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <KeyboardAvoidingView 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color={Colors.white} />
+          </TouchableOpacity>
+          <View style={styles.headerInfo}>
+            <Text style={styles.headerTitle}>Review Assessment</Text>
+            <Text style={styles.headerSubtitle}>{form?.title || 'Assessment Form'}</Text>
+          </View>
+        </View>
+
+        <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+          {/* Employee Info Card */}
+          <View style={styles.employeeCard}>
+            <View style={styles.employeeAvatar}>
+              <Text style={styles.avatarText}>
+                {(employeeInfo?.name || 'U').charAt(0)}
+              </Text>
+            </View>
+            <View style={styles.employeeDetails}>
+              <Text style={styles.employeeName}>{employeeInfo?.name || 'Unknown'}</Text>
+              <Text style={styles.employeeId}>{employeeInfo?.employee_id}</Text>
+              <Text style={styles.employeeRole}>{employeeInfo?.role?.toUpperCase()} • {employeeInfo?.department || 'N/A'}</Text>
+            </View>
+          </View>
+
+          {/* Legend */}
+          <View style={styles.legend}>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: Colors.primary }]} />
+              <Text style={styles.legendText}>Employee's Rating</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: Colors.gold }]} />
+              <Text style={styles.legendText}>Your Rating</Text>
+            </View>
+          </View>
+
+          {/* Questions with Side-by-Side Ratings */}
+          {questions.map((question, index) => (
+            <View key={question.question_id} style={styles.questionCard}>
+              <View style={styles.questionHeader}>
+                <Text style={styles.questionNumber}>Q{index + 1}</Text>
+                <View style={styles.maxMarks}>
+                  <Text style={styles.maxMarksText}>Max: {question.max_marks || 10}</Text>
+                </View>
+              </View>
+              <Text style={styles.questionText}>{question.question_text}</Text>
+              
+              {(question.question_type === 'rating' || question.question_type === 'number') ? (
+                <View style={styles.ratingsRow}>
+                  {/* Employee's Rating */}
+                  <View style={styles.ratingColumn}>
+                    <Text style={styles.ratingLabel}>Employee</Text>
+                    <View style={[styles.ratingBox, styles.employeeRatingBox]}>
+                      <Text style={styles.ratingValue}>{getEmployeeAnswer(question.question_id)}</Text>
+                    </View>
+                  </View>
+                  
+                  {/* Reviewer's Rating */}
+                  <View style={styles.ratingColumn}>
+                    <Text style={styles.ratingLabel}>Your Rating</Text>
+                    <TextInput
+                      style={[styles.ratingBox, styles.reviewerRatingBox]}
+                      value={reviewerAnswers[question.question_id]?.toString() || ''}
+                      onChangeText={(text) => {
+                        const num = parseFloat(text) || 0;
+                        const max = question.max_marks || 10;
+                        handleReviewerAnswerChange(question.question_id, Math.min(num, max));
+                      }}
+                      keyboardType="decimal-pad"
+                      placeholder="0"
+                      placeholderTextColor={Colors.textSecondary}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.textAnswers}>
+                  <View style={styles.textAnswerBox}>
+                    <Text style={styles.textAnswerLabel}>Employee's Answer:</Text>
+                    <Text style={styles.textAnswerValue}>{getEmployeeAnswer(question.question_id)}</Text>
+                  </View>
+                </View>
+              )}
+            </View>
+          ))}
+
+          {/* Employee's Comments */}
+          {responseData?.comments && (
+            <View style={styles.employeeCommentsSection}>
+              <Text style={styles.sectionTitle}>Employee's Comments</Text>
+              <View style={styles.employeeCommentsBox}>
+                <Text style={styles.employeeCommentsText}>{responseData.comments}</Text>
+              </View>
+            </View>
+          )}
+
+          {/* Reviewer Comments Section */}
+          <View style={styles.reviewerCommentsSection}>
+            <Text style={styles.sectionTitle}>Your Review Comments *</Text>
+            <TextInput
+              style={styles.reviewerCommentsInput}
+              value={reviewerComments}
+              onChangeText={setReviewerComments}
+              placeholder="Add your feedback and comments for this assessment..."
+              placeholderTextColor={Colors.textSecondary}
+              multiline
+              numberOfLines={4}
+            />
+          </View>
+
+          {/* Score Comparison Card */}
+          <View style={styles.scoreCard}>
+            <Text style={styles.scoreCardTitle}>SCORE COMPARISON</Text>
+            <View style={styles.scoreRow}>
+              <View style={styles.scoreItem}>
+                <Text style={styles.scoreLabel}>Employee's Score</Text>
+                <Text style={[styles.scoreValue, { color: Colors.primary }]}>
+                  {responseData?.total_score || 0}
+                </Text>
+              </View>
+              <View style={styles.scoreDivider} />
+              <View style={styles.scoreItem}>
+                <Text style={styles.scoreLabel}>Your Score</Text>
+                <Text style={[styles.scoreValue, { color: Colors.gold }]}>
+                  {calculateTotalScore()}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Next Step Info */}
+          <View style={styles.nextStepCard}>
+            <Ionicons name="arrow-forward-circle" size={24} color={Colors.info} />
+            <View style={styles.nextStepInfo}>
+              <Text style={styles.nextStepLabel}>Next Step:</Text>
+              <Text style={styles.nextStepValue}>{getNextReviewerLabel()}</Text>
+            </View>
+          </View>
+
+          {/* Submit Button */}
+          <TouchableOpacity 
+            style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
+            onPress={handleSubmitReview}
+            disabled={submitting}
+          >
+            {submitting ? (
+              <ActivityIndicator color={Colors.background} />
+            ) : (
+              <>
+                <Ionicons name="checkmark-circle" size={20} color={Colors.background} />
+                <Text style={styles.submitButtonText}>
+                  {getNextStatus() === 'approved' ? 'Approve & Finalize' : 'Submit Review'}
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerInfo: {
+    flex: 1,
+    marginLeft: 8,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.white,
+  },
+  headerSubtitle: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  scrollView: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  employeeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  employeeAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: Colors.white,
+  },
+  employeeDetails: {
+    marginLeft: 16,
+    flex: 1,
+  },
+  employeeName: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.white,
+  },
+  employeeId: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  employeeRole: {
+    fontSize: 12,
+    color: Colors.gold,
+    marginTop: 4,
+  },
+  legend: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 24,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  legendDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  legendText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  questionCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  questionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  questionNumber: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: Colors.gold,
+    backgroundColor: Colors.gold + '20',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  maxMarks: {
+    backgroundColor: Colors.info + '20',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  maxMarksText: {
+    fontSize: 12,
+    color: Colors.info,
+    fontWeight: '500',
+  },
+  questionText: {
+    fontSize: 15,
+    color: Colors.white,
+    lineHeight: 22,
+    marginBottom: 16,
+  },
+  ratingsRow: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  ratingColumn: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  ratingLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+  },
+  ratingBox: {
+    width: '100%',
+    height: 56,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  employeeRatingBox: {
+    backgroundColor: Colors.primary + '30',
+  },
+  reviewerRatingBox: {
+    backgroundColor: Colors.gold + '30',
+    borderWidth: 2,
+    borderColor: Colors.gold,
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: Colors.white,
+    textAlign: 'center',
+  },
+  ratingValue: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: Colors.white,
+  },
+  textAnswers: {
+    gap: 12,
+  },
+  textAnswerBox: {
+    backgroundColor: Colors.background,
+    borderRadius: 8,
+    padding: 12,
+  },
+  textAnswerLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginBottom: 4,
+  },
+  textAnswerValue: {
+    fontSize: 14,
+    color: Colors.white,
+  },
+  employeeCommentsSection: {
+    marginTop: 24,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.white,
+    marginBottom: 12,
+  },
+  employeeCommentsBox: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  employeeCommentsText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+  },
+  reviewerCommentsSection: {
+    marginTop: 24,
+  },
+  reviewerCommentsInput: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 2,
+    borderColor: Colors.gold,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: Colors.white,
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  scoreCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 20,
+    marginTop: 24,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  scoreCardTitle: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: Colors.textSecondary,
+    letterSpacing: 1,
+    marginBottom: 16,
+  },
+  scoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  scoreItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  scoreLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+  },
+  scoreValue: {
+    fontSize: 36,
+    fontWeight: 'bold',
+  },
+  scoreDivider: {
+    width: 2,
+    height: 50,
+    backgroundColor: Colors.border,
+    marginHorizontal: 20,
+  },
+  nextStepCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: Colors.info + '15',
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: Colors.info + '40',
+  },
+  nextStepInfo: {
+    flex: 1,
+  },
+  nextStepLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  nextStepValue: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.info,
+  },
+  submitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: Colors.gold,
+    borderRadius: 12,
+    paddingVertical: 16,
+    marginTop: 24,
+  },
+  submitButtonDisabled: {
+    opacity: 0.7,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.background,
+  },
+});
