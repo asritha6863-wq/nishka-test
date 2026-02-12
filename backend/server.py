@@ -1159,11 +1159,25 @@ async def delete_form(form_id: str):
 @api_router.get("/forms/{form_id}/questions")
 async def get_form_questions(form_id: str):
     """Get all questions for a specific form"""
+    # First try to get from questions collection
     questions = await db.questions.find({"form_id": form_id}).to_list(100)
+    
+    # If no questions in separate collection, get from form document
+    if not questions:
+        form = await db.forms.find_one({"form_id": form_id})
+        if form and form.get("questions"):
+            questions = form.get("questions", [])
+            # Ensure each question has a question_id
+            for i, q in enumerate(questions):
+                if not q.get("question_id"):
+                    q["question_id"] = f"{form_id}_q{i}"
+            return questions
+    
     result = []
     for q in questions:
-        q["id"] = str(q["_id"])
-        q.pop("_id")
+        if "_id" in q:
+            q["id"] = str(q["_id"])
+            q.pop("_id")
         result.append(q)
     return result
 
