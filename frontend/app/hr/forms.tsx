@@ -37,9 +37,13 @@ export default function FormsList() {
     }
   };
 
-  useEffect(() => {
-    loadForms();
-  }, []);
+  // Reload forms whenever the screen is focused (returns from publish, etc.)
+  useFocusEffect(
+    useCallback(() => {
+      console.log('Forms screen focused - reloading forms');
+      loadForms();
+    }, [])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
