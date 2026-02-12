@@ -153,15 +153,28 @@ class Form(BaseModel):
     form_type: str
     department: Optional[str] = None
     created_by: str  # HR employee_id
-    status: str = "draft"  # draft, published, archived
+    status: str = "draft"  # draft, pending_approval, approved, rejected, published, recalled, archived
+    approval_status: Optional[str] = None  # pending, approved, rejected
+    approved_by: Optional[str] = None  # COO employee_id
+    approval_date: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
     questions: List[Question]
     created_at: datetime = Field(default_factory=datetime.utcnow)
     published_at: Optional[datetime] = None
+    recalled_at: Optional[datetime] = None
+    recalled_by: Optional[str] = None
 
 class FormUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     questions: Optional[List[Question]] = None
+
+class FormApprovalRequest(BaseModel):
+    action: str  # approve, reject
+    reason: Optional[str] = None  # Required for rejection
+
+class FormRecallRequest(BaseModel):
+    reason: Optional[str] = None
 
 # Form Assignment Models
 class FormAssignmentCreate(BaseModel):
