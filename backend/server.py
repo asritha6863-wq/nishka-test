@@ -3022,10 +3022,10 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
         "daily_breakdown": list(daily_data.values())
     }
 
-# ========== HR DASHBOARD ==========
-@app.get("/api/dashboard/hr")
-async def get_hr_dashboard():
-    """Get HR dashboard statistics - employee counts, department stats, pending assessments"""
+# ========== HR DASHBOARD (detailed) ==========
+@app.get("/api/dashboard/hr-detailed")
+async def get_hr_dashboard_detailed():
+    """Get HR dashboard detailed statistics - employee counts, department stats, pending assessments"""
     
     # Total employees by role
     users = await db.users.find().to_list(1000)
