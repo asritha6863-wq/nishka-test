@@ -1909,8 +1909,20 @@ async def get_pending_responses(employee_id: str):
                         "form": form,
                         "employee": {"employee_id": emp_id, "name": employee["name"]},
                         "assignment": assignment,
-                        "employee_response": emp_response,
-                        "manager_response": mgr_response
+                        "response_id": mgr_response.get("response_id"),
+                        "employee_response": {
+                            "response_id": emp_response.get("response_id"),
+                            "answers": emp_response.get("answers", []),
+                            "comments": emp_response.get("comments"),
+                            "total_score": emp_response.get("total_score"),
+                            "submitted_at": str(emp_response.get("submitted_at", ""))
+                        },
+                        "manager_response": {
+                            "response_id": mgr_response.get("response_id"),
+                            "answers": mgr_response.get("answers", []),
+                            "comments": mgr_response.get("comments"),
+                            "total_score": mgr_response.get("total_score")
+                        }
                     })
 
         # Retail Store Managers: Self -> Director pending (then COO later)
