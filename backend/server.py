@@ -1870,6 +1870,279 @@ async def create_bulk_targets(targets: List[TargetCreate], created_by: str):
     
     return {"message": f"Created {len(target_docs)} targets successfully"}
 
+# ============ Sales Achievement & Dashboard APIs ============
+
+@api_router.post("/sales/record")
+async def record_sales(sales_data: dict):
+    """Record daily sales from ERP integration"""
+    sales_record = {
+        "employee_id": sales_data.get("employee_id"),
+        "branch_id": sales_data.get("branch_id"),
+        "date": datetime.fromisoformat(sales_data.get("date")) if sales_data.get("date") else datetime.utcnow(),
+        "sales_amount": float(sales_data.get("sales_amount", 0)),
+        "category": sales_data.get("category", "general"),
+        "incentive_earned": float(sales_data.get("incentive_earned", 0)),
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.sales_achievements.insert_one(sales_record)
+    sales_record["id"] = str(result.inserted_id)
+    return sales_record
+
+@api_router.get("/sales/employee/{employee_id}")
+async def get_employee_sales(employee_id: str, month: int = None, year: int = None, period: str = "month"):
+    """Get sales data for an employee - supports day/month/year views"""
+    query = {"employee_id": employee_id}
+    
+    now = datetime.utcnow()
+    if period == "day":
+        start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_date = now
+    elif period == "month":
+        month = month or now.month
+        year = year or now.year
+        start_date = datetime(year, month, 1)
+        if month == 12:
+            end_date = datetime(year + 1, 1, 1)
+        else:
+            end_date = datetime(year, month + 1, 1)
+    elif period == "year":
+        year = year or now.year
+        start_date = datetime(year, 1, 1)
+        end_date = datetime(year + 1, 1, 1)
+    else:
+        start_date = datetime(now.year, now.month, 1)
+        end_date = now
+    
+    query["date"] = {"$gte": start_date, "$lt": end_date}
+    
+    sales = await db.sales_achievements.find(query).sort("date", 1).to_list(1000)
+    
+    total_sales = sum(s.get("sales_amount", 0) for s in sales)
+    total_incentive = sum(s.get("incentive_earned", 0) for s in sales)
+    
+    # Get targets for comparison
+    targets = await db.targets.find({
+        "employee_id": employee_id,
+        "month": month or now.month,
+        "year": year or now.year
+    }).to_list(10)
+    
+    total_target = sum(t.get("target_value", 0) for t in targets)
+    achievement_percentage = (total_sales / total_target * 100) if total_target > 0 else 0
+    
+    # Daily breakdown for graphs
+    daily_data = {}
+    for s in sales:
+        day_key = s["date"].strftime("%Y-%m-%d")
+        if day_key not in daily_data:
+            daily_data[day_key] = {"date": day_key, "sales": 0, "incentive": 0}
+        daily_data[day_key]["sales"] += s.get("sales_amount", 0)
+        daily_data[day_key]["incentive"] += s.get("incentive_earned", 0)
+    
+    return {
+        "employee_id": employee_id,
+        "period": period,
+        "total_sales": total_sales,
+        "total_target": total_target,
+        "achievement_percentage": round(achievement_percentage, 2),
+        "total_incentive": total_incentive,
+        "daily_breakdown": list(daily_data.values()),
+        "sales_count": len(sales)
+    }
+
+@api_router.get("/sales/team-ranking/{employee_id}")
+async def get_team_ranking(employee_id: str):
+    """Get employee's ranking within their team"""
+    # Get employee's branch/manager
+    employee = await db.users.find_one({"employee_id": employee_id})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    branch_id = employee.get("branch_id")
+    now = datetime.utcnow()
+    
+    # Get all team members in same branch
+    team_members = await db.users.find({
+        "branch_id": branch_id,
+        "role": "employee"
+    }).to_list(100)
+    
+    # Calculate total sales for each team member this month
+    rankings = []
+    for member in team_members:
+        sales = await db.sales_achievements.find({
+            "employee_id": member["employee_id"],
+            "date": {
+                "$gte": datetime(now.year, now.month, 1),
+                "$lt": datetime(now.year, now.month + 1, 1) if now.month < 12 else datetime(now.year + 1, 1, 1)
+            }
+        }).to_list(1000)
+        
+        total_sales = sum(s.get("sales_amount", 0) for s in sales)
+        rankings.append({
+            "employee_id": member["employee_id"],
+            "name": member.get("name"),
+            "total_sales": total_sales
+        })
+    
+    # Sort by sales descending
+    rankings.sort(key=lambda x: x["total_sales"], reverse=True)
+    
+    # Find employee's rank
+    employee_rank = next((i + 1 for i, r in enumerate(rankings) if r["employee_id"] == employee_id), 0)
+    
+    return {
+        "employee_id": employee_id,
+        "rank": employee_rank,
+        "total_team_members": len(rankings),
+        "team_rankings": rankings[:10]  # Top 10
+    }
+
+@api_router.get("/sales/store/{branch_id}")
+async def get_store_sales(branch_id: str, period: str = "month", month: int = None, year: int = None):
+    """Get total store sales - for Store Directors"""
+    now = datetime.utcnow()
+    
+    if period == "day":
+        start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_date = now
+    elif period == "month":
+        month = month or now.month
+        year = year or now.year
+        start_date = datetime(year, month, 1)
+        end_date = datetime(year, month + 1, 1) if month < 12 else datetime(year + 1, 1, 1)
+    elif period == "year":
+        year = year or now.year
+        start_date = datetime(year, 1, 1)
+        end_date = datetime(year + 1, 1, 1)
+    else:
+        start_date = datetime(now.year, now.month, 1)
+        end_date = now
+    
+    # Get all employees in this branch
+    employees = await db.users.find({"branch_id": branch_id}).to_list(100)
+    employee_ids = [e["employee_id"] for e in employees]
+    
+    # Get all sales for this branch
+    sales = await db.sales_achievements.find({
+        "branch_id": branch_id,
+        "date": {"$gte": start_date, "$lt": end_date}
+    }).to_list(10000)
+    
+    total_sales = sum(s.get("sales_amount", 0) for s in sales)
+    total_incentive = sum(s.get("incentive_earned", 0) for s in sales)
+    
+    # Employee breakdown
+    employee_sales = {}
+    for s in sales:
+        emp_id = s.get("employee_id")
+        if emp_id not in employee_sales:
+            emp = next((e for e in employees if e["employee_id"] == emp_id), {})
+            employee_sales[emp_id] = {
+                "employee_id": emp_id,
+                "name": emp.get("name", "Unknown"),
+                "sales": 0,
+                "incentive": 0
+            }
+        employee_sales[emp_id]["sales"] += s.get("sales_amount", 0)
+        employee_sales[emp_id]["incentive"] += s.get("incentive_earned", 0)
+    
+    # Get store target
+    branch = await db.branches.find_one({"branch_id": branch_id})
+    store_target = branch.get("monthly_target", 0) if branch else 0
+    
+    # Daily breakdown
+    daily_data = {}
+    for s in sales:
+        day_key = s["date"].strftime("%Y-%m-%d")
+        if day_key not in daily_data:
+            daily_data[day_key] = {"date": day_key, "sales": 0}
+        daily_data[day_key]["sales"] += s.get("sales_amount", 0)
+    
+    return {
+        "branch_id": branch_id,
+        "branch_name": branch.get("name") if branch else branch_id,
+        "period": period,
+        "total_sales": total_sales,
+        "store_target": store_target,
+        "achievement_percentage": round((total_sales / store_target * 100) if store_target > 0 else 0, 2),
+        "total_incentive": total_incentive,
+        "employee_breakdown": list(employee_sales.values()),
+        "daily_breakdown": list(daily_data.values())
+    }
+
+@api_router.get("/sales/total-retail")
+async def get_total_retail_sales(period: str = "month", month: int = None, year: int = None):
+    """Get total retail sales across all stores - for COO/HOD/Chairman"""
+    now = datetime.utcnow()
+    
+    if period == "day":
+        start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_date = now
+    elif period == "month":
+        month = month or now.month
+        year = year or now.year
+        start_date = datetime(year, month, 1)
+        end_date = datetime(year, month + 1, 1) if month < 12 else datetime(year + 1, 1, 1)
+    elif period == "year":
+        year = year or now.year
+        start_date = datetime(year, 1, 1)
+        end_date = datetime(year + 1, 1, 1)
+    else:
+        start_date = datetime(now.year, now.month, 1)
+        end_date = now
+    
+    # Get all sales
+    sales = await db.sales_achievements.find({
+        "date": {"$gte": start_date, "$lt": end_date}
+    }).to_list(100000)
+    
+    total_sales = sum(s.get("sales_amount", 0) for s in sales)
+    total_incentive = sum(s.get("incentive_earned", 0) for s in sales)
+    
+    # Store breakdown
+    store_sales = {}
+    branches = await db.branches.find().to_list(100)
+    branch_map = {b["branch_id"]: b.get("name", b["branch_id"]) for b in branches}
+    
+    for s in sales:
+        branch_id = s.get("branch_id")
+        if branch_id not in store_sales:
+            store_sales[branch_id] = {
+                "branch_id": branch_id,
+                "branch_name": branch_map.get(branch_id, branch_id),
+                "sales": 0,
+                "incentive": 0
+            }
+        store_sales[branch_id]["sales"] += s.get("sales_amount", 0)
+        store_sales[branch_id]["incentive"] += s.get("incentive_earned", 0)
+    
+    # Monthly breakdown (for year view)
+    monthly_data = {}
+    for s in sales:
+        month_key = s["date"].strftime("%Y-%m")
+        if month_key not in monthly_data:
+            monthly_data[month_key] = {"month": month_key, "sales": 0}
+        monthly_data[month_key]["sales"] += s.get("sales_amount", 0)
+    
+    # Daily breakdown (for month view)
+    daily_data = {}
+    for s in sales:
+        day_key = s["date"].strftime("%Y-%m-%d")
+        if day_key not in daily_data:
+            daily_data[day_key] = {"date": day_key, "sales": 0}
+        daily_data[day_key]["sales"] += s.get("sales_amount", 0)
+    
+    return {
+        "period": period,
+        "total_sales": total_sales,
+        "total_incentive": total_incentive,
+        "store_breakdown": sorted(list(store_sales.values()), key=lambda x: x["sales"], reverse=True),
+        "monthly_breakdown": list(monthly_data.values()),
+        "daily_breakdown": list(daily_data.values())
+    }
+
 # Include the router
 app.include_router(api_router)
 
