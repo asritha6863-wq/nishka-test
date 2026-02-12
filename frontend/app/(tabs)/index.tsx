@@ -418,7 +418,7 @@ export default function Home() {
         )}
 
         {/* ============ COO/HOD/CHAIRMAN DASHBOARD ============ */}
-        {['coo', 'hod', 'chairman', 'hr'].includes(user?.role || '') && totalRetailSales && (
+        {['coo', 'hod', 'chairman'].includes(user?.role || '') && totalRetailSales && (
           <>
             {/* Total Retail Overview */}
             <View style={styles.section}>
