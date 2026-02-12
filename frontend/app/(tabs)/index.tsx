@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   Alert,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,23 +26,37 @@ export default function Home() {
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [recentAssessments, setRecentAssessments] = useState<any[]>([]);
 
-  // Quick logout function
+  // Perform logout action
+  const performLogout = async () => {
+    try {
+      await logout();
+      router.replace('/login');
+    } catch (error) {
+      console.error('Logout error:', error);
+      router.replace('/login');
+    }
+  };
+
+  // Quick logout function with platform-specific confirmation
   const handleQuickLogout = () => {
-    Alert.alert(
-      'Switch User',
-      'Logout and switch to another user?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          onPress: async () => {
-            await logout();
-            router.replace('/login');
+    if (Platform.OS === 'web') {
+      if (window.confirm('Logout and switch to another user?')) {
+        performLogout();
+      }
+    } else {
+      Alert.alert(
+        'Switch User',
+        'Logout and switch to another user?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Logout',
+            onPress: performLogout,
+            style: 'destructive',
           },
-          style: 'destructive',
-        },
-      ]
-    );
+        ]
+      );
+    }
   };
 
   const loadDashboard = async () => {
