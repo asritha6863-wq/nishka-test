@@ -539,10 +539,11 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
               <View style={styles.totalRetailCard}>
-                <Text style={styles.totalRetailValue}>د.إ {(totalRetailSales.total_sales || 0).toLocaleString()}</Text>
-                <Text style={styles.totalRetailLabel}>
-                  Total Incentives: د.إ {(totalRetailSales.total_incentive || 0).toLocaleString()}
-                </Text>
+                <CurrencyValue value={totalRetailSales.total_sales || 0} size={36} color="#D4AF37" />
+                <View style={styles.totalIncentiveRow}>
+                  <Text style={styles.totalRetailLabel}>Total Incentives: </Text>
+                  <CurrencyValue value={totalRetailSales.total_incentive || 0} size={14} color="#888" />
+                </View>
               </View>
             </View>
 
@@ -589,7 +590,7 @@ export default function Home() {
                       <Text style={styles.storeId}>{store.branch_id}</Text>
                     </View>
                     <View style={styles.storeSales}>
-                      <Text style={styles.storeSalesValue}>د.إ {(store.sales || 0).toLocaleString()}</Text>
+                      <CurrencyValue value={store.sales || 0} size={16} color="#D4AF37" />
                     </View>
                   </View>
                 ))}
@@ -608,7 +609,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <Text style={styles.categoryValue}>د.إ {(cat.sales || 0).toLocaleString()}</Text>
+                      <CurrencyValue value={cat.sales || 0} size={14} color="#D4AF37" />
                     </View>
                   ))}
                 </View>
