@@ -20,53 +20,24 @@ export default function Profile() {
   const performLogout = async () => {
     console.log('Profile: Performing logout...');
     try {
-      // Clear the auth state
+      // Clear the auth state first
       await logout();
       console.log('Profile: Logout completed, navigating to login...');
       
-      if (Platform.OS === 'web') {
-        // Force immediate navigation on web
-        window.location.href = '/login';
-      } else {
-        // For mobile (Expo Go), use router with a slight delay to ensure state is updated
-        setTimeout(() => {
-          router.replace('/login');
-        }, 100);
-      }
+      // Use router.replace which works in all environments including Emergent preview
+      router.replace('/login');
       
     } catch (error) {
       console.error('Profile: Logout error:', error);
-      // Even if logout fails, redirect to login
-      if (Platform.OS === 'web') {
-        window.location.href = '/login';
-      } else {
-        router.replace('/login');
-      }
+      // Even if logout fails, still try to redirect
+      router.replace('/login');
     }
   };
 
   const handleLogout = () => {
-    if (Platform.OS === 'web') {
-      // Web - use confirm dialog
-      const confirmed = window.confirm('Are you sure you want to logout?');
-      if (confirmed) {
-        performLogout();
-      }
-    } else {
-      // Mobile - use React Native Alert
-      Alert.alert(
-        'Logout',
-        'Are you sure you want to logout?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Logout',
-            onPress: performLogout,
-            style: 'destructive',
-          },
-        ]
-      );
-    }
+    // Skip confirmation for simpler and more reliable logout
+    // This ensures it works in all environments including Emergent App Preview
+    performLogout();
   };
 
   return (
