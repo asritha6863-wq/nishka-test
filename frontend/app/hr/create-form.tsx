@@ -37,10 +37,17 @@ interface Question {
   options?: string[];
 }
 
+type SuccessState = {
+  show: boolean;
+  message: string;
+};
+
 export default function CreateForm() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(false);
+  const [successState, setSuccessState] = useState<SuccessState>({ show: false, message: '' });
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   
   const [formData, setFormData] = useState({
     title: '',
