@@ -17,7 +17,7 @@ interface AuthState {
   user: User | null;
   isLoading: boolean;
   isLoggedOut: boolean; // Flag to track logout state
-  setUser: (user: User | null) => void;
+  setUser: (user: User | null) => Promise<void>;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
   resetLogoutFlag: () => void;
