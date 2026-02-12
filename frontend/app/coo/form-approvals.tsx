@@ -160,6 +160,47 @@ export default function FormApprovalScreen() {
     setShowRecallModal(true);
   };
 
+  const openViewModal = (form: Form) => {
+    setSelectedForm(form);
+    setShowViewModal(true);
+  };
+
+  const openEditModal = (form: Form) => {
+    setSelectedForm(form);
+    setEditTitle(form.title);
+    setEditDescription(form.description);
+    setEditQuestions(form.questions || []);
+    setShowEditModal(true);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!selectedForm) return;
+    
+    setActionLoading(selectedForm.form_id);
+    try {
+      await formAPI.updateForm(selectedForm.form_id, {
+        title: editTitle,
+        description: editDescription,
+        questions: editQuestions,
+      });
+      showMessage('success', 'Form updated successfully!');
+      setShowEditModal(false);
+      setSelectedForm(null);
+      loadForms();
+    } catch (error: any) {
+      console.error('Error updating form:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to update form');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const updateQuestion = (index: number, field: string, value: any) => {
+    const updated = [...editQuestions];
+    updated[index] = { ...updated[index], [field]: value };
+    setEditQuestions(updated);
+  };
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'pending_approval': return '#FFA726';
