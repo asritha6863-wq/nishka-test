@@ -121,8 +121,13 @@ export default function Home() {
             <Text style={styles.greeting}>{getGreeting()},</Text>
             <Text style={styles.userName}>{user?.name}</Text>
           </View>
-          <View style={styles.roleContainer}>
-            <Text style={styles.roleText}>{user?.role.toUpperCase()}</Text>
+          <View style={styles.headerRight}>
+            <View style={styles.roleContainer}>
+              <Text style={styles.roleText}>{user?.role.toUpperCase()}</Text>
+            </View>
+            <TouchableOpacity style={styles.logoutBtn} onPress={handleQuickLogout}>
+              <Ionicons name="log-out-outline" size={22} color="#F44336" />
+            </TouchableOpacity>
           </View>
         </View>
 
