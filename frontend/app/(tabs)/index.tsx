@@ -180,7 +180,7 @@ export default function Home() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#D4AF37" />
+          <ActivityIndicator size="large" textColor="#D4AF37" />
           <Text style={styles.loadingText}>Loading Dashboard...</Text>
         </View>
       </SafeAreaView>
@@ -277,11 +277,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Sales</Text>
-                    <CurrencyValue value={salesData.total_sales || 0} size={28} color="#D4AF37" />
+                    <CurrencyValue value={salesData.total_sales || 0} size={28} textColor="#D4AF37" />
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Target</Text>
-                    <CurrencyValue value={salesData.total_target || 0} size={18} color="#fff" />
+                    <CurrencyValue value={salesData.total_target || 0} size={18} textColor="#fff" />
                   </View>
                 </View>
                 
@@ -304,10 +304,10 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>💰 Your Earnings</Text>
               <View style={styles.earningsCard}>
-                <Ionicons name="wallet" size={32} color="#D4AF37" />
+                <Ionicons name="wallet" size={32} textColor="#D4AF37" />
                 <View style={styles.earningsInfo}>
                   <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
-                  <CurrencyValue value={salesData.total_incentive || 0} size={28} color="#4CAF50" />
+                  <CurrencyValue value={salesData.total_incentive || 0} size={28} textColor="#4CAF50" />
                 </View>
               </View>
             </View>
@@ -324,7 +324,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} color="#D4AF37" />
+                      <CurrencyValue value={cat.sales || 0} size={14} textColor="#D4AF37" />
                     </View>
                   ))}
                 </View>
@@ -386,7 +386,7 @@ export default function Home() {
                           >
                             <Text style={styles.rankNumber}>#{i + 1}</Text>
                             <Text style={styles.rankName}>{r.name}</Text>
-                            <CurrencyValue value={r.total_sales || 0} size={14} color="#4CAF50" />
+                            <CurrencyValue value={r.total_sales || 0} size={14} textColor="#4CAF50" />
                           </View>
                       ))}
                     </View>
@@ -407,11 +407,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Store Sales</Text>
-                    <CurrencyValue value={storeSales.total_sales || 0} size={28} color="#D4AF37" />
+                    <CurrencyValue value={storeSales.total_sales || 0} size={28} textColor="#D4AF37" />
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Store Target</Text>
-                    <CurrencyValue value={storeSales.store_target || 0} size={18} color="#fff" />
+                    <CurrencyValue value={storeSales.store_target || 0} size={18} textColor="#fff" />
                   </View>
                 </View>
                 
@@ -441,7 +441,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} color="#D4AF37" />
+                      <CurrencyValue value={cat.sales || 0} size={14} textColor="#D4AF37" />
                     </View>
                   ))}
                 </View>
@@ -499,10 +499,10 @@ export default function Home() {
                       <Text style={styles.employeeId}>{emp.employee_id}</Text>
                     </View>
                     <View style={styles.employeeSales}>
-                      <CurrencyValue value={emp.sales || 0} size={14} color="#D4AF37" />
+                      <CurrencyValue value={emp.sales || 0} size={14} textColor="#D4AF37" />
                       <View style={styles.incentiveContainer}>
                         <Text style={styles.employeeIncentivePlus}>+</Text>
-                        <CurrencyValue value={emp.incentive || 0} size={11} color="#4CAF50" />
+                        <CurrencyValue value={emp.incentive || 0} size={11} textColor="#4CAF50" />
                       </View>
                     </View>
                   </View>
@@ -524,13 +524,13 @@ export default function Home() {
                   onPress={() => router.push('/coo/form-approvals')}
                 >
                   <View style={styles.approvalIconContainer}>
-                    <Ionicons name="document-text" size={28} color="#D4AF37" />
+                    <Ionicons name="document-text" size={28} textColor="#D4AF37" />
                   </View>
                   <View style={styles.approvalContent}>
                     <Text style={styles.approvalTitle}>Review & Approve Forms</Text>
                     <Text style={styles.approvalSubtext}>Approve, reject or recall performance review forms</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={24} color="#888" />
+                  <Ionicons name="chevron-forward" size={24} textColor="#888" />
                 </TouchableOpacity>
               </View>
             )}
@@ -539,10 +539,10 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
               <View style={styles.totalRetailCard}>
-                <CurrencyValue value={totalRetailSales.total_sales || 0} size={36} color="#D4AF37" />
+                <CurrencyValue value={totalRetailSales.total_sales || 0} size={36} textColor="#D4AF37" />
                 <View style={styles.totalIncentiveRow}>
                   <Text style={styles.totalRetailLabel}>Total Incentives: </Text>
-                  <CurrencyValue value={totalRetailSales.total_incentive || 0} size={14} color="#888" />
+                  <CurrencyValue value={totalRetailSales.total_incentive || 0} size={14} textColor="#888" />
                 </View>
               </View>
             </View>
@@ -590,7 +590,7 @@ export default function Home() {
                       <Text style={styles.storeId}>{store.branch_id}</Text>
                     </View>
                     <View style={styles.storeSales}>
-                      <CurrencyValue value={store.sales || 0} size={16} color="#D4AF37" />
+                      <CurrencyValue value={store.sales || 0} size={16} textColor="#D4AF37" />
                     </View>
                   </View>
                 ))}
@@ -609,7 +609,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} color="#D4AF37" />
+                      <CurrencyValue value={cat.sales || 0} size={14} textColor="#D4AF37" />
                     </View>
                   ))}
                 </View>
@@ -701,27 +701,27 @@ export default function Home() {
               <Text style={styles.sectionTitle}>Quick Actions</Text>
               <View style={styles.hrQuickActions}>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/create-user')}>
-                  <Ionicons name="person-add" size={24} color="#D4AF37" />
+                  <Ionicons name="person-add" size={24} textColor="#D4AF37" />
                   <Text style={styles.hrActionText}>Add Employee</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/users')}>
-                  <Ionicons name="people" size={24} color="#D4AF37" />
+                  <Ionicons name="people" size={24} textColor="#D4AF37" />
                   <Text style={styles.hrActionText}>Manage Users</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/forms')}>
-                  <Ionicons name="document-text" size={24} color="#D4AF37" />
+                  <Ionicons name="document-text" size={24} textColor="#D4AF37" />
                   <Text style={styles.hrActionText}>View Forms</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/departments')}>
-                  <Ionicons name="grid" size={24} color="#D4AF37" />
+                  <Ionicons name="grid" size={24} textColor="#D4AF37" />
                   <Text style={styles.hrActionText}>Departments</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/metrics')}>
-                  <Ionicons name="analytics" size={24} color="#D4AF37" />
+                  <Ionicons name="analytics" size={24} textColor="#D4AF37" />
                   <Text style={styles.hrActionText}>Add Metrics</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.hrActionBtn} onPress={() => router.push('/hr/publish-form')}>
-                  <Ionicons name="send" size={24} color="#D4AF37" />
+                  <Ionicons name="send" size={24} textColor="#D4AF37" />
                   <Text style={styles.hrActionText}>Publish Form</Text>
                 </TouchableOpacity>
               </View>
