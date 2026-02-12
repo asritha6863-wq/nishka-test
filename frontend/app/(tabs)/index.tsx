@@ -9,13 +9,16 @@ import {
   RefreshControl,
   Alert,
   Platform,
+  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { dashboardAPI, assessmentAPI, targetAPI } from '../../services/api';
+import { api } from '../../services/api';
 import { useRouter } from 'expo-router';
-import { BarChart } from 'react-native-gifted-charts';
+import { BarChart, PieChart } from 'react-native-gifted-charts';
+
+const screenWidth = Dimensions.get('window').width;
 
 export default function Home() {
   const router = useRouter();
@@ -23,40 +26,31 @@ export default function Home() {
   const logout = useAuthStore((state) => state.logout);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [dashboardData, setDashboardData] = useState<any>(null);
-  const [recentAssessments, setRecentAssessments] = useState<any[]>([]);
-  const [targets, setTargets] = useState<any[]>([]);
+  const [salesData, setSalesData] = useState<any>(null);
+  const [ranking, setRanking] = useState<any>(null);
+  const [storeSales, setStoreSales] = useState<any>(null);
+  const [totalRetailSales, setTotalRetailSales] = useState<any>(null);
+  const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
 
-  // Perform logout action
   const performLogout = async () => {
     try {
       await logout();
       router.replace('/login');
     } catch (error) {
-      console.error('Logout error:', error);
       router.replace('/login');
     }
   };
 
-  // Quick logout function with platform-specific confirmation
   const handleQuickLogout = () => {
     if (Platform.OS === 'web') {
       if (window.confirm('Logout and switch to another user?')) {
         performLogout();
       }
     } else {
-      Alert.alert(
-        'Switch User',
-        'Logout and switch to another user?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Logout',
-            onPress: performLogout,
-            style: 'destructive',
-          },
-        ]
-      );
+      Alert.alert('Switch User', 'Logout?', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Logout', onPress: performLogout, style: 'destructive' },
+      ]);
     }
   };
 
@@ -64,34 +58,29 @@ export default function Home() {
     if (!user) return;
 
     try {
-      let response;
-      if (user.role === 'hr') {
-        response = await dashboardAPI.getHRDashboard();
-      } else if (user.role === 'manager') {
-        response = await dashboardAPI.getManagerDashboard(user.employee_id);
-      } else {
-        response = await dashboardAPI.getEmployeeDashboard(user.employee_id);
-        const assessmentsRes = await assessmentAPI.getEmployeeAssessments(user.employee_id);
-        setRecentAssessments(assessmentsRes.data.slice(0, 3));
-      }
-      setDashboardData(response.data);
+      const role = user.role;
       
-      // Load targets for the current month (for employees, managers, directors)
-      if (['employee', 'manager', 'director', 'hod'].includes(user.role)) {
-        try {
-          const currentMonth = new Date().getMonth() + 1;
-          const currentYear = new Date().getFullYear();
-          const targetsRes = await targetAPI.getEmployeeTargets(user.employee_id);
-          // Filter for current month/year
-          const currentTargets = targetsRes.data.filter((t: any) => 
-            t.month === currentMonth && t.year === currentYear
-          );
-          setTargets(currentTargets);
-        } catch (err) {
-          console.log('No targets found');
-          setTargets([]);
-        }
+      // Employee & Manager Dashboard
+      if (['employee', 'manager'].includes(role)) {
+        const salesRes = await api.get(`/sales/employee/${user.employee_id}?period=${period}`);
+        setSalesData(salesRes.data);
+        
+        const rankingRes = await api.get(`/sales/team-ranking/${user.employee_id}`);
+        setRanking(rankingRes.data);
       }
+      
+      // Director Dashboard - Store Sales
+      if (role === 'director' && user.branch_id) {
+        const storeRes = await api.get(`/sales/store/${user.branch_id}?period=${period}`);
+        setStoreSales(storeRes.data);
+      }
+      
+      // COO/HOD/Chairman - Total Retail Sales
+      if (['coo', 'hod', 'chairman', 'hr'].includes(role)) {
+        const totalRes = await api.get(`/sales/total-retail?period=${period}`);
+        setTotalRetailSales(totalRes.data);
+      }
+      
     } catch (error) {
       console.error('Error loading dashboard:', error);
     } finally {
@@ -102,7 +91,7 @@ export default function Home() {
 
   useEffect(() => {
     loadDashboard();
-  }, [user]);
+  }, [user, period]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -112,41 +101,57 @@ export default function Home() {
   const getGreeting = () => {
     const hour = new Date().getHours();
     if (hour < 12) return 'Good Morning';
-    if (hour < 18) return 'Good Afternoon';
+    if (hour < 17) return 'Good Afternoon';
     return 'Good Evening';
   };
 
-  const getMonthName = (month: number) => {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return months[month - 1];
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved': return '#4CAF50';
-      case 'submitted': return '#FF9800';
-      case 'rejected': return '#F44336';
-      default: return '#666';
-    }
-  };
+  // Check if user can see period filters (Director, COO, HOD, Chairman)
+  const canSeePeriodFilters = ['director', 'coo', 'hod', 'chairman'].includes(user?.role || '');
 
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#D4AF37" />
+          <Text style={styles.loadingText}>Loading Dashboard...</Text>
         </View>
       </SafeAreaView>
     );
   }
 
+  // Prepare chart data
+  const prepareSalesChartData = () => {
+    if (!salesData?.daily_breakdown) return [];
+    return salesData.daily_breakdown.slice(-7).map((d: any) => ({
+      value: d.sales / 1000, // In thousands
+      label: d.date.slice(-2), // Just day number
+      frontColor: '#D4AF37',
+    }));
+  };
+
+  const prepareStoreSalesChartData = () => {
+    if (!storeSales?.employee_breakdown) return [];
+    return storeSales.employee_breakdown.slice(0, 5).map((e: any, i: number) => ({
+      value: e.sales / 1000,
+      label: e.name?.split(' ')[0] || `E${i+1}`,
+      frontColor: i === 0 ? '#D4AF37' : i === 1 ? '#C0C0C0' : '#CD7F32',
+    }));
+  };
+
+  const prepareTotalRetailChartData = () => {
+    if (!totalRetailSales?.store_breakdown) return [];
+    return totalRetailSales.store_breakdown.slice(0, 6).map((s: any, i: number) => ({
+      value: s.sales / 1000,
+      label: s.branch_name?.substring(0, 6) || `Store${i+1}`,
+      frontColor: '#D4AF37',
+    }));
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
         style={styles.scrollView}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D4AF37" />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D4AF37" />}
       >
         {/* Header */}
         <View style={styles.header}>
@@ -156,7 +161,7 @@ export default function Home() {
           </View>
           <View style={styles.headerRight}>
             <View style={styles.roleContainer}>
-              <Text style={styles.roleText}>{user?.role.toUpperCase()}</Text>
+              <Text style={styles.roleText}>{user?.role?.toUpperCase()}</Text>
             </View>
             <TouchableOpacity style={styles.logoutBtn} onPress={handleQuickLogout}>
               <Ionicons name="log-out-outline" size={22} color="#F44336" />
@@ -164,196 +169,269 @@ export default function Home() {
           </View>
         </View>
 
-        {/* Employee Dashboard */}
-        {user?.role === 'employee' && dashboardData && (
-          <>
-            {/* Stats Cards */}
-            <View style={styles.statsContainer}>
-              <View style={styles.statCard}>
-                <Ionicons name="trophy" size={32} color="#D4AF37" />
-                <Text style={styles.statValue}>{dashboardData.year_average || 0}</Text>
-                <Text style={styles.statLabel}>Avg Score</Text>
-              </View>
-              <View style={styles.statCard}>
-                <Ionicons name="checkmark-circle" size={32} color="#4CAF50" />
-                <Text style={styles.statValue}>{dashboardData.approved_count || 0}</Text>
-                <Text style={styles.statLabel}>Approved</Text>
-              </View>
-              <View style={styles.statCard}>
-                <Ionicons name="document-text" size={32} color="#2196F3" />
-                <Text style={styles.statValue}>{dashboardData.total_assessments || 0}</Text>
-                <Text style={styles.statLabel}>Assessments</Text>
-              </View>
-            </View>
-
-            {/* Monthly Targets Section */}
-            {targets.length > 0 && (
-              <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>🎯 Monthly Targets</Text>
-                  <Text style={styles.monthLabel}>
-                    {new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}
-                  </Text>
-                </View>
-                <View style={styles.targetsCard}>
-                  {targets.map((target, index) => (
-                    <View key={target.id || index} style={styles.targetRow}>
-                      <View style={styles.targetInfo}>
-                        <Ionicons name="flag" size={20} color="#D4AF37" />
-                        <Text style={styles.targetLabel}>
-                          Target {index + 1}
-                        </Text>
-                      </View>
-                      <View style={styles.targetValueContainer}>
-                        <Text style={styles.targetValue}>
-                          ₹{target.target_value?.toLocaleString() || '0'}
-                        </Text>
-                        <Text style={styles.targetSubtext}>to achieve</Text>
-                      </View>
-                    </View>
-                  ))}
-                  <View style={styles.targetNote}>
-                    <Ionicons name="information-circle-outline" size={16} color="#888" />
-                    <Text style={styles.targetNoteText}>
-                      Weekly achievements will be updated from ERP/backend
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            )}
-
-            {targets.length === 0 && (
-              <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>🎯 Monthly Targets</Text>
-                </View>
-                <View style={styles.noTargetsCard}>
-                  <Ionicons name="flag-outline" size={32} color="#888" />
-                  <Text style={styles.noTargetsText}>No targets set for this month</Text>
-                  <Text style={styles.noTargetsSubtext}>Contact HR to set your monthly targets</Text>
-                </View>
-              </View>
-            )}
-
-            {/* Performance Breakdown */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Performance Overview</Text>
-              <View style={styles.performanceCard}>
-                <View style={styles.performanceRow}>
-                  <Text style={styles.performanceLabel}>Quantitative</Text>
-                  <Text style={styles.performanceValue}>{dashboardData.quantitative_average || 0}/70</Text>
-                </View>
-                <View style={styles.progressBar}>
-                  <View style={[styles.progressFill, { width: `${((dashboardData.quantitative_average || 0) / 70) * 100}%` }]} />
-                </View>
-                <View style={styles.performanceRow}>
-                  <Text style={styles.performanceLabel}>Qualitative</Text>
-                  <Text style={styles.performanceValue}>{dashboardData.qualitative_average || 0}/30</Text>
-                </View>
-                <View style={styles.progressBar}>
-                  <View style={[styles.progressFill, { width: `${((dashboardData.qualitative_average || 0) / 30) * 100}%`, backgroundColor: '#9C27B0' }]} />
-                </View>
-              </View>
-            </View>
-
-            {/* Recent Assessments */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Recent Assessments</Text>
-                <TouchableOpacity onPress={() => router.push('/assessments')}>
-                  <Text style={styles.viewAllText}>View All</Text>
-                </TouchableOpacity>
-              </View>
-              {recentAssessments.map((assessment) => (
-                <View key={assessment.id} style={styles.assessmentCard}>
-                  <View style={styles.assessmentHeader}>
-                    <Text style={styles.assessmentMonth}>{getMonthName(assessment.month)} {assessment.year}</Text>
-                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(assessment.status) }]}>
-                      <Text style={styles.statusText}>{assessment.status.toUpperCase()}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.assessmentScore}>Score: {assessment.total_score}/100</Text>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        {/* Manager Dashboard */}
-        {user?.role === 'manager' && dashboardData && (
-          <>
-            <View style={styles.statsContainer}>
-              <View style={styles.statCard}>
-                <Ionicons name="people" size={32} color="#D4AF37" />
-                <Text style={styles.statValue}>{dashboardData.team_size || 0}</Text>
-                <Text style={styles.statLabel}>Team Size</Text>
-              </View>
-              <View style={styles.statCard}>
-                <Ionicons name="time" size={32} color="#FF9800" />
-                <Text style={styles.statValue}>{dashboardData.pending_reviews || 0}</Text>
-                <Text style={styles.statLabel}>Pending</Text>
-              </View>
-              <View style={styles.statCard}>
-                <Ionicons name="checkmark-done" size={32} color="#4CAF50" />
-                <Text style={styles.statValue}>{dashboardData.approved_count || 0}</Text>
-                <Text style={styles.statLabel}>Approved</Text>
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Action Required</Text>
+        {/* Period Filter - Only for Director, COO, HOD, Chairman */}
+        {canSeePeriodFilters && (
+          <View style={styles.periodFilter}>
+            {(['day', 'month', 'year'] as const).map((p) => (
               <TouchableOpacity
-                style={styles.actionButton}
-                onPress={() => router.push('/team')}
+                key={p}
+                style={[styles.periodBtn, period === p && styles.periodBtnActive]}
+                onPress={() => setPeriod(p)}
               >
-                <Ionicons name="document-text" size={24} color="#fff" />
-                <Text style={styles.actionButtonText}>Review {dashboardData.pending_reviews} Assessments</Text>
-                <Ionicons name="chevron-forward" size={24} color="#fff" />
+                <Text style={[styles.periodBtnText, period === p && styles.periodBtnTextActive]}>
+                  {p.charAt(0).toUpperCase() + p.slice(1)}
+                </Text>
               </TouchableOpacity>
-            </View>
-          </>
+            ))}
+          </View>
         )}
 
-        {/* HR Dashboard */}
-        {user?.role === 'hr' && dashboardData && (
+        {/* ============ EMPLOYEE DASHBOARD ============ */}
+        {['employee', 'manager'].includes(user?.role || '') && salesData && (
           <>
-            <View style={styles.statsContainer}>
-              <View style={styles.statCard}>
-                <Ionicons name="people" size={32} color="#D4AF37" />
-                <Text style={styles.statValue}>{dashboardData.total_employees || 0}</Text>
-                <Text style={styles.statLabel}>Employees</Text>
-              </View>
-              <View style={styles.statCard}>
-                <Ionicons name="person" size={32} color="#2196F3" />
-                <Text style={styles.statValue}>{dashboardData.total_managers || 0}</Text>
-                <Text style={styles.statLabel}>Managers</Text>
-              </View>
-              <View style={styles.statCard}>
-                <Ionicons name="trending-up" size={32} color="#4CAF50" />
-                <Text style={styles.statValue}>{dashboardData.average_performance || 0}</Text>
-                <Text style={styles.statLabel}>Avg Perf</Text>
+            {/* Achievement Overview */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📊 Your Performance</Text>
+              <View style={styles.achievementCard}>
+                <View style={styles.achievementRow}>
+                  <View style={styles.achievementItem}>
+                    <Text style={styles.achievementLabel}>Total Sales</Text>
+                    <Text style={styles.achievementValue}>₹{(salesData.total_sales || 0).toLocaleString()}</Text>
+                  </View>
+                  <View style={styles.achievementItem}>
+                    <Text style={styles.achievementLabel}>Target</Text>
+                    <Text style={styles.achievementValueSmall}>₹{(salesData.total_target || 0).toLocaleString()}</Text>
+                  </View>
+                </View>
+                
+                {/* Progress Bar */}
+                <View style={styles.progressContainer}>
+                  <View style={styles.progressBar}>
+                    <View 
+                      style={[
+                        styles.progressFill, 
+                        { width: `${Math.min(salesData.achievement_percentage || 0, 100)}%` }
+                      ]} 
+                    />
+                  </View>
+                  <Text style={styles.progressText}>{salesData.achievement_percentage || 0}% Achieved</Text>
+                </View>
               </View>
             </View>
 
+            {/* Earnings Card */}
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>System Overview</Text>
-              <View style={styles.hrCard}>
-                <View style={styles.hrRow}>
-                  <Text style={styles.hrLabel}>Total Assessments</Text>
-                  <Text style={styles.hrValue}>{dashboardData.total_assessments || 0}</Text>
+              <Text style={styles.sectionTitle}>💰 Your Earnings</Text>
+              <View style={styles.earningsCard}>
+                <Ionicons name="wallet" size={32} color="#D4AF37" />
+                <View style={styles.earningsInfo}>
+                  <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
+                  <Text style={styles.earningsValue}>₹{(salesData.total_incentive || 0).toLocaleString()}</Text>
                 </View>
-                <View style={styles.hrRow}>
-                  <Text style={styles.hrLabel}>Approved</Text>
-                  <Text style={[styles.hrValue, { color: '#4CAF50' }]}>{dashboardData.approved_assessments || 0}</Text>
+              </View>
+            </View>
+
+            {/* Sales Chart */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📈 Daily Sales (Last 7 Days)</Text>
+              <View style={styles.chartCard}>
+                {salesData.daily_breakdown?.length > 0 ? (
+                  <BarChart
+                    data={prepareSalesChartData()}
+                    barWidth={28}
+                    spacing={16}
+                    roundedTop
+                    hideRules
+                    xAxisThickness={0}
+                    yAxisThickness={0}
+                    yAxisTextStyle={{ color: '#888', fontSize: 10 }}
+                    xAxisLabelTextStyle={{ color: '#888', fontSize: 10 }}
+                    noOfSections={4}
+                    maxValue={Math.max(...prepareSalesChartData().map((d: any) => d.value)) * 1.2}
+                    isAnimated
+                  />
+                ) : (
+                  <Text style={styles.noDataText}>No sales data available</Text>
+                )}
+                <Text style={styles.chartNote}>Values in ₹ thousands</Text>
+              </View>
+            </View>
+
+            {/* Team Ranking */}
+            {ranking && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>🏆 Team Ranking</Text>
+                <View style={styles.rankingCard}>
+                  <View style={styles.yourRank}>
+                    <Text style={styles.yourRankLabel}>Your Rank</Text>
+                    <Text style={styles.yourRankValue}>#{ranking.rank}</Text>
+                    <Text style={styles.yourRankTotal}>of {ranking.total_team_members} members</Text>
+                  </View>
+                  <View style={styles.rankingList}>
+                    {ranking.team_rankings?.slice(0, 5).map((r: any, i: number) => (
+                      <View 
+                        key={r.employee_id} 
+                        style={[
+                          styles.rankItem,
+                          r.employee_id === user?.employee_id && styles.rankItemHighlight
+                        ]}
+                      >
+                        <Text style={styles.rankNumber}>#{i + 1}</Text>
+                        <Text style={styles.rankName}>{r.name}</Text>
+                        <Text style={styles.rankSales}>₹{(r.total_sales || 0).toLocaleString()}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </View>
-                <View style={styles.hrRow}>
-                  <Text style={styles.hrLabel}>Pending Reviews</Text>
-                  <Text style={[styles.hrValue, { color: '#FF9800' }]}>{dashboardData.pending_reviews || 0}</Text>
+              </View>
+            )}
+          </>
+        )}
+
+        {/* ============ DIRECTOR DASHBOARD ============ */}
+        {user?.role === 'director' && storeSales && (
+          <>
+            {/* Store Overview */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>🏪 Store Performance - {storeSales.branch_name}</Text>
+              <View style={styles.achievementCard}>
+                <View style={styles.achievementRow}>
+                  <View style={styles.achievementItem}>
+                    <Text style={styles.achievementLabel}>Total Store Sales</Text>
+                    <Text style={styles.achievementValue}>₹{(storeSales.total_sales || 0).toLocaleString()}</Text>
+                  </View>
+                  <View style={styles.achievementItem}>
+                    <Text style={styles.achievementLabel}>Store Target</Text>
+                    <Text style={styles.achievementValueSmall}>₹{(storeSales.store_target || 0).toLocaleString()}</Text>
+                  </View>
                 </View>
+                
+                <View style={styles.progressContainer}>
+                  <View style={styles.progressBar}>
+                    <View 
+                      style={[
+                        styles.progressFill, 
+                        { width: `${Math.min(storeSales.achievement_percentage || 0, 100)}%` }
+                      ]} 
+                    />
+                  </View>
+                  <Text style={styles.progressText}>{storeSales.achievement_percentage || 0}% Achieved</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Employee Performance Chart */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>👥 Employee Sales (Top 5)</Text>
+              <View style={styles.chartCard}>
+                {storeSales.employee_breakdown?.length > 0 ? (
+                  <BarChart
+                    data={prepareStoreSalesChartData()}
+                    barWidth={35}
+                    spacing={20}
+                    roundedTop
+                    hideRules
+                    xAxisThickness={0}
+                    yAxisThickness={0}
+                    yAxisTextStyle={{ color: '#888', fontSize: 10 }}
+                    xAxisLabelTextStyle={{ color: '#888', fontSize: 10 }}
+                    noOfSections={4}
+                    isAnimated
+                  />
+                ) : (
+                  <Text style={styles.noDataText}>No employee data</Text>
+                )}
+                <Text style={styles.chartNote}>Values in ₹ thousands</Text>
+              </View>
+            </View>
+
+            {/* Employee Breakdown List */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📋 All Employee Sales</Text>
+              <View style={styles.employeeList}>
+                {storeSales.employee_breakdown?.map((emp: any, i: number) => (
+                  <View key={emp.employee_id} style={styles.employeeItem}>
+                    <View style={styles.employeeRank}>
+                      <Text style={styles.employeeRankText}>#{i + 1}</Text>
+                    </View>
+                    <View style={styles.employeeInfo}>
+                      <Text style={styles.employeeName}>{emp.name}</Text>
+                      <Text style={styles.employeeId}>{emp.employee_id}</Text>
+                    </View>
+                    <View style={styles.employeeSales}>
+                      <Text style={styles.employeeSalesValue}>₹{(emp.sales || 0).toLocaleString()}</Text>
+                      <Text style={styles.employeeIncentive}>+₹{(emp.incentive || 0).toLocaleString()}</Text>
+                    </View>
+                  </View>
+                ))}
               </View>
             </View>
           </>
         )}
+
+        {/* ============ COO/HOD/CHAIRMAN DASHBOARD ============ */}
+        {['coo', 'hod', 'chairman', 'hr'].includes(user?.role || '') && totalRetailSales && (
+          <>
+            {/* Total Retail Overview */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
+              <View style={styles.totalRetailCard}>
+                <Text style={styles.totalRetailValue}>₹{(totalRetailSales.total_sales || 0).toLocaleString()}</Text>
+                <Text style={styles.totalRetailLabel}>
+                  Total Incentives: ₹{(totalRetailSales.total_incentive || 0).toLocaleString()}
+                </Text>
+              </View>
+            </View>
+
+            {/* Store Performance Chart */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📊 Store-wise Sales</Text>
+              <View style={styles.chartCard}>
+                {totalRetailSales.store_breakdown?.length > 0 ? (
+                  <BarChart
+                    data={prepareTotalRetailChartData()}
+                    barWidth={30}
+                    spacing={15}
+                    roundedTop
+                    hideRules
+                    xAxisThickness={0}
+                    yAxisThickness={0}
+                    yAxisTextStyle={{ color: '#888', fontSize: 10 }}
+                    xAxisLabelTextStyle={{ color: '#888', fontSize: 9 }}
+                    noOfSections={4}
+                    isAnimated
+                  />
+                ) : (
+                  <Text style={styles.noDataText}>No store data</Text>
+                )}
+                <Text style={styles.chartNote}>Values in ₹ thousands</Text>
+              </View>
+            </View>
+
+            {/* Store Breakdown List */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>🏪 All Stores Performance</Text>
+              <View style={styles.storeList}>
+                {totalRetailSales.store_breakdown?.map((store: any, i: number) => (
+                  <View key={store.branch_id} style={styles.storeItem}>
+                    <View style={[styles.storeRank, i === 0 && styles.storeRankGold]}>
+                      <Text style={styles.storeRankText}>#{i + 1}</Text>
+                    </View>
+                    <View style={styles.storeInfo}>
+                      <Text style={styles.storeName}>{store.branch_name}</Text>
+                      <Text style={styles.storeId}>{store.branch_id}</Text>
+                    </View>
+                    <View style={styles.storeSales}>
+                      <Text style={styles.storeSalesValue}>₹{(store.sales || 0).toLocaleString()}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </>
+        )}
+
+        <View style={{ height: 40 }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -362,26 +440,50 @@ export default function Home() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
-  },
-  scrollView: {
-    flex: 1,
+    backgroundColor: '#0a0a1a',
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  loadingText: {
+    color: '#888',
+    marginTop: 12,
+  },
+  scrollView: {
+    flex: 1,
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 24,
+    padding: 20,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+  },
+  greeting: {
+    fontSize: 14,
+    color: '#888',
+  },
+  userName: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  roleContainer: {
+    backgroundColor: '#D4AF37',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  roleText: {
+    color: '#0a0a1a',
+    fontWeight: 'bold',
+    fontSize: 12,
   },
   logoutBtn: {
     width: 40,
@@ -393,247 +495,298 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#F44336',
   },
-  greeting: {
-    fontSize: 16,
-    color: '#999',
-  },
-  userName: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginTop: 4,
-  },
-  roleContainer: {
-    backgroundColor: '#D4AF37',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  roleText: {
-    color: '#1a1a2e',
-    fontWeight: 'bold',
-    fontSize: 12,
-  },
-  statsContainer: {
+  periodFilter: {
     flexDirection: 'row',
-    paddingHorizontal: 24,
-    marginBottom: 24,
-    gap: 12,
+    paddingHorizontal: 20,
+    marginBottom: 16,
+    gap: 10,
   },
-  statCard: {
+  periodBtn: {
     flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
     backgroundColor: '#16213e',
-    padding: 16,
-    borderRadius: 16,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#2a3f5f',
   },
-  statValue: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginTop: 8,
+  periodBtnActive: {
+    backgroundColor: '#D4AF37',
+    borderColor: '#D4AF37',
   },
-  statLabel: {
-    fontSize: 12,
-    color: '#999',
-    marginTop: 4,
+  periodBtnText: {
+    color: '#888',
+    fontWeight: '600',
+  },
+  periodBtnTextActive: {
+    color: '#0a0a1a',
   },
   section: {
-    paddingHorizontal: 24,
-    marginBottom: 24,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
+    paddingHorizontal: 20,
+    marginBottom: 20,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
     color: '#fff',
-    marginBottom: 16,
+    marginBottom: 12,
   },
-  viewAllText: {
-    color: '#D4AF37',
-    fontSize: 14,
-  },
-  performanceCard: {
+  achievementCard: {
     backgroundColor: '#16213e',
-    padding: 20,
     borderRadius: 16,
+    padding: 20,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: '#D4AF37',
   },
-  performanceRow: {
+  achievementRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: 16,
   },
-  performanceLabel: {
-    fontSize: 14,
-    color: '#999',
+  achievementItem: {
+    alignItems: 'center',
   },
-  performanceValue: {
-    fontSize: 14,
+  achievementLabel: {
+    color: '#888',
+    fontSize: 12,
+    marginBottom: 4,
+  },
+  achievementValue: {
+    color: '#D4AF37',
+    fontSize: 28,
     fontWeight: 'bold',
+  },
+  achievementValueSmall: {
     color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  progressContainer: {
+    marginTop: 8,
   },
   progressBar: {
-    height: 8,
+    height: 12,
     backgroundColor: '#2a3f5f',
-    borderRadius: 4,
+    borderRadius: 6,
     overflow: 'hidden',
-    marginBottom: 16,
   },
   progressFill: {
     height: '100%',
     backgroundColor: '#D4AF37',
-  },
-  assessmentCard: {
-    backgroundColor: '#16213e',
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#2a3f5f',
-  },
-  assessmentHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  assessmentMonth: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#fff',
-  },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
     borderRadius: 6,
   },
-  statusText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  assessmentScore: {
-    fontSize: 14,
+  progressText: {
     color: '#D4AF37',
+    fontSize: 14,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    marginTop: 8,
   },
-  actionButton: {
-    backgroundColor: '#D4AF37',
+  earningsCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 20,
-    borderRadius: 12,
-  },
-  actionButtonText: {
-    flex: 1,
-    marginLeft: 12,
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#1a1a2e',
-  },
-  hrCard: {
     backgroundColor: '#16213e',
-    padding: 20,
     borderRadius: 16,
+    padding: 20,
+    gap: 16,
     borderWidth: 1,
     borderColor: '#2a3f5f',
   },
-  hrRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
+  earningsInfo: {
+    flex: 1,
+  },
+  earningsLabel: {
+    color: '#888',
+    fontSize: 12,
+  },
+  earningsValue: {
+    color: '#4CAF50',
+    fontSize: 28,
+    fontWeight: 'bold',
+  },
+  chartCard: {
+    backgroundColor: '#16213e',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  chartNote: {
+    color: '#666',
+    fontSize: 10,
+    textAlign: 'center',
+    marginTop: 8,
+  },
+  noDataText: {
+    color: '#888',
+    textAlign: 'center',
+    padding: 40,
+  },
+  rankingCard: {
+    backgroundColor: '#16213e',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#2a3f5f',
+  },
+  yourRank: {
+    alignItems: 'center',
+    paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#2a3f5f',
+    marginBottom: 16,
   },
-  hrLabel: {
-    fontSize: 14,
-    color: '#999',
+  yourRankLabel: {
+    color: '#888',
+    fontSize: 12,
   },
-  hrValue: {
-    fontSize: 16,
+  yourRankValue: {
+    color: '#D4AF37',
+    fontSize: 48,
     fontWeight: 'bold',
+  },
+  yourRankTotal: {
+    color: '#888',
+    fontSize: 12,
+  },
+  rankingList: {
+    gap: 8,
+  },
+  rankItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    backgroundColor: '#0a0a1a',
+    borderRadius: 8,
+  },
+  rankItemHighlight: {
+    backgroundColor: '#D4AF37',
+  },
+  rankNumber: {
+    width: 40,
+    color: '#D4AF37',
+    fontWeight: 'bold',
+  },
+  rankName: {
+    flex: 1,
     color: '#fff',
   },
-  // Targets section styles
-  monthLabel: {
-    fontSize: 12,
-    color: '#D4AF37',
-    fontWeight: '500',
+  rankSales: {
+    color: '#4CAF50',
+    fontWeight: 'bold',
   },
-  targetsCard: {
+  totalRetailCard: {
     backgroundColor: '#16213e',
-    padding: 16,
     borderRadius: 16,
-    borderWidth: 1,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 2,
     borderColor: '#D4AF37',
   },
-  targetRow: {
+  totalRetailValue: {
+    color: '#D4AF37',
+    fontSize: 36,
+    fontWeight: 'bold',
+  },
+  totalRetailLabel: {
+    color: '#888',
+    fontSize: 14,
+    marginTop: 8,
+  },
+  employeeList: {
+    backgroundColor: '#16213e',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  employeeItem: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    padding: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#2a3f5f',
   },
-  targetInfo: {
-    flexDirection: 'row',
+  employeeRank: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#D4AF37',
     alignItems: 'center',
-    gap: 10,
+    justifyContent: 'center',
   },
-  targetLabel: {
-    fontSize: 14,
+  employeeRankText: {
+    color: '#0a0a1a',
+    fontWeight: 'bold',
+    fontSize: 12,
+  },
+  employeeInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  employeeName: {
     color: '#fff',
-    fontWeight: '500',
+    fontWeight: '600',
   },
-  targetValueContainer: {
+  employeeId: {
+    color: '#888',
+    fontSize: 11,
+  },
+  employeeSales: {
     alignItems: 'flex-end',
   },
-  targetValue: {
-    fontSize: 20,
-    fontWeight: 'bold',
+  employeeSalesValue: {
     color: '#D4AF37',
+    fontWeight: 'bold',
   },
-  targetSubtext: {
+  employeeIncentive: {
+    color: '#4CAF50',
     fontSize: 11,
-    color: '#888',
   },
-  targetNote: {
+  storeList: {
+    backgroundColor: '#16213e',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  storeItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 12,
-    paddingTop: 12,
+    padding: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a3f5f',
   },
-  targetNoteText: {
-    fontSize: 12,
-    color: '#888',
-    flex: 1,
-  },
-  noTargetsCard: {
-    backgroundColor: '#16213e',
-    padding: 24,
-    borderRadius: 16,
+  storeRank: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#2a3f5f',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#2a3f5f',
+    justifyContent: 'center',
   },
-  noTargetsText: {
-    fontSize: 16,
+  storeRankGold: {
+    backgroundColor: '#D4AF37',
+  },
+  storeRankText: {
     color: '#fff',
-    marginTop: 12,
-  },
-  noTargetsSubtext: {
+    fontWeight: 'bold',
     fontSize: 12,
+  },
+  storeInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  storeName: {
+    color: '#fff',
+    fontWeight: '600',
+  },
+  storeId: {
     color: '#888',
-    marginTop: 4,
+    fontSize: 11,
+  },
+  storeSales: {
+    alignItems: 'flex-end',
+  },
+  storeSalesValue: {
+    color: '#D4AF37',
+    fontWeight: 'bold',
+    fontSize: 16,
   },
 });
