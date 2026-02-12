@@ -47,6 +47,12 @@ export default function HRPanel() {
 
   useEffect(() => { loadDashboard(); }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadDashboard();
+    }, [])
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     loadDashboard();
