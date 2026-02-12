@@ -58,6 +58,18 @@ export const formAPI = {
   publishForm: (form_id: string, data: any, assigned_by: string) => 
     api.post(`/forms/${form_id}/publish?assigned_by=${assigned_by}`, data),
   getAssignments: (form_id: string) => api.get(`/forms/${form_id}/assignments`),
+  
+  // Approval workflow APIs
+  submitForApproval: (form_id: string, submitted_by: string) =>
+    api.post(`/forms/${form_id}/submit-for-approval?submitted_by=${submitted_by}`),
+  getPendingApprovals: (coo_id: string) =>
+    api.get(`/forms/pending-approval?coo_id=${coo_id}`),
+  approveForm: (form_id: string, coo_id: string, action: 'approve' | 'reject', reason?: string) =>
+    api.post(`/forms/${form_id}/approval?coo_id=${coo_id}`, { action, reason }),
+  recallForm: (form_id: string, coo_id: string, reason?: string) =>
+    api.post(`/forms/${form_id}/recall?coo_id=${coo_id}`, { reason }),
+  resubmitForm: (form_id: string, submitted_by: string) =>
+    api.post(`/forms/${form_id}/resubmit?submitted_by=${submitted_by}`),
 };
 
 // Response API
