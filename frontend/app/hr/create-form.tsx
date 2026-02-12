@@ -138,6 +138,25 @@ export default function CreateForm() {
         <Text style={styles.headerTitle}>Create New Form</Text>
       </View>
 
+      {/* Success Message */}
+      {successState.show && (
+        <View style={styles.successBanner}>
+          <Ionicons name="checkmark-circle" size={24} color="#4CAF50" />
+          <Text style={styles.successText}>{successState.message}</Text>
+        </View>
+      )}
+
+      {/* Error Message */}
+      {errorMessage && (
+        <View style={styles.errorBanner}>
+          <Ionicons name="alert-circle" size={24} color="#F44336" />
+          <Text style={styles.errorText}>{errorMessage}</Text>
+          <TouchableOpacity onPress={() => setErrorMessage(null)}>
+            <Ionicons name="close" size={20} color="#F44336" />
+          </TouchableOpacity>
+        </View>
+      )}
+
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
