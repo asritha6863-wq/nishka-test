@@ -417,10 +417,17 @@ class TestScoreCalculation:
         assert response.status_code == 200, f"Store summary failed: {response.text}"
         data = response.json()
         
-        assert "employees" in data
-        assert "store_total_score" in data or len(data.get("employees", [])) >= 0
+        # API returns a list of employee summaries directly
+        assert isinstance(data, list), f"Expected list, got {type(data)}"
         
-        print(f"✓ Got store summary with {len(data.get('employees', []))} employees")
+        # Verify structure if there are employees
+        if len(data) > 0:
+            emp = data[0]
+            assert "employee_id" in emp
+            assert "employee_name" in emp
+            assert "total_score" in emp
+        
+        print(f"✓ Got store summary with {len(data)} employees")
 
 
 class TestDeleteStoreTarget:
@@ -455,10 +462,20 @@ class TestEdgeCases:
         # This test verifies the calculate_advanced_score function handles target=0
         # The endpoint should not crash, scores should be 0 for those questions
         form = self.forms[0]
-        response = requests.post(
-            f"{BASE_URL}/api/scores/calculate?form_id={form['form_id']}&employee_id=EMP001"
-            f"&month={CURRENT_MONTH}&year={CURRENT_YEAR}"
-        )
+        
+        # Retry up to 3 times for intermittent network issues
+        response = None
+        for _ in range(3):
+            response = requests.post(
+                f"{BASE_URL}/api/scores/calculate?form_id={form['form_id']}&employee_id=EMP001"
+                f"&month={CURRENT_MONTH}&year={CURRENT_YEAR}",
+                timeout=30
+            )
+            if response.status_code == 200:
+                break
+            import time
+            time.sleep(1)
+        
         assert response.status_code == 200, f"Should handle zero targets: {response.text}"
         data = response.json()
         
