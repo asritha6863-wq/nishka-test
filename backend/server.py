@@ -237,9 +237,41 @@ class SalesAchievement(BaseModel):
     branch_id: str
     date: datetime
     sales_amount: float
-    category: str  # gold, studded, investment, etc.
+    category: str  # gold, diamond, platinum, silver, studded, investment, etc.
     incentive_earned: float = 0.0
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+# Product Categories (synced from ERP or manually added)
+class ProductCategory(BaseModel):
+    id: Optional[str] = None
+    category_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str  # Gold, Diamond, Platinum, Silver, etc.
+    display_name: str
+    color: str = "#D4AF37"  # For UI display
+    is_active: bool = True
+    sort_order: int = 0
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+# Additional Metrics (Google Reviews, Leads, etc. - entered by HR)
+class AdditionalMetric(BaseModel):
+    id: Optional[str] = None
+    metric_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    employee_id: str
+    branch_id: Optional[str] = None
+    metric_type: str  # "google_review", "lead", "customer_feedback", etc.
+    value: float  # Rating for reviews, count for leads
+    details: Optional[str] = None  # Additional notes
+    date: datetime
+    entered_by: str  # HR employee_id who entered this
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class AdditionalMetricCreate(BaseModel):
+    employee_id: str
+    branch_id: Optional[str] = None
+    metric_type: str
+    value: float
+    details: Optional[str] = None
+    date: datetime
 
 # ============ Helper Functions ============
 
