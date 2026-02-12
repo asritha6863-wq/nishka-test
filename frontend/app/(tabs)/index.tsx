@@ -377,17 +377,17 @@ export default function Home() {
                     <View style={styles.rankingList}>
                       <Text style={styles.rankingListTitle}>Team Performance</Text>
                       {ranking.team_rankings?.slice(0, 5).map((r: any, i: number) => (
-                        <View 
-                          key={r.employee_id} 
-                          style={[
-                            styles.rankItem,
-                            r.employee_id === user?.employee_id && styles.rankItemHighlight
-                          ]}
-                        >
-                          <Text style={styles.rankNumber}>#{i + 1}</Text>
-                          <Text style={styles.rankName}>{r.name}</Text>
-                          <Text style={styles.rankSales}>د.إ {(r.total_sales || 0).toLocaleString()}</Text>
-                        </View>
+                          <View 
+                            key={r.employee_id} 
+                            style={[
+                              styles.rankItem,
+                              r.employee_id === user?.employee_id && styles.rankItemHighlight
+                            ]}
+                          >
+                            <Text style={styles.rankNumber}>#{i + 1}</Text>
+                            <Text style={styles.rankName}>{r.name}</Text>
+                            <CurrencyValue value={r.total_sales || 0} size={14} color="#4CAF50" />
+                          </View>
                       ))}
                     </View>
                   )}
@@ -407,11 +407,11 @@ export default function Home() {
                 <View style={styles.achievementRow}>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Total Store Sales</Text>
-                    <Text style={styles.achievementValue}>د.إ {(storeSales.total_sales || 0).toLocaleString()}</Text>
+                    <CurrencyValue value={storeSales.total_sales || 0} size={28} color="#D4AF37" />
                   </View>
                   <View style={styles.achievementItem}>
                     <Text style={styles.achievementLabel}>Store Target</Text>
-                    <Text style={styles.achievementValueSmall}>د.إ {(storeSales.store_target || 0).toLocaleString()}</Text>
+                    <CurrencyValue value={storeSales.store_target || 0} size={18} color="#fff" />
                   </View>
                 </View>
                 
@@ -441,7 +441,7 @@ export default function Home() {
                         <Text style={styles.categoryName}>{cat.display_name}</Text>
                         <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
                       </View>
-                      <Text style={styles.categoryValue}>د.إ {(cat.sales || 0).toLocaleString()}</Text>
+                      <CurrencyValue value={cat.sales || 0} size={14} color="#D4AF37" />
                     </View>
                   ))}
                 </View>
@@ -499,8 +499,11 @@ export default function Home() {
                       <Text style={styles.employeeId}>{emp.employee_id}</Text>
                     </View>
                     <View style={styles.employeeSales}>
-                      <Text style={styles.employeeSalesValue}>د.إ {(emp.sales || 0).toLocaleString()}</Text>
-                      <Text style={styles.employeeIncentive}>+د.إ {(emp.incentive || 0).toLocaleString()}</Text>
+                      <CurrencyValue value={emp.sales || 0} size={14} color="#D4AF37" />
+                      <View style={styles.incentiveContainer}>
+                        <Text style={styles.employeeIncentivePlus}>+</Text>
+                        <CurrencyValue value={emp.incentive || 0} size={11} color="#4CAF50" />
+                      </View>
                     </View>
                   </View>
                 ))}
