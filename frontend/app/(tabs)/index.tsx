@@ -527,10 +527,10 @@ export default function Home() {
                       <Text style={styles.employeeId}>{emp.employee_id}</Text>
                     </View>
                     <View style={styles.employeeSales}>
-                      <CurrencyValue value={emp.sales || 0} size={14} textColor="#D4AF37" />
+                      <CurrencyValue value={emp.sales || 0} size={14} />
                       <View style={styles.incentiveContainer}>
                         <Text style={styles.employeeIncentivePlus}>+</Text>
-                        <CurrencyValue value={emp.incentive || 0} size={11} textColor="#4CAF50" />
+                        <CurrencyValue value={emp.incentive || 0} size={11} />
                       </View>
                     </View>
                   </View>
@@ -567,7 +567,7 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
               <View style={styles.totalRetailCard}>
-                <CurrencyValue value={totalRetailSales.total_sales || 0} size={36} textColor="#D4AF37" />
+                <CurrencyValue value={totalRetailSales.total_sales || 0} size={36} />
                 <View style={styles.totalIncentiveRow}>
                   <Text style={styles.totalRetailLabel}>Total Incentives: </Text>
                   <CurrencyValue value={totalRetailSales.total_incentive || 0} size={14} textColor="#888" />
