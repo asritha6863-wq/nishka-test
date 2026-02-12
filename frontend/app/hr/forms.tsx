@@ -10,8 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useFocusEffect } from '@react-navigation/native';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -27,7 +26,9 @@ export default function FormsList() {
 
   const loadForms = async () => {
     try {
+      console.log('Loading forms...');
       const response = await formAPI.getAllForms();
+      console.log('Forms loaded:', response.data.length);
       setForms(response.data);
     } catch (error) {
       console.error('Error loading forms:', error);
@@ -36,6 +37,11 @@ export default function FormsList() {
       setRefreshing(false);
     }
   };
+
+  // Load forms on mount
+  useEffect(() => {
+    loadForms();
+  }, []);
 
   // Reload forms whenever the screen is focused (returns from publish, etc.)
   useFocusEffect(
