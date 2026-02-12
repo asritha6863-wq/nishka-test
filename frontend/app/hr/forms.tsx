@@ -7,7 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Alert,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +21,8 @@ export default function FormsList() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [forms, setForms] = useState<any[]>([]);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadForms = async () => {
     try {
@@ -43,17 +45,64 @@ export default function FormsList() {
     loadForms();
   };
 
+  const showMessage = (type: 'success' | 'error', text: string) => {
+    setMessage({ type, text });
+    setTimeout(() => setMessage(null), 4000);
+  };
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'published': return '#4CAF50';
       case 'draft': return '#FF9800';
+      case 'pending_approval': return '#2196F3';
+      case 'approved': return '#8BC34A';
+      case 'rejected': return '#F44336';
+      case 'recalled': return '#9C27B0';
       case 'archived': return '#666';
       default: return '#999';
     }
   };
 
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case 'pending_approval': return 'PENDING';
+      case 'approved': return 'APPROVED';
+      case 'rejected': return 'REJECTED';
+      case 'recalled': return 'RECALLED';
+      default: return status.toUpperCase();
+    }
+  };
+
   const handlePublish = (form: any) => {
     router.push(`/hr/publish-form?form_id=${form.form_id}`);
+  };
+
+  const handleSubmitForApproval = async (form: any) => {
+    setActionLoading(form.form_id);
+    try {
+      await formAPI.submitForApproval(form.form_id, user?.employee_id || '');
+      showMessage('success', `"${form.title}" submitted for COO approval`);
+      loadForms();
+    } catch (error: any) {
+      console.error('Error submitting for approval:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to submit for approval');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleResubmit = async (form: any) => {
+    setActionLoading(form.form_id);
+    try {
+      await formAPI.resubmitForm(form.form_id, user?.employee_id || '');
+      showMessage('success', `"${form.title}" resubmitted for approval`);
+      loadForms();
+    } catch (error: any) {
+      console.error('Error resubmitting form:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to resubmit');
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   if (loading) {
@@ -74,6 +123,20 @@ export default function FormsList() {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>All Forms</Text>
       </View>
+
+      {/* Message Banner */}
+      {message && (
+        <View style={[styles.messageBanner, message.type === 'success' ? styles.successBanner : styles.errorBanner]}>
+          <Ionicons 
+            name={message.type === 'success' ? 'checkmark-circle' : 'alert-circle'} 
+            size={20} 
+            color={message.type === 'success' ? '#4CAF50' : '#F44336'} 
+          />
+          <Text style={[styles.messageText, message.type === 'success' ? styles.successText : styles.errorText]}>
+            {message.text}
+          </Text>
+        </View>
+      )}
 
       <ScrollView
         style={styles.scrollView}
@@ -96,18 +159,26 @@ export default function FormsList() {
         ) : (
           <View style={styles.formsContainer}>
             {forms.map((form) => (
-              <View key={form.id} style={styles.formCard}>
+              <View key={form.form_id || form.id} style={styles.formCard}>
                 <View style={styles.formHeader}>
                   <View style={styles.formTitleRow}>
                     <Text style={styles.formTitle}>{form.title}</Text>
                     <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) }]}>
-                      <Text style={styles.statusText}>{form.status.toUpperCase()}</Text>
+                      <Text style={styles.statusText}>{getStatusLabel(form.status)}</Text>
                     </View>
                   </View>
                   <Text style={styles.formType}>{form.form_type.toUpperCase()}</Text>
                 </View>
 
                 <Text style={styles.formDescription}>{form.description}</Text>
+
+                {/* Show rejection reason if rejected */}
+                {form.status === 'rejected' && form.rejection_reason && (
+                  <View style={styles.rejectionBox}>
+                    <Ionicons name="alert-circle" size={16} color="#F44336" />
+                    <Text style={styles.rejectionText}>Rejected: {form.rejection_reason}</Text>
+                  </View>
+                )}
 
                 <View style={styles.formStats}>
                   <View style={styles.stat}>
@@ -116,16 +187,62 @@ export default function FormsList() {
                   </View>
                 </View>
 
+                {/* Draft - Submit for Approval */}
                 {form.status === 'draft' && (
                   <TouchableOpacity
-                    style={styles.publishButton}
-                    onPress={() => handlePublish(form)}
+                    style={[styles.actionButton, styles.submitButton]}
+                    onPress={() => handleSubmitForApproval(form)}
+                    disabled={actionLoading === form.form_id}
                   >
-                    <Ionicons name="send" size={16} color="#fff" />
-                    <Text style={styles.publishButtonText}>Publish Form</Text>
+                    {actionLoading === form.form_id ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <>
+                        <Ionicons name="paper-plane" size={16} color="#fff" />
+                        <Text style={styles.actionButtonText}>Submit for Approval</Text>
+                      </>
+                    )}
                   </TouchableOpacity>
                 )}
 
+                {/* Pending Approval - Show waiting status */}
+                {form.status === 'pending_approval' && (
+                  <View style={styles.pendingInfo}>
+                    <Ionicons name="time" size={16} color="#2196F3" />
+                    <Text style={styles.pendingText}>Awaiting COO Approval</Text>
+                  </View>
+                )}
+
+                {/* Approved - Can Publish */}
+                {form.status === 'approved' && (
+                  <TouchableOpacity
+                    style={[styles.actionButton, styles.publishButton]}
+                    onPress={() => handlePublish(form)}
+                  >
+                    <Ionicons name="send" size={16} color="#fff" />
+                    <Text style={styles.actionButtonText}>Publish Form</Text>
+                  </TouchableOpacity>
+                )}
+
+                {/* Rejected or Recalled - Can Resubmit */}
+                {(form.status === 'rejected' || form.status === 'recalled') && (
+                  <TouchableOpacity
+                    style={[styles.actionButton, styles.resubmitButton]}
+                    onPress={() => handleResubmit(form)}
+                    disabled={actionLoading === form.form_id}
+                  >
+                    {actionLoading === form.form_id ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <>
+                        <Ionicons name="refresh" size={16} color="#fff" />
+                        <Text style={styles.actionButtonText}>Resubmit for Approval</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+
+                {/* Published */}
                 {form.status === 'published' && (
                   <View style={styles.publishedInfo}>
                     <Ionicons name="checkmark-circle" size={16} color="#4CAF50" />
