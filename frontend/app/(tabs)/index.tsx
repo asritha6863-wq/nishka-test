@@ -488,6 +488,26 @@ export default function Home() {
         {/* ============ COO/HOD/CHAIRMAN DASHBOARD ============ */}
         {['coo', 'hod', 'chairman'].includes(user?.role || '') && totalRetailSales && (
           <>
+            {/* COO Form Approval Quick Action */}
+            {user?.role === 'coo' && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Form Approvals</Text>
+                <TouchableOpacity 
+                  style={styles.approvalCard}
+                  onPress={() => router.push('/coo/form-approvals')}
+                >
+                  <View style={styles.approvalIconContainer}>
+                    <Ionicons name="document-text" size={28} color="#D4AF37" />
+                  </View>
+                  <View style={styles.approvalContent}>
+                    <Text style={styles.approvalTitle}>Review & Approve Forms</Text>
+                    <Text style={styles.approvalSubtext}>Approve, reject or recall performance review forms</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={24} color="#888" />
+                </TouchableOpacity>
+              </View>
+            )}
+
             {/* Total Retail Overview */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
