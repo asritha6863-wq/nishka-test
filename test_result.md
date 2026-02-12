@@ -370,14 +370,30 @@ metadata:
   run_ui: false
 
 test_plan:
-  current_focus: []
+  current_focus:
+    - "Multi-level Assessment Review Flow - New endpoints and workflow"
   stuck_tasks: []
   test_all: false
-  test_priority: "high_first"  # or "sequential" or "stuck_first"
+  test_priority: "high_first"
 
 agent_communication:
     - agent: "main"
-      message: "FIXED ObjectId serialization bug in /api/responses/pending/{employee_id}. Added serialize_doc() helper to convert MongoDB _id to strings. Please test the endpoint with actual pending assessment data to verify HTTP 500/520 errors are now resolved. Key test: call GET /api/responses/pending/{employee_id} for a role that has actual pending items (e.g., create an assignment, submit employee response, then check manager's pending)."
+      message: "Implemented multi-level assessment review flow. Please test these NEW endpoints:
+      
+      1. GET /api/forms/assigned/{employee_id} - Returns forms assigned to employee
+      2. POST /api/responses - Create employee assessment response
+      3. GET /api/responses/{response_id} - Get specific response
+      4. POST /api/responses/{response_id}/review - Submit reviewer's review
+      
+      TEST FLOW:
+      1. First publish a form from HR to employees (use existing publish endpoint)
+      2. As EMP001, get assigned forms via GET /api/forms/assigned/EMP001
+      3. Submit a response via POST /api/responses with form_id, assignment_id, answers
+      4. Check pending reviews for MGR001 via GET /api/responses/pending/MGR001
+      5. Submit review via POST /api/responses/{response_id}/review
+      6. Verify status changes to pending_director_review
+      
+      CREDENTIALS: HR001/test123, EMP001/test123, MGR001/test123, DIR001/test123"
     - agent: "testing"
       message: "Comprehensive testing completed for the NEW Dynamic Performance Management System. All 11 core backend features are fully functional including: Branch management (2 branches created), User hierarchy (HR→Director→Manager→Employee), Authentication (all roles), Dynamic form creation (4 question types), Form publishing & assignment, Target management (auto-calculation working), Complete 3-level response workflow (Employee→Manager→Director), Pending forms retrieval, All dashboard APIs (HR/Employee/Team), Data integrity validation, and Team/Branch management APIs. Minor issue found: /responses/my-forms endpoint has ObjectId serialization error (500 status) but this doesn't affect core functionality. System is production-ready for the jewelry retail performance management use case."
     - agent: "testing"
