@@ -192,18 +192,27 @@ export default function ReviewForm() {
         reviewed_at: new Date().toISOString()
       };
 
-      await api.post(`/api/responses/${responseId}/review`, reviewData);
+      await api.post(`/responses/${responseId}/review`, reviewData);
       
       const successMsg = nextStatus === 'approved' 
         ? 'Assessment has been approved!' 
         : `Review submitted. Sent to ${getNextReviewerLabel()}.`;
       
-      Alert.alert('Success', successMsg, [
-        { text: 'OK', onPress: () => router.back() }
-      ]);
+      if (Platform.OS === 'web') {
+        window.alert(successMsg);
+        router.back();
+      } else {
+        Alert.alert('Success', successMsg, [
+          { text: 'OK', onPress: () => router.back() }
+        ]);
+      }
     } catch (error: any) {
       console.error('Error submitting review:', error);
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit review');
+      if (Platform.OS === 'web') {
+        window.alert(error.response?.data?.detail || 'Failed to submit review');
+      } else {
+        Alert.alert('Error', error.response?.data?.detail || 'Failed to submit review');
+      }
     } finally {
       setSubmitting(false);
     }
