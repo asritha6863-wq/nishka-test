@@ -540,6 +540,55 @@ async def login(credentials: UserLogin):
     
     return {"user": user, "message": "Login successful"}
 
+# Notification Routes
+@api_router.get("/notifications/{employee_id}")
+async def get_notifications(employee_id: str, limit: int = 50, unread_only: bool = False):
+    """Get notifications for a specific employee"""
+    query = {"recipient_employee_id": employee_id}
+    if unread_only:
+        query["is_read"] = False
+    
+    notifications = await db.notifications.find(query).sort("created_at", -1).limit(limit).to_list(limit)
+    
+    # Get unread count
+    unread_count = await db.notifications.count_documents({
+        "recipient_employee_id": employee_id,
+        "is_read": False
+    })
+    
+    return {
+        "notifications": [serialize_doc(n) for n in notifications],
+        "unread_count": unread_count
+    }
+
+@api_router.post("/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str):
+    """Mark a notification as read"""
+    result = await db.notifications.update_one(
+        {"notification_id": notification_id},
+        {"$set": {"is_read": True}}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"message": "Notification marked as read"}
+
+@api_router.post("/notifications/{employee_id}/read-all")
+async def mark_all_notifications_read(employee_id: str):
+    """Mark all notifications as read for an employee"""
+    result = await db.notifications.update_many(
+        {"recipient_employee_id": employee_id, "is_read": False},
+        {"$set": {"is_read": True}}
+    )
+    return {"message": f"Marked {result.modified_count} notifications as read"}
+
+@api_router.delete("/notifications/{notification_id}")
+async def delete_notification(notification_id: str):
+    """Delete a notification"""
+    result = await db.notifications.delete_one({"notification_id": notification_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"message": "Notification deleted"}
+
 # Branch Routes
 @api_router.post("/branches", response_model=Branch)
 async def create_branch(branch_data: BranchCreate):
