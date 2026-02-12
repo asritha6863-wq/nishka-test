@@ -1301,6 +1301,9 @@ async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprova
     if form.get("status") != "pending_approval":
         raise HTTPException(status_code=400, detail="Form is not pending approval")
     
+    form_title = form.get("title", "Assessment Form")
+    created_by = form.get("created_by", "")
+    
     if request.action == "approve":
         await db.forms.update_one(
             {"form_id": form_id},
@@ -1312,6 +1315,16 @@ async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprova
                 "rejection_reason": None
             }}
         )
+        # Notify HR that form was approved
+        if created_by:
+            await create_notification(
+                recipient_employee_id=created_by,
+                title="Form Approved",
+                message=f"Your form '{form_title}' has been approved by COO. You can now publish it to employees.",
+                notification_type="form_approved",
+                reference_type="form",
+                reference_id=form_id
+            )
         return {"message": "Form approved successfully", "status": "approved"}
     
     elif request.action == "reject":
@@ -1328,6 +1341,16 @@ async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprova
                 "rejection_reason": request.reason
             }}
         )
+        # Notify HR that form was rejected
+        if created_by:
+            await create_notification(
+                recipient_employee_id=created_by,
+                title="Form Rejected",
+                message=f"Your form '{form_title}' was rejected. Reason: {request.reason}",
+                notification_type="form_rejected",
+                reference_type="form",
+                reference_id=form_id
+            )
         return {"message": "Form rejected", "status": "rejected", "reason": request.reason}
     
     else:
