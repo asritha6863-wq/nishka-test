@@ -2337,6 +2337,417 @@ async def create_bulk_targets(targets: List[TargetCreate], created_by: str):
     
     return {"message": f"Created {len(target_docs)} targets successfully"}
 
+# ============ Store Target APIs (HR sets store-level targets) ============
+
+@api_router.post("/store-targets")
+async def create_store_target(data: StoreTargetCreate, created_by: str):
+    """HR sets a target for a specific store/branch for a question in a form"""
+    user = await db.users.find_one({"employee_id": created_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can set store targets")
+    
+    # Upsert: update if exists, create if not
+    existing = await db.store_targets.find_one({
+        "form_id": data.form_id,
+        "question_id": data.question_id,
+        "branch_id": data.branch_id,
+        "month": data.month,
+        "year": data.year
+    })
+    
+    if existing:
+        await db.store_targets.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {"target_value": data.target_value, "updated_at": datetime.utcnow()}}
+        )
+        updated = await db.store_targets.find_one({"_id": existing["_id"]})
+        return serialize_doc(updated)
+    
+    doc = {
+        "store_target_id": str(uuid.uuid4()),
+        "form_id": data.form_id,
+        "question_id": data.question_id,
+        "branch_id": data.branch_id,
+        "target_value": data.target_value,
+        "month": data.month,
+        "year": data.year,
+        "created_by": created_by,
+        "created_at": datetime.utcnow()
+    }
+    result = await db.store_targets.insert_one(doc)
+    doc["id"] = str(result.inserted_id)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.post("/store-targets/bulk")
+async def create_bulk_store_targets(data: StoreTargetBulkCreate, created_by: str):
+    """HR sets targets for multiple stores/questions at once"""
+    user = await db.users.find_one({"employee_id": created_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can set store targets")
+    
+    created = 0
+    updated = 0
+    for t in data.targets:
+        existing = await db.store_targets.find_one({
+            "form_id": data.form_id,
+            "question_id": t["question_id"],
+            "branch_id": t["branch_id"],
+            "month": data.month,
+            "year": data.year
+        })
+        
+        if existing:
+            await db.store_targets.update_one(
+                {"_id": existing["_id"]},
+                {"$set": {"target_value": t["target_value"], "updated_at": datetime.utcnow()}}
+            )
+            updated += 1
+        else:
+            doc = {
+                "store_target_id": str(uuid.uuid4()),
+                "form_id": data.form_id,
+                "question_id": t["question_id"],
+                "branch_id": t["branch_id"],
+                "target_value": t["target_value"],
+                "month": data.month,
+                "year": data.year,
+                "created_by": created_by,
+                "created_at": datetime.utcnow()
+            }
+            await db.store_targets.insert_one(doc)
+            created += 1
+    
+    # Notify directors of the relevant branches
+    branch_ids = list(set(t["branch_id"] for t in data.targets))
+    for branch_id in branch_ids:
+        directors = await db.users.find({"branch_id": branch_id, "role": "director"}).to_list(100)
+        for director in directors:
+            await create_notification(
+                recipient_employee_id=director["employee_id"],
+                title="New Store Targets Set",
+                message=f"HR has set new targets for your store. Please distribute them to your team.",
+                notification_type="store_targets_set",
+                reference_type="form",
+                reference_id=data.form_id
+            )
+    
+    return {"message": f"Created {created}, updated {updated} store targets"}
+
+@api_router.get("/store-targets/form/{form_id}")
+async def get_form_store_targets(form_id: str, month: Optional[int] = None, year: Optional[int] = None):
+    """Get all store targets for a form"""
+    query = {"form_id": form_id}
+    if month is not None:
+        query["month"] = month
+    if year is not None:
+        query["year"] = year
+    
+    targets = await db.store_targets.find(query).to_list(5000)
+    return [serialize_doc(t) for t in targets]
+
+@api_router.get("/store-targets/branch/{branch_id}")
+async def get_branch_store_targets(branch_id: str, form_id: Optional[str] = None, month: Optional[int] = None, year: Optional[int] = None):
+    """Get store targets for a specific branch"""
+    query = {"branch_id": branch_id}
+    if form_id:
+        query["form_id"] = form_id
+    if month is not None:
+        query["month"] = month
+    if year is not None:
+        query["year"] = year
+    
+    targets = await db.store_targets.find(query).to_list(5000)
+    return [serialize_doc(t) for t in targets]
+
+@api_router.delete("/store-targets/{store_target_id}")
+async def delete_store_target(store_target_id: str, deleted_by: str):
+    """HR deletes a store target"""
+    user = await db.users.find_one({"employee_id": deleted_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can delete store targets")
+    
+    result = await db.store_targets.delete_one({"store_target_id": store_target_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Store target not found")
+    
+    # Also delete any employee distributions based on this
+    await db.employee_targets.delete_many({"store_target_id": store_target_id})
+    
+    return {"message": "Store target and related distributions deleted"}
+
+# ============ Employee Target Distribution APIs (Director assigns) ============
+
+@api_router.post("/employee-targets/distribute")
+async def distribute_targets(data: EmployeeTargetAssign, assigned_by: str):
+    """Director distributes store-level targets to individual employees"""
+    user = await db.users.find_one({"employee_id": assigned_by})
+    if not user or user.get("role") not in ("director", "hr", "coo"):
+        raise HTTPException(status_code=403, detail="Only Director/HR/COO can distribute targets")
+    
+    # Validate store target exists
+    store_target = await db.store_targets.find_one({"store_target_id": data.store_target_id})
+    if not store_target:
+        raise HTTPException(status_code=404, detail="Store target not found")
+    
+    # Validate total distribution doesn't exceed store target
+    total_distributed = sum(d["target_value"] for d in data.distributions)
+    if total_distributed > store_target["target_value"] * 1.001:  # small tolerance for float
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Total distributed ({total_distributed}) exceeds store target ({store_target['target_value']})"
+        )
+    
+    # Delete existing distributions for this store target
+    await db.employee_targets.delete_many({
+        "store_target_id": data.store_target_id,
+        "form_id": data.form_id,
+        "question_id": data.question_id
+    })
+    
+    # Create new distributions
+    created = 0
+    for dist in data.distributions:
+        if dist["target_value"] <= 0:
+            continue
+        doc = {
+            "employee_target_id": str(uuid.uuid4()),
+            "form_id": data.form_id,
+            "question_id": data.question_id,
+            "branch_id": data.branch_id,
+            "employee_id": dist["employee_id"],
+            "target_value": dist["target_value"],
+            "store_target_id": data.store_target_id,
+            "month": data.month,
+            "year": data.year,
+            "assigned_by": assigned_by,
+            "created_at": datetime.utcnow()
+        }
+        await db.employee_targets.insert_one(doc)
+        created += 1
+    
+    # Notify employees
+    for dist in data.distributions:
+        if dist["target_value"] > 0:
+            await create_notification(
+                recipient_employee_id=dist["employee_id"],
+                title="Target Assigned",
+                message=f"Your director has assigned you a target of {dist['target_value']}. Check your assessments for details.",
+                notification_type="target_assigned",
+                reference_type="form",
+                reference_id=data.form_id
+            )
+    
+    return {"message": f"Distributed targets to {created} employees"}
+
+@api_router.get("/employee-targets/branch/{branch_id}")
+async def get_branch_employee_targets(branch_id: str, form_id: Optional[str] = None, month: Optional[int] = None, year: Optional[int] = None):
+    """Get all employee target distributions for a branch"""
+    query = {"branch_id": branch_id}
+    if form_id:
+        query["form_id"] = form_id
+    if month is not None:
+        query["month"] = month
+    if year is not None:
+        query["year"] = year
+    
+    targets = await db.employee_targets.find(query).to_list(5000)
+    return [serialize_doc(t) for t in targets]
+
+@api_router.get("/employee-targets/employee/{employee_id}")
+async def get_employee_individual_targets(employee_id: str, form_id: Optional[str] = None, month: Optional[int] = None, year: Optional[int] = None):
+    """Get targets assigned to a specific employee"""
+    query = {"employee_id": employee_id}
+    if form_id:
+        query["form_id"] = form_id
+    if month is not None:
+        query["month"] = month
+    if year is not None:
+        query["year"] = year
+    
+    targets = await db.employee_targets.find(query).to_list(5000)
+    return [serialize_doc(t) for t in targets]
+
+@api_router.get("/store-targets/{store_target_id}/distribution-summary")
+async def get_distribution_summary(store_target_id: str):
+    """Get distribution summary for a store target - shows how much is distributed vs total"""
+    store_target = await db.store_targets.find_one({"store_target_id": store_target_id})
+    if not store_target:
+        raise HTTPException(status_code=404, detail="Store target not found")
+    
+    distributions = await db.employee_targets.find({"store_target_id": store_target_id}).to_list(500)
+    total_distributed = sum(d.get("target_value", 0) for d in distributions)
+    
+    # Get employee names
+    employee_distributions = []
+    for d in distributions:
+        emp = await db.users.find_one({"employee_id": d["employee_id"]})
+        employee_distributions.append({
+            "employee_id": d["employee_id"],
+            "employee_name": emp["name"] if emp else "Unknown",
+            "target_value": d["target_value"],
+            "employee_target_id": d["employee_target_id"]
+        })
+    
+    return {
+        "store_target_id": store_target_id,
+        "store_target_value": store_target["target_value"],
+        "total_distributed": total_distributed,
+        "remaining": store_target["target_value"] - total_distributed,
+        "is_fully_distributed": abs(total_distributed - store_target["target_value"]) < 0.01,
+        "distributions": employee_distributions
+    }
+
+# ============ Score Calculation APIs ============
+
+@api_router.post("/scores/calculate")
+async def calculate_employee_scores(form_id: str, employee_id: str, month: int, year: int):
+    """Calculate scores for an employee based on targets and achievements.
+    Formula: Score = (Achievement / Target) * Weightage, capped at 120%"""
+    
+    # Get form with questions
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    # Get employee targets for this form
+    emp_targets = await db.employee_targets.find({
+        "employee_id": employee_id,
+        "form_id": form_id,
+        "month": month,
+        "year": year
+    }).to_list(500)
+    
+    targets_by_question = {t["question_id"]: t["target_value"] for t in emp_targets}
+    
+    # Get employee's response/achievements
+    response = await db.responses.find_one({
+        "form_id": form_id,
+        "employee_id": employee_id,
+        "responder_role": "employee"
+    })
+    
+    achievements_by_question = {}
+    if response:
+        for ans in response.get("answers", []):
+            if isinstance(ans, dict) and ans.get("achieved_value") is not None:
+                achievements_by_question[ans["question_id"]] = ans["achieved_value"]
+    
+    # Calculate scores per question
+    scores = []
+    total_score = 0
+    total_max_score = 0
+    
+    for q in form.get("questions", []):
+        qid = q.get("question_id", "")
+        weightage = q.get("weightage", 0)
+        target = targets_by_question.get(qid, 0)
+        achieved = achievements_by_question.get(qid, 0)
+        cap = q.get("cap_percentage", 120.0)
+        
+        if target > 0 and weightage > 0:
+            achievement_pct = (achieved / target) * 100
+            capped_pct = min(achievement_pct, cap)
+            score = (capped_pct / 100) * weightage
+            max_score = (cap / 100) * weightage
+        else:
+            achievement_pct = 0
+            capped_pct = 0
+            score = 0
+            max_score = (cap / 100) * weightage if weightage > 0 else 0
+        
+        scores.append({
+            "question_id": qid,
+            "question_text": q.get("question_text", ""),
+            "product_category": q.get("product_category", ""),
+            "measurement_unit": q.get("measurement_unit", ""),
+            "target_value": target,
+            "achieved_value": achieved,
+            "achievement_percentage": round(achievement_pct, 2),
+            "capped_percentage": round(capped_pct, 2),
+            "weightage": weightage,
+            "score": round(score, 2),
+            "max_possible_score": round(max_score, 2)
+        })
+        total_score += score
+        total_max_score += max_score
+    
+    return {
+        "employee_id": employee_id,
+        "form_id": form_id,
+        "month": month,
+        "year": year,
+        "scores": scores,
+        "total_score": round(total_score, 2),
+        "total_max_score": round(total_max_score, 2),
+        "overall_percentage": round((total_score / total_max_score * 100) if total_max_score > 0 else 0, 2)
+    }
+
+@api_router.get("/scores/store-summary/{branch_id}")
+async def get_store_score_summary(branch_id: str, form_id: str, month: int, year: int):
+    """Get score summary for all employees in a store"""
+    # Get all employees in the branch
+    employees = await db.users.find({"branch_id": branch_id, "role": "employee"}).to_list(500)
+    
+    results = []
+    for emp in employees:
+        emp_id = emp["employee_id"]
+        
+        # Get targets
+        emp_targets = await db.employee_targets.find({
+            "employee_id": emp_id,
+            "form_id": form_id,
+            "month": month,
+            "year": year
+        }).to_list(500)
+        
+        has_targets = len(emp_targets) > 0
+        
+        # Get form for questions
+        form = await db.forms.find_one({"form_id": form_id})
+        questions = form.get("questions", []) if form else []
+        
+        # Get response
+        response = await db.responses.find_one({
+            "form_id": form_id,
+            "employee_id": emp_id,
+            "responder_role": "employee"
+        })
+        
+        total_score = 0
+        total_max = 0
+        targets_by_q = {t["question_id"]: t["target_value"] for t in emp_targets}
+        
+        for q in questions:
+            qid = q.get("question_id", "")
+            weightage = q.get("weightage", 0)
+            target = targets_by_q.get(qid, 0)
+            cap = q.get("cap_percentage", 120.0)
+            achieved = 0
+            
+            if response:
+                for ans in response.get("answers", []):
+                    if isinstance(ans, dict) and ans.get("question_id") == qid:
+                        achieved = ans.get("achieved_value", 0) or 0
+            
+            if target > 0 and weightage > 0:
+                pct = min((achieved / target) * 100, cap)
+                total_score += (pct / 100) * weightage
+            total_max += (cap / 100) * weightage if weightage > 0 else 0
+        
+        results.append({
+            "employee_id": emp_id,
+            "employee_name": emp["name"],
+            "has_targets": has_targets,
+            "has_response": response is not None,
+            "total_score": round(total_score, 2),
+            "total_max_score": round(total_max, 2),
+            "percentage": round((total_score / total_max * 100) if total_max > 0 else 0, 2)
+        })
+    
+    results.sort(key=lambda x: x["total_score"], reverse=True)
+    return results
+
 # ============ Sales Achievement & Dashboard APIs ============
 
 @api_router.post("/sales/record")
