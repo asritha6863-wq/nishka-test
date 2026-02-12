@@ -474,7 +474,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     fontSize: 14,
-    color: Colors.white,
+    color: Colors.textPrimary,
     minHeight: 80,
     textAlignVertical: 'top',
   },
@@ -484,7 +484,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: Colors.white,
+    color: Colors.textPrimary,
     marginBottom: 12,
   },
   commentsInput: {
@@ -495,7 +495,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     fontSize: 14,
-    color: Colors.white,
+    color: Colors.textPrimary,
     minHeight: 100,
     textAlignVertical: 'top',
   },
