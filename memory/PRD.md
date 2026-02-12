@@ -1,0 +1,139 @@
+# Nishka Jewellery - Employee Performance Management System
+
+## Original Problem Statement
+Build a comprehensive, multi-level employee performance management system for Nishka Jewellery with the following requirements:
+
+1. **Graphical Dashboards (Role-Based):** Dashboards for Employee, Store Director, COO/HOD/Chairman showing relevant sales data, broken down by product category. HR requires a dedicated non-sales dashboard.
+2. **User Management:** HR can upload profile pictures, manage users (view, search, filter, edit)
+3. **Assessment Workflow:** Multi-level review chain for form submissions
+4. **Additional Metrics:** HR can manually enter non-ERP metrics like Google Reviews, Leads, etc.
+5. **Permissions & Usability:** Role-based navigation, reliable logout
+
+---
+
+## What's Been Implemented
+
+### Session: Feb 12, 2026
+
+**P0 - HR Additional Metrics UI (COMPLETED)**
+- Created new page `/app/frontend/app/hr/metrics.tsx`
+- Features:
+  - 5 metric types: Google Review, Leads Generated, Customer Feedback, Training Hours, Attendance
+  - Modal-based form for adding metrics with employee selection
+  - Recent Entries list showing all recorded metrics
+  - Floating Action Button (FAB) for quick access
+  - Added "Add Metrics" button to HR Quick Actions on dashboard
+- Backend endpoints already existed: `POST /api/metrics`, `GET /api/metrics`, `GET /api/metrics/summary/{employee_id}`
+- Testing: All 14 backend tests passed (100%)
+
+**P1 - Form Publishing Verification (VERIFIED WORKING)**
+- Form publishing flow tested at `/hr/publish-form`
+- Features working:
+  - Department selection (required before selecting employees)
+  - Employee list filtering by department
+  - Select All / Deselect All functionality
+  - Summary card showing selected count and date range
+  - Publish button with confirmation dialog
+- Backend `POST /api/forms/{form_id}/publish` working correctly
+
+### Previous Sessions (Reference)
+- Profile Picture feature (upload during user creation/editing)
+- Manage Users page (`/hr/users.tsx`)
+- Logout bug fix (robust flag-based system using AsyncStorage)
+- HR-specific non-sales dashboard
+- Sales by Category breakdown on all dashboards
+- Department management
+
+---
+
+## Architecture
+
+```
+/app
+├── backend/
+│   ├── server.py             # FastAPI: All endpoints, models, logic
+│   ├── requirements.txt
+│   └── .env                  # MONGO_URL, DB_NAME, EMERGENT_LLM_KEY
+└── frontend/
+    ├── app/
+    │   ├── (tabs)/
+    │   │   ├── _layout.tsx   # Role-based tab navigation
+    │   │   ├── index.tsx     # Main dashboard (role-specific)
+    │   │   ├── assessments.tsx
+    │   │   ├── team.tsx
+    │   │   └── profile.tsx
+    │   ├── hr/
+    │   │   ├── metrics.tsx   # NEW: Additional metrics entry
+    │   │   ├── users.tsx     # User management
+    │   │   ├── create-user.tsx
+    │   │   ├── forms.tsx
+    │   │   ├── publish-form.tsx
+    │   │   └── departments.tsx
+    │   ├── _layout.tsx       # Root layout with logout check
+    │   └── login.tsx
+    ├── services/api.ts       # API client
+    ├── store/authStore.ts    # Zustand auth store
+    └── .env                  # EXPO_PUBLIC_BACKEND_URL
+```
+
+---
+
+## Key APIs
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/login` | POST | User authentication |
+| `/api/users` | GET/POST | List/create users |
+| `/api/users/{employee_id}` | GET/PUT/DELETE | User CRUD |
+| `/api/forms` | GET/POST | List/create forms |
+| `/api/forms/{form_id}/publish` | POST | Publish form to employees |
+| `/api/metrics` | GET/POST | List/add additional metrics |
+| `/api/metrics/summary/{employee_id}` | GET | Employee metrics summary |
+| `/api/dashboard/hr` | GET | HR dashboard stats |
+| `/api/sales/by-category` | GET | Sales breakdown by category |
+| `/api/departments` | GET/POST | Department management |
+
+---
+
+## Test Credentials
+- HR: `HR001 / test123`
+- Employee: `EMP001 / test123`
+- Director: `DIR001 / test123`
+- COO: `COO001 / test123`
+- Chairman: `CHAIRMAN001 / test123`
+
+---
+
+## Prioritized Backlog
+
+### P0 (Critical)
+- [x] HR Additional Metrics UI
+
+### P1 (High)
+- [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms
+- [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
+
+### P2 (Medium)
+- [ ] Excel Export functionality for HR
+- [ ] Complete pending review workflows
+- [ ] Quarterly Qualitative Reviews
+
+### P3 (Future/Backlog)
+- [ ] Incident Reporting System
+- [ ] Annual Summary reports
+- [ ] WhatsApp notifications (requires API keys from user)
+- [ ] Role-specific progress tracking dashboards
+
+---
+
+## Known Issues
+- Expo Go QR code fails (ERR_NGROK_32OO) - external ngrok issue, use preview URL instead
+
+---
+
+## Tech Stack
+- **Backend:** FastAPI, Motor (async MongoDB), Pydantic, bcrypt
+- **Frontend:** Expo (React Native), Expo Router, TypeScript, Zustand
+- **Database:** MongoDB
+- **Image Handling:** expo-image-picker, base64 encoding
+- **Charts:** react-native-gifted-charts
