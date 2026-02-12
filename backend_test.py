@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Backend API Testing for Dynamic Performance Management System
-Focus: Testing /api/responses/pending/{employee_id} routing with HOD/COO/Chairman chains
+Backend Test Suite for ObjectId Serialization Fix
+Testing /api/responses/pending/{employee_id} endpoint with actual pending data
+Focus: Verify HTTP 500/520 errors are resolved and ObjectId fields are properly serialized
 """
 
 import requests
@@ -12,6 +13,16 @@ from typing import Dict, List, Any, Optional
 
 # Get backend URL from frontend .env
 BACKEND_URL = "https://reviewchain.preview.emergentagent.com/api"
+
+# Test credentials as specified in review request
+CREDENTIALS = {
+    "HR001": "test123",
+    "EMP001": "test123", 
+    "MGR001": "test123",
+    "DIR001": "test123",
+    "COO001": "test123",
+    "CHAIRMAN001": "test123"
+}
 
 class BackendTester:
     def __init__(self):
