@@ -15,6 +15,18 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 ### Session: Feb 12, 2026
 
+**P0 - Official UAE Dirham Symbol Integration (COMPLETED)**
+- Created reusable `DirhamSymbol` component at `/app/frontend/components/DirhamSymbol.tsx`
+- Image asset at `/app/frontend/assets/images/dirham-symbol.png`
+- Integrated across entire dashboard (`/app/frontend/app/(tabs)/index.tsx`):
+  - Employee Dashboard: Total Sales, Target, Incentive, Category breakdown
+  - Director Dashboard: Store Sales, Target, Employee breakdown
+  - COO/HOD/Chairman Dashboard: Total Retail Sales, Incentives, Store breakdown, Category breakdown
+- Created `CurrencyValue` helper component for consistent currency display
+- All text-based "د.إ" symbols replaced with official logo
+- Added supporting styles: `chartNoteContainer`, `totalIncentiveRow`, `incentiveContainer`
+- **Testing: 100% pass rate - 10 Dirham images verified, 0 old text symbols found**
+
 **P0 - HR Additional Metrics UI (COMPLETED)**
 - Created new page `/app/frontend/app/hr/metrics.tsx`
 - Features:
