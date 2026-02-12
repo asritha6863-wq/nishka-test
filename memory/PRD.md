@@ -36,6 +36,15 @@ Build a comprehensive, multi-level employee performance management system for Ni
   - Publish button with confirmation dialog
 - Backend `POST /api/forms/{form_id}/publish` working correctly
 
+**Form Creation Bug Fix (COMPLETED)**
+- Fixed form creation UX issues in `/app/frontend/app/hr/create-form.tsx`
+- Removed blocking `window.alert` that was causing confusion
+- Added inline success/error banners with visual feedback
+- Added visible loading spinner during form creation
+- Auto-redirects to forms list after successful creation
+- Backend API confirmed fast (< 1 second response time)
+- Multiple test forms verified as saved in database
+
 ### Previous Sessions (Reference)
 - Profile Picture feature (upload during user creation/editing)
 - Manage Users page (`/hr/users.tsx`)
