@@ -17,15 +17,16 @@ Build a comprehensive, multi-level employee performance management system for Ni
 
 **P0 - Official UAE Dirham Symbol Integration (COMPLETED)**
 - Created reusable `DirhamSymbol` component at `/app/frontend/components/DirhamSymbol.tsx`
-- Image asset at `/app/frontend/assets/images/dirham-symbol.png`
+- SVG asset at `/app/frontend/assets/svg/Dirham_Currency_Symbol_-_Black.svg`
 - Integrated across entire dashboard (`/app/frontend/app/(tabs)/index.tsx`):
   - Employee Dashboard: Total Sales, Target, Incentive, Category breakdown
   - Director Dashboard: Store Sales, Target, Employee breakdown
   - COO/HOD/Chairman Dashboard: Total Retail Sales, Incentives, Store breakdown, Category breakdown
 - Created `CurrencyValue` helper component for consistent currency display
-- All text-based "د.إ" symbols replaced with official logo
-- Added supporting styles: `chartNoteContainer`, `totalIncentiveRow`, `incentiveContainer`
-- **Testing: 100% pass rate - 10 Dirham images verified, 0 old text symbols found**
+- All text-based "د.إ" symbols replaced with official SVG logo
+- **Per user request: Symbol color hardcoded to BLACK (#000000) - no dynamic coloring**
+- Removed all `color` props from `DirhamSymbol` component calls (3 instances in chart notes fixed)
+- **Testing: 100% pass rate - All Dirham symbols now display in black**
 
 **P0 - HR Additional Metrics UI (COMPLETED)**
 - Created new page `/app/frontend/app/hr/metrics.tsx`
