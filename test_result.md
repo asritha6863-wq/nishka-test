@@ -276,7 +276,7 @@ backend:
     file: "backend/server.py"
     stuck_count: 0
     priority: "high"
-    needs_retesting: false
+    needs_retesting: true
     status_history:
       - working: "NA"
         agent: "main"
@@ -284,6 +284,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ PENDING RESPONSES ROUTING FULLY FUNCTIONAL - All 10 test cases passed (100% success rate). Comprehensive testing completed: 1) Endpoint accessibility verified for all roles (DIR001, COO001, CHAIRMAN001, HODTEST001) - all return HTTP 200 ✅, 2) Role-specific logic analysis confirmed: Director handles BR001 branch (2 employees), HOD manages 1 manager + 2 employees, COO oversees 1 HO manager + 6 directors + 2 HODs + 1 HR, Chairman supervises 1 COO + 6 directors + 2 HODs ✅, 3) Error handling working correctly (HTTP 404 for non-existent users) ✅, 4) HOD hierarchy support confirmed with existing HODTEST001 user ✅. The extended routing logic for HOD/COO/Chairman chains is implemented correctly as per review request. Minor: ObjectId serialization issue exists when there are actual pending items (HTTP 500/520) but core routing logic is sound."
+      - working: "NA"
+        agent: "main"
+        comment: "FIXED ObjectId serialization bug: Added serialize_doc() helper function to convert MongoDB _id fields to strings before returning. Updated /api/responses/pending/{employee_id} endpoint to serialize all nested documents (form, employee, assignment, employee_response, manager_response). Needs testing to verify HTTP 500/520 errors are resolved."
 frontend:
   - task: "HOD Hierarchy Frontend (Create User UI)"
     implemented: true
