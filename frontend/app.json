@@ -39,7 +39,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://performance-tracker-34.preview.emergentagent.com"
+      "EXPO_PUBLIC_BACKEND_URL": "https://talent-eval-suite.preview.emergentagent.com"
     }
   }
 }
