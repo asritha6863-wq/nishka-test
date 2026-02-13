@@ -417,6 +417,12 @@ export default function CreateForm() {
                 </TouchableOpacity>
               </View>
             ))}
+
+            {/* Add Question Button - At Bottom */}
+            <TouchableOpacity onPress={addQuestion} style={styles.addQuestionBtn} data-testid="add-question-btn">
+              <Text style={{ fontSize: 20, color: Colors.primary, marginRight: 8 }}>➕</Text>
+              <Text style={styles.addQuestionText}>Add New Question</Text>
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity
