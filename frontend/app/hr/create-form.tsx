@@ -236,6 +236,47 @@ export default function CreateForm() {
             </View>
           </View>
 
+          {/* Aspect Weightage */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Aspect Weightage</Text>
+            <Text style={[styles.label, { marginTop: 0 }]}>
+              Set the overall weightage split between measurable (quantitative) and non-measurable (qualitative) aspects. Must total 100%.
+            </Text>
+            <View style={styles.weightageRow}>
+              <View style={styles.weightageItem}>
+                <Text style={styles.weightageLabel}>Quantitative %</Text>
+                <TextInput
+                  style={[styles.input, styles.weightageInput]}
+                  value={formData.quantitative_weightage}
+                  onChangeText={(text) => handleWeightageChange('quantitative_weightage', text)}
+                  placeholder="70"
+                  placeholderTextColor={Colors.textDisabled}
+                  keyboardType="number-pad"
+                  data-testid="quantitative-weightage-input"
+                />
+                <Text style={styles.weightageHint}>Measurable (Sales, Targets)</Text>
+              </View>
+              <View style={styles.weightageItem}>
+                <Text style={styles.weightageLabel}>Qualitative %</Text>
+                <TextInput
+                  style={[styles.input, styles.weightageInput]}
+                  value={formData.qualitative_weightage}
+                  onChangeText={(text) => handleWeightageChange('qualitative_weightage', text)}
+                  placeholder="30"
+                  placeholderTextColor={Colors.textDisabled}
+                  keyboardType="number-pad"
+                  data-testid="qualitative-weightage-input"
+                />
+                <Text style={styles.weightageHint}>Non-measurable (Behavior)</Text>
+              </View>
+            </View>
+            {(parseFloat(formData.quantitative_weightage || '0') + parseFloat(formData.qualitative_weightage || '0')) !== 100 && (
+              <Text style={styles.weightageWarning}>
+                Total must equal 100% (currently {parseFloat(formData.quantitative_weightage || '0') + parseFloat(formData.qualitative_weightage || '0')}%)
+              </Text>
+            )}
+          </View>
+
           {/* Questions */}
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
