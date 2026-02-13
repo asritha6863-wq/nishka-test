@@ -796,7 +796,7 @@ const styles = StyleSheet.create({
     padding: 20,
     gap: 12,
     borderTopWidth: 1,
-    borderTopColor: '#2a3f5f',
+    borderTopColor: Colors.border,
   },
   cancelBtn: {
     flex: 1,
