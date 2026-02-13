@@ -516,7 +516,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
   },
   backButton: {
     padding: 8,
@@ -525,7 +525,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
     marginLeft: 8,
   },
   addButton: {
@@ -535,7 +535,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
   },
   searchContainer: {
     flexDirection: 'row',
@@ -548,7 +548,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 14,
   },
   roleFilter: {
@@ -561,14 +561,14 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     marginRight: 8,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   roleChipActive: {
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
   roleChipText: {
-    color: '#888',
+    color: Colors.textSecondary,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -580,7 +580,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   resultsText: {
-    color: '#888',
+    color: Colors.textSecondary,
     fontSize: 12,
     marginVertical: 12,
   },
@@ -592,7 +592,7 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   avatar: {
     width: 40,
@@ -609,7 +609,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarText: {
-    color: '#fff',
+    color: Colors.textPrimary,
     fontWeight: 'bold',
     fontSize: 14,
   },
@@ -618,12 +618,12 @@ const styles = StyleSheet.create({
     marginLeft: 12,
   },
   userName: {
-    color: '#fff',
+    color: Colors.textPrimary,
     fontWeight: '600',
     fontSize: 15,
   },
   userEmail: {
-    color: '#888',
+    color: Colors.textSecondary,
     fontSize: 12,
     marginTop: 2,
   },
@@ -639,7 +639,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   roleBadgeText: {
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 10,
     fontWeight: 'bold',
   },
@@ -680,18 +680,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     padding: 20,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a3f5f',
+    borderBottomColor: Colors.border,
   },
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: Colors.textPrimary,
   },
   modalBody: {
     padding: 20,
   },
   label: {
-    color: '#888',
+    color: Colors.textSecondary,
     fontSize: 13,
     marginBottom: 8,
     marginTop: 16,
@@ -701,7 +701,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   readOnlyText: {
     color: '#666',
@@ -711,10 +711,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#0a0a1a',
     borderRadius: 8,
     padding: 12,
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 14,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   profilePictureSection: {
     alignItems: 'flex-start',
@@ -741,7 +741,7 @@ const styles = StyleSheet.create({
     height: 80,
     borderRadius: 40,
     borderWidth: 2,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
@@ -764,14 +764,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#0a0a1a',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#2a3f5f',
+    borderColor: Colors.border,
   },
   deptChipActive: {
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
   deptChipText: {
-    color: '#888',
+    color: Colors.textSecondary,
     fontSize: 12,
   },
   deptChipTextActive: {
@@ -806,7 +806,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cancelBtnText: {
-    color: '#888',
+    color: Colors.textSecondary,
     fontWeight: '600',
   },
   saveBtn: {
