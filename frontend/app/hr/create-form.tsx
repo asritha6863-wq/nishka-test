@@ -34,10 +34,20 @@ type SuccessState = {
 
 export default function CreateForm() {
   const router = useRouter();
+  const navigation = useNavigation();
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(false);
   const [successState, setSuccessState] = useState<SuccessState>({ show: false, message: '' });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Safe back navigation - goes back if possible, otherwise goes to HR tab
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/hr');
+    }
+  };
   
   const [formData, setFormData] = useState({
     title: '',
