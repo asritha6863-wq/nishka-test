@@ -11,7 +11,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -196,7 +195,7 @@ export default function EditForm() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 20 }}>←</Text>
         </TouchableOpacity>
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>Edit Form</Text>
@@ -211,7 +210,7 @@ export default function EditForm() {
       {/* Success Message */}
       {successState.show && (
         <View style={styles.successBanner}>
-          <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
+          <Text style={{ fontSize: 20 }}>✅</Text>
           <Text style={styles.successText}>{successState.message}</Text>
         </View>
       )}
@@ -219,10 +218,10 @@ export default function EditForm() {
       {/* Error Message */}
       {errorMessage && (
         <View style={styles.errorBanner}>
-          <Ionicons name="alert-circle" size={24} color={Colors.error} />
+          <Text style={{ fontSize: 20 }}>⚠️</Text>
           <Text style={styles.errorText}>{errorMessage}</Text>
           <TouchableOpacity onPress={() => setErrorMessage(null)}>
-            <Ionicons name="close" size={20} color={Colors.error} />
+            <Text style={{ fontSize: 18, color: Colors.error }}>✕</Text>
           </TouchableOpacity>
         </View>
       )}
