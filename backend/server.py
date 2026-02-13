@@ -122,7 +122,7 @@ class UserUpdate(BaseModel):
 class Question(BaseModel):
     question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     question_text: str
-    question_type: str  # "text", "rating", "multiple_choice", "sales_target", "expense_target", "gp_target"
+    question_type: str  # "text", "rating", "scoring", "multiple_choice", "sales_target", "expense_target", "gp_target"
     max_marks: float
     weightage: float
     question_category: Optional[str] = "quantitative"  # "quantitative" or "qualitative"
