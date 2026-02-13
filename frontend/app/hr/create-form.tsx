@@ -97,6 +97,17 @@ export default function CreateForm() {
     setQuestions(newQuestions);
   };
 
+  // Calculate max marks for a question based on its weightage % and category
+  const getQuestionMaxMarks = (question: Question) => {
+    const totalMarks = 100;
+    const categoryPct = question.question_category === 'quantitative' 
+      ? parseFloat(formData.quantitative_weightage || '0')
+      : parseFloat(formData.qualitative_weightage || '0');
+    const categoryMarks = (categoryPct / 100) * totalMarks;
+    const questionWeightPct = parseFloat(question.weightage || '0');
+    return (questionWeightPct / 100) * categoryMarks;
+  };
+
   const handleCreate = async () => {
     // Clear previous messages
     setErrorMessage(null);
@@ -108,21 +119,21 @@ export default function CreateForm() {
     }
 
     const invalidQuestions = questions.filter(
-      q => !q.question_text || !q.max_marks
+      q => !q.question_text || !q.weightage
     );
     if (invalidQuestions.length > 0) {
-      setErrorMessage('Please fill all question details');
+      setErrorMessage('Please fill all question text and weightage');
       return;
     }
 
     setLoading(true);
     try {
-      // Transform questions for API
+      // Transform questions for API - auto-calculate max_marks
       const transformedQuestions = questions.map((q, index) => ({
         question_text: q.question_text,
         question_type: q.question_type,
         question_category: q.question_category,
-        max_marks: parseFloat(q.max_marks),
+        max_marks: getQuestionMaxMarks(q),
         weightage: parseFloat(q.weightage),
         is_mandatory: q.is_mandatory,
         order_index: index,
@@ -131,7 +142,9 @@ export default function CreateForm() {
       }));
 
       const payload = {
-        ...formData,
+        title: formData.title,
+        description: formData.description,
+        form_type: formData.form_type,
         quantitative_weightage: parseFloat(formData.quantitative_weightage),
         qualitative_weightage: parseFloat(formData.qualitative_weightage),
         questions: transformedQuestions,
