@@ -426,26 +426,39 @@ export default function EditForm() {
                   ))}
                 </View>
 
-                <Text style={styles.label}>Question Type</Text>
+                <Text style={styles.label}>Answer Type</Text>
                 <View style={styles.typeButtons}>
-                  {['text', 'rating', 'multiple_choice'].map(type => (
+                  {[
+                    { key: 'scoring', label: 'Scoring (%)' },
+                    { key: 'rating', label: 'Star Rating' },
+                    { key: 'text', label: 'Text' },
+                    { key: 'multiple_choice', label: 'Choice' },
+                  ].map(type => (
                     <TouchableOpacity
-                      key={type}
+                      key={type.key}
                       style={[
                         styles.smallTypeButton,
-                        question.question_type === type && styles.typeButtonActive,
+                        question.question_type === type.key && styles.typeButtonActive,
                       ]}
-                      onPress={() => updateQuestion(index, 'question_type', type)}
+                      onPress={() => updateQuestion(index, 'question_type', type.key)}
                     >
                       <Text style={[
                         styles.smallTypeButtonText,
-                        question.question_type === type && styles.typeButtonTextActive,
+                        question.question_type === type.key && styles.typeButtonTextActive,
                       ]}>
-                        {type === 'multiple_choice' ? 'Choice' : type.charAt(0).toUpperCase() + type.slice(1)}
+                        {type.label}
                       </Text>
                     </TouchableOpacity>
                   ))}
                 </View>
+
+                {question.question_type === 'scoring' && (
+                  <View style={styles.scoringHint}>
+                    <Text style={styles.scoringHintText}>
+                      Employee enters achievement % (e.g., 80). Score = 80% of {getQuestionMaxMarks(question).toFixed(1)} marks. Capped at 100%.
+                    </Text>
+                  </View>
+                )}
 
                 {question.question_type === 'rating' && (
                   <>
@@ -697,6 +710,19 @@ const styles = StyleSheet.create({
   categoryQualActive: {
     backgroundColor: '#9C27B0',
     borderColor: '#9C27B0',
+  },
+  scoringHint: {
+    backgroundColor: '#E3F2FD',
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#BBDEFB',
+  },
+  scoringHintText: {
+    fontSize: 12,
+    color: '#1565C0',
+    lineHeight: 18,
   },
   label: {
     fontSize: 14,
