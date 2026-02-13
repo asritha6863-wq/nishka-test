@@ -426,10 +426,21 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - **Problem**: All `@expo/vector-icons/Ionicons` were rendering as empty squares on web
 - **Solution**: Replaced ALL Ionicons with Unicode emojis across the entire app
 - **Files Changed**:
-  - `/app/frontend/app/(tabs)/index.tsx` - Dashboard stat cards (👥🏢📊📄), notification bell (🔔), quick actions (➕👥📋📊📈📤), earnings (💰), COO approval (📝›)
-  - `/app/frontend/app/(tabs)/_layout.tsx` - Tab bar (🏠📋👥⚙️👤) (done in previous session)
-  - `/app/frontend/app/login.tsx` - Login fields (👤🔒👁️) (fixed by testing agent)
+  - `/app/frontend/app/(tabs)/index.tsx` - Dashboard stat cards, notification bell, quick actions, earnings, COO approval
+  - `/app/frontend/app/(tabs)/_layout.tsx` - Tab bar (done in previous session)
+  - `/app/frontend/app/(tabs)/hr.tsx` - HR Panel stat cards and quick action cards
+  - `/app/frontend/app/hr/create-form.tsx` - Back arrow, add question, delete question, checkbox
+  - `/app/frontend/app/hr/edit-form.tsx` - Same fixes as create-form
+  - `/app/frontend/app/login.tsx` - Login fields
 - **Testing**: 100% pass rate - all emojis render correctly on web
+
+### Quantitative/Qualitative Weightage Feature (Feb 13, 2026)
+- **Feature**: HR can set weightage split between measurable and non-measurable aspects
+- **Form Level**: Two fields - Quantitative Weightage % and Qualitative Weightage % (default 70/30, auto-adjusts to total 100%)
+- **Question Level**: Each question tagged as "Quantitative (Measurable)" or "Qualitative (Non-measurable)"
+- **Backend**: Added `quantitative_weightage`, `qualitative_weightage` to Form/FormCreate/FormUpdate models, `question_category` to Question model
+- **Frontend**: Added Aspect Weightage section + Question Category selector in create-form.tsx
+- **Testing**: Backend 5/5 tests passed, Frontend verified
 
 ---
 
