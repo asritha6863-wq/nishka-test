@@ -1,13 +1,36 @@
 import { Stack } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
+import { View, ActivityIndicator } from 'react-native';
+import * as Font from 'expo-font';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../constants/Colors';
 
 export default function RootLayout() {
   const loadUser = useAuthStore((state) => state.loadUser);
+  const [fontsLoaded, setFontsLoaded] = useState(false);
 
   useEffect(() => {
+    async function loadFonts() {
+      try {
+        await Font.loadAsync(Ionicons.font);
+        setFontsLoaded(true);
+      } catch (e) {
+        console.warn('Font loading error:', e);
+        setFontsLoaded(true); // Continue anyway
+      }
+    }
     loadUser();
+    loadFonts();
   }, []);
+
+  if (!fontsLoaded) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background }}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
