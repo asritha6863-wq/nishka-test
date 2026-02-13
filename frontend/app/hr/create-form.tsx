@@ -148,6 +148,21 @@ export default function CreateForm() {
       return;
     }
 
+    // Validate weightages tally to 100% per category
+    const quantUsed = getUsedWeightage('quantitative');
+    const qualUsed = getUsedWeightage('qualitative');
+    const hasQuantQuestions = questions.some(q => q.question_category === 'quantitative');
+    const hasQualQuestions = questions.some(q => q.question_category === 'qualitative');
+
+    if (hasQuantQuestions && Math.abs(quantUsed - 100) > 0.1) {
+      setErrorMessage(`Quantitative weightages must total 100% (currently ${quantUsed.toFixed(1)}%)`);
+      return;
+    }
+    if (hasQualQuestions && Math.abs(qualUsed - 100) > 0.1) {
+      setErrorMessage(`Qualitative weightages must total 100% (currently ${qualUsed.toFixed(1)}%)`);
+      return;
+    }
+
     setLoading(true);
     try {
       // Transform questions for API - auto-calculate max_marks
