@@ -91,8 +91,8 @@ export default function Profile() {
           </View>
         </View>
 
-        {/* Admin Portal Button - Only for HR/COO/Chairman */}
-        {['hr', 'coo', 'chairman'].includes(user?.role || '') && (
+        {/* Admin Portal Button - Only for HR/COO/Chairman/SuperAdmin */}
+        {['hr', 'coo', 'chairman', 'superadmin'].includes(user?.role || '') && (
           <TouchableOpacity 
             style={styles.adminButton} 
             onPress={() => router.push('/admin')}
