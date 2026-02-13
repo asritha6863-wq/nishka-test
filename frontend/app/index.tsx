@@ -29,7 +29,7 @@ export default function Index() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: Colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },

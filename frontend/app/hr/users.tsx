@@ -540,7 +540,7 @@ const styles = StyleSheet.create({
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -557,7 +557,7 @@ const styles = StyleSheet.create({
   roleChip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 20,
     marginRight: 8,
     borderWidth: 1,
@@ -587,7 +587,7 @@ const styles = StyleSheet.create({
   userCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 12,
     padding: 12,
     marginBottom: 10,
@@ -669,7 +669,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: '90%',
@@ -733,7 +733,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -4,
     right: -4,
-    backgroundColor: '#16213e',
+    backgroundColor: Colors.cardBackground,
     borderRadius: 14,
   },
   uploadBtn: {
