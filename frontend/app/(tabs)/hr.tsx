@@ -9,20 +9,19 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { dashboardAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 
 const actions = [
-  { route: '/hr/create-form', icon: 'create-outline', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories' },
-  { route: '/hr/forms', icon: 'list-outline', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms' },
-  { route: '/hr/create-user', icon: 'person-add-outline', color: Colors.success, title: 'Add Employee', sub: 'Create new user account' },
-  { route: '/hr/departments', icon: 'business-outline', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments' },
-  { route: '/hr/users', icon: 'people-outline', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees' },
-  { route: '/hr/store-targets', icon: 'flag-outline', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store' },
-  { route: '/hr/score-dashboard', icon: 'bar-chart-outline', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores' },
+  { route: '/hr/create-form', emoji: '📝', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories' },
+  { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms' },
+  { route: '/hr/create-user', emoji: '➕', color: Colors.success, title: 'Add Employee', sub: 'Create new user account' },
+  { route: '/hr/departments', emoji: '🏢', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments' },
+  { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees' },
+  { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store' },
+  { route: '/hr/score-dashboard', emoji: '📊', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores' },
 ];
 
 export default function HRPanel() {
@@ -77,17 +76,17 @@ export default function HRPanel() {
         {/* Quick Stats */}
         <View style={styles.statsContainer}>
           <View style={styles.statCard}>
-            <Ionicons name="people" size={28} color={Colors.primary} />
+            <Text style={{ fontSize: 26 }}>👥</Text>
             <Text style={styles.statValue}>{dashboardData?.employee_stats?.total || 0}</Text>
             <Text style={styles.statLabel}>Employees</Text>
           </View>
           <View style={styles.statCard}>
-            <Ionicons name="business" size={28} color={Colors.info} />
+            <Text style={{ fontSize: 26 }}>🏢</Text>
             <Text style={styles.statValue}>{dashboardData?.organization?.branches || 0}</Text>
             <Text style={styles.statLabel}>Branches</Text>
           </View>
           <View style={styles.statCard}>
-            <Ionicons name="document-text" size={28} color={Colors.success} />
+            <Text style={{ fontSize: 26 }}>📄</Text>
             <Text style={styles.statValue}>{dashboardData?.assessment_stats?.published_forms || 0}</Text>
             <Text style={styles.statLabel}>Forms</Text>
           </View>
