@@ -173,8 +173,9 @@ export default function CreateForm() {
       };
 
       console.log('Creating form with payload:', JSON.stringify(payload));
-      await formAPI.createForm(payload, user?.employee_id || '');
-      console.log('Form created successfully');
+      console.log('User employee_id:', user?.employee_id);
+      const response = await formAPI.createForm(payload, user?.employee_id || '');
+      console.log('Form created successfully:', response.data?.form_id);
       
       // Show success and redirect after a short delay
       setSuccessState({ show: true, message: 'Form created successfully! Redirecting...' });
