@@ -7,8 +7,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Alert,
-  Platform,
   Dimensions,
   Image,
 } from 'react-native';
