@@ -292,12 +292,7 @@ export default function CreateForm() {
 
           {/* Questions */}
           <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Questions</Text>
-              <TouchableOpacity onPress={addQuestion} style={styles.addButton} data-testid="add-question-btn">
-                <Text style={{ fontSize: 26, color: Colors.primary }}>➕</Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={[styles.sectionTitle, { marginBottom: 8 }]}>Questions</Text>
 
             {questions.map((question, index) => (
               <View key={index} style={styles.questionCard}>
