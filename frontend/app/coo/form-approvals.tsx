@@ -175,11 +175,8 @@ export default function FormApprovalScreen() {
   };
 
   const openEditModal = (form: Form) => {
-    setSelectedForm(form);
-    setEditTitle(form.title);
-    setEditDescription(form.description);
-    setEditQuestions(form.questions || []);
-    setShowEditModal(true);
+    // Navigate to full edit form page (same as HR uses)
+    router.push(`/hr/edit-form?form_id=${form.form_id}`);
   };
 
   const handleSaveEdit = async () => {
