@@ -20,6 +20,7 @@ interface Question {
   question_id?: string;
   question_text: string;
   question_type: string;
+  question_category: string;
   max_marks: string;
   weightage: string;
   is_mandatory: boolean;
@@ -47,6 +48,8 @@ export default function EditForm() {
     title: '',
     description: '',
     form_type: 'monthly',
+    quantitative_weightage: '70',
+    qualitative_weightage: '30',
   });
   
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -69,6 +72,8 @@ export default function EditForm() {
           title: form.title || '',
           description: form.description || '',
           form_type: form.form_type || 'monthly',
+          quantitative_weightage: String(form.quantitative_weightage ?? 70),
+          qualitative_weightage: String(form.qualitative_weightage ?? 30),
         });
         
         setOriginalFormStatus(form.status);
@@ -77,9 +82,10 @@ export default function EditForm() {
         const transformedQuestions: Question[] = (form.questions || []).map((q: any) => ({
           question_id: q.question_id,
           question_text: q.question_text || '',
-          question_type: q.question_type || 'text',
+          question_type: q.question_type || 'rating',
+          question_category: q.question_category || 'quantitative',
           max_marks: String(q.max_marks || ''),
-          weightage: String(q.weightage || '1'),
+          weightage: String(q.weightage || ''),
           is_mandatory: q.is_mandatory !== false,
           rating_scale: q.rating_scale ? String(q.rating_scale) : '5',
           options: q.options || [],
@@ -88,10 +94,12 @@ export default function EditForm() {
         
         setQuestions(transformedQuestions.length > 0 ? transformedQuestions : [{
           question_text: '',
-          question_type: 'text',
+          question_type: 'rating',
+          question_category: 'quantitative',
           max_marks: '',
-          weightage: '1',
+          weightage: '',
           is_mandatory: true,
+          rating_scale: '5',
         }]);
         
       } catch (error: any) {
@@ -105,13 +113,50 @@ export default function EditForm() {
     loadForm();
   }, [form_id]);
 
+  const handleWeightageChange = (field: 'quantitative_weightage' | 'qualitative_weightage', value: string) => {
+    const numValue = parseFloat(value) || 0;
+    const otherField = field === 'quantitative_weightage' ? 'qualitative_weightage' : 'quantitative_weightage';
+    const otherValue = Math.max(0, 100 - numValue);
+    setFormData({ ...formData, [field]: value, [otherField]: String(otherValue) });
+  };
+
+  const getUsedWeightage = (category: string, excludeIndex?: number) => {
+    return questions.reduce((sum, q, i) => {
+      if (q.question_category === category && i !== excludeIndex) {
+        return sum + (parseFloat(q.weightage) || 0);
+      }
+      return sum;
+    }, 0);
+  };
+
+  const getRemainingWeightage = (category: string, excludeIndex?: number) => {
+    return 100 - getUsedWeightage(category, excludeIndex);
+  };
+
+  const getQuestionMaxMarks = (question: Question) => {
+    const totalMarks = 100;
+    const categoryPct = question.question_category === 'quantitative' 
+      ? parseFloat(formData.quantitative_weightage || '0')
+      : parseFloat(formData.qualitative_weightage || '0');
+    const categoryMarks = (categoryPct / 100) * totalMarks;
+    const questionWeightPct = parseFloat(question.weightage || '0');
+    return (questionWeightPct / 100) * categoryMarks;
+  };
+
   const addQuestion = () => {
+    const quantRemaining = getRemainingWeightage('quantitative');
+    const qualRemaining = getRemainingWeightage('qualitative');
+    const autoCategory = quantRemaining >= qualRemaining ? 'quantitative' : 'qualitative';
+    const remaining = autoCategory === 'quantitative' ? quantRemaining : qualRemaining;
+    
     setQuestions([...questions, {
       question_text: '',
-      question_type: 'text',
+      question_type: 'rating',
+      question_category: autoCategory,
       max_marks: '',
-      weightage: '1',
+      weightage: remaining > 0 ? String(remaining) : '',
       is_mandatory: true,
+      rating_scale: '5',
     }]);
   };
 
