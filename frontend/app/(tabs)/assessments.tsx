@@ -272,7 +272,9 @@ export default function Assessments() {
 
                   <View style={styles.formCardFooter}>
                     <Text style={styles.tapToFill}>
-                      {form.status === 'completed' ? 'View Submission' : 'Tap to fill'}
+                      {form.status === 'pending' ? 'Tap to fill' : 
+                       form.status === 'completed' || form.status === 'approved' ? 'View Submission' : 
+                       'Already Submitted'}
                     </Text>
                     <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
                   </View>
