@@ -13,7 +13,6 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useNavigation } from 'expo-router';
 import { userAPI, branchAPI, departmentsAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
@@ -178,7 +177,7 @@ export default function CreateUser() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Add New Employee</Text>
       </View>
@@ -228,12 +227,12 @@ export default function CreateUser() {
                 <View style={styles.profilePreviewContainer}>
                   <Image source={{ uri: profilePicture }} style={styles.profilePreview} />
                   <TouchableOpacity style={styles.removeImageBtn} onPress={removeImage}>
-                    <Ionicons name="close-circle" size={28} color={Colors.error} />
+                    <Text style={{ fontSize: 24, color: Colors.error }}>❌</Text>
                   </TouchableOpacity>
                 </View>
               ) : (
                 <TouchableOpacity style={styles.uploadBtn} onPress={pickImage}>
-                  <Ionicons name="camera" size={32} color={Colors.primary} />
+                  <Text style={{ fontSize: 24, color: Colors.primary }}>📷</Text>
                   <Text style={styles.uploadBtnText}>Tap to Upload Photo</Text>
                   <Text style={styles.uploadBtnHint}>Max 500KB • Square crop</Text>
                 </TouchableOpacity>
@@ -244,7 +243,7 @@ export default function CreateUser() {
             <View style={styles.departmentPicker}>
               {existingDepartments.length === 0 ? (
                 <View style={styles.emptyNotice}>
-                  <Ionicons name="information-circle" size={18} color={Colors.info} />
+                  <Text style={{ fontSize: 18, color: Colors.info }}>ℹ️</Text>
                   <Text style={styles.emptyNoticeText}>
                     No departments configured yet. Please add departments in HR → Departments.
                   </Text>
@@ -295,7 +294,7 @@ export default function CreateUser() {
 
               {formData.role === 'hod' ? (
                 <View style={styles.infoBox}>
-                  <Ionicons name="information-circle" size={20} color={Colors.info} />
+                  <Text style={{ fontSize: 20, color: Colors.info }}>ℹ️</Text>
                   <Text style={styles.infoText}>
                     HOD is under COO. No Manager/Director assignment needed.
                   </Text>
@@ -434,7 +433,7 @@ export default function CreateUser() {
           </View>
 
           <View style={styles.infoBox}>
-            <Ionicons name="information-circle" size={20} color={Colors.info} />
+            <Text style={{ fontSize: 20, color: Colors.info }}>ℹ️</Text>
             <Text style={styles.infoText}>Default password: test123</Text>
           </View>
 

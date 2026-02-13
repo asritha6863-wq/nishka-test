@@ -11,7 +11,6 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { formAPI, userAPI, departmentsAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -244,7 +243,7 @@ export default function PublishForm() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Publish Form</Text>
       </View>
@@ -258,11 +257,11 @@ export default function PublishForm() {
             <Text style={styles.formDescription}>{form?.description}</Text>
             <View style={styles.formMeta}>
               <View style={styles.metaItem}>
-                <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                 <Text style={styles.metaText}>{form?.questions?.length || 0} Questions</Text>
               </View>
               <View style={styles.metaItem}>
-                <Ionicons name="calendar-outline" size={16} color={Colors.textSecondary} />
+                <Text style={{ fontSize: 16, color: Colors.textSecondary }}>📅</Text>
                 <Text style={styles.metaText}>{form?.form_type}</Text>
               </View>
             </View>
@@ -292,7 +291,7 @@ export default function PublishForm() {
           />
           
           <View style={styles.dateInfo}>
-            <Ionicons name="information-circle" size={16} color={Colors.info} />
+            <Text style={{ fontSize: 16, color: Colors.info }}>ℹ️</Text>
             <Text style={styles.dateInfoText}>
               Forms will be locked after the end date
             </Text>
@@ -372,7 +371,7 @@ export default function PublishForm() {
 
           {filterDepartment === 'all' && (
             <View style={styles.requiredNotice}>
-              <Ionicons name="alert-circle" size={16} color={Colors.warning} />
+              <Text style={{ fontSize: 16, color: Colors.warning }}>⚠️</Text>
               <Text style={styles.requiredNoticeText}>
                 Please select a department to continue.
               </Text>
@@ -395,7 +394,7 @@ export default function PublishForm() {
               >
                 <View style={styles.employeeInfo}>
                   <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
-                    {isSelected && <Ionicons name="checkmark" size={18} color={Colors.white} />}
+                    {isSelected && <Text style={{ fontSize: 18, color: Colors.white }}>✓</Text>}
                   </View>
                   <View style={styles.employeeDetails}>
                     <Text style={styles.employeeName}>{employee.name}</Text>
@@ -437,7 +436,7 @@ export default function PublishForm() {
           onPress={handlePublish}
           disabled={publishing || filterDepartment === 'all'}
         >
-          <Ionicons name="send" size={20} color={Colors.white} />
+          <Text style={{ fontSize: 20, color: Colors.white }}>📤</Text>
           <Text style={styles.publishButtonText}>
             {publishing ? 'Publishing...' : 'Publish Form'}
           </Text>

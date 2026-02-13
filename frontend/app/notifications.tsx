@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { notificationsAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
@@ -168,7 +167,7 @@ export default function NotificationsScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Notifications</Text>
         {unreadCount > 0 && (
@@ -180,7 +179,7 @@ export default function NotificationsScreen() {
 
       {notifications.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Ionicons name="notifications-off-outline" size={64} color={Colors.textDisabled} />
+          <Text style={{ fontSize: 24, color: Colors.textDisabled }}>🔔</Text>
           <Text style={styles.emptyText}>No notifications yet</Text>
           <Text style={styles.emptySubtext}>You'll see notifications here when you receive them</Text>
         </View>

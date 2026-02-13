@@ -12,7 +12,6 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { formAPI, branchAPI, storeTargetAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -157,7 +156,7 @@ export default function StoreTargets() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Store Targets</Text>
         <View style={{ width: 40 }} />
@@ -212,11 +211,11 @@ export default function StoreTargets() {
             <Text style={styles.fieldLabel}>Year</Text>
             <View style={styles.yearRow}>
               <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
-                <Ionicons name="chevron-back" size={18} color={Colors.textPrimary} />
+                <Text style={{ fontSize: 18, color: Colors.textPrimary }}>‹</Text>
               </TouchableOpacity>
               <Text style={styles.yearText}>{selectedYear}</Text>
               <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
-                <Ionicons name="chevron-forward" size={18} color={Colors.textPrimary} />
+                <Text style={{ fontSize: 18, color: Colors.textPrimary }}>›</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -263,7 +262,7 @@ export default function StoreTargets() {
                   return (
                     <View key={key} style={styles.branchRow}>
                       <View style={styles.branchInfo}>
-                        <Ionicons name="storefront-outline" size={16} color={Colors.textSecondary} />
+                        <Text style={{ fontSize: 16, color: Colors.textSecondary }}>🏪</Text>
                         <Text style={styles.branchName}>{branch.name}</Text>
                       </View>
                       <View style={styles.inputWrap}>
@@ -283,7 +282,7 @@ export default function StoreTargets() {
                         )}
                       </View>
                       {existing && (
-                        <Ionicons name="checkmark-circle" size={18} color={Colors.success} style={{ marginLeft: 6 }} />
+                        <Text style={{ fontSize: 18, color: Colors.success }}>✅</Text>
                       )}
                     </View>
                   );
@@ -302,7 +301,7 @@ export default function StoreTargets() {
                 <ActivityIndicator color="#fff" size="small" />
               ) : (
                 <>
-                  <Ionicons name="save-outline" size={20} color="#fff" />
+                  <Text style={{ fontSize: 20 }}>💾</Text>
                   <Text style={styles.saveBtnText}>Save Store Targets</Text>
                 </>
               )}
@@ -312,7 +311,7 @@ export default function StoreTargets() {
 
         {selectedForm && getTargetQuestions().length === 0 && (
           <View style={styles.emptyState}>
-            <Ionicons name="alert-circle-outline" size={48} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>⚠️</Text>
             <Text style={styles.emptyTitle}>No Target Questions</Text>
             <Text style={styles.emptySubtitle}>
               This form has no target-based questions (sales_target, gp_target, expense_target).
@@ -323,7 +322,7 @@ export default function StoreTargets() {
 
         {!selectedForm && (
           <View style={styles.emptyState}>
-            <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
             <Text style={styles.emptyTitle}>Select a Form</Text>
             <Text style={styles.emptySubtitle}>
               Choose a published form above to set store-level targets.

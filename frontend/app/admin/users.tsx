@@ -12,7 +12,6 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -199,18 +198,18 @@ export default function AdminUsers() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>User Management</Text>
         <TouchableOpacity onPress={handleCreate} style={styles.addButton}>
-          <Ionicons name="add" size={24} color={Colors.white} />
+          <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
         </TouchableOpacity>
       </View>
 
       {/* Search and Filter */}
       <View style={styles.filterContainer}>
         <View style={styles.searchContainer}>
-          <Ionicons name="search" size={20} color={Colors.textSecondary} />
+          <Text style={{ fontSize: 20, color: Colors.textSecondary }}>🔍</Text>
           <TextInput
             style={styles.searchInput}
             placeholder="Search by name or ID..."
@@ -278,10 +277,10 @@ export default function AdminUsers() {
             </View>
             <View style={styles.userActions}>
               <TouchableOpacity style={styles.editButton} onPress={() => handleEdit(user)}>
-                <Ionicons name="pencil" size={18} color="#2196F3" />
+                <Text style={{ fontSize: 18 }}>✏️</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.deleteButton} onPress={() => handleDelete(user.employee_id)}>
-                <Ionicons name="trash" size={18} color={Colors.error} />
+                <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -297,7 +296,7 @@ export default function AdminUsers() {
                 {editingUser ? 'Edit User' : 'Create User'}
               </Text>
               <TouchableOpacity onPress={() => setShowModal(false)}>
-                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+                <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
               </TouchableOpacity>
             </View>
 

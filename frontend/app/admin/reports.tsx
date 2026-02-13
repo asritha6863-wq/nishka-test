@@ -9,7 +9,6 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
@@ -69,7 +68,7 @@ export default function AdminReports() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Reports & Analytics</Text>
         <View style={{ width: 40 }} />
@@ -80,22 +79,22 @@ export default function AdminReports() {
         <Text style={styles.sectionTitle}>Overview</Text>
         <View style={styles.statsGrid}>
           <View style={[styles.statCard, { backgroundColor: '#E3F2FD' }]}>
-            <Ionicons name="people" size={28} color="#2196F3" />
+            <Text style={{ fontSize: 24 }}>👥</Text>
             <Text style={styles.statNumber}>{stats.totalUsers}</Text>
             <Text style={styles.statLabel}>Total Users</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#E8F5E9' }]}>
-            <Ionicons name="document-text" size={28} color="#4CAF50" />
+            <Text style={{ fontSize: 24 }}>📄</Text>
             <Text style={styles.statNumber}>{stats.totalForms}</Text>
             <Text style={styles.statLabel}>Forms</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#FFF3E0' }]}>
-            <Ionicons name="clipboard" size={28} color="#FF9800" />
+            <Text style={{ fontSize: 24 }}>📋</Text>
             <Text style={styles.statNumber}>{stats.totalResponses}</Text>
             <Text style={styles.statLabel}>Responses</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#F3E5F5' }]}>
-            <Ionicons name="time" size={28} color="#9C27B0" />
+            <Text style={{ fontSize: 24 }}>⏰</Text>
             <Text style={styles.statNumber}>{stats.pendingApprovals || 0}</Text>
             <Text style={styles.statLabel}>Pending</Text>
           </View>
@@ -108,48 +107,48 @@ export default function AdminReports() {
             style={styles.exportButton}
             onPress={() => exportData('users')}
           >
-            <Ionicons name="people" size={24} color="#2196F3" />
+            <Text style={{ fontSize: 24 }}>👥</Text>
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Users</Text>
               <Text style={styles.exportDesc}>Download all user data as CSV</Text>
             </View>
-            <Ionicons name="download" size={20} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 20, color: Colors.textSecondary }}>⬇️</Text>
           </TouchableOpacity>
 
           <TouchableOpacity 
             style={styles.exportButton}
             onPress={() => exportData('forms')}
           >
-            <Ionicons name="document-text" size={24} color="#4CAF50" />
+            <Text style={{ fontSize: 24 }}>📄</Text>
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Forms</Text>
               <Text style={styles.exportDesc}>Download all forms and questions</Text>
             </View>
-            <Ionicons name="download" size={20} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 20, color: Colors.textSecondary }}>⬇️</Text>
           </TouchableOpacity>
 
           <TouchableOpacity 
             style={styles.exportButton}
             onPress={() => exportData('responses')}
           >
-            <Ionicons name="clipboard" size={24} color="#FF9800" />
+            <Text style={{ fontSize: 24 }}>📋</Text>
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Responses</Text>
               <Text style={styles.exportDesc}>Download all assessment responses</Text>
             </View>
-            <Ionicons name="download" size={20} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 20, color: Colors.textSecondary }}>⬇️</Text>
           </TouchableOpacity>
 
           <TouchableOpacity 
             style={styles.exportButton}
             onPress={() => exportData('scores')}
           >
-            <Ionicons name="analytics" size={24} color="#9C27B0" />
+            <Text style={{ fontSize: 24 }}>📈</Text>
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Scores</Text>
               <Text style={styles.exportDesc}>Download performance scores</Text>
             </View>
-            <Ionicons name="download" size={20} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 20, color: Colors.textSecondary }}>⬇️</Text>
           </TouchableOpacity>
         </View>
 

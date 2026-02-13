@@ -9,7 +9,6 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useNavigation } from 'expo-router';
 import { formAPI, branchAPI, scoresAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -124,7 +123,7 @@ export default function ScoreDashboard() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Score Dashboard</Text>
         <View style={{ width: 40 }} />
@@ -190,11 +189,11 @@ export default function ScoreDashboard() {
           </ScrollView>
           <View style={styles.yearRow}>
             <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
-              <Ionicons name="chevron-back" size={16} color={Colors.textPrimary} />
+              <Text style={{ fontSize: 16, color: Colors.textPrimary }}>‹</Text>
             </TouchableOpacity>
             <Text style={styles.yearText}>{selectedYear}</Text>
             <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textPrimary} />
+              <Text style={{ fontSize: 16, color: Colors.textPrimary }}>›</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -202,7 +201,7 @@ export default function ScoreDashboard() {
         {/* Store Banner */}
         {selectedBranch && (
           <View style={styles.storeBanner}>
-            <Ionicons name="storefront" size={20} color={Colors.primary} />
+            <Text style={{ fontSize: 20, color: Colors.primary }}>🏪</Text>
             <Text style={styles.storeBannerText}>
               {selectedBranch.name} - {MONTHS[selectedMonth - 1]} {selectedYear}
             </Text>
@@ -295,7 +294,7 @@ export default function ScoreDashboard() {
         {/* Empty State */}
         {!loadingScores && scores.length === 0 && selectedForm && selectedBranch && (
           <View style={styles.emptyState}>
-            <Ionicons name="bar-chart-outline" size={48} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📊</Text>
             <Text style={styles.emptyTitle}>No Scores Available</Text>
             <Text style={styles.emptySubtitle}>
               No employees found in this store, or targets haven't been set for this period.
@@ -305,7 +304,7 @@ export default function ScoreDashboard() {
 
         {!selectedForm && (
           <View style={styles.emptyState}>
-            <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
             <Text style={styles.emptyTitle}>Select a Form</Text>
             <Text style={styles.emptySubtitle}>Choose a published form to view scores.</Text>
           </View>

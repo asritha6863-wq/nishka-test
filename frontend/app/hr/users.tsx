@@ -14,7 +14,6 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useNavigation } from 'expo-router';
 import { userAPI, branchAPI, departmentsAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
@@ -272,18 +271,18 @@ export default function ManageUsers() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#fff" />
+          <Text style={{ fontSize: 24 }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Manage Users</Text>
         <TouchableOpacity onPress={() => router.push('/hr/create-user')} style={styles.addButton}>
-          <Ionicons name="add" size={24} color={Colors.primary} />
+          <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
         </TouchableOpacity>
       </View>
 
       {/* Search & Filter */}
       <View style={styles.filterSection}>
         <View style={styles.searchContainer}>
-          <Ionicons name="search" size={20} color="#888" />
+          <Text style={{ fontSize: 20 }}>🔍</Text>
           <TextInput
             style={styles.searchInput}
             placeholder="Search by name, ID, or email..."
@@ -293,7 +292,7 @@ export default function ManageUsers() {
           />
           {searchQuery.length > 0 && (
             <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={20} color="#888" />
+              <Text style={{ fontSize: 20 }}>❌</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -369,13 +368,13 @@ export default function ManageUsers() {
                 style={styles.actionBtn}
                 onPress={() => openEditModal(user)}
               >
-                <Ionicons name="pencil" size={18} color={Colors.primary} />
+                <Text style={{ fontSize: 18, color: Colors.primary }}>✏️</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.actionBtn, styles.actionBtnDanger]}
                 onPress={() => handleDeactivateUser(user)}
               >
-                <Ionicons name="trash-outline" size={18} color="#F44336" />
+                <Text style={{ fontSize: 18 }}>🗑️</Text>
               </TouchableOpacity>
             </View>
           </TouchableOpacity>
@@ -396,7 +395,7 @@ export default function ManageUsers() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Employee</Text>
               <TouchableOpacity onPress={() => setEditModalVisible(false)}>
-                <Ionicons name="close" size={24} color="#fff" />
+                <Text style={{ fontSize: 24 }}>✕</Text>
               </TouchableOpacity>
             </View>
             
@@ -414,12 +413,12 @@ export default function ManageUsers() {
                   <View style={styles.profilePreviewContainer}>
                     <Image source={{ uri: editForm.profile_picture }} style={styles.profilePreview} />
                     <TouchableOpacity style={styles.removeImageBtn} onPress={removeImage}>
-                      <Ionicons name="close-circle" size={28} color="#F44336" />
+                      <Text style={{ fontSize: 24 }}>❌</Text>
                     </TouchableOpacity>
                   </View>
                 ) : (
                   <TouchableOpacity style={styles.uploadBtn} onPress={pickImage}>
-                    <Ionicons name="camera" size={28} color={Colors.primary} />
+                    <Text style={{ fontSize: 24, color: Colors.primary }}>📷</Text>
                     <Text style={styles.uploadBtnText}>Upload Photo</Text>
                   </TouchableOpacity>
                 )}
@@ -471,7 +470,7 @@ export default function ManageUsers() {
               
               {/* Role & Branch Info (Read-only) */}
               <View style={styles.infoBox}>
-                <Ionicons name="information-circle" size={18} color={Colors.info} />
+                <Text style={{ fontSize: 18, color: Colors.info }}>ℹ️</Text>
                 <Text style={styles.infoText}>
                   Role: {editingUser?.role?.toUpperCase()} • Branch: {getBranchName(editingUser?.branch_id)}
                 </Text>

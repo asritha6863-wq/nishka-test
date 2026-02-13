@@ -11,7 +11,6 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../store/authStore';
 import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { Colors } from '../constants/Colors';
@@ -190,7 +189,7 @@ export default function FillForm() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.errorContainer}>
-          <Ionicons name="alert-circle-outline" size={64} color={Colors.error} />
+          <Text style={{ fontSize: 24, color: Colors.error }}>⚠️</Text>
           <Text style={styles.errorText}>Form not found</Text>
           <TouchableOpacity style={styles.backBtn} onPress={handleBack}>
             <Text style={styles.backBtnText}>Go Back</Text>
@@ -209,7 +208,7 @@ export default function FillForm() {
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.primary} />
+            <Text style={{ fontSize: 24, color: Colors.primary }}>←</Text>
           </TouchableOpacity>
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
@@ -246,7 +245,7 @@ export default function FillForm() {
           <View style={styles.infoCard}>
             <Text style={styles.formDescription}>{form.description || 'Complete this assessment form'}</Text>
             <View style={styles.infoRow}>
-              <Ionicons name="person-outline" size={16} color={Colors.textSecondary} />
+              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>👤</Text>
               <Text style={styles.infoText}>{user?.name} ({user?.employee_id})</Text>
             </View>
           </View>
@@ -254,7 +253,7 @@ export default function FillForm() {
           {/* Questions */}
           {questions.length === 0 ? (
             <View style={styles.noQuestions}>
-              <Ionicons name="help-circle-outline" size={48} color={Colors.textSecondary} />
+              <Text style={{ fontSize: 24, color: Colors.textSecondary }}>❓</Text>
               <Text style={styles.noQuestionsText}>No questions in this form</Text>
             </View>
           ) : (
@@ -329,7 +328,7 @@ export default function FillForm() {
               <ActivityIndicator color={Colors.background} />
             ) : (
               <>
-                <Ionicons name="send" size={20} color={Colors.background} />
+                <Text style={{ fontSize: 20, color: Colors.background }}>📤</Text>
                 <Text style={styles.submitButtonText}>Submit for Review</Text>
               </>
             )}

@@ -11,7 +11,6 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useNavigation } from 'expo-router';
 import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -249,11 +248,11 @@ export default function FormApprovalScreen() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Form Approvals</Text>
         <TouchableOpacity onPress={loadForms} style={styles.refreshButton}>
-          <Ionicons name="refresh" size={24} color={Colors.primary} />
+          <Text style={{ fontSize: 24, color: Colors.primary }}>🔄</Text>
         </TouchableOpacity>
       </View>
 
@@ -277,7 +276,7 @@ export default function FormApprovalScreen() {
           style={[styles.tab, activeTab === 'pending' && styles.activeTab]}
           onPress={() => setActiveTab('pending')}
         >
-          <Ionicons name="time-outline" size={18} color={activeTab === 'pending' ? Colors.primary : Colors.textSecondary} />
+          <Text style={{ fontSize: 18, color: activeTab === 'pending' ? Colors.primary : Colors.textSecondary }}>⏰</Text>
           <Text style={[styles.tabText, activeTab === 'pending' && styles.activeTabText]}>
             Pending ({forms.length})
           </Text>
@@ -286,7 +285,7 @@ export default function FormApprovalScreen() {
           style={[styles.tab, activeTab === 'published' && styles.activeTab]}
           onPress={() => setActiveTab('published')}
         >
-          <Ionicons name="checkmark-done-outline" size={18} color={activeTab === 'published' ? Colors.primary : Colors.textSecondary} />
+          <Text style={{ fontSize: 18, color: activeTab === 'published' ? Colors.primary : Colors.textSecondary }}>✅</Text>
           <Text style={[styles.tabText, activeTab === 'published' && styles.activeTabText]}>
             Published ({publishedForms.length})
           </Text>
@@ -297,7 +296,7 @@ export default function FormApprovalScreen() {
         {activeTab === 'pending' ? (
           forms.length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="checkmark-circle-outline" size={64} color={Colors.textDisabled} />
+              <Text style={{ fontSize: 24, color: Colors.textDisabled }}>✅</Text>
               <Text style={styles.emptyStateTitle}>No Pending Approvals</Text>
               <Text style={styles.emptyStateText}>All forms have been reviewed</Text>
             </View>
@@ -320,11 +319,11 @@ export default function FormApprovalScreen() {
                 
                 <View style={styles.formMeta}>
                   <View style={styles.metaItem}>
-                    <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                     <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
                   </View>
                   <View style={styles.metaItem}>
-                    <Ionicons name="person-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={{ fontSize: 16, color: Colors.textSecondary }}>👤</Text>
                     <Text style={styles.metaText}>By: {form.created_by}</Text>
                   </View>
                 </View>
@@ -335,14 +334,14 @@ export default function FormApprovalScreen() {
                     style={[styles.viewEditBtn, styles.viewBtn]}
                     onPress={() => openViewModal(form)}
                   >
-                    <Ionicons name="eye" size={16} color="#2196F3" />
+                    <Text style={{ fontSize: 16 }}>👁️</Text>
                     <Text style={[styles.viewEditBtnText, { color: '#2196F3' }]}>View Form</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.viewEditBtn, styles.editBtn]}
                     onPress={() => openEditModal(form)}
                   >
-                    <Ionicons name="create" size={16} color="#FF9800" />
+                    <Text style={{ fontSize: 16 }}>📝</Text>
                     <Text style={[styles.viewEditBtnText, { color: '#FF9800' }]}>Edit Form</Text>
                   </TouchableOpacity>
                 </View>
@@ -357,7 +356,7 @@ export default function FormApprovalScreen() {
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
                       <>
-                        <Ionicons name="checkmark" size={18} color="#fff" />
+                        <Text style={{ fontSize: 18 }}>✓</Text>
                         <Text style={styles.actionBtnText}>Approve</Text>
                       </>
                     )}
@@ -367,7 +366,7 @@ export default function FormApprovalScreen() {
                     onPress={() => openRejectModal(form)}
                     disabled={actionLoading === form.form_id}
                   >
-                    <Ionicons name="close" size={18} color="#fff" />
+                    <Text style={{ fontSize: 18 }}>✕</Text>
                     <Text style={styles.actionBtnText}>Reject</Text>
                   </TouchableOpacity>
                 </View>
@@ -377,7 +376,7 @@ export default function FormApprovalScreen() {
         ) : (
           publishedForms.length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="document-outline" size={64} color={Colors.textDisabled} />
+              <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
               <Text style={styles.emptyStateTitle}>No Published Forms</Text>
               <Text style={styles.emptyStateText}>No forms have been published yet</Text>
             </View>
@@ -400,7 +399,7 @@ export default function FormApprovalScreen() {
                 
                 <View style={styles.formMeta}>
                   <View style={styles.metaItem}>
-                    <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                     <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
                   </View>
                 </View>
@@ -414,7 +413,7 @@ export default function FormApprovalScreen() {
                     <ActivityIndicator size="small" color="#fff" />
                   ) : (
                     <>
-                      <Ionicons name="arrow-undo" size={18} color="#fff" />
+                      <Text style={{ fontSize: 18 }}>•</Text>
                       <Text style={styles.actionBtnText}>Recall Form</Text>
                     </>
                   )}
@@ -477,7 +476,7 @@ export default function FormApprovalScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.warningHeader}>
-              <Ionicons name="warning" size={32} color="#F44336" />
+              <Text style={{ fontSize: 24 }}>⚠️</Text>
               <Text style={styles.warningTitle}>Recall Form</Text>
             </View>
             <Text style={styles.modalSubtitle}>{selectedForm?.title}</Text>
@@ -533,7 +532,7 @@ export default function FormApprovalScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>View Form</Text>
               <TouchableOpacity onPress={() => setShowViewModal(false)}>
-                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+                <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
               </TouchableOpacity>
             </View>
             
@@ -579,7 +578,7 @@ export default function FormApprovalScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Form</Text>
               <TouchableOpacity onPress={() => setShowEditModal(false)}>
-                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+                <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
               </TouchableOpacity>
             </View>
             

@@ -8,7 +8,6 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -64,7 +63,7 @@ export default function AdminDashboard() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.accessDenied}>
-          <Ionicons name="lock-closed" size={64} color={Colors.error} />
+          <Text style={{ fontSize: 24, color: Colors.error }}>🔒</Text>
           <Text style={styles.accessDeniedTitle}>Access Denied</Text>
           <Text style={styles.accessDeniedText}>
             Only Super Admin can access the Admin Portal.
@@ -128,7 +127,7 @@ export default function AdminDashboard() {
             onPress={() => router.replace('/(tabs)')} 
             style={styles.headerBackButton}
           >
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+            <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
           </TouchableOpacity>
           <View>
             <Text style={styles.headerTitle}>Admin Portal</Text>
@@ -141,7 +140,7 @@ export default function AdminDashboard() {
             <Text style={styles.userRole}>{user?.role?.toUpperCase()}</Text>
           </View>
           <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
-            <Ionicons name="log-out-outline" size={24} color={Colors.error} />
+            <Text style={{ fontSize: 24, color: Colors.error }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -150,22 +149,22 @@ export default function AdminDashboard() {
         {/* Quick Stats */}
         <View style={styles.statsContainer}>
           <View style={[styles.statCard, { backgroundColor: '#E3F2FD' }]}>
-            <Ionicons name="people" size={28} color="#2196F3" />
+            <Text style={{ fontSize: 24 }}>👥</Text>
             <Text style={styles.statNumber}>{stats.totalUsers}</Text>
             <Text style={styles.statLabel}>Total Users</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#E8F5E9' }]}>
-            <Ionicons name="document-text" size={28} color="#4CAF50" />
+            <Text style={{ fontSize: 24 }}>📄</Text>
             <Text style={styles.statNumber}>{stats.totalForms}</Text>
             <Text style={styles.statLabel}>Total Forms</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#FFF3E0' }]}>
-            <Ionicons name="time" size={28} color="#FF9800" />
+            <Text style={{ fontSize: 24 }}>⏰</Text>
             <Text style={styles.statNumber}>{stats.pendingApprovals}</Text>
             <Text style={styles.statLabel}>Pending</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#F3E5F5' }]}>
-            <Ionicons name="checkmark-circle" size={28} color="#9C27B0" />
+            <Text style={{ fontSize: 24 }}>✅</Text>
             <Text style={styles.statNumber}>{stats.totalResponses}</Text>
             <Text style={styles.statLabel}>Responses</Text>
           </View>
@@ -200,21 +199,21 @@ export default function AdminDashboard() {
             style={styles.quickActionButton}
             onPress={() => router.push('/admin/users?action=create')}
           >
-            <Ionicons name="person-add" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
             <Text style={styles.quickActionText}>Add User</Text>
           </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.quickActionButton, { backgroundColor: '#2196F3' }]}
             onPress={() => router.push('/hr/create-form')}
           >
-            <Ionicons name="add-circle" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
             <Text style={styles.quickActionText}>Create Form</Text>
           </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.quickActionButton, { backgroundColor: '#FF9800' }]}
             onPress={() => router.push('/admin/reports')}
           >
-            <Ionicons name="download" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>⬇️</Text>
             <Text style={styles.quickActionText}>Export Data</Text>
           </TouchableOpacity>
         </View>
@@ -234,7 +233,7 @@ export default function AdminDashboard() {
               }
             }}
           >
-            <Ionicons name="trash" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>🗑️</Text>
             <Text style={styles.dangerButtonText}>Clear All Forms & Responses</Text>
           </TouchableOpacity>
         </View>

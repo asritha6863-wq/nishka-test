@@ -9,7 +9,6 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect, useNavigation } from 'expo-router';
 import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -144,7 +143,7 @@ export default function FormsList() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton} data-testid="back-button">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>All Forms</Text>
       </View>
@@ -172,7 +171,7 @@ export default function FormsList() {
       >
         {forms.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Ionicons name="document-text-outline" size={64} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
             <Text style={styles.emptyText}>No forms yet</Text>
             <Text style={styles.emptySubtext}>Create your first performance review form</Text>
             <TouchableOpacity
@@ -202,7 +201,7 @@ export default function FormsList() {
                 {/* Show rejection reason if rejected */}
                 {form.status === 'rejected' && form.rejection_reason && (
                   <View style={styles.rejectionBox}>
-                    <Ionicons name="alert-circle" size={16} color={Colors.error} />
+                    <Text style={{ fontSize: 16, color: Colors.error }}>⚠️</Text>
                     <Text style={styles.rejectionText}>Rejected: {form.rejection_reason}</Text>
                   </View>
                 )}
@@ -210,14 +209,14 @@ export default function FormsList() {
                 {/* Show recall reason if recalled */}
                 {form.status === 'recalled' && form.recall_reason && (
                   <View style={styles.recallBox}>
-                    <Ionicons name="alert-circle" size={16} color="#9C27B0" />
+                    <Text style={{ fontSize: 16 }}>⚠️</Text>
                     <Text style={styles.recallText}>Recalled: {form.recall_reason}</Text>
                   </View>
                 )}
 
                 <View style={styles.formStats}>
                   <View style={styles.stat}>
-                    <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                     <Text style={styles.statText}>{form.questions?.length || 0} Questions</Text>
                   </View>
                 </View>
@@ -230,7 +229,7 @@ export default function FormsList() {
                       onPress={() => handleEdit(form)}
                       data-testid={`edit-draft-btn-${form.form_id}`}
                     >
-                      <Ionicons name="create" size={16} color={Colors.white} />
+                      <Text style={{ fontSize: 16, color: Colors.white }}>📝</Text>
                       <Text style={styles.actionButtonText}>Edit</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -243,7 +242,7 @@ export default function FormsList() {
                         <ActivityIndicator size="small" color={Colors.white} />
                       ) : (
                         <>
-                          <Ionicons name="paper-plane" size={16} color={Colors.white} />
+                          <Text style={{ fontSize: 16, color: Colors.white }}>•</Text>
                           <Text style={styles.actionButtonText}>Submit for Approval</Text>
                         </>
                       )}
@@ -254,7 +253,7 @@ export default function FormsList() {
                 {/* Pending Approval - Show waiting status */}
                 {form.status === 'pending_approval' && (
                   <View style={styles.pendingInfo}>
-                    <Ionicons name="time" size={16} color={Colors.info} />
+                    <Text style={{ fontSize: 16, color: Colors.info }}>⏰</Text>
                     <Text style={styles.pendingText}>Awaiting COO Approval</Text>
                   </View>
                 )}
@@ -266,7 +265,7 @@ export default function FormsList() {
                     onPress={() => handlePublish(form)}
                     data-testid={`publish-btn-${form.form_id}`}
                   >
-                    <Ionicons name="send" size={16} color={Colors.white} />
+                    <Text style={{ fontSize: 16, color: Colors.white }}>📤</Text>
                     <Text style={styles.actionButtonText}>Publish Form</Text>
                   </TouchableOpacity>
                 )}
@@ -279,7 +278,7 @@ export default function FormsList() {
                       onPress={() => handleEdit(form)}
                       data-testid={`edit-btn-${form.form_id}`}
                     >
-                      <Ionicons name="create" size={16} color={Colors.white} />
+                      <Text style={{ fontSize: 16, color: Colors.white }}>📝</Text>
                       <Text style={styles.actionButtonText}>Edit</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -292,7 +291,7 @@ export default function FormsList() {
                         <ActivityIndicator size="small" color={Colors.white} />
                       ) : (
                         <>
-                          <Ionicons name="refresh" size={16} color={Colors.white} />
+                          <Text style={{ fontSize: 16, color: Colors.white }}>🔄</Text>
                           <Text style={styles.actionButtonText}>Resubmit</Text>
                         </>
                       )}
@@ -303,7 +302,7 @@ export default function FormsList() {
                 {/* Published */}
                 {form.status === 'published' && (
                   <View style={styles.publishedInfo}>
-                    <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
+                    <Text style={{ fontSize: 16, color: Colors.success }}>✅</Text>
                     <Text style={styles.publishedText}>Published</Text>
                   </View>
                 )}
@@ -318,7 +317,7 @@ export default function FormsList() {
         onPress={() => router.push('/hr/create-form')}
         data-testid="create-form-fab"
       >
-        <Ionicons name="add" size={28} color={Colors.white} />
+        <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
       </TouchableOpacity>
     </SafeAreaView>
   );

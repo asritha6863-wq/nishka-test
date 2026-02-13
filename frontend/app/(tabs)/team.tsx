@@ -1,7 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 
 export default function Team() {
@@ -13,7 +12,7 @@ export default function Team() {
       
       <ScrollView style={styles.scrollView} contentContainerStyle={styles.content}>
         <View style={styles.emptyContainer}>
-          <Ionicons name="people-outline" size={64} color={Colors.textSecondary} />
+          <Text style={{ fontSize: 24, color: Colors.textSecondary }}>👥</Text>
           <Text style={styles.emptyText}>Team Members</Text>
           <Text style={styles.emptySubtext}>
             Your team members will appear here. This feature is coming soon.

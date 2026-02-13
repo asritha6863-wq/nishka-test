@@ -9,7 +9,6 @@ import {
   TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { storeTargetAPI, employeeTargetAPI, formAPI, api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -175,7 +174,7 @@ export default function DistributeTargets() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Distribute Targets</Text>
         <View style={{ width: 40 }} />
@@ -223,11 +222,11 @@ export default function DistributeTargets() {
           </ScrollView>
           <View style={styles.yearRow}>
             <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
-              <Ionicons name="chevron-back" size={16} color={Colors.textPrimary} />
+              <Text style={{ fontSize: 16, color: Colors.textPrimary }}>‹</Text>
             </TouchableOpacity>
             <Text style={styles.yearText}>{selectedYear}</Text>
             <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textPrimary} />
+              <Text style={{ fontSize: 16, color: Colors.textPrimary }}>›</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -291,7 +290,7 @@ export default function DistributeTargets() {
                   onPress={() => handleEvenSplit(st)}
                   data-testid={`even-split-${st.store_target_id}`}
                 >
-                  <Ionicons name="git-branch-outline" size={16} color={Colors.primary} />
+                  <Text style={{ fontSize: 16, color: Colors.primary }}>🔀</Text>
                   <Text style={styles.splitBtnText}>Split Evenly</Text>
                 </TouchableOpacity>
 
@@ -330,7 +329,7 @@ export default function DistributeTargets() {
                     <ActivityIndicator color="#fff" size="small" />
                   ) : (
                     <>
-                      <Ionicons name="checkmark-done-outline" size={18} color="#fff" />
+                      <Text style={{ fontSize: 18 }}>✅</Text>
                       <Text style={styles.saveBtnText}>
                         {isFullyDistributed ? 'Update Distribution' : 'Distribute Targets'}
                       </Text>
@@ -342,7 +341,7 @@ export default function DistributeTargets() {
           })
         ) : selectedForm ? (
           <View style={styles.emptyState}>
-            <Ionicons name="flag-outline" size={48} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>🎯</Text>
             <Text style={styles.emptyTitle}>No Store Targets Set</Text>
             <Text style={styles.emptySubtitle}>
               HR hasn't set any targets for your store for this period yet.
@@ -350,7 +349,7 @@ export default function DistributeTargets() {
           </View>
         ) : (
           <View style={styles.emptyState}>
-            <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
+            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
             <Text style={styles.emptyTitle}>Select a Form</Text>
             <Text style={styles.emptySubtitle}>Choose a form to view and distribute targets.</Text>
           </View>

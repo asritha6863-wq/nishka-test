@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 
@@ -87,7 +86,7 @@ export default function ComparisonPreview() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.white} />
+          <Text style={{ fontSize: 24, color: Colors.white }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Assessment Comparison</Text>
         <View style={styles.placeholder} />
@@ -137,7 +136,7 @@ export default function ComparisonPreview() {
         {/* Quantitative Section */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Ionicons name="bar-chart" size={20} color={Colors.gold} />
+            <Text style={{ fontSize: 20, color: Colors.gold }}>📊</Text>
             <Text style={styles.sectionTitle}>Quantitative Metrics (70 marks)</Text>
           </View>
           <View style={styles.ratingsCard}>
@@ -156,7 +155,7 @@ export default function ComparisonPreview() {
         {/* Qualitative Section */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Ionicons name="people" size={20} color={Colors.gold} />
+            <Text style={{ fontSize: 20, color: Colors.gold }}>👥</Text>
             <Text style={styles.sectionTitle}>Qualitative Metrics (30 marks)</Text>
           </View>
           <View style={styles.ratingsCard}>
@@ -199,7 +198,7 @@ export default function ComparisonPreview() {
           
           <View style={styles.commentCard}>
             <View style={styles.commentHeader}>
-              <Ionicons name="person" size={18} color={Colors.primary} />
+              <Text style={{ fontSize: 18, color: Colors.primary }}>👤</Text>
               <Text style={[styles.commentTitle, { color: Colors.primary }]}>Your Comments</Text>
             </View>
             <Text style={styles.commentText}>{mockData.comments.self}</Text>
@@ -207,7 +206,7 @@ export default function ComparisonPreview() {
 
           <View style={styles.commentCard}>
             <View style={styles.commentHeader}>
-              <Ionicons name="checkmark-circle" size={18} color={Colors.gold} />
+              <Text style={{ fontSize: 18, color: Colors.gold }}>✅</Text>
               <Text style={[styles.commentTitle, { color: Colors.gold }]}>Reviewer's Feedback</Text>
             </View>
             <Text style={styles.commentText}>{mockData.comments.reviewer}</Text>
@@ -216,7 +215,7 @@ export default function ComparisonPreview() {
 
         {/* MOCKUP Notice */}
         <View style={styles.mockupNotice}>
-          <Ionicons name="information-circle" size={20} color={Colors.info} />
+          <Text style={{ fontSize: 20, color: Colors.info }}>ℹ️</Text>
           <Text style={styles.mockupText}>
             This is a UI PREVIEW showing how the side-by-side comparison will look.
             The actual data will come from the assessment API.

@@ -10,7 +10,6 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
@@ -99,14 +98,14 @@ export default function AdminForms() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Form Management</Text>
         <TouchableOpacity 
           onPress={() => router.push('/hr/create-form')} 
           style={styles.addButton}
         >
-          <Ionicons name="add" size={24} color={Colors.white} />
+          <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
         </TouchableOpacity>
       </View>
 
@@ -155,13 +154,13 @@ export default function AdminForms() {
       >
         {filteredForms.length === 0 ? (
           <View style={styles.emptyState}>
-            <Ionicons name="document-text-outline" size={64} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 24, color: Colors.textSecondary }}>📄</Text>
             <Text style={styles.emptyStateText}>No forms found</Text>
             <TouchableOpacity 
               style={styles.createButton}
               onPress={() => router.push('/hr/create-form')}
             >
-              <Ionicons name="add" size={20} color={Colors.white} />
+              <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
               <Text style={styles.createButtonText}>Create New Form</Text>
             </TouchableOpacity>
           </View>
@@ -182,13 +181,13 @@ export default function AdminForms() {
                     style={styles.actionButton}
                     onPress={() => router.push(`/hr/edit-form?form_id=${form.form_id}`)}
                   >
-                    <Ionicons name="pencil" size={18} color="#2196F3" />
+                    <Text style={{ fontSize: 18 }}>✏️</Text>
                   </TouchableOpacity>
                   <TouchableOpacity 
                     style={[styles.actionButton, { backgroundColor: '#FFEBEE' }]}
                     onPress={() => handleDelete(form.form_id)}
                   >
-                    <Ionicons name="trash" size={18} color={Colors.error} />
+                    <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
                   </TouchableOpacity>
                 </View>
               </View>

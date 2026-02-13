@@ -15,7 +15,6 @@ import {
   Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useNavigation } from 'expo-router';
 
 import Colors from '../../constants/Colors';
@@ -157,7 +156,7 @@ export default function DepartmentsScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Departments</Text>
       </View>
@@ -252,7 +251,7 @@ export default function DepartmentsScreen() {
               disabled={saving || !newName.trim()}
               onPress={create}
             >
-              <Ionicons name="add" size={18} color={Colors.white} />
+              <Text style={{ fontSize: 18, color: Colors.white }}>➕</Text>
               <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Add'}</Text>
             </Pressable>
           </View>
@@ -267,10 +266,10 @@ export default function DepartmentsScreen() {
                 </View>
 
                 <TouchableOpacity style={styles.iconBtn} onPress={() => rename(d)} disabled={saving}>
-                  <Ionicons name="create-outline" size={20} color={Colors.textPrimary} />
+                  <Text style={{ fontSize: 20, color: Colors.textPrimary }}>📝</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.iconBtn} onPress={() => deactivate(d)} disabled={saving}>
-                  <Ionicons name="ban-outline" size={20} color={Colors.error} />
+                  <Text style={{ fontSize: 20, color: Colors.error }}>•</Text>
                 </TouchableOpacity>
               </View>
             ))}
@@ -291,7 +290,7 @@ export default function DepartmentsScreen() {
           )}
 
           <View style={styles.footerHint}>
-            <Ionicons name="information-circle" size={16} color={Colors.info} />
+            <Text style={{ fontSize: 16, color: Colors.info }}>ℹ️</Text>
             <Text style={styles.footerHintText}>
               Departments are controlled by HR. Deactivating keeps history safe.
             </Text>

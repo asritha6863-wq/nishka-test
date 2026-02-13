@@ -11,7 +11,6 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../store/authStore';
 import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { Colors } from '../constants/Colors';
@@ -234,7 +233,7 @@ export default function ReviewForm() {
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.primary} />
+            <Text style={{ fontSize: 24, color: Colors.primary }}>←</Text>
           </TouchableOpacity>
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle}>Review Assessment</Text>
@@ -388,7 +387,7 @@ export default function ReviewForm() {
 
           {/* Next Step Info */}
           <View style={styles.nextStepCard}>
-            <Ionicons name="arrow-forward-circle" size={24} color={Colors.info} />
+            <Text style={{ fontSize: 24, color: Colors.info }}>•</Text>
             <View style={styles.nextStepInfo}>
               <Text style={styles.nextStepLabel}>Next Step:</Text>
               <Text style={styles.nextStepValue}>{getNextReviewerLabel()}</Text>
@@ -405,7 +404,7 @@ export default function ReviewForm() {
               <ActivityIndicator color={Colors.background} />
             ) : (
               <>
-                <Ionicons name="checkmark-circle" size={20} color={Colors.background} />
+                <Text style={{ fontSize: 20, color: Colors.background }}>✅</Text>
                 <Text style={styles.submitButtonText}>
                   {getNextStatus() === 'approved' ? 'Approve & Finalize' : 'Submit Review'}
                 </Text>

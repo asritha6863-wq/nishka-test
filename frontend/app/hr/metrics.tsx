@@ -11,7 +11,6 @@ import {
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useNavigation } from 'expo-router';
 import { api, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
@@ -171,17 +170,17 @@ export default function MetricsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Additional Metrics</Text>
         <TouchableOpacity onPress={() => setShowModal(true)} style={styles.addButton}>
-          <Ionicons name="add-circle" size={28} color={Colors.primary} />
+          <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
         </TouchableOpacity>
       </View>
 
       {/* Description */}
       <View style={styles.infoCard}>
-        <Ionicons name="information-circle" size={20} color={Colors.info} />
+        <Text style={{ fontSize: 20, color: Colors.info }}>ℹ️</Text>
         <Text style={styles.infoText}>
           Enter non-ERP metrics like Google Reviews, Leads, and other performance indicators for employees.
         </Text>
@@ -216,7 +215,7 @@ export default function MetricsScreen() {
           <Text style={styles.sectionTitle}>Recent Entries</Text>
           {metrics.length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="analytics-outline" size={48} color={Colors.textDisabled} />
+              <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📈</Text>
               <Text style={styles.emptyStateText}>No metrics recorded yet</Text>
               <Text style={styles.emptyStateSubtext}>Tap the + button to add metrics</Text>
             </View>
@@ -261,7 +260,7 @@ export default function MetricsScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Metric</Text>
               <TouchableOpacity onPress={() => setShowModal(false)}>
-                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+                <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
               </TouchableOpacity>
             </View>
 
@@ -386,7 +385,7 @@ export default function MetricsScreen() {
                   <ActivityIndicator color={Colors.white} />
                 ) : (
                   <>
-                    <Ionicons name="checkmark-circle" size={20} color={Colors.white} />
+                    <Text style={{ fontSize: 20, color: Colors.white }}>✅</Text>
                     <Text style={styles.submitButtonText}>Add Metric</Text>
                   </>
                 )}
@@ -401,7 +400,7 @@ export default function MetricsScreen() {
         style={styles.fab}
         onPress={() => setShowModal(true)}
       >
-        <Ionicons name="add" size={28} color={Colors.white} />
+        <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
       </TouchableOpacity>
     </SafeAreaView>
   );

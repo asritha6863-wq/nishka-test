@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
@@ -38,7 +37,7 @@ export default function Profile() {
         {/* Profile Header */}
         <View style={styles.header}>
           <View style={styles.avatar}>
-            <Ionicons name="person" size={48} color={Colors.primary} />
+            <Text style={{ fontSize: 24, color: Colors.primary }}>👤</Text>
           </View>
           <Text style={styles.userName}>{user?.name}</Text>
           <Text style={styles.userEmail}>{user?.email}</Text>
@@ -53,7 +52,7 @@ export default function Profile() {
           
           <View style={styles.infoCard}>
             <View style={styles.infoRow}>
-              <Ionicons name="id-card-outline" size={20} color={Colors.primary} />
+              <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Employee ID</Text>
                 <Text style={styles.infoValue}>{user?.employee_id}</Text>
@@ -62,7 +61,7 @@ export default function Profile() {
 
             {user?.department && (
               <View style={styles.infoRow}>
-                <Ionicons name="business-outline" size={20} color={Colors.primary} />
+                <Text style={{ fontSize: 20, color: Colors.primary }}>🏢</Text>
                 <View style={styles.infoContent}>
                   <Text style={styles.infoLabel}>Department</Text>
                   <Text style={styles.infoValue}>{user.department}</Text>
@@ -71,7 +70,7 @@ export default function Profile() {
             )}
 
             <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-              <Ionicons name="mail-outline" size={20} color={Colors.primary} />
+              <Text style={{ fontSize: 20, color: Colors.primary }}>📧</Text>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Email</Text>
                 <Text style={styles.infoValue}>{user?.email}</Text>
@@ -97,15 +96,15 @@ export default function Profile() {
             style={styles.adminButton} 
             onPress={() => router.push('/admin')}
           >
-            <Ionicons name="shield-checkmark" size={24} color={Colors.white} />
+            <Text style={{ fontSize: 24, color: Colors.white }}>🛡️</Text>
             <Text style={styles.adminButtonText}>Admin Portal</Text>
-            <Ionicons name="chevron-forward" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>›</Text>
           </TouchableOpacity>
         )}
 
         {/* Logout Button */}
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Ionicons name="log-out-outline" size={24} color={Colors.error} />
+          <Text style={{ fontSize: 24, color: Colors.error }}>🚪</Text>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
       </ScrollView>

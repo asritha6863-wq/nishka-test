@@ -9,7 +9,6 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
@@ -185,13 +184,13 @@ export default function Assessments() {
             data-testid="distribute-targets-btn"
           >
             <View style={styles.directorActionIcon}>
-              <Ionicons name="flag-outline" size={22} color={Colors.primary} />
+              <Text style={{ fontSize: 22, color: Colors.primary }}>🎯</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.directorActionTitle}>Distribute Targets</Text>
               <Text style={styles.directorActionSub}>Assign store targets to your team</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 20, color: Colors.textSecondary }}>›</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.directorAction}
@@ -199,13 +198,13 @@ export default function Assessments() {
             data-testid="score-dashboard-btn"
           >
             <View style={[styles.directorActionIcon, { backgroundColor: '#9C27B0' + '15' }]}>
-              <Ionicons name="bar-chart-outline" size={22} color="#9C27B0" />
+              <Text style={{ fontSize: 22 }}>📊</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.directorActionTitle}>Score Dashboard</Text>
               <Text style={styles.directorActionSub}>View team performance scores</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
+            <Text style={{ fontSize: 20, color: Colors.textSecondary }}>›</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -217,11 +216,7 @@ export default function Assessments() {
             style={[styles.tab, activeTab === 'my' && styles.activeTab]}
             onPress={() => setActiveTab('my')}
           >
-            <Ionicons 
-              name="document-text" 
-              size={18} 
-              color={activeTab === 'my' ? Colors.primary : Colors.textSecondary} 
-            />
+            <Text style={{ fontSize: 18, color: activeTab === 'my' ? Colors.primary : Colors.textSecondary }}>📄</Text>
             <Text style={[styles.tabText, activeTab === 'my' && styles.activeTabText]}>
               My Forms
             </Text>
@@ -230,11 +225,7 @@ export default function Assessments() {
             style={[styles.tab, activeTab === 'review' && styles.activeTab]}
             onPress={() => setActiveTab('review')}
           >
-            <Ionicons 
-              name="checkmark-circle" 
-              size={18} 
-              color={activeTab === 'review' ? Colors.primary : Colors.textSecondary} 
-            />
+            <Text style={{ fontSize: 18, color: activeTab === 'review' ? Colors.primary : Colors.textSecondary }}>✅</Text>
             <Text style={[styles.tabText, activeTab === 'review' && styles.activeTabText]}>
               Pending Review
             </Text>
@@ -258,7 +249,7 @@ export default function Assessments() {
           <>
             {assignedForms.length === 0 ? (
               <View style={styles.emptyContainer}>
-                <Ionicons name="document-text-outline" size={64} color={Colors.textSecondary} />
+                <Text style={{ fontSize: 24, color: Colors.textSecondary }}>📄</Text>
                 <Text style={styles.emptyText}>No forms assigned</Text>
                 <Text style={styles.emptySubtext}>
                   Forms published by HR will appear here for you to fill
@@ -273,7 +264,7 @@ export default function Assessments() {
                 >
                   <View style={styles.formCardHeader}>
                     <View style={styles.formIcon}>
-                      <Ionicons name="document-text" size={24} color={Colors.primary} />
+                      <Text style={{ fontSize: 24, color: Colors.primary }}>📄</Text>
                     </View>
                     <View style={styles.formInfo}>
                       <Text style={styles.formTitle}>{form.form_title || form.title || 'Assessment Form'}</Text>
@@ -290,7 +281,7 @@ export default function Assessments() {
                   
                   {form.due_date && (
                     <View style={styles.dueDate}>
-                      <Ionicons name="calendar-outline" size={14} color={Colors.textSecondary} />
+                      <Text style={{ fontSize: 14, color: Colors.textSecondary }}>📅</Text>
                       <Text style={styles.dueDateText}>Due: {new Date(form.due_date).toLocaleDateString()}</Text>
                     </View>
                   )}
@@ -301,7 +292,7 @@ export default function Assessments() {
                        form.status === 'completed' || form.status === 'approved' ? 'View Submission' : 
                        'Already Submitted'}
                     </Text>
-                    <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+                    <Text style={{ fontSize: 20, color: Colors.primary }}>›</Text>
                   </View>
                 </TouchableOpacity>
               ))
@@ -314,7 +305,7 @@ export default function Assessments() {
           <>
             {pendingReviews.length === 0 ? (
               <View style={styles.emptyContainer}>
-                <Ionicons name="checkmark-done-outline" size={64} color={Colors.textSecondary} />
+                <Text style={{ fontSize: 24, color: Colors.textSecondary }}>✅</Text>
                 <Text style={styles.emptyText}>No pending reviews</Text>
                 <Text style={styles.emptySubtext}>
                   Assessments submitted by your team will appear here for review
@@ -348,14 +339,14 @@ export default function Assessments() {
 
                   <View style={styles.reviewDetails}>
                     <View style={styles.reviewDetailItem}>
-                      <Ionicons name="document-text-outline" size={16} color={Colors.textSecondary} />
+                      <Text style={{ fontSize: 16, color: Colors.textSecondary }}>📄</Text>
                       <Text style={styles.reviewDetailText}>
                         {review.form?.title || review.form_title || 'Assessment Form'}
                       </Text>
                     </View>
                     {review.submitted_at && (
                       <View style={styles.reviewDetailItem}>
-                        <Ionicons name="time-outline" size={16} color={Colors.textSecondary} />
+                        <Text style={{ fontSize: 16, color: Colors.textSecondary }}>⏰</Text>
                         <Text style={styles.reviewDetailText}>
                           Submitted: {new Date(review.submitted_at).toLocaleDateString()}
                         </Text>
@@ -365,7 +356,7 @@ export default function Assessments() {
 
                   <View style={styles.reviewCardFooter}>
                     <Text style={styles.tapToReview}>Tap to review</Text>
-                    <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+                    <Text style={{ fontSize: 20, color: Colors.primary }}>›</Text>
                   </View>
                 </TouchableOpacity>
               ))

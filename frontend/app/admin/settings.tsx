@@ -11,7 +11,6 @@ import {
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
@@ -129,7 +128,7 @@ export default function AdminSettings() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Settings</Text>
         <View style={{ width: 40 }} />
@@ -144,7 +143,7 @@ export default function AdminSettings() {
               style={styles.addBtn}
               onPress={() => setShowBranchModal(true)}
             >
-              <Ionicons name="add" size={20} color={Colors.white} />
+              <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
               <Text style={styles.addBtnText}>Add Branch</Text>
             </TouchableOpacity>
           </View>
@@ -155,7 +154,7 @@ export default function AdminSettings() {
             branches.map((branch) => (
               <View key={branch.branch_id} style={styles.listItem}>
                 <View style={styles.listItemInfo}>
-                  <Ionicons name="storefront" size={24} color={Colors.primary} />
+                  <Text style={{ fontSize: 24, color: Colors.primary }}>🏪</Text>
                   <View style={styles.listItemText}>
                     <Text style={styles.listItemTitle}>{branch.name}</Text>
                     <Text style={styles.listItemSubtitle}>{branch.branch_id} • {branch.location}</Text>
@@ -165,7 +164,7 @@ export default function AdminSettings() {
                   style={styles.deleteBtn}
                   onPress={() => handleDeleteBranch(branch.branch_id)}
                 >
-                  <Ionicons name="trash-outline" size={18} color={Colors.error} />
+                  <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
                 </TouchableOpacity>
               </View>
             ))
@@ -180,7 +179,7 @@ export default function AdminSettings() {
               style={styles.addBtn}
               onPress={() => setShowDeptModal(true)}
             >
-              <Ionicons name="add" size={20} color={Colors.white} />
+              <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
               <Text style={styles.addBtnText}>Add Dept</Text>
             </TouchableOpacity>
           </View>
@@ -191,7 +190,7 @@ export default function AdminSettings() {
             departments.map((dept: any) => (
               <View key={dept.department_id} style={styles.listItem}>
                 <View style={styles.listItemInfo}>
-                  <Ionicons name="business" size={24} color="#2196F3" />
+                  <Text style={{ fontSize: 24 }}>🏢</Text>
                   <View style={styles.listItemText}>
                     <Text style={styles.listItemTitle}>{dept.name}</Text>
                     <Text style={styles.listItemSubtitle}>{dept.department_id}</Text>
@@ -201,7 +200,7 @@ export default function AdminSettings() {
                   style={styles.deleteBtn}
                   onPress={() => handleDeleteDept(dept.department_id)}
                 >
-                  <Ionicons name="trash-outline" size={18} color={Colors.error} />
+                  <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
                 </TouchableOpacity>
               </View>
             ))
@@ -219,7 +218,7 @@ export default function AdminSettings() {
             style={styles.dangerButton}
             onPress={handleClearAllData}
           >
-            <Ionicons name="trash" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>🗑️</Text>
             <Text style={styles.dangerButtonText}>Clear All Forms & Responses</Text>
           </TouchableOpacity>
 
@@ -227,7 +226,7 @@ export default function AdminSettings() {
             style={[styles.dangerButton, { backgroundColor: '#D32F2F' }]}
             onPress={handleResetDatabase}
           >
-            <Ionicons name="nuclear" size={20} color={Colors.white} />
+            <Text style={{ fontSize: 20, color: Colors.white }}>•</Text>
             <Text style={styles.dangerButtonText}>Reset Entire Database</Text>
           </TouchableOpacity>
         </View>
