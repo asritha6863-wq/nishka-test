@@ -498,11 +498,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 12,
+    paddingVertical: 8,
+  },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardBackground,
+  },
+  checkboxChecked: {
+    backgroundColor: Colors.primary,
   },
   checkboxLabel: {
-    marginLeft: 8,
+    marginLeft: 10,
     fontSize: 14,
     color: Colors.textPrimary,
+  },
+  deleteButton: {
+    backgroundColor: Colors.error,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
   },
   createButton: {
     backgroundColor: Colors.primary,
