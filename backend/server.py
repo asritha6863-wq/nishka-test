@@ -2264,6 +2264,7 @@ async def get_pending_responses(employee_id: str):
         # NOTE: Chairman has no branch-level pending items.
     
     # Serialize all pending items to convert ObjectId to string
+    # Also enrich with manager/previous reviews from reviews collection
     serialized_pending = []
     for item in pending:
         serialized_item = {}
@@ -2279,6 +2280,16 @@ async def get_pending_responses(employee_id: str):
             serialized_item["employee_response"] = serialize_doc(item["employee_response"])
         if item.get("manager_response"):
             serialized_item["manager_response"] = serialize_doc(item["manager_response"])
+        
+        # Enrich with manager review from reviews collection (for director/COO/chairman)
+        if item.get("manager_review"):
+            serialized_item["manager_review"] = serialize_doc(item["manager_review"])
+        elif item.get("response_id") or (item.get("employee_response") and item["employee_response"].get("response_id")):
+            resp_id = item.get("response_id") or item["employee_response"].get("response_id")
+            mgr_rev = await db.reviews.find_one({"response_id": resp_id, "reviewer_role": "manager"})
+            if mgr_rev:
+                serialized_item["manager_review"] = serialize_doc(mgr_rev)
+        
         serialized_pending.append(serialized_item)
     
     return serialized_pending
