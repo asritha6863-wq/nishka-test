@@ -310,6 +310,28 @@ export default function CreateForm() {
                   placeholderTextColor={Colors.textDisabled}
                 />
 
+                <Text style={styles.label}>Question Category</Text>
+                <View style={styles.typeButtons}>
+                  {(['quantitative', 'qualitative'] as const).map(cat => (
+                    <TouchableOpacity
+                      key={cat}
+                      style={[
+                        styles.categoryButton,
+                        question.question_category === cat && (cat === 'quantitative' ? styles.categoryQuantActive : styles.categoryQualActive),
+                      ]}
+                      onPress={() => updateQuestion(index, 'question_category', cat)}
+                      data-testid={`question-${index}-category-${cat}`}
+                    >
+                      <Text style={[
+                        styles.smallTypeButtonText,
+                        question.question_category === cat && styles.typeButtonTextActive,
+                      ]}>
+                        {cat === 'quantitative' ? 'Quantitative (Measurable)' : 'Qualitative (Non-measurable)'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
                 <Text style={styles.label}>Question Type</Text>
                 <View style={styles.typeButtons}>
                   {['text', 'rating', 'multiple_choice'].map(type => (
