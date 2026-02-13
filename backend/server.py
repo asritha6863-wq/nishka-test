@@ -2256,6 +2256,8 @@ async def get_pending_responses(employee_id: str):
             serialized_item["employee"] = serialize_doc(item["employee"]) if isinstance(item["employee"], dict) else item["employee"]
         if item.get("assignment"):
             serialized_item["assignment"] = serialize_doc(item["assignment"])
+        if item.get("response_id"):
+            serialized_item["response_id"] = item["response_id"]
         if item.get("employee_response"):
             serialized_item["employee_response"] = serialize_doc(item["employee_response"])
         if item.get("manager_response"):
