@@ -240,4 +240,21 @@ const styles = StyleSheet.create({
     color: Colors.error,
     marginLeft: 12,
   },
+  adminButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.primary,
+    marginHorizontal: 24,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+  },
+  adminButtonText: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: Colors.white,
+    marginLeft: 12,
+  },
 });
