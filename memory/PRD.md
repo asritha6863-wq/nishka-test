@@ -325,6 +325,12 @@ Build a comprehensive, multi-level employee performance management system for Ni
   - HR Panel tab in navigation
   - Team tab for viewing all employees
   - Database Actions (Clear All Forms & Responses)
+- **Admin Portal Access Restricted**: Only Super Admin can access Admin Portal (removed from HR, COO, Chairman)
+
+### Tab Bar Icons Fixed (Dec 2025)
+- **Problem**: Ionicons fonts not loading on web, showing as squares
+- **Solution**: Replaced Ionicons with emoji icons for better web compatibility
+- **Tab Icons**: 🏠 Home, 📋 Assessments, 👥 Team, ⚙️ HR Panel, 👤 Profile
 
 ### Logout Button Removed from Dashboard Header (Dec 2025)
 - **Problem**: User requested to remove the logout symbol from the top corner of all pages
