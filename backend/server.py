@@ -1831,13 +1831,13 @@ async def get_pending_responses(employee_id: str):
             }).to_list(100)
 
             for assignment in assignments:
-                # Check if employee has submitted
+                # Check if employee has submitted (status can be 'submitted' or 'pending_manager_review')
                 emp_response = await db.responses.find_one({
                     "form_id": assignment["form_id"],
                     "assignment_id": assignment["assignment_id"],
                     "employee_id": emp_id,
                     "responder_role": "employee",
-                    "status": "submitted"
+                    "status": {"$in": ["submitted", "pending_manager_review"]}
                 })
 
                 # Check if manager has submitted
