@@ -59,21 +59,43 @@ export default function CreateForm() {
   
   const [questions, setQuestions] = useState<Question[]>([{
     question_text: '',
-    question_type: 'text',
+    question_type: 'rating',
     question_category: 'quantitative',
     max_marks: '',
-    weightage: '1',
+    weightage: '',
     is_mandatory: true,
+    rating_scale: '5',
   }]);
 
+  // Calculate used weightage per category
+  const getUsedWeightage = (category: string, excludeIndex?: number) => {
+    return questions.reduce((sum, q, i) => {
+      if (q.question_category === category && i !== excludeIndex) {
+        return sum + (parseFloat(q.weightage) || 0);
+      }
+      return sum;
+    }, 0);
+  };
+
+  const getRemainingWeightage = (category: string, excludeIndex?: number) => {
+    return 100 - getUsedWeightage(category, excludeIndex);
+  };
+
   const addQuestion = () => {
+    // Auto-detect which category has more remaining weightage
+    const quantRemaining = getRemainingWeightage('quantitative');
+    const qualRemaining = getRemainingWeightage('qualitative');
+    const autoCategory = quantRemaining >= qualRemaining ? 'quantitative' : 'qualitative';
+    const remaining = autoCategory === 'quantitative' ? quantRemaining : qualRemaining;
+    
     setQuestions([...questions, {
       question_text: '',
-      question_type: 'text',
-      question_category: 'quantitative',
+      question_type: 'rating',
+      question_category: autoCategory,
       max_marks: '',
-      weightage: '1',
+      weightage: remaining > 0 ? String(remaining) : '',
       is_mandatory: true,
+      rating_scale: '5',
     }]);
   };
 
