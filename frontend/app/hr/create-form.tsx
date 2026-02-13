@@ -765,6 +765,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#9C27B0',
     borderColor: '#9C27B0',
   },
+  scoringHint: {
+    backgroundColor: '#E3F2FD',
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#BBDEFB',
+  },
+  scoringHintText: {
+    fontSize: 12,
+    color: '#1565C0',
+    lineHeight: 18,
+  },
   createButton: {
     backgroundColor: Colors.primary,
     marginHorizontal: 20,
