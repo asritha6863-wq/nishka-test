@@ -44,10 +44,20 @@ interface Form {
 
 export default function FormApprovalScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
   const [forms, setForms] = useState<Form[]>([]);
   const [publishedForms, setPublishedForms] = useState<Form[]>([]);
+
+  // Safe back navigation
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'pending' | 'published'>('pending');
   
