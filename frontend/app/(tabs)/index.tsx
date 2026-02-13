@@ -278,9 +278,6 @@ export default function Home() {
             <View style={styles.roleContainer}>
               <Text style={styles.roleText}>{user?.role?.toUpperCase()}</Text>
             </View>
-            <TouchableOpacity style={styles.logoutBtn} onPress={handleQuickLogout}>
-              <Ionicons name="log-out-outline" size={22} color={Colors.error} />
-            </TouchableOpacity>
           </View>
         </View>
 
