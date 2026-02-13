@@ -17,12 +17,22 @@ import { Colors } from '../../constants/Colors';
 
 export default function FormsList() {
   const router = useRouter();
+  const navigation = useNavigation();
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [forms, setForms] = useState<any[]>([]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Safe back navigation
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/hr');
+    }
+  };
 
   const loadForms = async () => {
     try {
