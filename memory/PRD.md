@@ -290,9 +290,11 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - [x] HR Edit Recalled Forms Bug Fix (Feb 12, 2026) - HR can now edit + resubmit recalled forms
 - [x] Manager Review Status Not Updating (Dec 2025) - Fixed backend to check reviews collection
 - [x] Frontend Caching Issues (Dec 2025) - Added cache-busting to all API requests
+- [x] Super Admin Profile Created (Dec 2025) - `SUPERADMIN001` with full admin access
 
 ### P1 (High)
 - [x] Form Pages Light Theme (Feb 12, 2026) - Updated forms list, create-form, edit-form pages
+- [x] Logout Button Removed from Dashboard (Dec 2025) - Logout only accessible from Profile page
 - [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms with critical questions
 - [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
 - [ ] Admin Portal Reports Page - Currently placeholder, needs implementation
@@ -314,6 +316,21 @@ Build a comprehensive, multi-level employee performance management system for Ni
 ---
 
 ## Recent Changes (Dec 2025)
+
+### Super Admin Profile Created (Dec 2025)
+- **Credentials**: `SUPERADMIN001` / `admin123`
+- **Role**: `superadmin` - Has access to everything HR has plus more
+- **Access includes**:
+  - Full Admin Portal access (User Management, Form Management, Settings, Reports)
+  - HR Panel tab in navigation
+  - Team tab for viewing all employees
+  - Database Actions (Clear All Forms & Responses)
+
+### Logout Button Removed from Dashboard Header (Dec 2025)
+- **Problem**: User requested to remove the logout symbol from the top corner of all pages
+- **Solution**: Removed the logout button from the dashboard header (index.tsx)
+- **Logout Location**: Now only accessible from the Profile tab
+- **Files Changed**: `/app/frontend/app/(tabs)/index.tsx`
 
 ### P0 Bug Fix: Manager Review Status Not Updating After Submission (FIXED - Dec 2025)
 - **Problem**: After a manager (MGR001) submits a review for an employee's form, the form's status on the manager's portal did not update - form still showed in "Pending Review" list
