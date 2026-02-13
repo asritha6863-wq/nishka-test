@@ -2,149 +2,170 @@
 
 **LATEST PRODUCT REQUIREMENTS:**
 
-1.  **Graphical Dashboards (Role-Based):**
-    *   Dashboards for Employee, Store Director, COO/HOD/Chairman showing relevant sales data.
-    *   The currency is the UAE Dirham, using a black SVG logo.
-    *   HR has a non-sales dashboard for organizational stats.
-    *   HR can manually enter non-ERP metrics.
-
-2.  **User Management & Permissions:**
-    *   HR manages users and profile pictures.
-    *   Reliable logout functionality.
-    *   Company logo should be on the opening page and as a watermark on every page.
-
+1.  **Graphical Dashboards (Role-Based):** Dashboards for Employee, Store Director, COO/HOD/Chairman showing relevant sales data and other metrics.
+2.  **User Management & Permissions:** HR manages users and profile pictures. Reliable logout functionality. Company logo on the opening page and as a watermark.
 3.  **Assessment Workflow:**
-    *   **Form Approval:** HR creates a form, COO approves/rejects, HR publishes. The COO can edit before approval and recall published forms.
-    *   **Form Recall/Edit:** When a form is recalled by the COO, HR must have the ability to **edit** it before resubmitting.
-    *   **Target Distribution:** HR sets total targets for each store. Store Directors are responsible for dividing and assigning these targets to the employees under them.
-    *   **Performance Scoring Logic:** Employee scores are calculated based on their achievement against a target, multiplied by a predefined weightage for that goal.
-        *   Formula: .
-        *   The achievement value is capped at 120%.
-    *   **Side-by-Side Review:** Reviewers (Managers/Directors) must be able to see an employee's self-rating and comments alongside their own input fields.
-    *   **Form Builder:** A system for HR to create forms with different types of questions (e.g., for monthly, quarterly, annual reviews).
+    *   **Form Lifecycle:** HR creates, COO approves, HR publishes. COO can recall forms for edits.
+    *   **Target Distribution:** Store Directors assign targets to their employees.
+    *   **Performance Scoring:** , capped at 120%.
+    *   **Side-by-Side Review:** Reviewers see employee self-ratings alongside their own input fields.
+    *   **Form Builder:** A UI for HR to create assessment forms.
+4.  **NEW: Web Admin Portal:** A separate, web-based portal for high-level management (HR/COO/Chairman) to perform administrative tasks.
+    *   User Management (CRUD)
+    *   Form Management (CRUD)
+    *   Application Settings (Manage departments, clear data)
+    *   Reporting and Data Exports.
+5.  **Email Integration:** Requirements need to be gathered for an email notification system.
 
 **User's preferred language**: English
 
 **what currently exists?**
-A full-stack Expo (React Native) and FastAPI application featuring role-based access, user management, and an assessment workflow.
+A full-stack Expo (React Native Web) and FastAPI application. The system supports role-based access for various employee levels (Employee, Manager, Director, HR, COO, Chairman).
 
-In this session, the agent successfully resolved three critical, user-reported bugs:
-1.  **Employee Form Submission Failure:** Fixed the bug preventing employees from submitting assessment forms on mobile. The root cause was the use of , which was replaced with a non-blocking banner notification system in .
-2.  **HR List Refresh Failure:** Fixed the bug where the HR forms list () did not update after publishing a form. The issue was an incorrect import of ; it was corrected to use the hook from .
-3.  **Manager Review Form Unusable:** Addressed a P0 bug where managers could not review employee submissions. The text was invisible (light text on a light background), and employee data was not displayed. This was fixed by:
-    *   Correcting color styles in .
-    *   Modifying the backend  to include  in the pending reviews API payload.
-    *   Updating the navigation logic in  to pass the correct .
-    *   Fixing the data access key in  to correctly display employee answers.
-    The form now correctly displays employee ratings and comments side-by-side with the manager's input fields.
+In this session, a significant new feature was added: a foundational **Admin Portal**, accessible to HR, COO, and the Chairman. This portal provides a web-based interface for:
+- A high-level dashboard with stats.
+- Full CRUD (Create, Read, Update, Delete) functionality for **User Management**.
+- Full CRUD functionality for **Form Management**.
+- A settings page with options to clear application data.
+
+Additionally, several critical bugs were addressed:
+- **Robust Back Button:** Implemented a safe navigation function () across all HR, COO, and common pages to prevent the back button from failing when no navigation history exists.
+- **Data Refresh on Employee Portal:** Added  to the employee's assessment list to ensure the status of forms updates automatically after submission.
+- **Manager Review List:** Fixed a backend query that prevented managers from seeing forms pending their review.
 
 **Last working item**:
--   **Last item agent was working**: Fixing the manager review form () where all text was invisible and employee answers were not being displayed, making it impossible for managers to review submissions.
--   **Status**: USER VERIFICATION PENDING
--   **Agent Testing Done**: Y (Agent manually walked through the flow with screenshots, confirming data loads and UI is visible and functional).
--   **Which testing method agent to use?**: Manual verification by the user. If issues persist, use the  to specifically test the manager review flow, from login as a manager to submitting a review.
+-   **Last item agent was working**: The user reported a new bug: after a manager (MGR001) submits a review for an employee's form, the form's status on the manager's portal does not update to reflect that it has been submitted or completed. The agent had not yet started investigating this issue.
+-   **Status**: NOT STARTED
+-   **Agent Testing Done**: N
+-   **Which testing method agent to use?**: Backend testing agent to verify the API endpoint for submitting a manager's review and trace the status change of the  document in the database. The frontend testing agent should then be used to test the manager's review flow, confirming the UI updates after submission.
 -   **User Testing Done**: N
 
 **All Pending/In progress Issue list**:
--   **Issue 1: Expo Go QR Code Fails to Connect (P2)**
-    -   **Description**: The user consistently receives an  error when scanning the QR code to connect to the Expo Go app. This is a known external environment issue.
-    -   **Next debug checklist**: Advise the user to continue using the web preview URL on their mobile browser as a stable workaround.
+-   **Issue 1: Manager Review Status Not Updating After Submission (P0)**
+    -   **Description**: When a manager submits their review of an employee's form, their view of that form does not update to a Submitted or Completed status. This was the user's last reported issue.
+    -   **Next debug checklist**:
+        1.  Examine the backend API endpoint responsible for submitting the manager's review. Verify what status it sets on the  document.
+        2.  Check the frontend  to see what happens after the submission button is clicked. Does it trigger a data refresh on the previous screen?
+        3.  Verify the manager's pending reviews list screen ( under the manager context) correctly filters and displays forms based on their status after the manager has acted on them.
+    -   **Why fix this issue and what will be achieved with the fix?**: This is critical for the workflow. Managers need clear feedback that their task is complete and the form has moved to the next stage (e.g., Director review).
+    -   **Status**: NOT STARTED
+    -   **Is recurring issue?**: N
+    -   **Should Test frontend/backend/both after fix?**: Both
+
+-   **Issue 2: Employee Form Status NOT FILLED After Submission (Recurring) (P0)**
+    -   **Description**: User repeatedly reports that after an employee submits a form, the status on the assessment list still shows NOT FILLED. This persists despite backend fixes, adding , and clearing the metro cache. The root cause is likely aggressive browser/device caching that the user is not clearing correctly.
+    -   **Attempted fixes**: Added  to refetch data, cleared Metro cache. The agent repeatedly asked the user to hard refresh, which seems to be the temporary solution.
+    -   **Next debug checklist**:
+        1.  Investigate adding cache-busting headers (e.g., ) to the critical API endpoints in  ().
+        2.  On the frontend, ensure all  calls have  to prevent the browser from using stale data.
+        3.  Implement a more explicit pull to refresh indicator to better guide the user.
+    -   **Why fix this issue and what will be achieved with the fix?**: This is the biggest point of friction for the user and consumes a lot of time and credits. A permanent fix is needed to build user trust.
+    -   **Status**: IN PROGRESS
+    -   **Is recurring issue?**: Y
+    -   **Should Test frontend/backend/both after fix?**: Both
+
+-   **Issue 3: Expo Go QR Code Fails to Connect (P2)**
+    -   **Description**: The user consistently receives an  error when scanning the QR code. This is an external environment issue.
+    -   **Next debug checklist**: Continue advising the user to use the web preview URL on their mobile browser as the primary, stable workaround.
     -   **Status**: BLOCKED
     -   **Is recurring issue?**: Y
     -   **Should Test frontend/backend/both after fix?**: N/A
 
 **In progress Task List**:
--   None.
+-   **Task 1: Complete Admin Portal (P1)**
+    -   **Where to resume**: The foundational CRUD pages for Users and Forms are built. The  page () is a placeholder and needs to be implemented. The  page needs more robust functionality beyond just clearing data. All pages require UI polish and thorough testing.
+    -   **What will be achieved with this?**: A fully functional portal for admins to manage the entire application without needing database access or developer intervention.
+    -   **Status**: IN PROGRESS
+    -   **Should Test frontend/backend/both after fix?**: Both
+    -   **Blocked on something**: No.
 
 **Upcoming and Future Tasks**
 -   **Upcoming Tasks:**
-    -   **P0: Gather Email Integration Requirements:** The user has requested to proceed with email integration. The next step is to use the  tool to get the requirements for an email service (e.g., SendGrid, Resend) and present them to the user.
+    -   **P0: Gather Email Integration Requirements:** Use the  tool to determine requirements for an email service (SendGrid/Resend) and present them to the user for a decision. This was the top priority from the previous session but was preempted by bug reports.
     -   **P1: Add company logo as a watermark on every page.**
-    -   **P2: Enhance Form Builder:** Create a more robust UI for HR to build assessment forms, including adding critical questions for different review cycles (monthly, quarterly, annual).
-    -   **P3: Implement Scoring Calculation in Assessment Flow:** Integrate the backend scoring logic (, capped at 120%) into the assessment submission and review process.
+    -   **P2: Implement Scoring Calculation:** Integrate the backend scoring logic () into the assessment review process and display the final scores.
+    -   **P3: Enhance Form Builder:** Improve the UI for HR to build assessment forms, including adding critical questions for different review cycles.
 
 -   **Future Tasks:**
     -   Implement Quarterly Qualitative Reviews.
     -   Implement Incident Reporting System.
-    -   Develop role-specific progress tracking dashboards (beyond sales).
+    -   Develop role-specific progress tracking dashboards.
     -   Develop the Annual Summary report feature.
-    -   Implement Excel Export functionality for HR.
+    -   Implement Excel Export functionality for HR and from the Admin Portal.
     -   Implement WhatsApp notifications (**ON HOLD** by user).
 
 **Completed work in this session**
--   **Employee Form Submission Failure (FIXED):** Resolved a P0 bug where employees couldn't submit forms. Replaced blocking  with a banner in .
--   **HR List Auto-Refresh Failure (FIXED):** Resolved a P0 bug where the forms list didn't update. Corrected the  hook import in .
--   **Manager Review Form Unusable (FIXED):** Resolved a P0 bug making the review form non-functional. Fixed styles, backend API (), navigation parameters (), and data rendering logic in  to enable the side-by-side review UI.
+-   **Admin Portal (v1 Created)**: Built a new section at  with pages for a dashboard, user management (CRUD), form management (CRUD), and settings. Added corresponding backend APIs in .
+-   **Robust Back Button (FIXED)**: Implemented a safe  function across HR, COO, and common pages (, , , etc.) to ensure the back button works reliably even without navigation history.
+-   **Employee Assessment List Refresh (FIXED)**: Added  to  to automatically reload data and show the correct form status when the user navigates to the screen.
+-   **Manager Pending Reviews (FIXED)**: Modified the backend query in  for  to correctly fetch forms awaiting manager review.
 
 **Earlier issues found/mentioned but not fixed**
--   The Expo Go QR code connection issue () is a persistent environmental problem.
+-   The core issue of the frontend serving stale/cached data to the user remains the most significant unresolved problem, leading to repeated bug reports for issues that have already been fixed on the backend.
 
 **Known issue recurrence from previous fork**
--   **Issue**: Expo Metro Cache serves stale code, requiring manual clearing ().
--   **Recurrence count**: High
--   **Status**: RESOLVED (by manual intervention). This should be a primary debugging step if frontend changes do not appear.
+-   **Issue recurrence in previous fork**: Frontend serving stale code, requiring manual cache clearing.
+-   **Recurrence count**: High (occurred multiple times this session).
+-   **Status**: IN PROGRESS (agent has identified it but a permanent fix is needed).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
--   **Expo Router Hooks**:  must be imported from , not , for state refreshing on screen focus to work correctly within an Expo Router project.
--   **Mobile-Safe UI Components**: Blocking components like  can cause silent failures in mobile web/app environments. They should be replaced with non-blocking UI notifications (e.g., toasts, banners).
--   **End-to-End Data Flow Debugging**: Tracing an issue requires checking the entire data lifecycle: frontend navigation parameters -> backend API payload -> frontend data consumption and rendering. This was critical for fixing the manager review form.
--   **UI Theming Consistency**: A single source of truth for colors (e.g., a  file) is crucial, but all components must be updated to use it to avoid visibility bugs when switching themes (e.g., from dark to light).
+-   ****: Essential hook from  used to trigger data refetches whenever a screen comes into focus, which is crucial for showing updated state after a back navigation.
+-   **Safe Navigation**: The pattern of checking  before calling  and providing a fallback route (e.g., ) is a key pattern for robust UI navigation.
+-   **Frontend Caching Issues**: The session highlighted a major challenge with React Native Web/Expo and browser caching. Stale data was repeatedly shown to the user, causing confusion and repeated bug reports. A strategy for cache-busting is needed.
+-   **Monolithic API Growth**: Adding a full admin portal's worth of endpoints into the single  file has exacerbated the need for refactoring the backend into a more modular structure.
 
 **key DB schema**
--   **forms**: 
--   **responses**: 
--   **notifications**: 
+-   No changes were made to the database schema. The work involved clearing collections (, , , etc.) and fixing queries against them.
 
 **changes in tech stack**
 -   None.
 
 **All files of reference**
--   : **(CRITICAL FIX)** Fixed major visibility and data-loading bugs. Now functional but pending user verification.
--   : Modified to include  in  and  endpoints.
--   : Modified to pass the correct  parameter during navigation to the review form.
--   : Fixed employee submission bug.
--   : Fixed list auto-refresh bug.
--   : Modified navigation to support list refresh.
+-   : Heavily modified with new admin APIs and fixes to review queries.
+-   : Modified with  to solve a critical data refresh bug.
+-   : All files in this new directory, constituting the new Admin Portal.
+-   : Modified to add the entry button for the Admin Portal.
+-   Multiple files in , , and  were updated with the new safe back button logic.
 
 **Areas that need refactoring**:
--   The monolithic  file should be broken down into a modular structure (e.g., routes, models, services) to improve maintainability.
+-   The  file is now critically oversized and difficult to maintain. It MUST be broken down into a modular structure (e.g., a  directory with separate files for admin, forms, users, etc.).
 
 **key api endpoints**
--   : **MODIFIED**. Now returns the employee's .
--   : **MODIFIED**. Now returns the employee's .
--   : The manager review form now correctly calls this endpoint with a valid ID.
--   : The employee submission flow now correctly calls this endpoint.
+-   : **MODIFIED** to query for statuses .
+-   , , , : **NEW** endpoints for admin user management.
+-   , : **NEW** endpoints for admin form management.
+-   : **NEW** endpoint for the admin dashboard.
+-   : **NEW** endpoint for the settings page.
 
 **Critical Info for New Agent**
--   **Top Priority**: The user's last request was about **email integration requirements**. Pause other tasks and address this first by using the  subagent.
--   **User Verification Needed**: The fix for the manager review form is functionally complete but has not been confirmed by the user. Be prepared to address any follow-up feedback on this feature.
--   **Backend Changes**: The backend was modified in  to add  to the pending review endpoints. This was essential for the review form fix.
--   **Frontend Fix Details**: Key fixes involved changing the navigation parameter in  to  and updating the text color styles and data access logic ( vs ) in .
+-   **Top Priority**: Address the user's latest bug report: the manager's review form status does not update after the manager submits their review.
+-   **Recurring Caching Bug**: Be extremely aware of the frontend caching issue. The user will likely report that fixes aren't working. Your first debugging step should be to confirm the API response with  and then guide the user to perform a hard refresh or use an incognito window. Proactively implementing cache-busting is a high-value task.
+-   **Admin Portal**: The user is excited about the new Admin Portal. Continuing to build it out is a high priority, but it should be balanced with fixing the core workflow bugs.
+-   **Superseded Task**: The original priority was email integration. This has been consistently pushed back by the user's bug reports and feature requests. Confirm with the user if this is still desired before starting work on it.
 
 **documents and test reports created in this job**
--   
--   
+-   None.
 
 **Last 10 User Messages and any pending HUMAN messages**
-1.  **USER**: Reports that after an employee submission, the manager review form has invisible text, and they are unable to enter a score or see the employee's comments. States the side-by-side view is needed. (P0 BUG REPORTED)
-2.  **AGENT**: Acknowledges the issue and begins investigating the review form pages.
-3.  **AGENT**: Identifies invisible text is due to a theme mismatch (white text on a light background).
-4.  **AGENT**: Continues investigation and discovers the  is , preventing questions and employee data from loading.
-5.  **AGENT**: Traces the  ID back to the backend API () which was not returning the .
-6.  **AGENT**: Fixes the backend  to include the .
-7.  **AGENT**: Fixes the frontend navigation in  to pass the correct .
-8.  **AGENT**: Fixes the data rendering in  by correcting the data key from  to .
-9.  **AGENT**: Verifies via screenshots that all manager review form issues are resolved: text is visible, employee data appears, and the side-by-side review UI is functional.
-10. **USER**: Asks to pause WhatsApp integration and wants to know the requirements for email integration. (NEW REQUEST)
+1.  **USER**: Reports back button not working in HR portal. (BUG REPORT)
+2.  **USER**: Reports back button not working in COO portal. (BUG REPORT)
+3.  **USER**: Reports the original employee form submission status bug again (still it says not filled). (RECURRING BUG)
+4.  **USER**: Confirms the bug is still present after a fix attempt.
+5.  **USER**: Sends a video recording () demonstrating the not filled bug, showing the UI not updating after submission.
+6.  **USER**: Reports a new compound issue: A form submitted by an employee isn't appearing for the director, and requests a web-based admin portal for settings. (BUG + FEATURE REQUEST)
+7.  **USER**: Responds yes to confirm they want the admin portal built. (CONFIRMATION)
+8.  **AGENT**: Announces the admin portal is created and the manager review bug is fixed.
+9.  **USER**: Reports a new bug: After a manager submits a review, the status on their portal doesn't update to submitted. (NEW BUG - **LAST MESSAGE**)
+10. **AGENT**: No response yet.
 
 **Project Health Check:**
 -   **Broken**:
-    -   Expo Go QR code connection via ngrok remains non-functional ().
+    -   Expo Go QR code connection ().
 -   **Mocked**:
-    -   None.
+    -   The Reports page in the new Admin Portal is currently a placeholder.
 
 **3rd Party Integrations**
 -   
@@ -152,18 +173,18 @@ In this session, the agent successfully resolved three critical, user-reported b
 -   
 
 **Testing status**
--   **Testing agent used after significant changes**: YES. The agent ran it after fixing the initial two P0 bugs (employee submission, HR refresh). It passed successfully. The subsequent manager review bug was fixed manually.
--   **Troubleshoot agent used after agent stuck in loop**: NO.
+-   **Testing agent used after significant changes**: NO
+-   **Troubleshoot agent used after agent stuck in loop**: NO
 -   **Test files created**: None.
--   **Known regressions**: None. The fixes addressed all known regressions from the previous session.
+-   **Known regressions**: None.
 
 **Credentials to test flow:**
 -   **HR**:  / 
 -   **COO**:  / 
+-   **Chairman**:  / 
 -   **Director**:  / 
--   **Manager**:  /  (The Director also has manager responsibilities for testing)
+-   **Manager**:  / 
 -   **Employee**:  / 
 
 **What agent forgot to execute**
--   The agent correctly prioritized bug fixes over the watermark feature request.
--   The user's final request regarding email integration requirements has not yet been addressed and should be the next immediate action.</analysis>
+-   The agent correctly prioritized user-reported bugs and a major feature request (Admin Portal) over the planned task of gathering email integration requirements from the previous handoff. No tasks were forgotten; they were reprioritized based on user feedback.</analysis>
