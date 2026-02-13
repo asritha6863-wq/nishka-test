@@ -127,6 +127,21 @@ export default function Home() {
         setHrDashboard(hrRes.data);
       }
       
+      // Super Admin Dashboard - Full organization stats + sales
+      if (role === 'superadmin') {
+        console.log('Fetching Super Admin dashboard data...');
+        const hrRes = await api.get('/dashboard/hr');
+        setHrDashboard(hrRes.data);
+        
+        // Also load total retail sales
+        const totalRes = await api.get(`/sales/total-retail?period=${period}`);
+        setTotalRetailSales(totalRes.data);
+        
+        // Category breakdown for all stores
+        const catRes = await api.get(`/sales/by-category?period=${period}`);
+        setCategoryBreakdown(catRes.data);
+      }
+      
     } catch (error) {
       console.error('Error loading dashboard:', error);
     } finally {
