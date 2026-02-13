@@ -91,6 +91,18 @@ export default function Profile() {
           </View>
         </View>
 
+        {/* Admin Portal Button - Only for HR/COO/Chairman */}
+        {['hr', 'coo', 'chairman'].includes(user?.role || '') && (
+          <TouchableOpacity 
+            style={styles.adminButton} 
+            onPress={() => router.push('/admin')}
+          >
+            <Ionicons name="settings" size={24} color={Colors.white} />
+            <Text style={styles.adminButtonText}>Admin Portal</Text>
+            <Ionicons name="chevron-forward" size={20} color={Colors.white} />
+          </TouchableOpacity>
+        )}
+
         {/* Logout Button */}
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
           <Ionicons name="log-out-outline" size={24} color={Colors.error} />
