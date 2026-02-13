@@ -40,7 +40,6 @@ const CurrencyValue: React.FC<{ value: number; size?: number; style?: any }> = (
 export default function Home() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
-  const logout = useAuthStore((state) => state.logout);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [salesData, setSalesData] = useState<any>(null);
@@ -65,46 +64,6 @@ export default function Home() {
   useEffect(() => {
     loadNotificationCount();
   }, [loadNotificationCount]);
-
-  const performLogout = async () => {
-    console.log('Home: Performing logout...');
-    try {
-      await logout();
-      console.log('Home: Logout completed, navigating to login...');
-      
-      // Use a small delay to ensure state is fully updated
-      setTimeout(() => {
-        router.replace('/login');
-        
-        // On web, also reload the page to ensure clean state
-        if (Platform.OS === 'web') {
-          setTimeout(() => {
-            window.location.href = '/login';
-          }, 100);
-        }
-      }, 100);
-      
-    } catch (error) {
-      console.error('Home: Logout error:', error);
-      router.replace('/login');
-      if (Platform.OS === 'web') {
-        window.location.href = '/login';
-      }
-    }
-  };
-
-  const handleQuickLogout = () => {
-    if (Platform.OS === 'web') {
-      if (window.confirm('Logout and switch to another user?')) {
-        performLogout();
-      }
-    } else {
-      Alert.alert('Switch User', 'Logout?', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Logout', onPress: performLogout, style: 'destructive' },
-      ]);
-    }
-  };
 
   const loadDashboard = async () => {
     if (!user) {
