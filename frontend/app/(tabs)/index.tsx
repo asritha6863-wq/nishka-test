@@ -11,7 +11,6 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { api, notificationsAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
@@ -237,8 +236,9 @@ export default function Home() {
             <TouchableOpacity 
               style={styles.notificationBtn} 
               onPress={() => router.push('/notifications')}
+              data-testid="notification-btn"
             >
-              <Ionicons name="notifications-outline" size={24} color={Colors.textPrimary} />
+              <Text style={{ fontSize: 22 }}>🔔</Text>
               {unreadNotifications > 0 && (
                 <View style={styles.notificationBadge}>
                   <Text style={styles.notificationBadgeText}>
