@@ -611,6 +611,50 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     fontWeight: '500',
   },
+  statusTracker: {
+    flex: 1,
+  },
+  trackerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackerDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: Colors.border,
+  },
+  trackerDotDone: {
+    backgroundColor: Colors.success,
+  },
+  trackerDotActive: {
+    backgroundColor: Colors.warning,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  trackerLine: {
+    width: 16,
+    height: 2,
+    backgroundColor: Colors.border,
+  },
+  trackerLineDone: {
+    backgroundColor: Colors.success,
+  },
+  trackerLabel: {
+    fontSize: 9,
+    color: Colors.textDisabled,
+    marginHorizontal: 2,
+  },
+  trackerLabelDone: {
+    color: Colors.success,
+    fontWeight: '600',
+  },
+  trackerLabelActive: {
+    color: Colors.warning,
+    fontWeight: 'bold',
+  },
   reviewCard: {
     backgroundColor: Colors.cardBackground,
     borderRadius: 16,
