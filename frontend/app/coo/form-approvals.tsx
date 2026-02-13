@@ -863,7 +863,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#9C27B0',
   },
   actionBtnText: {
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -961,7 +961,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#9C27B0',
   },
   confirmBtnText: {
-    color: '#fff',
+    color: Colors.textPrimary,
     fontSize: 14,
     fontWeight: '600',
   },

@@ -378,7 +378,7 @@ const styles = StyleSheet.create({
   },
   successBar: { backgroundColor: Colors.success },
   errorBar: { backgroundColor: Colors.error },
-  messageText: { color: '#fff', fontSize: 14, fontWeight: '500', flex: 1 },
+  messageText: { color: Colors.textPrimary, fontSize: 14, fontWeight: '500', flex: 1 },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, marginBottom: 8 },
   chip: {
     paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, marginRight: 8,
@@ -386,7 +386,7 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 13, color: Colors.textSecondary, fontWeight: '500' },
-  chipTextActive: { color: '#fff' },
+  chipTextActive: { color: Colors.textPrimary },
   periodRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, gap: 12 },
   monthChip: {
     paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14, marginRight: 4,
@@ -454,7 +454,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary, borderRadius: 10, paddingVertical: 12, marginTop: 12,
   },
   saveBtnDisabled: { opacity: 0.6 },
-  saveBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
+  saveBtnText: { color: Colors.textPrimary, fontSize: 14, fontWeight: '600' },
   emptyState: { alignItems: 'center', paddingVertical: 40 },
   emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: 12 },
   emptySubtitle: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, maxWidth: 280 },

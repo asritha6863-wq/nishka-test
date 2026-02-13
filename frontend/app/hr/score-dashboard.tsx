@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 13, color: Colors.textSecondary, fontWeight: '500' },
-  chipTextActive: { color: '#fff' },
+  chipTextActive: { color: Colors.textPrimary },
   periodRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, gap: 10 },
   monthChip: {
     paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14, marginRight: 4,
