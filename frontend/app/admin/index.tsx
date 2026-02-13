@@ -58,7 +58,7 @@ export default function AdminDashboard() {
   };
 
   // Check if user has admin access
-  const hasAdminAccess = ['hr', 'coo', 'chairman'].includes(user?.role || '');
+  const hasAdminAccess = ['hr', 'coo', 'chairman', 'superadmin'].includes(user?.role || '');
 
   if (!hasAdminAccess) {
     return (
@@ -67,7 +67,7 @@ export default function AdminDashboard() {
           <Ionicons name="lock-closed" size={64} color={Colors.error} />
           <Text style={styles.accessDeniedTitle}>Access Denied</Text>
           <Text style={styles.accessDeniedText}>
-            Only HR, COO, and Chairman can access the Admin Portal.
+            Only HR, COO, Chairman, and Super Admin can access the Admin Portal.
           </Text>
           <TouchableOpacity 
             style={styles.backButton}
