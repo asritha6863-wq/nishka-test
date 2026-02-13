@@ -621,8 +621,8 @@ export default function Home() {
           </>
         )}
 
-        {/* ============ HR DASHBOARD ============ */}
-        {user?.role === 'hr' && hrDashboard && (
+        {/* ============ HR / SUPER ADMIN DASHBOARD ============ */}
+        {['hr', 'superadmin'].includes(user?.role || '') && hrDashboard && (
           <>
             {/* Organization Overview */}
             <View style={styles.section}>
