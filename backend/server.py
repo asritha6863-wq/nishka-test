@@ -1831,24 +1831,25 @@ async def get_pending_responses(employee_id: str):
             }).to_list(100)
 
             for assignment in assignments:
-                # Check if employee has submitted (status can be 'submitted', 'pending_manager_review', or 'pending_director_review')
+                # Check if employee has submitted and is PENDING MANAGER REVIEW
+                # Only show forms that haven't been reviewed by manager yet (status = submitted or pending_manager_review)
                 emp_response = await db.responses.find_one({
                     "form_id": assignment["form_id"],
                     "assignment_id": assignment["assignment_id"],
                     "employee_id": emp_id,
                     "responder_role": "employee",
-                    "status": {"$in": ["submitted", "pending_manager_review", "pending_director_review"]}
+                    "status": {"$in": ["submitted", "pending_manager_review"]}
                 })
 
-                # Check if manager has submitted
-                mgr_response = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": emp_id,
-                    "responder_role": "manager"
+                # Also check if THIS manager has already submitted a review in the reviews collection
+                mgr_review = await db.reviews.find_one({
+                    "response_id": emp_response.get("response_id") if emp_response else None,
+                    "reviewer_id": employee_id,
+                    "reviewer_role": "manager"
                 })
 
-                if emp_response and not mgr_response:
+                # Only show if employee submitted AND manager hasn't reviewed yet
+                if emp_response and not mgr_review:
                     form = await db.forms.find_one({"form_id": assignment["form_id"]})
                     employee = await db.users.find_one({"employee_id": emp_id})
                     # Include response_id for navigation to review screen
