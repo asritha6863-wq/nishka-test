@@ -115,6 +115,15 @@ export default function Assessments() {
     loadData();
   }, [user]);
 
+  // Reload data when screen comes into focus (e.g., after submitting a form)
+  useFocusEffect(
+    useCallback(() => {
+      if (user) {
+        loadData();
+      }
+    }, [user])
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     loadData();
