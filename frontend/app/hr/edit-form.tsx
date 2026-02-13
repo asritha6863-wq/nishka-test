@@ -176,28 +176,40 @@ export default function EditForm() {
   const handleSave = async () => {
     setErrorMessage(null);
     
-    // Validation
     if (!formData.title || !formData.description) {
       setErrorMessage('Please fill form title and description');
       return;
     }
 
-    const invalidQuestions = questions.filter(
-      q => !q.question_text || !q.max_marks
-    );
+    const invalidQuestions = questions.filter(q => !q.question_text || !q.weightage);
     if (invalidQuestions.length > 0) {
-      setErrorMessage('Please fill all question details');
+      setErrorMessage('Please fill all question text and weightage');
+      return;
+    }
+
+    // Validate weightages tally to 100% per category
+    const quantUsed = getUsedWeightage('quantitative');
+    const qualUsed = getUsedWeightage('qualitative');
+    const hasQuantQuestions = questions.some(q => q.question_category === 'quantitative');
+    const hasQualQuestions = questions.some(q => q.question_category === 'qualitative');
+
+    if (hasQuantQuestions && Math.abs(quantUsed - 100) > 0.1) {
+      setErrorMessage(`Quantitative weightages must total 100% (currently ${quantUsed.toFixed(1)}%)`);
+      return;
+    }
+    if (hasQualQuestions && Math.abs(qualUsed - 100) > 0.1) {
+      setErrorMessage(`Qualitative weightages must total 100% (currently ${qualUsed.toFixed(1)}%)`);
       return;
     }
 
     setSaving(true);
     try {
-      // Transform questions for API
       const transformedQuestions = questions.map((q, index) => ({
         question_id: q.question_id,
         question_text: q.question_text,
         question_type: q.question_type,
-        max_marks: parseFloat(q.max_marks),
+        question_category: q.question_category,
+        max_marks: getQuestionMaxMarks(q),
         weightage: parseFloat(q.weightage),
         is_mandatory: q.is_mandatory,
         order_index: index,
@@ -208,15 +220,25 @@ export default function EditForm() {
       const payload = {
         title: formData.title,
         description: formData.description,
+        quantitative_weightage: parseFloat(formData.quantitative_weightage),
+        qualitative_weightage: parseFloat(formData.qualitative_weightage),
         questions: transformedQuestions,
       };
 
-      await formAPI.updateForm(form_id!, payload);
-      
-      setSuccessState({ show: true, message: 'Form updated successfully! Redirecting...' });
-      setTimeout(() => {
-        router.replace('/hr/forms');
-      }, 1500);
+      // Retry up to 2 times for network issues
+      let lastError;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await formAPI.updateForm(form_id!, payload);
+          setSuccessState({ show: true, message: 'Form updated successfully! Redirecting...' });
+          setTimeout(() => { router.replace('/hr/forms'); }, 1500);
+          return;
+        } catch (retryError: any) {
+          lastError = retryError;
+          if (attempt < 2) await new Promise(r => setTimeout(r, 1000));
+        }
+      }
+      throw lastError;
     } catch (error: any) {
       console.error('Form update error:', error);
       setErrorMessage(error.response?.data?.detail || 'Failed to update form');
