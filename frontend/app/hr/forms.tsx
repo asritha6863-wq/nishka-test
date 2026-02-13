@@ -264,16 +264,26 @@ export default function FormsList() {
                   </View>
                 )}
 
-                {/* Approved - Can Publish */}
+                {/* Approved - Can Publish + Edit */}
                 {form.status === 'approved' && (
-                  <TouchableOpacity
-                    style={[styles.actionButton, styles.publishButton]}
-                    onPress={() => handlePublish(form)}
-                    data-testid={`publish-btn-${form.form_id}`}
-                  >
-                    <Text style={{ fontSize: 16, color: Colors.white }}>📤</Text>
-                    <Text style={styles.actionButtonText}>Publish Form</Text>
-                  </TouchableOpacity>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.editButton]}
+                      onPress={() => handleEdit(form)}
+                      data-testid={`edit-approved-btn-${form.form_id}`}
+                    >
+                      <Text style={{ fontSize: 16, color: Colors.white }}>📝</Text>
+                      <Text style={styles.actionButtonText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.publishButton, { flex: 2 }]}
+                      onPress={() => handlePublish(form)}
+                      data-testid={`publish-btn-${form.form_id}`}
+                    >
+                      <Text style={{ fontSize: 16, color: Colors.white }}>📤</Text>
+                      <Text style={styles.actionButtonText}>Publish Form</Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
 
                 {/* Rejected or Recalled - Can Edit AND Resubmit */}
