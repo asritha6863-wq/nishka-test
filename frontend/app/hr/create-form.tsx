@@ -184,7 +184,8 @@ export default function CreateForm() {
       }, 1500);
     } catch (error: any) {
       console.error('Form creation error:', error);
-      setErrorMessage(error.response?.data?.detail || 'Failed to create form');
+      const detail = error.response?.data?.detail || error.message || 'Failed to create form';
+      setErrorMessage(`Failed to create form: ${detail}`);
     } finally {
       setLoading(false);
     }
