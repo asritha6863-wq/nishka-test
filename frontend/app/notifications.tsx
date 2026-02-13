@@ -134,11 +134,7 @@ export default function NotificationsScreen() {
       activeOpacity={0.7}
     >
       <View style={[styles.iconContainer, { backgroundColor: getNotificationColor(item.notification_type) + '20' }]}>
-        <Ionicons
-          name={getNotificationIcon(item.notification_type) as any}
-          size={24}
-          color={getNotificationColor(item.notification_type)}
-        />
+        <Text style={{ fontSize: 24, color: getNotificationColor(item.notification_type) }}>•</Text>
       </View>
       <View style={styles.contentContainer}>
         <View style={styles.headerRow}>

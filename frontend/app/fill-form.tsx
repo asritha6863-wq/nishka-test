@@ -224,11 +224,7 @@ export default function FillForm() {
             message.type === 'error' && styles.errorBanner,
             message.type === 'warning' && styles.warningBanner,
           ]}>
-            <Ionicons 
-              name={message.type === 'success' ? 'checkmark-circle' : message.type === 'warning' ? 'warning' : 'alert-circle'} 
-              size={20} 
-              color={message.type === 'success' ? Colors.success : message.type === 'warning' ? '#F57C00' : Colors.error} 
-            />
+            <Text style={{ fontSize: 20, color: message.type === 'success' ? Colors.success : message.type === 'warning' ? '#F57C00' : Colors.error }}>•</Text>
             <Text style={[
               styles.messageText,
               message.type === 'success' && styles.successText,

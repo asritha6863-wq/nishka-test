@@ -404,11 +404,7 @@ export default function PublishForm() {
                     </Text>
                   </View>
                 </View>
-                <Ionicons 
-                  name={isSelected ? "checkmark-circle" : "ellipse-outline"} 
-                  size={24} 
-                  color={isSelected ? Colors.primary : Colors.textDisabled} 
-                />
+                <Text style={{ fontSize: 24, color: isSelected ? Colors.primary : Colors.textDisabled }}>•</Text>
               </TouchableOpacity>
             );
           })}

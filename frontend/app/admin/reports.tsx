@@ -164,7 +164,7 @@ export default function AdminReports() {
             { role: 'COO', icon: 'star', color: '#673AB7' },
           ].map((item) => (
             <View key={item.role} style={styles.roleStatItem}>
-              <Ionicons name={item.icon as any} size={20} color={item.color} />
+              <Text style={{ fontSize: 20, color: item.color }}>•</Text>
               <Text style={styles.roleStatLabel}>{item.role}</Text>
             </View>
           ))}

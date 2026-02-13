@@ -12,7 +12,6 @@ export default function RootLayout() {
   useEffect(() => {
     async function loadFonts() {
       try {
-        await Font.loadAsync(Ionicons.font);
         setFontsLoaded(true);
       } catch (e) {
         console.warn('Font loading error:', e);

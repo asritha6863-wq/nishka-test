@@ -180,7 +180,7 @@ export default function AdminDashboard() {
               onPress={() => router.push(item.route as any)}
             >
               <View style={[styles.menuIconContainer, { backgroundColor: item.color + '20' }]}>
-                <Ionicons name={item.icon as any} size={32} color={item.color} />
+                <Text style={{ fontSize: 32, color: item.color }}>•</Text>
               </View>
               <Text style={styles.menuTitle}>{item.title}</Text>
               <Text style={styles.menuDescription}>{item.description}</Text>

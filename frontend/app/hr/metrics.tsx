@@ -201,7 +201,7 @@ export default function MetricsScreen() {
                 }}
               >
                 <View style={[styles.metricTypeIcon, { backgroundColor: Colors.primary + '20' }]}>
-                  <Ionicons name={type.icon as any} size={24} color={Colors.primary} />
+                  <Text style={{ fontSize: 24, color: Colors.primary }}>•</Text>
                 </View>
                 <Text style={styles.metricTypeLabel}>{type.label}</Text>
                 <Text style={styles.metricTypeUnit}>{type.unit}</Text>
@@ -226,7 +226,7 @@ export default function MetricsScreen() {
               return (
                 <View key={metric.metric_id || index} style={styles.metricItem}>
                   <View style={[styles.metricIcon, { backgroundColor: Colors.primary + '20' }]}>
-                    <Ionicons name={typeInfo.icon as any} size={20} color={Colors.primary} />
+                    <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
                   </View>
                   <View style={styles.metricInfo}>
                     <Text style={styles.metricEmployeeName}>{emp?.name || metric.employee_id}</Text>
@@ -277,11 +277,7 @@ export default function MetricsScreen() {
                     ]}
                     onPress={() => setSelectedMetricType(type.name)}
                   >
-                    <Ionicons 
-                      name={type.icon as any} 
-                      size={16} 
-                      color={selectedMetricType === type.name ? Colors.white : Colors.textSecondary} 
-                    />
+                    <Text style={{ fontSize: 16, color: selectedMetricType === type.name ? Colors.white : Colors.textSecondary }}>•</Text>
                     <Text style={[
                       styles.typeChipText,
                       selectedMetricType === type.name && styles.typeChipTextActive
@@ -304,11 +300,7 @@ export default function MetricsScreen() {
                 ]}>
                   {getSelectedEmployeeName()}
                 </Text>
-                <Ionicons 
-                  name={showEmployeeList ? "chevron-up" : "chevron-down"} 
-                  size={20} 
-                  color={Colors.textSecondary} 
-                />
+                <Text style={{ fontSize: 20, color: Colors.textSecondary }}>•</Text>
               </TouchableOpacity>
 
               {showEmployeeList && (

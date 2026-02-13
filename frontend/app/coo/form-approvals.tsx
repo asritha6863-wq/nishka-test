@@ -259,11 +259,7 @@ export default function FormApprovalScreen() {
       {/* Message Banner */}
       {message && (
         <View style={[styles.messageBanner, message.type === 'success' ? styles.successBanner : styles.errorBanner]}>
-          <Ionicons 
-            name={message.type === 'success' ? 'checkmark-circle' : 'alert-circle'} 
-            size={20} 
-            color={message.type === 'success' ? '#4CAF50' : '#F44336'} 
-          />
+          <Text style={{ fontSize: 20, color: message.type === 'success' ? '#4CAF50' : '#F44336' }}>•</Text>
           <Text style={[styles.messageText, message.type === 'success' ? styles.successText : styles.errorText]}>
             {message.text}
           </Text>

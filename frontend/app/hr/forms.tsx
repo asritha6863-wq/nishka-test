@@ -151,11 +151,7 @@ export default function FormsList() {
       {/* Message Banner */}
       {message && (
         <View style={[styles.messageBanner, message.type === 'success' ? styles.successBanner : styles.errorBanner]}>
-          <Ionicons 
-            name={message.type === 'success' ? 'checkmark-circle' : 'alert-circle'} 
-            size={20} 
-            color={message.type === 'success' ? Colors.success : Colors.error} 
-          />
+          <Text style={{ fontSize: 20, color: message.type === 'success' ? Colors.success : Colors.error }}>•</Text>
           <Text style={[styles.messageText, message.type === 'success' ? styles.successText : styles.errorText]}>
             {message.text}
           </Text>

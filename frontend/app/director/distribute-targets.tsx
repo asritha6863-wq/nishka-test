@@ -182,7 +182,7 @@ export default function DistributeTargets() {
 
       {message && (
         <View style={[styles.messageBar, message.type === 'success' ? styles.successBar : styles.errorBar]}>
-          <Ionicons name={message.type === 'success' ? 'checkmark-circle' : 'alert-circle'} size={18} color="#fff" />
+          <Text style={{ fontSize: 18, color: "#fff" }}>•</Text>
           <Text style={styles.messageText}>{message.text}</Text>
         </View>
       )}
