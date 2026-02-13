@@ -496,6 +496,37 @@ const styles = StyleSheet.create({
   addButton: {
     padding: 4,
   },
+  addQuestionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+    borderStyle: 'dashed',
+  },
+  addQuestionText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  calculatedMarksBox: {
+    backgroundColor: Colors.background,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  calculatedMarksText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: Colors.primary,
+  },
+  calculatedHint: {
+    fontSize: 10,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
   label: {
     fontSize: 14,
     color: Colors.textSecondary,
