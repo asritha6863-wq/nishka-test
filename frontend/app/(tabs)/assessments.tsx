@@ -37,9 +37,19 @@ const getStatusColor = (status: string) => {
 const getStatusText = (status: string) => {
   switch (status?.toLowerCase()) {
     case 'pending':
-      return 'PENDING';
+      return 'NOT FILLED';
     case 'in_progress':
       return 'IN PROGRESS';
+    case 'submitted':
+      return 'SUBMITTED';
+    case 'pending_manager_review':
+      return 'UNDER REVIEW';
+    case 'pending_director_review':
+      return 'UNDER REVIEW';
+    case 'pending_coo_review':
+      return 'UNDER REVIEW';
+    case 'pending_chairman_review':
+      return 'UNDER REVIEW';
     case 'completed':
       return 'COMPLETED';
     case 'approved':
