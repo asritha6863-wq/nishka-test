@@ -57,8 +57,8 @@ export default function AdminDashboard() {
     router.replace('/login');
   };
 
-  // Check if user has admin access
-  const hasAdminAccess = ['hr', 'coo', 'chairman', 'superadmin'].includes(user?.role || '');
+  // Check if user has admin access - Only Super Admin
+  const hasAdminAccess = user?.role === 'superadmin';
 
   if (!hasAdminAccess) {
     return (
@@ -67,7 +67,7 @@ export default function AdminDashboard() {
           <Ionicons name="lock-closed" size={64} color={Colors.error} />
           <Text style={styles.accessDeniedTitle}>Access Denied</Text>
           <Text style={styles.accessDeniedText}>
-            Only HR, COO, Chairman, and Super Admin can access the Admin Portal.
+            Only Super Admin can access the Admin Portal.
           </Text>
           <TouchableOpacity 
             style={styles.backButton}

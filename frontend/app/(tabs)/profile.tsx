@@ -91,13 +91,13 @@ export default function Profile() {
           </View>
         </View>
 
-        {/* Admin Portal Button - Only for HR/COO/Chairman/SuperAdmin */}
-        {['hr', 'coo', 'chairman', 'superadmin'].includes(user?.role || '') && (
+        {/* Admin Portal Button - Only for Super Admin */}
+        {user?.role === 'superadmin' && (
           <TouchableOpacity 
             style={styles.adminButton} 
             onPress={() => router.push('/admin')}
           >
-            <Ionicons name="settings" size={24} color={Colors.white} />
+            <Ionicons name="shield-checkmark" size={24} color={Colors.white} />
             <Text style={styles.adminButtonText}>Admin Portal</Text>
             <Ionicons name="chevron-forward" size={20} color={Colors.white} />
           </TouchableOpacity>
