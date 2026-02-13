@@ -121,6 +121,7 @@ export default function CreateForm() {
       const transformedQuestions = questions.map((q, index) => ({
         question_text: q.question_text,
         question_type: q.question_type,
+        question_category: q.question_category,
         max_marks: parseFloat(q.max_marks),
         weightage: parseFloat(q.weightage),
         is_mandatory: q.is_mandatory,
@@ -131,6 +132,8 @@ export default function CreateForm() {
 
       const payload = {
         ...formData,
+        quantitative_weightage: parseFloat(formData.quantitative_weightage),
+        qualitative_weightage: parseFloat(formData.qualitative_weightage),
         questions: transformedQuestions,
       };
 
