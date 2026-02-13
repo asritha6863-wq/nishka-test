@@ -282,7 +282,7 @@ export default function EditForm() {
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Questions</Text>
               <TouchableOpacity onPress={addQuestion} style={styles.addButton}>
-                <Ionicons name="add-circle" size={28} color={Colors.primary} />
+                <Text style={{ fontSize: 26, color: Colors.primary }}>➕</Text>
               </TouchableOpacity>
             </View>
 
@@ -291,8 +291,11 @@ export default function EditForm() {
                 <View style={styles.questionHeader}>
                   <Text style={styles.questionNumber}>Question {index + 1}</Text>
                   {questions.length > 1 && (
-                    <TouchableOpacity onPress={() => removeQuestion(index)}>
-                      <Ionicons name="close-circle" size={24} color={Colors.error} />
+                    <TouchableOpacity 
+                      onPress={() => removeQuestion(index)}
+                      style={styles.deleteButton}
+                    >
+                      <Text style={{ fontSize: 14, color: Colors.white }}>🗑️ Delete</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -370,11 +373,14 @@ export default function EditForm() {
                   style={styles.checkboxRow}
                   onPress={() => updateQuestion(index, 'is_mandatory', !question.is_mandatory)}
                 >
-                  <Ionicons
-                    name={question.is_mandatory ? 'checkbox' : 'square-outline'}
-                    size={24}
-                    color={Colors.primary}
-                  />
+                  <View style={[
+                    styles.checkbox,
+                    question.is_mandatory && styles.checkboxChecked,
+                  ]}>
+                    {question.is_mandatory && (
+                      <Text style={{ fontSize: 14, color: Colors.white }}>✓</Text>
+                    )}
+                  </View>
                   <Text style={styles.checkboxLabel}>Mandatory Question</Text>
                 </TouchableOpacity>
               </View>
@@ -393,7 +399,7 @@ export default function EditForm() {
               </View>
             ) : (
               <>
-                <Ionicons name="save" size={20} color={Colors.white} />
+                <Text style={{ fontSize: 18 }}>💾</Text>
                 <Text style={styles.saveButtonText}>Save Changes</Text>
               </>
             )}
