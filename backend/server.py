@@ -3303,6 +3303,52 @@ async def get_sales_by_category(employee_id: Optional[str] = None, branch_id: Op
         "breakdown": breakdown
     }
 
+# ============ Admin Endpoints ============
+
+@api_router.get("/admin/stats")
+async def get_admin_stats():
+    """Get dashboard statistics for admin portal"""
+    total_users = await db.users.count_documents({})
+    total_forms = await db.forms.count_documents({})
+    pending_approvals = await db.forms.count_documents({"status": "pending_approval"})
+    published_forms = await db.forms.count_documents({"status": "published"})
+    total_responses = await db.responses.count_documents({})
+    branches = await db.branches.count_documents({})
+    
+    return {
+        "totalUsers": total_users,
+        "totalForms": total_forms,
+        "pendingApprovals": pending_approvals,
+        "publishedForms": published_forms,
+        "totalResponses": total_responses,
+        "branches": branches
+    }
+
+@api_router.post("/admin/clear-forms")
+async def clear_all_forms():
+    """Clear all forms, assignments, and responses from the database"""
+    await db.forms.delete_many({})
+    await db.form_assignments.delete_many({})
+    await db.responses.delete_many({})
+    await db.targets.delete_many({})
+    await db.store_targets.delete_many({})
+    await db.employee_targets.delete_many({})
+    await db.notifications.delete_many({})
+    
+    return {"message": "All forms and related data cleared successfully"}
+
+@api_router.post("/admin/reset-database")
+async def reset_database():
+    """Reset entire database except users"""
+    collections_to_keep = ['users', 'branches', 'departments']
+    all_collections = await db.list_collection_names()
+    
+    for coll in all_collections:
+        if coll not in collections_to_keep:
+            await db[coll].delete_many({})
+    
+    return {"message": "Database reset successfully. Users preserved."}
+
 # Include the router
 app.include_router(api_router)
 
