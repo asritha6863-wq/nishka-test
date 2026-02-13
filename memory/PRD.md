@@ -438,9 +438,15 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - **Feature**: HR can set weightage split between measurable and non-measurable aspects
 - **Form Level**: Two fields - Quantitative Weightage % and Qualitative Weightage % (default 70/30, auto-adjusts to total 100%)
 - **Question Level**: Each question tagged as "Quantitative (Measurable)" or "Qualitative (Non-measurable)"
+- **Auto-Calculated Marks**: HR only enters Weightage % per question. Max marks = (weightage/100) * category_total
+  - Example: Quantitative=80%, Question weightage=20% → max_marks = 16 marks
+  - If employee achieves 80% target → 80% of 16 = 12.8 marks. Capped at 100% = 16 marks max.
+- **Add Question Button**: Moved to BOTTOM after all questions (not at top)
+- **Delete Question Button**: Visible when 2+ questions exist
+- **Mandatory Checkbox**: Custom checkbox that toggles properly (replaced broken Ionicons)
 - **Backend**: Added `quantitative_weightage`, `qualitative_weightage` to Form/FormCreate/FormUpdate models, `question_category` to Question model
-- **Frontend**: Added Aspect Weightage section + Question Category selector in create-form.tsx
-- **Testing**: Backend 5/5 tests passed, Frontend verified
+- **Frontend**: Rewritten create-form.tsx with Aspect Weightage section, Question Category selector, auto-calculated marks display
+- **Testing**: Backend 6/6 tests passed, Frontend UI verified
 
 ---
 
