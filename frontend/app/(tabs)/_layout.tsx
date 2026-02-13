@@ -1,7 +1,14 @@
 import { Tabs } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
+import { Text, View } from 'react-native';
+
+// Tab bar icons using emoji for web compatibility
+const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; color: string }) => (
+  <View style={{ opacity: focused ? 1 : 0.6 }}>
+    <Text style={{ fontSize: 22 }}>{emoji}</Text>
+  </View>
+);
 
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
@@ -37,8 +44,8 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? "home" : "home-outline"} size={size} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji="🏠" focused={focused} color={color} />
           ),
         }}
       />
@@ -46,8 +53,8 @@ export default function TabsLayout() {
         name="assessments"
         options={{
           title: 'Assessments',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? "clipboard" : "clipboard-outline"} size={size} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji="📋" focused={focused} color={color} />
           ),
         }}
       />
@@ -55,8 +62,8 @@ export default function TabsLayout() {
         name="team"
         options={{
           title: 'Team',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? "people" : "people-outline"} size={size} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji="👥" focused={focused} color={color} />
           ),
           href: canSeeTeam ? '/team' : null, // Hide tab for employees
         }}
@@ -65,8 +72,8 @@ export default function TabsLayout() {
         name="hr"
         options={{
           title: 'HR Panel',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? "grid" : "grid-outline"} size={size} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji="⚙️" focused={focused} color={color} />
           ),
           href: canSeeHRPanel ? '/hr' : null, // Hide tab for non-HR roles
         }}
@@ -75,8 +82,8 @@ export default function TabsLayout() {
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? "person-circle" : "person-circle-outline"} size={size} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji="👤" focused={focused} color={color} />
           ),
         }}
       />
