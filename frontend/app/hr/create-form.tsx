@@ -174,14 +174,27 @@ export default function CreateForm() {
 
       console.log('Creating form with payload:', JSON.stringify(payload));
       console.log('User employee_id:', user?.employee_id);
-      const response = await formAPI.createForm(payload, user?.employee_id || '');
-      console.log('Form created successfully:', response.data?.form_id);
       
-      // Show success and redirect after a short delay
-      setSuccessState({ show: true, message: 'Form created successfully! Redirecting...' });
-      setTimeout(() => {
-        router.replace('/hr/forms');
-      }, 1500);
+      // Retry up to 2 times for network issues
+      let lastError;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const response = await formAPI.createForm(payload, user?.employee_id || '');
+          console.log('Form created successfully:', response.data?.form_id);
+          
+          // Show success and redirect after a short delay
+          setSuccessState({ show: true, message: 'Form created successfully! Redirecting...' });
+          setTimeout(() => {
+            router.replace('/hr/forms');
+          }, 1500);
+          return; // Exit on success
+        } catch (retryError: any) {
+          lastError = retryError;
+          console.log(`Attempt ${attempt + 1} failed:`, retryError.message);
+          if (attempt < 2) await new Promise(r => setTimeout(r, 1000)); // Wait 1s before retry
+        }
+      }
+      throw lastError; // All retries failed
     } catch (error: any) {
       console.error('Form creation error:', error);
       const detail = error.response?.data?.detail || error.message || 'Failed to create form';
