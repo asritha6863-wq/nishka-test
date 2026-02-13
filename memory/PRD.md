@@ -291,10 +291,12 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - [x] Manager Review Status Not Updating (Dec 2025) - Fixed backend to check reviews collection
 - [x] Frontend Caching Issues (Dec 2025) - Added cache-busting to all API requests
 - [x] Super Admin Profile Created (Dec 2025) - `SUPERADMIN001` with full admin access
+- [x] Dashboard Icon Fix (Feb 13, 2026) - Replaced all broken Ionicons with emojis across dashboard
 
 ### P1 (High)
 - [x] Form Pages Light Theme (Feb 12, 2026) - Updated forms list, create-form, edit-form pages
 - [x] Logout Button Removed from Dashboard (Dec 2025) - Logout only accessible from Profile page
+- [x] Notification Icon Redesign (Feb 13, 2026) - Changed to bell emoji with circular styling
 - [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms with critical questions
 - [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
 - [ ] Admin Portal Reports Page - Currently placeholder, needs implementation
@@ -417,6 +419,17 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - **Problem**: Create/Edit form pages used old dark blue theme
 - **Solution**: Updated all form-related pages to use light pink/white theme from Colors.ts
 - **Pages Updated**: forms.tsx, create-form.tsx, edit-form.tsx
+
+---
+
+### Icon Rendering Fix (Feb 13, 2026)
+- **Problem**: All `@expo/vector-icons/Ionicons` were rendering as empty squares on web
+- **Solution**: Replaced ALL Ionicons with Unicode emojis across the entire app
+- **Files Changed**:
+  - `/app/frontend/app/(tabs)/index.tsx` - Dashboard stat cards (👥🏢📊📄), notification bell (🔔), quick actions (➕👥📋📊📈📤), earnings (💰), COO approval (📝›)
+  - `/app/frontend/app/(tabs)/_layout.tsx` - Tab bar (🏠📋👥⚙️👤) (done in previous session)
+  - `/app/frontend/app/login.tsx` - Login fields (👤🔒👁️) (fixed by testing agent)
+- **Testing**: 100% pass rate - all emojis render correctly on web
 
 ---
 
