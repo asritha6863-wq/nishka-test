@@ -307,7 +307,7 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>💰 Your Earnings</Text>
               <View style={styles.earningsCard}>
-                <Ionicons name="wallet" size={32} textColor="#D4AF37" />
+                <Text style={{ fontSize: 28 }}>💰</Text>
                 <View style={styles.earningsInfo}>
                   <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
                   <CurrencyValue value={salesData.total_incentive || 0} size={28} />
@@ -527,13 +527,13 @@ export default function Home() {
                   onPress={() => router.push('/coo/form-approvals')}
                 >
                   <View style={styles.approvalIconContainer}>
-                    <Ionicons name="document-text" size={28} textColor="#D4AF37" />
+                    <Text style={{ fontSize: 24 }}>📝</Text>
                   </View>
                   <View style={styles.approvalContent}>
                     <Text style={styles.approvalTitle}>Review & Approve Forms</Text>
                     <Text style={styles.approvalSubtext}>Approve, reject or recall performance review forms</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={24} textColor="#888" />
+                  <Text style={{ fontSize: 20, color: '#888' }}>›</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -628,23 +628,23 @@ export default function Home() {
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>👥 Organization Overview</Text>
               <View style={styles.hrStatsGrid}>
-                <View style={styles.hrStatCard}>
-                  <Ionicons name="people" size={28} color="#4ECDC4" />
+                <View style={styles.hrStatCard} data-testid="stat-total-employees">
+                  <Text style={{ fontSize: 28 }}>👥</Text>
                   <Text style={styles.hrStatValue}>{hrDashboard.employee_stats?.total || 0}</Text>
                   <Text style={styles.hrStatLabel}>Total Employees</Text>
                 </View>
-                <View style={styles.hrStatCard}>
-                  <Ionicons name="business" size={28} color="#9B59B6" />
+                <View style={styles.hrStatCard} data-testid="stat-branches">
+                  <Text style={{ fontSize: 28 }}>🏢</Text>
                   <Text style={styles.hrStatValue}>{hrDashboard.organization?.branches || 0}</Text>
                   <Text style={styles.hrStatLabel}>Branches</Text>
                 </View>
-                <View style={styles.hrStatCard}>
-                  <Ionicons name="grid" size={28} color="#3498DB" />
+                <View style={styles.hrStatCard} data-testid="stat-departments">
+                  <Text style={{ fontSize: 28 }}>📊</Text>
                   <Text style={styles.hrStatValue}>{hrDashboard.organization?.departments || 0}</Text>
                   <Text style={styles.hrStatLabel}>Departments</Text>
                 </View>
-                <View style={styles.hrStatCard}>
-                  <Ionicons name="document-text" size={28} color="#E67E22" />
+                <View style={styles.hrStatCard} data-testid="stat-active-forms">
+                  <Text style={{ fontSize: 28 }}>📄</Text>
                   <Text style={styles.hrStatValue}>{hrDashboard.assessment_stats?.published_forms || 0}</Text>
                   <Text style={styles.hrStatLabel}>Active Forms</Text>
                 </View>
