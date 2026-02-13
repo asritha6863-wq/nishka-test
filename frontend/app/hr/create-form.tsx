@@ -602,6 +602,56 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 6,
   },
+  weightageRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 12,
+  },
+  weightageItem: {
+    flex: 1,
+  },
+  weightageLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 6,
+  },
+  weightageInput: {
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  weightageHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  weightageWarning: {
+    color: Colors.error,
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 8,
+  },
+  categoryButton: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  categoryQuantActive: {
+    backgroundColor: '#2196F3',
+    borderColor: '#2196F3',
+  },
+  categoryQualActive: {
+    backgroundColor: '#9C27B0',
+    borderColor: '#9C27B0',
+  },
   createButton: {
     backgroundColor: Colors.primary,
     marginHorizontal: 20,
