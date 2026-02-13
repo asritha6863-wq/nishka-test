@@ -143,7 +143,7 @@ export default function FormsList() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-button">
+        <TouchableOpacity onPress={handleBack} style={styles.backButton} data-testid="back-button">
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>All Forms</Text>
