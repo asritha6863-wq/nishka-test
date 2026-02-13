@@ -624,6 +624,80 @@ const styles = StyleSheet.create({
   addButton: {
     padding: 4,
   },
+  addQuestionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+    borderStyle: 'dashed',
+  },
+  addQuestionText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  weightageRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 12,
+  },
+  weightageItem: {
+    flex: 1,
+  },
+  weightageLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 6,
+  },
+  weightageInput: {
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  weightageHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  calculatedMarksBox: {
+    backgroundColor: Colors.background,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  calculatedMarksText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: Colors.primary,
+  },
+  calculatedHint: {
+    fontSize: 10,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  categoryButton: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  categoryQuantActive: {
+    backgroundColor: '#2196F3',
+    borderColor: '#2196F3',
+  },
+  categoryQualActive: {
+    backgroundColor: '#9C27B0',
+    borderColor: '#9C27B0',
+  },
   label: {
     fontSize: 14,
     color: Colors.textSecondary,
