@@ -22,8 +22,14 @@ const getStatusColor = (status: string) => {
     case 'approved':
       return Colors.success;
     case 'pending':
-    case 'in_progress':
       return Colors.warning;
+    case 'submitted':
+    case 'pending_manager_review':
+    case 'pending_director_review':
+    case 'pending_coo_review':
+    case 'pending_chairman_review':
+    case 'in_progress':
+      return Colors.info;
     case 'rejected':
       return Colors.error;
     case 'draft':
