@@ -246,11 +246,21 @@ export default function FormsList() {
                   </View>
                 )}
 
-                {/* Pending Approval - Show waiting status */}
+                {/* Pending Approval - Show waiting status with Edit option */}
                 {form.status === 'pending_approval' && (
-                  <View style={styles.pendingInfo}>
-                    <Text style={{ fontSize: 16, color: Colors.info }}>⏰</Text>
-                    <Text style={styles.pendingText}>Awaiting COO Approval</Text>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.editButton]}
+                      onPress={() => handleEdit(form)}
+                      data-testid={`edit-pending-btn-${form.form_id}`}
+                    >
+                      <Text style={{ fontSize: 16, color: Colors.white }}>📝</Text>
+                      <Text style={styles.actionButtonText}>Edit</Text>
+                    </TouchableOpacity>
+                    <View style={[styles.pendingInfo, { flex: 2 }]}>
+                      <Text style={{ fontSize: 16, color: Colors.info }}>⏰</Text>
+                      <Text style={styles.pendingText}>Awaiting COO Approval</Text>
+                    </View>
                   </View>
                 )}
 
