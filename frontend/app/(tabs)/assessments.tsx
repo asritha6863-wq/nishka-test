@@ -129,7 +129,13 @@ export default function Assessments() {
   };
 
   const handleOpenForm = (form: any) => {
-    // Navigate to form filling screen
+    // If already submitted, don't allow re-submission - just show status
+    const status = form.status?.toLowerCase();
+    if (status && status !== 'pending') {
+      // Already submitted - don't open fill-form
+      return;
+    }
+    // Navigate to form filling screen (only for pending forms)
     router.push({
       pathname: '/fill-form',
       params: { 
