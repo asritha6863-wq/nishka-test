@@ -103,13 +103,13 @@ export default function HRPanel() {
               data-testid={`hr-action-${a.route.split('/').pop()}`}
             >
               <View style={[styles.actionIconContainer, { backgroundColor: a.color + '15' }]}>
-                <Ionicons name={a.icon as any} size={26} color={a.color} />
+                <Text style={{ fontSize: 22 }}>{a.emoji}</Text>
               </View>
               <View style={styles.actionContent}>
                 <Text style={styles.actionTitle}>{a.title}</Text>
                 <Text style={styles.actionSubtitle}>{a.sub}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={20} color={Colors.textDisabled} />
+              <Text style={{ fontSize: 18, color: Colors.textDisabled }}>›</Text>
             </TouchableOpacity>
           ))}
         </View>
