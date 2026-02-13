@@ -292,11 +292,13 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - [x] Frontend Caching Issues (Dec 2025) - Added cache-busting to all API requests
 - [x] Super Admin Profile Created (Dec 2025) - `SUPERADMIN001` with full admin access
 - [x] Dashboard Icon Fix (Feb 13, 2026) - Replaced all broken Ionicons with emojis across dashboard
+- [x] Quantitative/Qualitative Weightage System (Feb 13, 2026) - Form-level weightage split + per-question category + auto marks + tally validation
 
 ### P1 (High)
 - [x] Form Pages Light Theme (Feb 12, 2026) - Updated forms list, create-form, edit-form pages
 - [x] Logout Button Removed from Dashboard (Dec 2025) - Logout only accessible from Profile page
 - [x] Notification Icon Redesign (Feb 13, 2026) - Changed to bell emoji with circular styling
+- [x] Edit Form Parity with Create Form (Feb 13, 2026) - Same weightage, category, auto-marks, bottom add button
 - [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms with critical questions
 - [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
 - [ ] Admin Portal Reports Page - Currently placeholder, needs implementation
