@@ -382,26 +382,26 @@ export default function CreateForm() {
 
                 <View style={styles.row}>
                   <View style={styles.halfInput}>
-                    <Text style={styles.label}>Max Marks *</Text>
+                    <Text style={styles.label}>Weightage %</Text>
                     <TextInput
                       style={styles.input}
-                      value={question.max_marks}
-                      onChangeText={(text) => updateQuestion(index, 'max_marks', text)}
-                      placeholder="20"
+                      value={question.weightage}
+                      onChangeText={(text) => updateQuestion(index, 'weightage', text)}
+                      placeholder="e.g., 20"
                       placeholderTextColor={Colors.textDisabled}
                       keyboardType="decimal-pad"
                     />
                   </View>
                   <View style={styles.halfInput}>
-                    <Text style={styles.label}>Weightage</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={question.weightage}
-                      onChangeText={(text) => updateQuestion(index, 'weightage', text)}
-                      placeholder="1.0"
-                      placeholderTextColor={Colors.textDisabled}
-                      keyboardType="decimal-pad"
-                    />
+                    <Text style={styles.label}>Calculated Marks</Text>
+                    <View style={[styles.input, styles.calculatedMarksBox]}>
+                      <Text style={styles.calculatedMarksText}>
+                        {getQuestionMaxMarks(question).toFixed(1)}
+                      </Text>
+                    </View>
+                    <Text style={styles.calculatedHint}>
+                      {question.weightage || '0'}% of {question.question_category === 'quantitative' ? formData.quantitative_weightage : formData.qualitative_weightage} = {getQuestionMaxMarks(question).toFixed(1)} marks
+                    </Text>
                   </View>
                 </View>
 
