@@ -125,6 +125,7 @@ class Question(BaseModel):
     question_type: str  # "text", "rating", "multiple_choice", "sales_target", "expense_target", "gp_target"
     max_marks: float
     weightage: float
+    question_category: Optional[str] = "quantitative"  # "quantitative" or "qualitative"
     product_category: Optional[str] = None  # "gold", "diamond", "precia", "uncut", "platinum", "silver", "scheme", "leads", "google_reviews"
     measurement_unit: Optional[str] = None  # "grams", "aed", "numbers"
     options: Optional[List[str]] = None  # for multiple_choice
@@ -143,6 +144,8 @@ class FormCreate(BaseModel):
     description: str
     form_type: str  # "monthly", "quarterly", "annual"
     department: Optional[str] = None  # if department-specific
+    quantitative_weightage: Optional[float] = 70.0  # % for quantitative questions
+    qualitative_weightage: Optional[float] = 30.0  # % for qualitative questions
     questions: List[Question]
 
 class Form(BaseModel):
@@ -152,6 +155,8 @@ class Form(BaseModel):
     description: str
     form_type: str
     department: Optional[str] = None
+    quantitative_weightage: Optional[float] = 70.0
+    qualitative_weightage: Optional[float] = 30.0
     created_by: str  # HR employee_id
     status: str = "draft"  # draft, pending_approval, approved, rejected, published, recalled, archived
     approval_status: Optional[str] = None  # pending, approved, rejected
@@ -167,6 +172,8 @@ class Form(BaseModel):
 class FormUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
+    quantitative_weightage: Optional[float] = None
+    qualitative_weightage: Optional[float] = None
     questions: Optional[List[Question]] = None
 
 class FormApprovalRequest(BaseModel):
