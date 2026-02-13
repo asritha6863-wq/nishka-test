@@ -191,6 +191,7 @@ const styles = StyleSheet.create({
   },
   inputIcon: {
     marginRight: 12,
+    fontSize: 18,
   },
   input: {
     flex: 1,
