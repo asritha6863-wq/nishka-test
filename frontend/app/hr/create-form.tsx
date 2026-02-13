@@ -410,9 +410,12 @@ export default function CreateForm() {
                       placeholderTextColor={Colors.textDisabled}
                       keyboardType="decimal-pad"
                     />
+                    <Text style={[styles.calculatedHint, { color: getRemainingWeightage(question.question_category, index) < 0 ? Colors.error : Colors.textSecondary }]}>
+                      Remaining: {getRemainingWeightage(question.question_category, index).toFixed(0)}% of {question.question_category}
+                    </Text>
                   </View>
                   <View style={styles.halfInput}>
-                    <Text style={styles.label}>Calculated Marks</Text>
+                    <Text style={styles.label}>Auto Marks</Text>
                     <View style={[styles.input, styles.calculatedMarksBox]}>
                       <Text style={styles.calculatedMarksText}>
                         {getQuestionMaxMarks(question).toFixed(1)}
