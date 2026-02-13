@@ -59,7 +59,7 @@ export default function CreateForm() {
   
   const [questions, setQuestions] = useState<Question[]>([{
     question_text: '',
-    question_type: 'rating',
+    question_type: 'scoring',
     question_category: 'quantitative',
     max_marks: '',
     weightage: '',
@@ -90,7 +90,7 @@ export default function CreateForm() {
     
     setQuestions([...questions, {
       question_text: '',
-      question_type: 'rating',
+      question_type: 'scoring',
       question_category: autoCategory,
       max_marks: '',
       weightage: remaining > 0 ? String(remaining) : '',
