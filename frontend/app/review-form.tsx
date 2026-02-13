@@ -19,8 +19,18 @@ import { api } from '../services/api';
 
 export default function ReviewForm() {
   const router = useRouter();
+  const navigation = useNavigation();
   const params = useLocalSearchParams();
   const user = useAuthStore((state) => state.user);
+  
+  // Safe back navigation
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/assessments');
+    }
+  };
   
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
