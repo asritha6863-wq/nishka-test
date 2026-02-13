@@ -226,7 +226,7 @@ export default function CreateForm() {
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Questions</Text>
               <TouchableOpacity onPress={addQuestion} style={styles.addButton} data-testid="add-question-btn">
-                <Ionicons name="add-circle" size={28} color={Colors.primary} />
+                <Text style={{ fontSize: 26, color: Colors.primary }}>➕</Text>
               </TouchableOpacity>
             </View>
 
@@ -235,8 +235,12 @@ export default function CreateForm() {
                 <View style={styles.questionHeader}>
                   <Text style={styles.questionNumber}>Question {index + 1}</Text>
                   {questions.length > 1 && (
-                    <TouchableOpacity onPress={() => removeQuestion(index)} data-testid={`remove-question-${index}`}>
-                      <Ionicons name="close-circle" size={24} color={Colors.error} />
+                    <TouchableOpacity 
+                      onPress={() => removeQuestion(index)} 
+                      style={styles.deleteButton}
+                      data-testid={`remove-question-${index}`}
+                    >
+                      <Text style={{ fontSize: 14, color: Colors.white }}>🗑️ Delete</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -313,12 +317,16 @@ export default function CreateForm() {
                 <TouchableOpacity
                   style={styles.checkboxRow}
                   onPress={() => updateQuestion(index, 'is_mandatory', !question.is_mandatory)}
+                  data-testid={`mandatory-checkbox-${index}`}
                 >
-                  <Ionicons
-                    name={question.is_mandatory ? 'checkbox' : 'square-outline'}
-                    size={24}
-                    color={Colors.primary}
-                  />
+                  <View style={[
+                    styles.checkbox,
+                    question.is_mandatory && styles.checkboxChecked,
+                  ]}>
+                    {question.is_mandatory && (
+                      <Text style={{ fontSize: 14, color: Colors.white }}>✓</Text>
+                    )}
+                  </View>
                   <Text style={styles.checkboxLabel}>Mandatory Question</Text>
                 </TouchableOpacity>
               </View>
