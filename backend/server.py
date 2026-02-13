@@ -1883,7 +1883,7 @@ async def get_pending_responses(employee_id: str):
                     "assignment_id": assignment["assignment_id"],
                     "employee_id": emp_id,
                     "responder_role": "employee",
-                    "status": "submitted"
+                    "status": {"$in": ["submitted", "pending_manager_review", "pending_director_review"]}
                 })
 
                 mgr_response = await db.responses.find_one({
@@ -1891,7 +1891,7 @@ async def get_pending_responses(employee_id: str):
                     "assignment_id": assignment["assignment_id"],
                     "employee_id": emp_id,
                     "responder_role": "manager",
-                    "status": "submitted"
+                    "status": {"$in": ["submitted", "pending_director_review"]}
                 })
 
                 dir_response = await db.responses.find_one({
