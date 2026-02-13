@@ -1875,17 +1875,25 @@ async def get_pending_responses(employee_id: str):
                     })
     
     elif user["role"] == "director":
-        # Retail Director: pending forms for branch employees (Retail Employee final = Director)
-        team = await db.users.find({"branch_id": user["branch_id"], "role": "employee"}).to_list(1000)
-        employee_ids = [u["employee_id"] for u in team]
-
-        for emp_id in employee_ids:
+        # Director: See forms where employee submitted AND manager reviewed, but director hasn't
+        team = await db.users.find({"branch_id": user.get("branch_id"), "role": {"$in": ["employee"]}}).to_list(1000)
+        # Also get managers in the branch
+        managers = await db.users.find({"branch_id": user.get("branch_id"), "role": "manager"}).to_list(100)
+        manager_teams = []
+        for mgr in managers:
+            mgr_employees = await db.users.find({"manager_id": mgr["employee_id"], "role": "employee"}).to_list(1000)
+            manager_teams.extend(mgr_employees)
+        
+        all_employees = {u["employee_id"]: u for u in team + manager_teams}
+        
+        for emp_id, emp_user in all_employees.items():
             assignments = await db.form_assignments.find({
                 "assigned_to": emp_id,
                 "status": "active"
             }).to_list(100)
 
             for assignment in assignments:
+                # Check if employee has submitted
                 emp_response = await db.responses.find_one({
                     "form_id": assignment["form_id"],
                     "assignment_id": assignment["assignment_id"],
@@ -1894,30 +1902,45 @@ async def get_pending_responses(employee_id: str):
                     "status": {"$in": ["submitted", "pending_manager_review", "pending_director_review"]}
                 })
 
-                mgr_response = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": emp_id,
-                    "responder_role": "manager",
-                    "status": {"$in": ["submitted", "pending_director_review"]}
+                if not emp_response:
+                    continue
+
+                # Check if manager has reviewed (in reviews collection)
+                mgr_review = await db.reviews.find_one({
+                    "response_id": emp_response.get("response_id"),
+                    "reviewer_role": "manager"
                 })
 
-                dir_response = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": emp_id,
-                    "responder_role": "director"
+                # Check if director has already reviewed
+                dir_review = await db.reviews.find_one({
+                    "response_id": emp_response.get("response_id"),
+                    "reviewer_role": "director"
                 })
 
-                # For retail employee: Employee + Manager submitted, Director pending
-                if emp_response and mgr_response and not dir_response:
+                # Show if employee submitted + manager reviewed + director hasn't reviewed
+                if emp_response and mgr_review and not dir_review:
                     form = await db.forms.find_one({"form_id": assignment["form_id"]})
                     employee = await db.users.find_one({"employee_id": emp_id})
                     pending.append({
                         "form": form,
-                        "employee": {"employee_id": emp_id, "name": employee["name"]},
+                        "employee": {"employee_id": emp_id, "name": employee["name"] if employee else emp_id},
                         "assignment": assignment,
-                        "response_id": mgr_response.get("response_id"),
+                        "response_id": emp_response.get("response_id"),
+                        "employee_response": {
+                            "response_id": emp_response.get("response_id"),
+                            "answers": emp_response.get("answers", []),
+                            "comments": emp_response.get("comments"),
+                            "total_score": emp_response.get("total_score"),
+                            "submitted_at": str(emp_response.get("submitted_at", ""))
+                        },
+                        "manager_review": {
+                            "reviewer_id": mgr_review.get("reviewer_id"),
+                            "reviewer_answers": mgr_review.get("reviewer_answers", []),
+                            "reviewer_total_score": mgr_review.get("reviewer_total_score"),
+                            "reviewer_comments": mgr_review.get("reviewer_comments"),
+                            "reviewed_at": str(mgr_review.get("reviewed_at", ""))
+                        }
+                    })
                         "employee_response": {
                             "response_id": emp_response.get("response_id"),
                             "answers": emp_response.get("answers", []),
