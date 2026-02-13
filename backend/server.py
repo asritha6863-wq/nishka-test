@@ -1941,20 +1941,6 @@ async def get_pending_responses(employee_id: str):
                             "reviewed_at": str(mgr_review.get("reviewed_at", ""))
                         }
                     })
-                        "employee_response": {
-                            "response_id": emp_response.get("response_id"),
-                            "answers": emp_response.get("answers", []),
-                            "comments": emp_response.get("comments"),
-                            "total_score": emp_response.get("total_score"),
-                            "submitted_at": str(emp_response.get("submitted_at", ""))
-                        },
-                        "manager_response": {
-                            "response_id": mgr_response.get("response_id"),
-                            "answers": mgr_response.get("answers", []),
-                            "comments": mgr_response.get("comments"),
-                            "total_score": mgr_response.get("total_score")
-                        }
-                    })
 
         # Retail Store Managers: Self -> Director pending (then COO later)
         mgr_team = await db.users.find({"director_id": employee_id, "role": "manager"}).to_list(1000)
