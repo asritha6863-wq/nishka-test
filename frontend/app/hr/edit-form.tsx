@@ -344,14 +344,43 @@ export default function EditForm() {
             </View>
           </View>
 
+          {/* Aspect Weightage */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Aspect Weightage</Text>
+            <Text style={[styles.label, { marginTop: 0 }]}>
+              Set the overall weightage split between measurable and non-measurable aspects. Must total 100%.
+            </Text>
+            <View style={styles.weightageRow}>
+              <View style={styles.weightageItem}>
+                <Text style={styles.weightageLabel}>Quantitative %</Text>
+                <TextInput
+                  style={[styles.input, styles.weightageInput]}
+                  value={formData.quantitative_weightage}
+                  onChangeText={(text) => handleWeightageChange('quantitative_weightage', text)}
+                  placeholder="70"
+                  placeholderTextColor={Colors.textDisabled}
+                  keyboardType="number-pad"
+                />
+                <Text style={styles.weightageHint}>Measurable (Sales, Targets)</Text>
+              </View>
+              <View style={styles.weightageItem}>
+                <Text style={styles.weightageLabel}>Qualitative %</Text>
+                <TextInput
+                  style={[styles.input, styles.weightageInput]}
+                  value={formData.qualitative_weightage}
+                  onChangeText={(text) => handleWeightageChange('qualitative_weightage', text)}
+                  placeholder="30"
+                  placeholderTextColor={Colors.textDisabled}
+                  keyboardType="number-pad"
+                />
+                <Text style={styles.weightageHint}>Non-measurable (Behavior)</Text>
+              </View>
+            </View>
+          </View>
+
           {/* Questions */}
           <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Questions</Text>
-              <TouchableOpacity onPress={addQuestion} style={styles.addButton}>
-                <Text style={{ fontSize: 26, color: Colors.primary }}>➕</Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={[styles.sectionTitle, { marginBottom: 8 }]}>Questions</Text>
 
             {questions.map((question, index) => (
               <View key={index} style={styles.questionCard}>
@@ -375,6 +404,27 @@ export default function EditForm() {
                   placeholder="Enter your question"
                   placeholderTextColor={Colors.textDisabled}
                 />
+
+                <Text style={styles.label}>Question Category</Text>
+                <View style={styles.typeButtons}>
+                  {(['quantitative', 'qualitative'] as const).map(cat => (
+                    <TouchableOpacity
+                      key={cat}
+                      style={[
+                        styles.categoryButton,
+                        question.question_category === cat && (cat === 'quantitative' ? styles.categoryQuantActive : styles.categoryQualActive),
+                      ]}
+                      onPress={() => updateQuestion(index, 'question_category', cat)}
+                    >
+                      <Text style={[
+                        styles.smallTypeButtonText,
+                        question.question_category === cat && styles.typeButtonTextActive,
+                      ]}>
+                        {cat === 'quantitative' ? 'Quantitative (Measurable)' : 'Qualitative (Non-measurable)'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
 
                 <Text style={styles.label}>Question Type</Text>
                 <View style={styles.typeButtons}>
@@ -413,26 +463,29 @@ export default function EditForm() {
 
                 <View style={styles.row}>
                   <View style={styles.halfInput}>
-                    <Text style={styles.label}>Max Marks *</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={question.max_marks}
-                      onChangeText={(text) => updateQuestion(index, 'max_marks', text)}
-                      placeholder="20"
-                      placeholderTextColor={Colors.textDisabled}
-                      keyboardType="decimal-pad"
-                    />
-                  </View>
-                  <View style={styles.halfInput}>
-                    <Text style={styles.label}>Weightage</Text>
+                    <Text style={styles.label}>Weightage %</Text>
                     <TextInput
                       style={styles.input}
                       value={question.weightage}
                       onChangeText={(text) => updateQuestion(index, 'weightage', text)}
-                      placeholder="1.0"
+                      placeholder="e.g., 20"
                       placeholderTextColor={Colors.textDisabled}
                       keyboardType="decimal-pad"
                     />
+                    <Text style={[styles.calculatedHint, { color: getRemainingWeightage(question.question_category, index) < 0 ? Colors.error : Colors.textSecondary }]}>
+                      Remaining: {getRemainingWeightage(question.question_category, index).toFixed(0)}% of {question.question_category}
+                    </Text>
+                  </View>
+                  <View style={styles.halfInput}>
+                    <Text style={styles.label}>Auto Marks</Text>
+                    <View style={[styles.input, styles.calculatedMarksBox]}>
+                      <Text style={styles.calculatedMarksText}>
+                        {getQuestionMaxMarks(question).toFixed(1)}
+                      </Text>
+                    </View>
+                    <Text style={styles.calculatedHint}>
+                      {question.weightage || '0'}% of {question.question_category === 'quantitative' ? formData.quantitative_weightage : formData.qualitative_weightage} = {getQuestionMaxMarks(question).toFixed(1)} marks
+                    </Text>
                   </View>
                 </View>
 
@@ -452,6 +505,12 @@ export default function EditForm() {
                 </TouchableOpacity>
               </View>
             ))}
+
+            {/* Add Question Button - At Bottom */}
+            <TouchableOpacity onPress={addQuestion} style={styles.addQuestionBtn}>
+              <Text style={{ fontSize: 20, color: Colors.primary, marginRight: 8 }}>➕</Text>
+              <Text style={styles.addQuestionText}>Add New Question</Text>
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity
