@@ -37,8 +37,8 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? "home" : "home-outline"} size={size} color={color} />
           ),
         }}
       />
@@ -46,8 +46,8 @@ export default function TabsLayout() {
         name="assessments"
         options={{
           title: 'Assessments',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="document-text" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? "clipboard" : "clipboard-outline"} size={size} color={color} />
           ),
         }}
       />
@@ -55,8 +55,8 @@ export default function TabsLayout() {
         name="team"
         options={{
           title: 'Team',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="people" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? "people" : "people-outline"} size={size} color={color} />
           ),
           href: canSeeTeam ? '/team' : null, // Hide tab for employees
         }}
@@ -65,8 +65,8 @@ export default function TabsLayout() {
         name="hr"
         options={{
           title: 'HR Panel',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="settings" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? "grid" : "grid-outline"} size={size} color={color} />
           ),
           href: canSeeHRPanel ? '/hr' : null, // Hide tab for non-HR roles
         }}
@@ -75,8 +75,8 @@ export default function TabsLayout() {
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="person" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? "person-circle" : "person-circle-outline"} size={size} color={color} />
           ),
         }}
       />
