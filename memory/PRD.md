@@ -288,22 +288,53 @@ Build a comprehensive, multi-level employee performance management system for Ni
 - [x] HR Additional Metrics UI
 - [x] Assessment Scoring & Target Distribution (Feb 12, 2026)
 - [x] HR Edit Recalled Forms Bug Fix (Feb 12, 2026) - HR can now edit + resubmit recalled forms
+- [x] Manager Review Status Not Updating (Dec 2025) - Fixed backend to check reviews collection
+- [x] Frontend Caching Issues (Dec 2025) - Added cache-busting to all API requests
 
 ### P1 (High)
 - [x] Form Pages Light Theme (Feb 12, 2026) - Updated forms list, create-form, edit-form pages
 - [ ] Enhanced Form Builder UI - Allow HR to dynamically create assessment forms with critical questions
 - [ ] Side-by-Side Review UI - Show employee self-rating alongside reviewer rating
+- [ ] Admin Portal Reports Page - Currently placeholder, needs implementation
+- [ ] Admin Portal Settings Page - Needs more robust functionality
 
 ### P2 (Medium)
 - [ ] Excel Export functionality for HR
 - [ ] Complete pending review workflows
 - [ ] Quarterly Qualitative Reviews
+- [ ] Email Integration (requirements gathering needed)
 
 ### P3 (Future/Backlog)
 - [ ] Incident Reporting System
 - [ ] Annual Summary reports
 - [ ] WhatsApp notifications (requires API keys from user)
 - [ ] Role-specific progress tracking dashboards
+- [ ] Company logo as watermark on every page
+
+---
+
+## Recent Changes (Dec 2025)
+
+### P0 Bug Fix: Manager Review Status Not Updating After Submission (FIXED - Dec 2025)
+- **Problem**: After a manager (MGR001) submits a review for an employee's form, the form's status on the manager's portal did not update - form still showed in "Pending Review" list
+- **Root Cause**: Backend was checking `responses` collection for `responder_role: "manager"` but manager reviews are stored in `reviews` collection. Also, status filter was too broad.
+- **Solution**: 
+  1. Changed backend to check `reviews` collection for manager's review record
+  2. Filter employee response status to only `["submitted", "pending_manager_review"]`
+- **Files Changed**:
+  - `/app/backend/server.py` - Lines 1821-1867: Fixed manager pending reviews query
+- **Result**: After manager submits review, form immediately disappears from their pending list
+- **Testing**: 16/16 backend tests passed, UI verified
+
+### P0 Bug Fix: Frontend Caching Issues (FIXED - Dec 2025)
+- **Problem**: Recurring issue where frontend served stale data after backend changes
+- **Root Cause**: No cache-control mechanism on API calls
+- **Solution**: 
+  1. Added `Cache-Control: no-cache, no-store, must-revalidate` headers to axios instance
+  2. Added request interceptor to append `_t=Date.now()` parameter to all GET requests
+- **Files Changed**:
+  - `/app/frontend/services/api.ts` - Lines 6-26: Cache-busting implementation
+- **Result**: API responses are always fresh, no more stale data issues
 
 ---
 
