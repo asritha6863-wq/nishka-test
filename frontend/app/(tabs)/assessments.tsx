@@ -293,12 +293,50 @@ export default function Assessments() {
                   )}
 
                   <View style={styles.formCardFooter}>
-                    <Text style={styles.tapToFill}>
-                      {form.status === 'pending' ? 'Tap to fill' : 
-                       form.status === 'completed' || form.status === 'approved' ? 'View Submission' : 
-                       'Already Submitted'}
-                    </Text>
-                    <Text style={{ fontSize: 20, color: Colors.primary }}>›</Text>
+                    {form.status === 'pending' ? (
+                      <>
+                        <Text style={[styles.tapToFill, { color: Colors.primary, fontWeight: 'bold' }]}>
+                          Tap to fill form
+                        </Text>
+                        <Text style={{ fontSize: 20, color: Colors.primary }}>›</Text>
+                      </>
+                    ) : (
+                      <View style={styles.statusTracker}>
+                        <View style={styles.trackerRow}>
+                          <View style={[styles.trackerDot, styles.trackerDotDone]} />
+                          <Text style={[styles.trackerLabel, styles.trackerLabelDone]}>Submitted</Text>
+                          <View style={[styles.trackerLine, 
+                            ['pending_manager_review','pending_director_review','pending_coo_review','pending_chairman_review','completed','approved'].includes(form.status) ? styles.trackerLineDone : null
+                          ]} />
+                          <View style={[styles.trackerDot, 
+                            ['pending_manager_review','pending_director_review','pending_coo_review','pending_chairman_review','completed','approved'].includes(form.status) ? styles.trackerDotActive : null
+                          ]} />
+                          <Text style={[styles.trackerLabel,
+                            form.status === 'pending_manager_review' ? styles.trackerLabelActive : 
+                            ['pending_director_review','pending_coo_review','pending_chairman_review','completed','approved'].includes(form.status) ? styles.trackerLabelDone : null
+                          ]}>Manager</Text>
+                          <View style={[styles.trackerLine,
+                            ['pending_director_review','pending_coo_review','pending_chairman_review','completed','approved'].includes(form.status) ? styles.trackerLineDone : null
+                          ]} />
+                          <View style={[styles.trackerDot,
+                            ['pending_director_review','pending_coo_review','pending_chairman_review','completed','approved'].includes(form.status) ? styles.trackerDotActive : null
+                          ]} />
+                          <Text style={[styles.trackerLabel,
+                            form.status === 'pending_director_review' ? styles.trackerLabelActive :
+                            ['completed','approved'].includes(form.status) ? styles.trackerLabelDone : null
+                          ]}>Director</Text>
+                          <View style={[styles.trackerLine,
+                            ['completed','approved'].includes(form.status) ? styles.trackerLineDone : null
+                          ]} />
+                          <View style={[styles.trackerDot,
+                            ['completed','approved'].includes(form.status) ? styles.trackerDotDone : null
+                          ]} />
+                          <Text style={[styles.trackerLabel,
+                            ['completed','approved'].includes(form.status) ? styles.trackerLabelDone : null
+                          ]}>Done</Text>
+                        </View>
+                      </View>
+                    )}
                   </View>
                 </TouchableOpacity>
               ))
