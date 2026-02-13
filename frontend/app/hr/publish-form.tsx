@@ -19,9 +19,19 @@ import Colors from '../../constants/Colors';
 
 export default function PublishForm() {
   const router = useRouter();
+  const navigation = useNavigation();
   const params = useLocalSearchParams();
   const user = useAuthStore((state) => state.user);
   const { form_id } = params;
+
+  // Safe back navigation
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/hr');
+    }
+  };
   
   const [loading, setLoading] = useState(true);
   const [publishing, setPublishing] = useState(false);
