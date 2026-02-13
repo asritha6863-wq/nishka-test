@@ -19,6 +19,7 @@ import { Colors } from '../../constants/Colors';
 interface Question {
   question_text: string;
   question_type: string;
+  question_category: string;
   max_marks: string;
   weightage: string;
   is_mandatory: boolean;
@@ -52,11 +53,14 @@ export default function CreateForm() {
     title: '',
     description: '',
     form_type: 'monthly',
+    quantitative_weightage: '70',
+    qualitative_weightage: '30',
   });
   
   const [questions, setQuestions] = useState<Question[]>([{
     question_text: '',
     question_type: 'text',
+    question_category: 'quantitative',
     max_marks: '',
     weightage: '1',
     is_mandatory: true,
@@ -66,10 +70,18 @@ export default function CreateForm() {
     setQuestions([...questions, {
       question_text: '',
       question_type: 'text',
+      question_category: 'quantitative',
       max_marks: '',
       weightage: '1',
       is_mandatory: true,
     }]);
+  };
+
+  const handleWeightageChange = (field: 'quantitative_weightage' | 'qualitative_weightage', value: string) => {
+    const numValue = parseFloat(value) || 0;
+    const otherField = field === 'quantitative_weightage' ? 'qualitative_weightage' : 'quantitative_weightage';
+    const otherValue = Math.max(0, 100 - numValue);
+    setFormData({ ...formData, [field]: value, [otherField]: String(otherValue) });
   };
 
   const removeQuestion = (index: number) => {
