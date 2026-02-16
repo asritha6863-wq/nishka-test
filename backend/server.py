@@ -3390,6 +3390,134 @@ async def reset_database():
     
     return {"message": "Database reset successfully. Users preserved."}
 
+
+# ============ Excel Upload APIs ============
+import io
+from openpyxl import Workbook, load_workbook
+
+@api_router.post("/excel/upload-targets")
+async def upload_targets_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):
+    """Upload targets from Excel. Columns: employee_id, branch_id, category, target_amount"""
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents))
+        ws = wb.active
+        
+        headers = [cell.value.lower().strip() if cell.value else '' for cell in ws[1]]
+        rows_processed = 0
+        errors = []
+        
+        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            row_data = dict(zip(headers, row))
+            emp_id = str(row_data.get('employee_id', '')).strip()
+            branch_id = str(row_data.get('branch_id', '')).strip()
+            category = str(row_data.get('category', '')).strip().lower()
+            target = float(row_data.get('target_amount', 0) or 0)
+            
+            if not emp_id or not target:
+                errors.append(f"Row {row_idx}: Missing employee_id or target_amount")
+                continue
+            
+            await db.sales_targets.update_one(
+                {"employee_id": emp_id, "category": category, "month": month, "year": year},
+                {"$set": {
+                    "employee_id": emp_id,
+                    "branch_id": branch_id,
+                    "category": category,
+                    "target_amount": target,
+                    "month": month,
+                    "year": year,
+                    "updated_at": datetime.utcnow()
+                }},
+                upsert=True
+            )
+            rows_processed += 1
+        
+        return {"message": f"Targets uploaded: {rows_processed} rows processed", "errors": errors}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
+
+@api_router.post("/excel/upload-sales")
+async def upload_sales_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):
+    """Upload sales data from Excel. Columns: employee_id, branch_id, category, sales_amount, date"""
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents))
+        ws = wb.active
+        
+        headers = [cell.value.lower().strip() if cell.value else '' for cell in ws[1]]
+        rows_processed = 0
+        errors = []
+        
+        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            row_data = dict(zip(headers, row))
+            emp_id = str(row_data.get('employee_id', '')).strip()
+            branch_id = str(row_data.get('branch_id', '')).strip()
+            category = str(row_data.get('category', '')).strip().lower()
+            sales = float(row_data.get('sales_amount', 0) or 0)
+            
+            if not emp_id or not sales:
+                errors.append(f"Row {row_idx}: Missing employee_id or sales_amount")
+                continue
+            
+            await db.sales_data.update_one(
+                {"employee_id": emp_id, "category": category, "month": month, "year": year},
+                {"$set": {
+                    "employee_id": emp_id,
+                    "branch_id": branch_id,
+                    "category": category,
+                    "sales_amount": sales,
+                    "month": month,
+                    "year": year,
+                    "updated_at": datetime.utcnow()
+                }},
+                upsert=True
+            )
+            rows_processed += 1
+        
+        return {"message": f"Sales uploaded: {rows_processed} rows processed", "errors": errors}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
+
+@api_router.get("/excel/template/{template_type}")
+async def download_template(template_type: str):
+    """Download Excel template for targets or sales"""
+    wb = Workbook()
+    ws = wb.active
+    
+    if template_type == "targets":
+        ws.title = "Targets"
+        ws.append(["employee_id", "branch_id", "category", "target_amount"])
+        ws.append(["EMP001", "BR001", "gold", 500000])
+        ws.append(["EMP001", "BR001", "diamond", 300000])
+        ws.append(["EMP002", "BR001", "gold", 400000])
+    elif template_type == "sales":
+        ws.title = "Sales"
+        ws.append(["employee_id", "branch_id", "category", "sales_amount"])
+        ws.append(["EMP001", "BR001", "gold", 450000])
+        ws.append(["EMP001", "BR001", "diamond", 280000])
+        ws.append(["EMP002", "BR001", "gold", 380000])
+    else:
+        raise HTTPException(status_code=400, detail="Invalid template type. Use 'targets' or 'sales'")
+    
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={template_type}_template.xlsx"}
+    )
+
+@api_router.get("/excel/uploaded-data")
+async def get_uploaded_data(data_type: str = "targets", month: int = 1, year: int = 2026):
+    """Get uploaded targets or sales data"""
+    collection = db.sales_targets if data_type == "targets" else db.sales_data
+    data = await collection.find({"month": month, "year": year}, {"_id": 0}).to_list(1000)
+    return data
+
+
 # Include the router
 app.include_router(api_router)
 
