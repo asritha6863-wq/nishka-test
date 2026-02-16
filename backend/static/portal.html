@@ -380,6 +380,26 @@ async function upload(type, prefix) {
   btn.disabled=false; btn.textContent='📤 Upload';
 }
 
+async function loadConsolidated() {
+  const div=document.getElementById('consolidated-data');
+  div.innerHTML='<p style="text-align:center;padding:20px;color:#999">Loading all submissions...</p>';
+  try {
+    const res = await fetch(API+'/reports/consolidated');
+    const data = await res.json();
+    if(!data.length) { div.innerHTML='<p style="text-align:center;padding:20px;color:#999">No submissions found</p>'; return; }
+    const statusColor = s => ({approved:'#4CAF50',pending_director_review:'#FF9800',pending_manager_review:'#2196F3',pending_coo_review:'#9C27B0',submitted:'#FF9800'}[s]||'#999');
+    let html='<div style="overflow-x:auto"><table><tr><th>#</th><th>Employee</th><th>Branch</th><th>Form</th><th>Self Score</th><th>Manager Score</th><th>Director Score</th><th>Final Score</th><th>Status</th></tr>';
+    data.forEach((r,i) => {
+      const st = r.status.replace(/_/g,' ').toUpperCase();
+      html += '<tr><td>'+(i+1)+'</td><td><strong>'+r.employee_name+'</strong><br><span style="font-size:11px;color:#999">'+r.employee_id+'</span></td><td>'+
+        (r.branch_id||'-')+'</td><td>'+r.form_title+'</td><td style="text-align:center;font-weight:bold">'+(r.self_score??'-')+'</td><td style="text-align:center;font-weight:bold;color:#FF9800">'+(r.manager_score??'-')+'</td><td style="text-align:center;font-weight:bold;color:#2196F3">'+(r.director_score??'-')+'</td><td style="text-align:center;font-weight:bold;color:#C04365">'+(r.final_score??'-')+'</td><td><span style="background:'+statusColor(r.status)+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+st+'</span></td></tr>';
+    });
+    html += '</table></div><p style="margin-top:8px;font-size:12px;color:#999">'+data.length+' submissions</p>';
+    div.innerHTML=html;
+  } catch(e) { div.innerHTML='<p style="color:red">Error: '+e.message+'</p>'; }
+}
+
+
 async function loadReport() {
   const type=document.getElementById('r-type').value;
   const month=document.getElementById('r-month').value;
