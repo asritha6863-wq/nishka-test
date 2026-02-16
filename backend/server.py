@@ -3920,6 +3920,87 @@ async def download_submissions_excel(form_id: str):
     )
 
 
+
+@api_router.get("/reports/store-ranking")
+async def get_store_ranking():
+    """Get all stores ranked by average employee score"""
+    branches = await db.branches.find({}, {"_id": 0}).to_list(100)
+    ranking = []
+    for branch in branches:
+        bid = branch.get("branch_id")
+        # Get all responses for this branch's employees
+        employees = await db.users.find({"branch_id": bid, "role": {"$in": ["employee", "manager"]}}, {"_id": 0, "employee_id": 1}).to_list(500)
+        emp_ids = [e["employee_id"] for e in employees]
+        if not emp_ids:
+            continue
+        responses = await db.responses.find({"employee_id": {"$in": emp_ids}, "status": {"$in": ["approved", "pending_director_review", "pending_coo_review"]}}).to_list(1000)
+        scores = [r.get("total_score", 0) for r in responses if r.get("total_score")]
+        avg_score = sum(scores) / len(scores) if scores else 0
+        # Get director
+        director = await db.users.find_one({"branch_id": bid, "role": "director"}, {"_id": 0, "name": 1, "employee_id": 1})
+        ranking.append({
+            "branch_id": bid,
+            "branch_name": branch.get("name", bid),
+            "director_name": director.get("name", "") if director else "",
+            "director_id": director.get("employee_id", "") if director else "",
+            "total_employees": len(emp_ids),
+            "submissions": len(responses),
+            "avg_score": round(avg_score, 1),
+            "total_score": sum(scores),
+        })
+    ranking.sort(key=lambda x: x["avg_score"], reverse=True)
+    for i, r in enumerate(ranking):
+        r["rank"] = i + 1
+    return ranking
+
+@api_router.get("/reports/employee-positions/{branch_id}")
+async def get_employee_positions(branch_id: str):
+    """Get employee positions/ranking within a store"""
+    employees = await db.users.find({"branch_id": branch_id, "role": {"$in": ["employee", "manager"]}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1}).to_list(500)
+    positions = []
+    for emp in employees:
+        eid = emp["employee_id"]
+        responses = await db.responses.find({"employee_id": eid}).to_list(100)
+        scores = [r.get("total_score", 0) for r in responses if r.get("total_score")]
+        avg = sum(scores) / len(scores) if scores else 0
+        positions.append({
+            "employee_id": eid,
+            "name": emp.get("name", ""),
+            "role": emp.get("role", ""),
+            "department": emp.get("department", ""),
+            "submissions": len(responses),
+            "avg_score": round(avg, 1),
+        })
+    positions.sort(key=lambda x: x["avg_score"], reverse=True)
+    for i, p in enumerate(positions):
+        p["rank"] = i + 1
+    return positions
+
+@api_router.get("/reports/hr-completed")
+async def get_hr_completed_reviews():
+    """Get all completed/approved reviews for HR report"""
+    responses = await db.responses.find({"status": "approved"}).to_list(1000)
+    results = []
+    for r in responses:
+        emp = await db.users.find_one({"employee_id": r.get("employee_id")}, {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "department": 1})
+        reviews = await db.reviews.find({"response_id": r.get("response_id")}).to_list(10)
+        mgr_rev = next((rv for rv in reviews if rv.get("reviewer_role") == "manager"), None)
+        dir_rev = next((rv for rv in reviews if rv.get("reviewer_role") == "director"), None)
+        form = await db.forms.find_one({"form_id": r.get("form_id")}, {"_id": 0, "title": 1})
+        results.append({
+            "employee_id": r.get("employee_id"),
+            "employee_name": emp.get("name", "") if emp else "",
+            "branch_id": emp.get("branch_id", "") if emp else "",
+            "form_title": form.get("title", "") if form else "",
+            "self_score": r.get("total_score", 0),
+            "manager_score": mgr_rev.get("reviewer_total_score") if mgr_rev else None,
+            "director_score": dir_rev.get("reviewer_total_score") if dir_rev else None,
+            "final_score": r.get("final_score"),
+            "approved_at": str(r.get("approved_at", "")),
+        })
+    return results
+
+
 # Serve the web portal
 @api_router.get("/portal", response_class=HTMLResponse)
 async def serve_portal():
