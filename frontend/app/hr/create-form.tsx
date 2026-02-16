@@ -697,7 +697,8 @@ const styles = StyleSheet.create({
   },
   typeButtons: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 6,
     marginTop: 8,
   },
   typeButton: {
@@ -723,8 +724,8 @@ const styles = StyleSheet.create({
     color: Colors.white,
   },
   smallTypeButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: 6,
     backgroundColor: Colors.cardBackground,
     borderWidth: 1,
@@ -732,7 +733,7 @@ const styles = StyleSheet.create({
   },
   smallTypeButtonText: {
     color: Colors.textSecondary,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
   questionCard: {
