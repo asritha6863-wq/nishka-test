@@ -252,6 +252,18 @@ function uploadPage() {
       <input type="file" id="a-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('a')">
       <button class="btn btn-info" id="a-btn" onclick="upload('attendance','a')" disabled>📤 Upload Attendance</button>
       <div class="result" id="a-result"></div>
+    </div>
+    <div class="card"><h3>Upload Incentive</h3>
+      <div class="columns-hint">Columns: employee_id, branch_id, category, incentive_amount, incentive_type</div>
+      <div class="form-row">
+        <div class="form-group"><label>Month</label><input type="number" id="i-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="i-year" value="${curYear}"></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('incentive')">⬇️ Template</button></div>
+      </div>
+      <div class="file-drop" id="i-drop" onclick="document.getElementById('i-file').click()">📂 Click to select Incentive Excel</div>
+      <input type="file" id="i-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('i')">
+      <button class="btn btn-primary" id="i-btn" onclick="upload('incentive','i')" disabled style="background:#E91E63">📤 Upload Incentive</button>
+      <div class="result" id="i-result"></div>
     </div>`;
 }
 
