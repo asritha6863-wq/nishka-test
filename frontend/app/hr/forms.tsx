@@ -328,10 +328,32 @@ export default function FormsList() {
 
                 {/* Published */}
                 {form.status === 'published' && (
-                  <View style={styles.publishedInfo}>
-                    <Text style={{ fontSize: 16, color: Colors.success }}>✅</Text>
-                    <Text style={styles.publishedText}>Published</Text>
+                  <View style={styles.actionRow}>
+                    <View style={styles.publishedInfo}>
+                      <Text style={{ fontSize: 16, color: Colors.success }}>✅</Text>
+                      <Text style={styles.publishedText}>Published</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.actionButton, styles.downloadButton]}
+                      onPress={() => handleDownload(form)}
+                      data-testid={`download-btn-${form.form_id}`}
+                    >
+                      <Text style={{ fontSize: 14, color: Colors.white }}>⬇️</Text>
+                      <Text style={styles.actionButtonText}>Download</Text>
+                    </TouchableOpacity>
                   </View>
+                )}
+
+                {/* Download for any non-published status that has submissions */}
+                {form.status !== 'published' && form.status !== 'draft' && (
+                  <TouchableOpacity
+                    style={[styles.downloadStandalone]}
+                    onPress={() => handleDownload(form)}
+                    data-testid={`download-btn-${form.form_id}`}
+                  >
+                    <Text style={{ fontSize: 14 }}>⬇️</Text>
+                    <Text style={styles.downloadStandaloneText}>Download Report</Text>
+                  </TouchableOpacity>
                 )}
               </View>
             ))}
