@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect, useNavigation } from 'expo-router';
-import { formAPI } from '../../services/api';
+import { formAPI, api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
