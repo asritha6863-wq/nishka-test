@@ -532,6 +532,44 @@ export default function Home() {
                 ))}
               </View>
             </View>
+
+            {/* Store Ranking - All Stores Comparison */}
+            {storeRanking.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>📊 All Stores Ranking</Text>
+                <View style={styles.card}>
+                  {storeRanking.map((store, i) => (
+                    <View key={store.branch_id} style={[styles.storeRankRow, store.branch_id === user?.branch_id && { backgroundColor: Colors.primaryLight }]}>
+                      <Text style={[styles.storeRankNum, { color: i === 0 ? '#4CAF50' : i === 1 ? '#FF9800' : i === 2 ? '#F44336' : Colors.textSecondary }]}>#{store.rank}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.storeRankName}>{store.branch_name}</Text>
+                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{store.director_name}</Text>
+                      </View>
+                      <Text style={styles.storeRankScore}>{store.avg_score}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Employee Positions in My Store */}
+            {employeePositions.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>👥 My Employees Ranking</Text>
+                <View style={styles.card}>
+                  {employeePositions.map((emp) => (
+                    <View key={emp.employee_id} style={styles.storeRankRow}>
+                      <Text style={[styles.storeRankNum, { color: emp.rank <= 3 ? '#4CAF50' : Colors.textSecondary }]}>#{emp.rank}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.storeRankName}>{emp.name}</Text>
+                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{emp.role.toUpperCase()}</Text>
+                      </View>
+                      <Text style={styles.storeRankScore}>{emp.avg_score}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
           </>
         )}
 
