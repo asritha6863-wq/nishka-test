@@ -108,6 +108,10 @@ export default function FillForm() {
         const starValue = parseFloat(answers[q.question_id]) || 0;
         const scale = q.rating_scale || 5;
         total += (starValue / scale) * maxMarks;
+      } else if (q.question_type === 'multiple_choice') {
+        const pcts: Record<string, number> = {Excellent:100,'Very Good':80,Good:60,Average:40,Poor:20};
+        const pct = pcts[answers[q.question_id]] || 0;
+        total += (pct / 100) * maxMarks;
       }
     });
     return Math.round(total * 10) / 10;
