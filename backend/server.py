@@ -1773,6 +1773,49 @@ async def get_response_reviews(response_id: str):
 
 # ============ Assessment Routing Helpers ============
 
+
+@api_router.get("/next-approver/{employee_id}")
+async def get_next_approver(employee_id: str):
+    """Get the next approver name and designation for an employee"""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        return {"name": "Unknown", "role": "unknown", "employee_id": ""}
+    
+    role = user.get("role", "")
+    
+    if role == "employee":
+        # Employee -> Manager
+        mgr_id = user.get("manager_id")
+        if mgr_id:
+            mgr = await db.users.find_one({"employee_id": mgr_id}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+            if mgr:
+                return {"name": mgr["name"], "role": "Manager", "employee_id": mgr["employee_id"]}
+        return {"name": "Manager", "role": "Manager", "employee_id": ""}
+    
+    elif role == "manager":
+        # Manager -> Director
+        branch = user.get("branch_id")
+        director = await db.users.find_one({"branch_id": branch, "role": "director"}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if director:
+            return {"name": director["name"], "role": "Director", "employee_id": director["employee_id"]}
+        return {"name": "Director", "role": "Director", "employee_id": ""}
+    
+    elif role == "director":
+        # Director -> COO
+        coo = await db.users.find_one({"role": "coo"}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if coo:
+            return {"name": coo["name"], "role": "COO", "employee_id": coo["employee_id"]}
+        return {"name": "COO", "role": "COO", "employee_id": ""}
+    
+    elif role == "coo":
+        chairman = await db.users.find_one({"role": "chairman"}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if chairman:
+            return {"name": chairman["name"], "role": "Chairman", "employee_id": chairman["employee_id"]}
+        return {"name": "Chairman", "role": "Chairman", "employee_id": ""}
+    
+    return {"name": "Admin", "role": "HR", "employee_id": ""}
+
+
 def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) -> List[str]:
     """Returns ordered reviewer roles (excluding self).
 
