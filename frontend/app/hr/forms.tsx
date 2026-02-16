@@ -535,6 +535,26 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: 'bold',
   },
+  downloadButton: {
+    backgroundColor: '#00796B',
+  },
+  downloadStandalone: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#00796B',
+    backgroundColor: '#E0F2F1',
+  },
+  downloadStandaloneText: {
+    color: '#00796B',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   pendingInfo: {
     flexDirection: 'row',
     alignItems: 'center',
