@@ -253,6 +253,14 @@ function uploadPage() {
 
 function reportsPage() {
   return `
+    <div class="card"><h3>Submission Tracking</h3>
+      <p>See who submitted and who is pending per form</p>
+      <div class="form-row">
+        <div class="form-group"><label>Select Form</label><select id="track-form" style="width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">Loading forms...</option></select></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-primary" onclick="loadSubmissionStatus()">📋 Check Status</button></div>
+      </div>
+      <div id="submission-status"></div>
+    </div>
     <div class="card"><h3>Consolidated Assessment Report</h3>
       <p>All employee submissions with Self, Manager & Director scores</p>
       <button class="btn btn-primary" onclick="loadConsolidated()" style="margin-bottom:16px">📊 Load All Submissions</button>
@@ -267,6 +275,56 @@ function reportsPage() {
       </div>
       <div id="report-data"><p style="color:#999;text-align:center;padding:20px">Select data type and click Load</p></div>
     </div>`;
+}
+
+// Load forms for tracking dropdown
+async function loadTrackForms() {
+  try {
+    const res = await fetch(API+'/forms');
+    const forms = await res.json();
+    const sel = document.getElementById('track-form');
+    if(!sel) return;
+    sel.innerHTML = '<option value="">-- Select Form --</option>';
+    forms.filter(f=>f.status==='published'||f.status==='approved').forEach(f => {
+      sel.innerHTML += '<option value="'+f.form_id+'">'+f.title+' ('+f.status+')</option>';
+    });
+  } catch(e) {}
+}
+
+async function loadSubmissionStatus() {
+  const formId = document.getElementById('track-form')?.value;
+  const div = document.getElementById('submission-status');
+  if(!formId) { div.innerHTML='<p style="color:#999">Select a form first</p>'; return; }
+  div.innerHTML='<p style="text-align:center;padding:20px;color:#999">Loading...</p>';
+  try {
+    const res = await fetch(API+'/reports/submission-status/'+formId);
+    const data = await res.json();
+    let html = '<div style="display:flex;gap:16px;margin:16px 0">';
+    html += '<div style="flex:1;background:#E8F5E9;border-radius:8px;padding:12px;text-align:center"><div style="font-size:24px;font-weight:800;color:#4CAF50">'+data.total_submitted+'</div><div style="font-size:12px;color:#666">Submitted</div></div>';
+    html += '<div style="flex:1;background:#FFF3E0;border-radius:8px;padding:12px;text-align:center"><div style="font-size:24px;font-weight:800;color:#FF9800">'+data.total_pending+'</div><div style="font-size:12px;color:#666">Pending</div></div>';
+    html += '<div style="flex:1;background:#F8E8EC;border-radius:8px;padding:12px;text-align:center"><div style="font-size:24px;font-weight:800;color:#C04365">'+data.total_assigned+'</div><div style="font-size:12px;color:#666">Total</div></div>';
+    html += '</div>';
+    
+    if(data.submitted.length) {
+      html += '<h4 style="color:#4CAF50;margin:12px 0 8px">Submitted ('+data.submitted.length+')</h4><table><tr><th>#</th><th>Employee</th><th>Branch</th><th>Score</th><th>Status</th></tr>';
+      data.submitted.forEach((s,i) => {
+        const st = s.status.replace(/_/g,' ').toUpperCase();
+        const stColor = s.status==='approved'?'#4CAF50':'#FF9800';
+        html += '<tr><td>'+(i+1)+'</td><td><strong>'+s.name+'</strong><br><span style="font-size:11px;color:#999">'+s.employee_id+'</span></td><td>'+(s.branch_id||'-')+'</td><td style="font-weight:bold">'+s.total_score+'</td><td><span style="background:'+stColor+';color:#fff;padding:2px 6px;border-radius:4px;font-size:10px">'+st+'</span></td></tr>';
+      });
+      html += '</table>';
+    }
+    
+    if(data.pending.length) {
+      html += '<h4 style="color:#FF9800;margin:16px 0 8px">Pending ('+data.pending.length+')</h4><table><tr><th>#</th><th>Employee</th><th>Branch</th><th>Department</th></tr>';
+      data.pending.forEach((p,i) => {
+        html += '<tr><td>'+(i+1)+'</td><td><strong>'+p.name+'</strong><br><span style="font-size:11px;color:#999">'+p.employee_id+'</span></td><td>'+(p.branch_id||'-')+'</td><td>'+(p.department||'-')+'</td></tr>';
+      });
+      html += '</table>';
+    }
+    
+    div.innerHTML = html;
+  } catch(e) { div.innerHTML='<p style="color:red">Error: '+e.message+'</p>'; }
 }
 
 async function renderUsers(c) {
