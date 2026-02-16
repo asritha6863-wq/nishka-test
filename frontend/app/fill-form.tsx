@@ -330,6 +330,53 @@ export default function FillForm() {
                       ))}
                       <Text style={styles.starValue}>{answers[question.question_id] || 0} / {question.rating_scale || 5}</Text>
                     </View>
+                    {answers[question.question_id] > 0 && (
+                      <View style={styles.scoringResult}>
+                        <Text style={styles.scoringResultText}>
+                          {answers[question.question_id]}/{question.rating_scale || 5} = {(((answers[question.question_id] || 0) / (question.rating_scale || 5)) * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                ) : question.question_type === 'multiple_choice' ? (
+                  /* CHOICE type - Likert scale options */
+                  <View>
+                    <Text style={styles.scoringLabel}>Select your rating</Text>
+                    {(() => {
+                      const maxMarks = question.max_marks || 10;
+                      const options = [
+                        { label: 'Excellent', pct: 100 },
+                        { label: 'Very Good', pct: 80 },
+                        { label: 'Good', pct: 60 },
+                        { label: 'Average', pct: 40 },
+                        { label: 'Poor', pct: 20 },
+                      ];
+                      return options.map(opt => {
+                        const marks = (opt.pct / 100) * maxMarks;
+                        const isSelected = answers[question.question_id] === opt.label;
+                        return (
+                          <TouchableOpacity
+                            key={opt.label}
+                            style={[styles.choiceOption, isSelected && styles.choiceSelected]}
+                            onPress={() => handleAnswerChange(question.question_id, opt.label)}
+                          >
+                            <View style={[styles.choiceRadio, isSelected && styles.choiceRadioSelected]} />
+                            <Text style={[styles.choiceLabel, isSelected && styles.choiceLabelSelected]}>{opt.label}</Text>
+                            <Text style={[styles.choiceMarks, isSelected && styles.choiceLabelSelected]}>{marks.toFixed(0)} marks</Text>
+                          </TouchableOpacity>
+                        );
+                      });
+                    })()}
+                    {answers[question.question_id] && (
+                      <View style={styles.scoringResult}>
+                        <Text style={styles.scoringResultText}>
+                          {answers[question.question_id]} = {(() => {
+                            const pcts = {Excellent:100,'Very Good':80,Good:60,Average:40,Poor:20};
+                            return ((pcts[answers[question.question_id] as keyof typeof pcts] || 0) / 100 * (question.max_marks || 10)).toFixed(1);
+                          })()} / {question.max_marks || 10} marks
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 ) : (
                   /* TEXT type */
