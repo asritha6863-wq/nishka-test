@@ -320,7 +320,7 @@ export default function FillForm() {
                           onPress={() => handleAnswerChange(question.question_id, star)}
                           style={styles.starBtn}
                         >
-                          <Text style={{ fontSize: 32, color: star <= (answers[question.question_id] || 0) ? '#FFD700' : '#DDD' }}>
+                          <Text style={{ fontSize: 26, color: star <= (answers[question.question_id] || 0) ? '#FFD700' : '#DDD' }}>
                             {star <= (answers[question.question_id] || 0) ? '\u2605' : '\u2606'}
                           </Text>
                         </TouchableOpacity>
