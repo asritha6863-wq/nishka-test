@@ -160,20 +160,13 @@ export default function ReviewForm() {
     if (reviewerRole === 'manager') {
       return 'pending_director_review';
     } else if (reviewerRole === 'director') {
-      if (employeeRole === 'employee') {
-        return 'approved'; // Final for retail employees
-      } else {
-        return 'pending_coo_review';
-      }
+      return 'pending_coo_review'; // All go to COO after director
     } else if (reviewerRole === 'hod') {
       return 'pending_coo_review';
     } else if (reviewerRole === 'coo') {
-      if (['manager', 'director', 'hod'].includes(employeeRole)) {
-        return 'approved'; // Final for managers going through director
-      }
-      return 'pending_chairman_review';
+      return 'approved'; // COO is final approver
     } else if (reviewerRole === 'chairman') {
-      return 'approved'; // Chairman is always final
+      return 'approved';
     }
     
     return 'approved';
