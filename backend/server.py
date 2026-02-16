@@ -2129,55 +2129,55 @@ async def get_pending_responses(employee_id: str):
                     })
 
     elif user["role"] == "coo":
-        # COO pending:
-        # 1) Retail managers: director submitted -> COO pending
-        retail_mgrs = await db.users.find({"role": "manager", "department": RETAIL_DEPARTMENT_NAME}).to_list(1000)
-        for mgr in retail_mgrs:
-            assignments = await db.form_assignments.find({"assigned_to": mgr["employee_id"], "status": "active"}).to_list(100)
-            for assignment in assignments:
-                dir_resp = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": mgr["employee_id"],
-                    "responder_role": "director",
-                    "status": "submitted",
-                })
-                coo_resp = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": mgr["employee_id"],
-                    "responder_role": "coo",
-                })
-                if dir_resp and not coo_resp:
-                    form = await db.forms.find_one({"form_id": assignment["form_id"]})
-                    pending.append({
-                        "form": form,
-                        "employee": {"employee_id": mgr["employee_id"], "name": mgr["name"]},
-                        "assignment": assignment,
-                        "employee_response": dir_resp,
-                    })
-
-        # 2) Head Office managers: hod submitted -> COO pending
-        ho_mgrs = await db.users.find({"role": "manager", "branch_id": HEAD_OFFICE_BRANCH_ID}).to_list(1000)
-        for mgr in ho_mgrs:
-            assignments = await db.form_assignments.find({"assigned_to": mgr["employee_id"], "status": "active"}).to_list(100)
-            for assignment in assignments:
-                hod_resp = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": mgr["employee_id"],
-                    "responder_role": "hod",
-                    "status": "submitted",
-                })
-                coo_resp = await db.responses.find_one({
-                    "form_id": assignment["form_id"],
-                    "assignment_id": assignment["assignment_id"],
-                    "employee_id": mgr["employee_id"],
-                    "responder_role": "coo",
-                })
-                if hod_resp and not coo_resp:
-                    form = await db.forms.find_one({"form_id": assignment["form_id"]})
-                    pending.append({
+        # COO: See ALL forms where director has reviewed but COO hasn't
+        all_responses = await db.responses.find({
+            "status": "pending_coo_review"
+        }).to_list(1000)
+        
+        for resp in all_responses:
+            emp_id = resp.get("employee_id")
+            resp_id = resp.get("response_id")
+            
+            # Check COO hasn't already reviewed
+            coo_review = await db.reviews.find_one({"response_id": resp_id, "reviewer_role": "coo"})
+            if coo_review:
+                continue
+            
+            # Get director review
+            dir_review = await db.reviews.find_one({"response_id": resp_id, "reviewer_role": "director"})
+            mgr_review = await db.reviews.find_one({"response_id": resp_id, "reviewer_role": "manager"})
+            
+            form = await db.forms.find_one({"form_id": resp.get("form_id")})
+            employee = await db.users.find_one({"employee_id": emp_id})
+            
+            item = {
+                "form": form,
+                "employee": {"employee_id": emp_id, "name": employee["name"] if employee else emp_id},
+                "assignment": {"form_id": resp.get("form_id"), "assignment_id": resp.get("assignment_id")},
+                "response_id": resp_id,
+                "employee_response": {
+                    "response_id": resp_id,
+                    "answers": resp.get("answers", []),
+                    "comments": resp.get("comments"),
+                    "total_score": resp.get("total_score"),
+                    "submitted_at": str(resp.get("submitted_at", ""))
+                },
+            }
+            if mgr_review:
+                item["manager_review"] = {
+                    "reviewer_id": mgr_review.get("reviewer_id"),
+                    "reviewer_answers": mgr_review.get("reviewer_answers", []),
+                    "reviewer_total_score": mgr_review.get("reviewer_total_score"),
+                    "reviewer_comments": mgr_review.get("reviewer_comments"),
+                }
+            if dir_review:
+                item["director_review"] = {
+                    "reviewer_id": dir_review.get("reviewer_id"),
+                    "reviewer_answers": dir_review.get("reviewer_answers", []),
+                    "reviewer_total_score": dir_review.get("reviewer_total_score"),
+                    "reviewer_comments": dir_review.get("reviewer_comments"),
+                }
+            pending.append(item)
                         "form": form,
                         "employee": {"employee_id": mgr["employee_id"], "name": mgr["name"]},
                         "assignment": assignment,
