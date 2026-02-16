@@ -85,10 +85,20 @@ export default function ReviewForm() {
       try {
         const reviewsRes = await api.get(`/responses/${responseId}/reviews`);
         const mgrReview = (reviewsRes.data || []).find((r: any) => r.reviewer_role === 'manager');
+        const dirReview = (reviewsRes.data || []).find((r: any) => r.reviewer_role === 'director');
         if (mgrReview) setManagerReview(mgrReview);
+        if (dirReview) setDirectorReview(dirReview);
       } catch (e) {
         console.log('[ReviewForm] No previous reviews found');
       }
+
+      // Load next approver name
+      try {
+        const empId = employeeId || responseRes.data.employee_id;
+        const empUser = await api.get(`/users/${empId}`);
+        const approverRes = await api.get(`/next-approver/${user?.employee_id}`);
+        setNextApprover(approverRes.data);
+      } catch (e) {}
 
       // Initialize reviewer answers with employee's answers
       const initialAnswers: Record<string, any> = {};
