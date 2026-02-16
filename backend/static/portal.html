@@ -415,8 +415,9 @@ async function renderForms(c) {
       html += '<tr><td>'+(i+1)+'</td><td><strong>'+f.title+'</strong></td><td>'+f.form_type+'</td><td>'+(f.quantitative_weightage||70)+'%</td><td>'+(f.qualitative_weightage||30)+'%</td><td>'+(f.questions?.length||0)+'</td><td><span style="background:'+statusColor(f.status)+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+st+'</span></td><td>';
       if(f.status==='published'||f.status==='approved') {
         html += '<button class="btn btn-success btn-sm" onclick="window.open(API+\'/reports/download-submissions/'+f.form_id+'\',\'_blank\')">⬇️ Download</button> ';
-        html += '<button class="btn btn-info btn-sm" onclick="showFormSubmissions(\''+f.form_id+'\')">📋 Status</button>';
+        html += '<button class="btn btn-info btn-sm" onclick="showFormSubmissions(\''+f.form_id+'\')">📋 Status</button> ';
       }
+      html += '<button class="btn btn-sm" style="background:#F44336;color:#fff" onclick="deleteFormPortal(\''+f.form_id+'\',\''+f.title.replace(/'/g,'')+'\')">🗑️ Delete</button>';
       html += '</td></tr>';
     });
     html += '</table></div></div><div id="form-submissions-detail"></div>';
