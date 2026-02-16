@@ -38,6 +38,7 @@ export default function FillForm() {
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [comments, setComments] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [nextApprover, setNextApprover] = useState<any>(null);
 
   const formId = params.formId as string;
   const assignmentId = params.assignmentId as string;
