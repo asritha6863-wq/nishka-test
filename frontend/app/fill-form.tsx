@@ -98,13 +98,16 @@ export default function FillForm() {
   const calculateTotalScore = () => {
     let total = 0;
     questions.forEach(q => {
+      const maxMarks = q.max_marks || 10;
       if (q.question_type === 'scoring') {
-        // Scoring: employee enters achievement %, score = (achievement/100) * max_marks, capped at max_marks
+        // Scoring: employee enters achievement %, score = (achievement/100) * max_marks
         const achievement = parseFloat(answers[q.question_id]) || 0;
-        const maxMarks = q.max_marks || 10;
         total += Math.min((achievement / 100) * maxMarks, maxMarks);
-      } else if (q.question_type === 'rating' || q.question_type === 'number') {
-        total += parseFloat(answers[q.question_id]) || 0;
+      } else if (q.question_type === 'rating') {
+        // Rating: star/5 = percentage, score = (star/scale) * max_marks
+        const starValue = parseFloat(answers[q.question_id]) || 0;
+        const scale = q.rating_scale || 5;
+        total += (starValue / scale) * maxMarks;
       }
     });
     return Math.round(total * 10) / 10;
