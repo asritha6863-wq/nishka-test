@@ -3622,16 +3622,23 @@ async def get_submission_status(form_id: str):
     # Get all assignments for this form
     assignments = await db.form_assignments.find({"form_id": form_id}).to_list(1000)
     
+    # Collect all assigned employee IDs (assigned_to can be a list or string)
+    all_assigned = set()
+    for a in assignments:
+        assigned = a.get("assigned_to", [])
+        if isinstance(assigned, list):
+            all_assigned.update(assigned)
+        else:
+            all_assigned.add(assigned)
+    
     submitted = []
     pending = []
     
-    for a in assignments:
-        emp_id = a.get("assigned_to")
+    for emp_id in all_assigned:
         emp = await db.users.find_one({"employee_id": emp_id}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "department": 1})
         if not emp:
             continue
         
-        # Check if employee submitted
         response = await db.responses.find_one({
             "form_id": form_id,
             "employee_id": emp_id,
@@ -3663,7 +3670,7 @@ async def get_submission_status(form_id: str):
     return {
         "form_id": form_id,
         "form_title": form.get("title", "") if form else "",
-        "total_assigned": len(assignments),
+        "total_assigned": len(all_assigned),
         "total_submitted": len(submitted),
         "total_pending": len(pending),
         "submitted": submitted,
