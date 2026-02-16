@@ -329,8 +329,13 @@ export default function ReviewForm() {
                   <View style={styles.ratingColumn}>
                     <Text style={styles.ratingLabel}>Employee</Text>
                     <View style={[styles.ratingBox, styles.employeeRatingBox]}>
-                      <Text style={styles.ratingValue}>{getEmployeeAnswer(question.question_id)}</Text>
+                      <Text style={styles.ratingValue}>{getEmployeeAnswer(question.question_id)}{question.question_type === 'scoring' ? '%' : ''}</Text>
                     </View>
+                    {question.question_type === 'scoring' && (
+                      <Text style={{fontSize:9,color:Colors.textSecondary,textAlign:'center'}}>
+                        ={Math.min(((parseFloat(getEmployeeAnswer(question.question_id))||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)} marks
+                      </Text>
+                    )}
                   </View>
                   
                   {/* Manager's Rating (if available) */}
@@ -338,26 +343,69 @@ export default function ReviewForm() {
                     <View style={styles.ratingColumn}>
                       <Text style={styles.ratingLabel}>Manager</Text>
                       <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }]}>
-                        <Text style={[styles.ratingValue, { color: Colors.warning }]}>{mgrAnswer?.value ?? '-'}</Text>
+                        <Text style={[styles.ratingValue, { color: Colors.warning }]}>{mgrAnswer?.value ?? '-'}{question.question_type === 'scoring' && mgrAnswer?.value ? '%' : ''}</Text>
                       </View>
+                      {question.question_type === 'scoring' && mgrAnswer?.value && (
+                        <Text style={{fontSize:9,color:Colors.warning,textAlign:'center'}}>
+                          ={Math.min(((parseFloat(mgrAnswer.value)||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)} marks
+                        </Text>
+                      )}
                     </View>
                   )}
                   
-                  {/* Reviewer's Rating */}
+                  {/* Reviewer's Input */}
                   <View style={styles.ratingColumn}>
-                    <Text style={styles.ratingLabel}>Your Rating</Text>
+                    <Text style={styles.ratingLabel}>{question.question_type === 'scoring' ? 'Your %' : 'Your Rating'}</Text>
                     <TextInput
                       style={[styles.ratingBox, styles.reviewerRatingBox]}
                       value={reviewerAnswers[question.question_id]?.toString() || ''}
                       onChangeText={(text) => {
                         const num = parseFloat(text) || 0;
-                        const max = question.max_marks || 10;
-                        handleReviewerAnswerChange(question.question_id, Math.min(num, max));
+                        if (question.question_type === 'scoring') {
+                          handleReviewerAnswerChange(question.question_id, Math.min(num, 200));
+                        } else {
+                          const max = question.max_marks || 10;
+                          handleReviewerAnswerChange(question.question_id, Math.min(num, max));
+                        }
                       }}
                       keyboardType="decimal-pad"
-                      placeholder="0"
+                      placeholder={question.question_type === 'scoring' ? '80' : '0'}
                       placeholderTextColor={Colors.textSecondary}
                     />
+                    {question.question_type === 'scoring' && reviewerAnswers[question.question_id] && (
+                      <Text style={{fontSize:9,color:Colors.primary,textAlign:'center'}}>
+                        ={Math.min(((parseFloat(reviewerAnswers[question.question_id])||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)} marks
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              ) : question.question_type === 'multiple_choice' ? (
+                <View>
+                  <View style={styles.ratingsRow}>
+                    <View style={styles.ratingColumn}>
+                      <Text style={styles.ratingLabel}>Employee</Text>
+                      <View style={[styles.ratingBox, styles.employeeRatingBox]}>
+                        <Text style={[styles.ratingValue, {fontSize:11}]}>{getEmployeeAnswer(question.question_id)}</Text>
+                      </View>
+                    </View>
+                    {managerReview && (
+                      <View style={styles.ratingColumn}>
+                        <Text style={styles.ratingLabel}>Manager</Text>
+                        <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }]}>
+                          <Text style={[styles.ratingValue, { color: Colors.warning, fontSize:11 }]}>{mgrAnswer?.value ?? '-'}</Text>
+                        </View>
+                      </View>
+                    )}
+                    <View style={styles.ratingColumn}>
+                      <Text style={styles.ratingLabel}>Your Choice</Text>
+                      <TextInput
+                        style={[styles.ratingBox, styles.reviewerRatingBox, {fontSize:11}]}
+                        value={reviewerAnswers[question.question_id]?.toString() || ''}
+                        onChangeText={(text) => handleReviewerAnswerChange(question.question_id, text)}
+                        placeholder="Select"
+                        placeholderTextColor={Colors.textSecondary}
+                      />
+                    </View>
                   </View>
                 </View>
               ) : (
