@@ -253,7 +253,12 @@ function uploadPage() {
 
 function reportsPage() {
   return `
-    <div class="card"><h3>View & Download Data</h3>
+    <div class="card"><h3>Consolidated Assessment Report</h3>
+      <p>All employee submissions with Self, Manager & Director scores</p>
+      <button class="btn btn-primary" onclick="loadConsolidated()" style="margin-bottom:16px">📊 Load All Submissions</button>
+      <div id="consolidated-data"><p style="color:#999;text-align:center;padding:20px">Click Load to see all submissions</p></div>
+    </div>
+    <div class="card"><h3>View Uploaded Data (Excel)</h3>
       <div class="form-row">
         <div class="form-group"><label>Data Type</label><select id="r-type"><option value="targets">Targets</option><option value="sales">Sales</option><option value="attendance">Attendance</option></select></div>
         <div class="form-group"><label>Month</label><input type="number" id="r-month" value="${curMonth}" min="1" max="12"></div>
