@@ -37,6 +37,7 @@ export default function ReviewForm() {
   const [form, setForm] = useState<any>(null);
   const [questions, setQuestions] = useState<any[]>([]);
   const [employeeInfo, setEmployeeInfo] = useState<any>(null);
+  const [managerReview, setManagerReview] = useState<any>(null);
   const [reviewerAnswers, setReviewerAnswers] = useState<Record<string, any>>({});
   const [reviewerComments, setReviewerComments] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
