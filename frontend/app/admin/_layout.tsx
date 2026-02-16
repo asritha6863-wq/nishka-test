@@ -15,6 +15,7 @@ export default function AdminLayout() {
       <Stack.Screen name="forms" />
       <Stack.Screen name="settings" />
       <Stack.Screen name="reports" />
+      <Stack.Screen name="excel-upload" />
     </Stack>
   );
 }
