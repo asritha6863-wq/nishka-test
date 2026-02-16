@@ -364,20 +364,28 @@ export default function ReviewForm() {
                     )}
                   </View>
                   
-                  {/* Manager's Rating (if available) */}
+                  {/* Manager's Rating */}
                   {managerReview && (
                     <View style={styles.ratingColumn}>
                       <Text style={styles.ratingLabel}>Manager</Text>
                       <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }]}>
                         <Text style={[styles.ratingValue, { color: Colors.warning }]}>{mgrAnswer?.value ?? '-'}{question.question_type === 'scoring' && mgrAnswer?.value ? '%' : ''}</Text>
                       </View>
-                      {question.question_type === 'scoring' && mgrAnswer?.value && (
-                        <Text style={{fontSize:9,color:Colors.warning,textAlign:'center'}}>
-                          ={Math.min(((parseFloat(mgrAnswer.value)||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)} marks
-                        </Text>
-                      )}
                     </View>
                   )}
+
+                  {/* Director's Rating */}
+                  {directorReview && (() => {
+                    const dirAnswer = directorReview?.reviewer_answers?.find((a: any) => a.question_id === question.question_id);
+                    return (
+                      <View style={styles.ratingColumn}>
+                        <Text style={styles.ratingLabel}>Director</Text>
+                        <View style={[styles.ratingBox, { borderColor: '#2196F3', backgroundColor: '#2196F310' }]}>
+                          <Text style={[styles.ratingValue, { color: '#2196F3' }]}>{dirAnswer?.value ?? '-'}{question.question_type === 'scoring' && dirAnswer?.value ? '%' : ''}</Text>
+                        </View>
+                      </View>
+                    );
+                  })()}
                   
                   {/* Reviewer's Input - Same type as employee */}
                   <View style={[styles.ratingColumn, { flex: 1.5 }]}>
