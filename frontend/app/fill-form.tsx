@@ -391,6 +391,32 @@ export default function FillForm() {
                       </View>
                     )}
                   </View>
+                ) : question.question_type === 'custom_choice' ? (
+                  /* CUSTOM CHOICE - HR defined options with marks */
+                  <View>
+                    <Text style={styles.scoringLabel}>Select an option</Text>
+                    {(question.custom_options || []).map((opt: any) => {
+                      const isSelected = answers[question.question_id] === opt.label;
+                      return (
+                        <TouchableOpacity
+                          key={opt.label}
+                          style={[styles.choiceOption, isSelected && styles.choiceSelected]}
+                          onPress={() => handleAnswerChange(question.question_id, opt.label)}
+                        >
+                          <View style={[styles.choiceRadio, isSelected && styles.choiceRadioSelected]} />
+                          <Text style={[styles.choiceLabel, isSelected && styles.choiceLabelSelected]}>{opt.label}</Text>
+                          <Text style={[styles.choiceMarks, isSelected && styles.choiceLabelSelected]}>{opt.marks} marks</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                    {answers[question.question_id] && (
+                      <View style={styles.scoringResult}>
+                        <Text style={styles.scoringResultText}>
+                          {answers[question.question_id]} = {(question.custom_options || []).find((o: any) => o.label === answers[question.question_id])?.marks || 0} / {question.max_marks || 10} marks
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                 ) : (
                   /* TEXT type */
                   <TextInput
