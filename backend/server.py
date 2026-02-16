@@ -1756,6 +1756,18 @@ async def submit_review(response_id: str, review_data: dict):
     return {"message": "Review submitted successfully", "next_status": next_status}
 
 
+@api_router.get("/responses/{response_id}/reviews")
+async def get_response_reviews(response_id: str):
+    """Get all reviews for a response"""
+    reviews = await db.reviews.find({"response_id": response_id}).to_list(20)
+    result = []
+    for r in reviews:
+        r["id"] = str(r["_id"])
+        r.pop("_id")
+        result.append(r)
+    return result
+
+
 # ============ Assessment Routing Helpers ============
 
 def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) -> List[str]:
