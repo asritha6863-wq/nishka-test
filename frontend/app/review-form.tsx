@@ -122,9 +122,16 @@ export default function ReviewForm() {
         const scale = q.rating_scale || 5;
         total += (starValue / scale) * maxMarks;
       } else if (q.question_type === 'multiple_choice') {
-        const pcts: Record<string, number> = {Excellent:100,'Very Good':80,Good:60,Average:40,Poor:20};
-        const pct = pcts[reviewerAnswers[q.question_id]] || 0;
-        total += (pct / 100) * maxMarks;
+        const maxMarks = q.max_marks || 10;
+        const step = maxMarks / 5;
+        const marksMap: Record<string, number> = {
+          'Excellent': maxMarks,
+          'Very Good': Math.round((maxMarks - step) * 10) / 10,
+          'Good': Math.round((maxMarks - step * 2) * 10) / 10,
+          'Average': Math.round((maxMarks - step * 3) * 10) / 10,
+          'Poor': Math.round(step * 10) / 10,
+        };
+        total += marksMap[reviewerAnswers[q.question_id]] || 0;
       }
     });
     return Math.round(total * 10) / 10;
