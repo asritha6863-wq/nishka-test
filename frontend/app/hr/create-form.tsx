@@ -182,6 +182,7 @@ export default function CreateForm() {
         order_index: index,
         ...(q.question_type === 'rating' && { rating_scale: parseInt(q.rating_scale || '5') }),
         ...(q.question_type === 'multiple_choice' && { options: q.options || [] }),
+        ...(q.question_type === 'custom_choice' && { custom_options: (q.custom_options || []).map(o => ({ label: o.label, marks: parseFloat(o.marks) || 0 })) }),
       }));
 
       const payload = {
