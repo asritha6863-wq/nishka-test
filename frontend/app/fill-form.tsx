@@ -382,8 +382,10 @@ export default function FillForm() {
                       <View style={styles.scoringResult}>
                         <Text style={styles.scoringResultText}>
                           {answers[question.question_id]} = {(() => {
-                            const pcts = {Excellent:100,'Very Good':80,Good:60,Average:40,Poor:20};
-                            return ((pcts[answers[question.question_id] as keyof typeof pcts] || 0) / 100 * (question.max_marks || 10)).toFixed(1);
+                            const maxMarks = question.max_marks || 10;
+                            const step = maxMarks / 5;
+                            const marksMap: Record<string, number> = {Excellent:maxMarks,'Very Good':Math.round((maxMarks-step)*10)/10,Good:Math.round((maxMarks-step*2)*10)/10,Average:Math.round((maxMarks-step*3)*10)/10,Poor:Math.round(step*10)/10};
+                            return marksMap[answers[question.question_id] as string] || 0;
                           })()} / {question.max_marks || 10} marks
                         </Text>
                       </View>
