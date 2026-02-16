@@ -460,6 +460,27 @@ export default function EditForm() {
                   </View>
                 )}
 
+                {question.question_type === 'multiple_choice' && (
+                  <View style={styles.scoringHint}>
+                    <Text style={[styles.scoringHintText, { fontWeight: '700', marginBottom: 4 }]}>Employee will see these options:</Text>
+                    {(() => {
+                      const maxM = getQuestionMaxMarks(question);
+                      const step = maxM / 5;
+                      return [
+                        { label: 'Excellent', marks: maxM },
+                        { label: 'Very Good', marks: Math.round((maxM - step) * 10) / 10 },
+                        { label: 'Good', marks: Math.round((maxM - step * 2) * 10) / 10 },
+                        { label: 'Average', marks: Math.round((maxM - step * 3) * 10) / 10 },
+                        { label: 'Poor', marks: Math.round(step * 10) / 10 },
+                      ].map(opt => (
+                        <Text key={opt.label} style={styles.scoringHintText}>
+                          {opt.label} = {opt.marks.toFixed(1)} marks
+                        </Text>
+                      ));
+                    })()}
+                  </View>
+                )}
+
                 {question.question_type === 'rating' && (
                   <>
                     <Text style={styles.label}>Rating Scale</Text>
