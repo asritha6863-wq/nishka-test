@@ -103,6 +103,15 @@ export default function FormsList() {
     router.push(`/hr/edit-form?form_id=${form.form_id}`);
   };
 
+  const handleDownload = (form: any) => {
+    const url = `${api.defaults.baseURL}/reports/download-submissions/${form.form_id}`;
+    if (Platform.OS === 'web') {
+      window.open(url, '_blank');
+    } else {
+      Linking.openURL(url);
+    }
+  };
+
   const handleSubmitForApproval = async (form: any) => {
     setActionLoading(form.form_id);
     try {
