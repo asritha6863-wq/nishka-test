@@ -273,24 +273,60 @@ export default function FillForm() {
                   </View>
                 </View>
                 <Text style={styles.questionText}>{question.question_text}</Text>
+                {question.question_category && (
+                  <Text style={{ fontSize: 11, color: question.question_category === 'quantitative' ? '#2196F3' : '#9C27B0', marginBottom: 8, fontWeight: '600' }}>
+                    {question.question_category === 'quantitative' ? 'Quantitative (Measurable)' : 'Qualitative (Non-measurable)'}
+                  </Text>
+                )}
                 
-                {question.question_type === 'rating' || question.question_type === 'number' ? (
-                  <View style={styles.ratingInput}>
-                    <TextInput
-                      style={styles.numberInput}
-                      value={answers[question.question_id]?.toString() || ''}
-                      onChangeText={(text) => {
-                        const num = parseFloat(text) || 0;
-                        const max = question.max_marks || 10;
-                        handleAnswerChange(question.question_id, Math.min(num, max));
-                      }}
-                      keyboardType="decimal-pad"
-                      placeholder="0"
-                      placeholderTextColor={Colors.textSecondary}
-                    />
-                    <Text style={styles.outOf}>/ {question.max_marks || 10}</Text>
+                {/* SCORING type - Employee enters achievement % */}
+                {question.question_type === 'scoring' ? (
+                  <View>
+                    <Text style={styles.scoringLabel}>Enter your achievement %</Text>
+                    <View style={styles.scoringInputRow}>
+                      <TextInput
+                        style={styles.scoringInput}
+                        value={answers[question.question_id]?.toString() || ''}
+                        onChangeText={(text) => {
+                          const num = parseFloat(text) || 0;
+                          handleAnswerChange(question.question_id, Math.min(Math.max(num, 0), 200));
+                        }}
+                        keyboardType="decimal-pad"
+                        placeholder="e.g., 80"
+                        placeholderTextColor={Colors.textDisabled}
+                      />
+                      <Text style={styles.scoringPercent}>%</Text>
+                    </View>
+                    {answers[question.question_id] ? (
+                      <View style={styles.scoringResult}>
+                        <Text style={styles.scoringResultText}>
+                          {answers[question.question_id]}% achievement = {Math.min((parseFloat(answers[question.question_id]) / 100) * (question.max_marks || 10), question.max_marks || 10).toFixed(1)} / {question.max_marks || 10} marks
+                          {parseFloat(answers[question.question_id]) > 100 ? ' (capped at max)' : ''}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : question.question_type === 'rating' ? (
+                  /* RATING type - Star rating */
+                  <View>
+                    <Text style={styles.scoringLabel}>Tap to rate</Text>
+                    <View style={styles.starRow}>
+                      {Array.from({ length: question.rating_scale || 5 }, (_, i) => i + 1).map(star => (
+                        <TouchableOpacity
+                          key={star}
+                          onPress={() => handleAnswerChange(question.question_id, star)}
+                          style={styles.starBtn}
+                        >
+                          <Text style={{ fontSize: 32, color: star <= (answers[question.question_id] || 0) ? '#FFD700' : '#DDD' }}>
+                            {star <= (answers[question.question_id] || 0) ? '\u2605' : '\u2606'}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                      <Text style={styles.starValue}>{answers[question.question_id] || 0} / {question.rating_scale || 5}</Text>
+                    </View>
                   </View>
                 ) : (
+                  /* TEXT type */
                   <TextInput
                     style={styles.textInput}
                     value={answers[question.question_id] || ''}
