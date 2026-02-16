@@ -503,7 +503,7 @@ export default function ManageUsers() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
   },
   loadingContainer: {
     flex: 1,
@@ -573,7 +573,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   roleChipTextActive: {
-    color: '#0a0a1a',
+    color: Colors.background,
   },
   scrollView: {
     flex: 1,
@@ -655,7 +655,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -697,7 +697,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   readOnlyField: {
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
     borderRadius: 8,
     padding: 12,
     borderWidth: 1,
@@ -708,7 +708,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   input: {
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
     borderRadius: 8,
     padding: 12,
     color: Colors.textPrimary,
@@ -745,7 +745,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
   },
   uploadBtnText: {
     color: Colors.primary,
@@ -761,7 +761,7 @@ const styles = StyleSheet.create({
   deptChip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -775,13 +775,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   deptChipTextActive: {
-    color: '#0a0a1a',
+    color: Colors.background,
     fontWeight: '600',
   },
   infoBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
     padding: 12,
     borderRadius: 8,
     marginTop: 16,
@@ -802,7 +802,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 14,
     borderRadius: 10,
-    backgroundColor: '#0a0a1a',
+    backgroundColor: Colors.background,
     alignItems: 'center',
   },
   cancelBtnText: {
@@ -820,7 +820,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   saveBtnText: {
-    color: '#0a0a1a',
+    color: Colors.background,
     fontWeight: 'bold',
   },
 });

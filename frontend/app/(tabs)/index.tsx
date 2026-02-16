@@ -347,8 +347,8 @@ export default function Home() {
                     hideRules
                     xAxisThickness={0}
                     yAxisThickness={0}
-                    yAxisTextStyle={{ color: '#888', fontSize: 10 }}
-                    xAxisLabelTextStyle={{ color: '#888', fontSize: 10 }}
+                    yAxisTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
+                    xAxisLabelTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
                     noOfSections={4}
                     maxValue={Math.max(...prepareSalesChartData().map((d: any) => d.value)) * 1.2}
                     isAnimated
@@ -464,8 +464,8 @@ export default function Home() {
                     hideRules
                     xAxisThickness={0}
                     yAxisThickness={0}
-                    yAxisTextStyle={{ color: '#888', fontSize: 10 }}
-                    xAxisLabelTextStyle={{ color: '#888', fontSize: 10 }}
+                    yAxisTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
+                    xAxisLabelTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
                     noOfSections={4}
                     isAnimated
                   />
@@ -533,7 +533,7 @@ export default function Home() {
                     <Text style={styles.approvalTitle}>Review & Approve Forms</Text>
                     <Text style={styles.approvalSubtext}>Approve, reject or recall performance review forms</Text>
                   </View>
-                  <Text style={{ fontSize: 20, color: '#888' }}>›</Text>
+                  <Text style={{ fontSize: 20, color: Colors.textSecondary }}>›</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -563,8 +563,8 @@ export default function Home() {
                     hideRules
                     xAxisThickness={0}
                     yAxisThickness={0}
-                    yAxisTextStyle={{ color: '#888', fontSize: 10 }}
-                    xAxisLabelTextStyle={{ color: '#888', fontSize: 9 }}
+                    yAxisTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
+                    xAxisLabelTextStyle={{ color: Colors.textSecondary, fontSize: 9 }}
                     noOfSections={4}
                     isAnimated
                   />
