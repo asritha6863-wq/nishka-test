@@ -117,27 +117,24 @@ export default function DepartmentsScreen() {
   };
 
   const deactivate = async (dept: DepartmentItem) => {
-    if (!user?.employee_id) {
-      Alert.alert('Error', 'Not logged in');
-      return;
-    }
-
-    Alert.alert('Deactivate Department', `Deactivate “${dept.name}”?`, [
+    if (!user?.employee_id) return;
+    const doIt = async () => {
+      setSaving(true);
+      try {
+        const res = await departmentsAPI.deactivate(dept.department_id, user.employee_id);
+        setItems((prev) => prev.map((d) => (d.department_id === dept.department_id ? res.data : d)));
+      } catch (e: any) {
+        if (Platform.OS === 'web') alert('Failed to deactivate');
+        else Alert.alert('Error', e?.response?.data?.detail || 'Failed');
+      } finally { setSaving(false); }
+    };
+    if (Platform.OS === 'web') { if (confirm('Deactivate this department?')) doIt(); }
+    else Alert.alert('Deactivate Department', `Deactivate “${dept.name}”?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Deactivate',
         style: 'destructive',
-        onPress: async () => {
-          setSaving(true);
-          try {
-            const res = await departmentsAPI.deactivate(dept.department_id, user.employee_id);
-            setItems((prev) => prev.map((d) => (d.department_id === dept.department_id ? res.data : d)));
-          } catch (e: any) {
-            Alert.alert('Error', e?.response?.data?.detail || 'Failed to deactivate department');
-          } finally {
-            setSaving(false);
-          }
-        },
+        onPress: doIt,
       },
     ]);
   };
