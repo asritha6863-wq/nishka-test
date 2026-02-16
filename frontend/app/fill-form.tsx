@@ -559,17 +559,17 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   scoringInput: {
-    flex: 1,
     backgroundColor: Colors.background,
     borderWidth: 2,
     borderColor: Colors.primary,
     borderRadius: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 28,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 22,
     fontWeight: 'bold',
     color: Colors.textPrimary,
     textAlign: 'center',
+    width: 120,
   },
   scoringPercent: {
     fontSize: 24,
@@ -592,17 +592,16 @@ const styles = StyleSheet.create({
   starRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
     flexWrap: 'wrap',
   },
   starBtn: {
-    padding: 4,
+    padding: 2,
   },
   starValue: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: 'bold',
     color: Colors.primary,
-    marginLeft: 12,
+    marginLeft: 8,
   },
   textInput: {
     backgroundColor: Colors.background,
