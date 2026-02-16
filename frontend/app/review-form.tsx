@@ -367,38 +367,72 @@ export default function ReviewForm() {
                     </View>
                   )}
                   
-                  {/* Reviewer's Input */}
-                  <View style={styles.ratingColumn}>
-                    <Text style={styles.ratingLabel}>{question.question_type === 'scoring' ? 'Your %' : question.question_type === 'rating' ? 'Your Stars' : 'Your Rating'}</Text>
-                    <TextInput
-                      style={[styles.ratingBox, styles.reviewerRatingBox]}
-                      value={reviewerAnswers[question.question_id]?.toString() || ''}
-                      onChangeText={(text) => {
-                        const num = parseFloat(text) || 0;
-                        if (question.question_type === 'scoring') {
-                          handleReviewerAnswerChange(question.question_id, Math.min(num, 200));
-                        } else if (question.question_type === 'rating') {
-                          // Cap at rating scale (e.g., 5)
-                          const scale = question.rating_scale || 5;
-                          handleReviewerAnswerChange(question.question_id, Math.min(num, scale));
-                        } else {
-                          const max = question.max_marks || 10;
-                          handleReviewerAnswerChange(question.question_id, Math.min(num, max));
-                        }
-                      }}
-                      keyboardType="decimal-pad"
-                      placeholder={question.question_type === 'scoring' ? '80' : question.question_type === 'rating' ? `/${question.rating_scale||5}` : '0'}
-                      placeholderTextColor={Colors.textSecondary}
-                    />
-                    {question.question_type === 'scoring' && reviewerAnswers[question.question_id] ? (
-                      <Text style={{fontSize:9,color:Colors.primary,textAlign:'center'}}>
-                        ={Math.min(((parseFloat(reviewerAnswers[question.question_id])||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)} marks
-                      </Text>
-                    ) : question.question_type === 'rating' && reviewerAnswers[question.question_id] ? (
-                      <Text style={{fontSize:9,color:Colors.primary,textAlign:'center'}}>
-                        {reviewerAnswers[question.question_id]}/{question.rating_scale||5} = {((parseFloat(reviewerAnswers[question.question_id])||0)/(question.rating_scale||5)*(question.max_marks||10)).toFixed(1)} marks
-                      </Text>
-                    ) : null}
+                  {/* Reviewer's Input - Same type as employee */}
+                  <View style={[styles.ratingColumn, { flex: 1.5 }]}>
+                    <Text style={styles.ratingLabel}>Your Rating</Text>
+                    {question.question_type === 'scoring' ? (
+                      <View>
+                        <TextInput
+                          style={[styles.ratingBox, styles.reviewerRatingBox]}
+                          value={reviewerAnswers[question.question_id]?.toString() || ''}
+                          onChangeText={(text) => handleReviewerAnswerChange(question.question_id, Math.min(parseFloat(text)||0, 200))}
+                          keyboardType="decimal-pad"
+                          placeholder="%"
+                          placeholderTextColor={Colors.textSecondary}
+                        />
+                        <Text style={{fontSize:8,color:Colors.primary,textAlign:'center'}}>
+                          ={Math.min(((parseFloat(reviewerAnswers[question.question_id])||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)}
+                        </Text>
+                      </View>
+                    ) : question.question_type === 'rating' ? (
+                      <View>
+                        <TextInput
+                          style={[styles.ratingBox, styles.reviewerRatingBox]}
+                          value={reviewerAnswers[question.question_id]?.toString() || ''}
+                          onChangeText={(text) => handleReviewerAnswerChange(question.question_id, Math.min(parseFloat(text)||0, question.rating_scale||5))}
+                          keyboardType="decimal-pad"
+                          placeholder={`/${question.rating_scale||5}`}
+                          placeholderTextColor={Colors.textSecondary}
+                        />
+                        <Text style={{fontSize:8,color:Colors.primary,textAlign:'center'}}>
+                          {reviewerAnswers[question.question_id]||0}/{question.rating_scale||5}
+                        </Text>
+                      </View>
+                    ) : question.question_type === 'multiple_choice' ? (
+                      <View>
+                        {['Excellent','Very Good','Good','Average','Poor'].map(opt => (
+                          <TouchableOpacity key={opt} onPress={() => handleReviewerAnswerChange(question.question_id, opt)}
+                            style={{paddingVertical:3,paddingHorizontal:6,borderRadius:4,marginBottom:2,
+                              backgroundColor: reviewerAnswers[question.question_id]===opt ? Colors.primary : Colors.background,
+                              borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt ? Colors.primary : Colors.border}}>
+                            <Text style={{fontSize:9,color: reviewerAnswers[question.question_id]===opt ? '#fff' : Colors.textSecondary, textAlign:'center'}}>
+                              {opt}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : question.question_type === 'custom_choice' ? (
+                      <View>
+                        {(question.custom_options||[]).map((opt: any) => (
+                          <TouchableOpacity key={opt.label} onPress={() => handleReviewerAnswerChange(question.question_id, opt.label)}
+                            style={{paddingVertical:3,paddingHorizontal:6,borderRadius:4,marginBottom:2,
+                              backgroundColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.background,
+                              borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.border}}>
+                            <Text style={{fontSize:9,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textSecondary, textAlign:'center'}}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : (
+                      <TextInput
+                        style={[styles.ratingBox, styles.reviewerRatingBox, {fontSize:11}]}
+                        value={reviewerAnswers[question.question_id]?.toString() || ''}
+                        onChangeText={(text) => handleReviewerAnswerChange(question.question_id, text)}
+                        placeholder="Answer"
+                        placeholderTextColor={Colors.textSecondary}
+                      />
+                    )}
                   </View>
                 </View>
               ) : question.question_type === 'multiple_choice' ? (
