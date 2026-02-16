@@ -118,6 +118,9 @@ export default function FillForm() {
     // Validate all required questions are answered
     const unanswered = questions.filter(q => {
       const answer = answers[q.question_id];
+      if (q.question_type === 'scoring') {
+        return !answer || answer === '' || answer === 0;
+      }
       if (q.question_type === 'rating' || q.question_type === 'number') {
         return !answer || answer === 0;
       }
