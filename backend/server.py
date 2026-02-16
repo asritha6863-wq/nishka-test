@@ -2861,6 +2861,20 @@ async def get_store_score_summary(branch_id: str, form_id: str, month: int, year
 
 # ============ Sales Achievement & Dashboard APIs ============
 
+@api_router.get("/incentive/employee/{employee_id}")
+async def get_employee_incentive(employee_id: str, month: int = None, year: int = None):
+    """Get incentive data for an employee from uploaded Excel data"""
+    now = datetime.utcnow()
+    m = month or now.month
+    y = year or now.year
+    incentives = await db.incentive_data.find(
+        {"employee_id": employee_id, "month": m, "year": y}, {"_id": 0}
+    ).to_list(100)
+    total = sum(i.get("incentive_amount", 0) for i in incentives)
+    return {"employee_id": employee_id, "month": m, "year": y, "total_incentive": total, "breakdown": incentives}
+
+
+
 @api_router.post("/sales/record")
 async def record_sales(sales_data: dict):
     """Record daily sales from ERP integration"""
