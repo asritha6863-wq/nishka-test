@@ -3678,6 +3678,126 @@ async def get_submission_status(form_id: str):
     }
 
 
+
+@api_router.get("/reports/download-submissions/{form_id}")
+async def download_submissions_excel(form_id: str):
+    """Download all submissions for a form as Excel - with Employee, Manager, Director scores"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    
+    form = await db.forms.find_one({"form_id": form_id}, {"_id": 0})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    # Get all assignments
+    assignments = await db.form_assignments.find({"form_id": form_id}).to_list(1000)
+    all_assigned = set()
+    for a in assignments:
+        assigned = a.get("assigned_to", [])
+        if isinstance(assigned, list):
+            all_assigned.update(assigned)
+        else:
+            all_assigned.add(assigned)
+    
+    questions = form.get("questions", [])
+    
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Submissions"
+    
+    # Header styles
+    header_font = Font(bold=True, color="FFFFFF", size=11)
+    header_fill = PatternFill(start_color="C04365", end_color="C04365", fill_type="solid")
+    green_fill = PatternFill(start_color="4CAF50", end_color="4CAF50", fill_type="solid")
+    orange_fill = PatternFill(start_color="FF9800", end_color="FF9800", fill_type="solid")
+    
+    # Build headers
+    headers = ["#", "Employee ID", "Employee Name", "Branch", "Department", "Status"]
+    for q in questions:
+        headers.append(f"Q: {q.get('question_text', '')[:30]}")
+    headers.extend(["Self Score", "Manager Score", "Director Score", "Final Score"])
+    
+    for col, h in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", wrap_text=True)
+    
+    row_num = 2
+    for emp_id in sorted(all_assigned):
+        emp = await db.users.find_one({"employee_id": emp_id}, {"_id": 0})
+        if not emp:
+            continue
+        
+        response = await db.responses.find_one({
+            "form_id": form_id, "employee_id": emp_id, "responder_role": "employee"
+        })
+        
+        reviews = []
+        mgr_score = None
+        dir_score = None
+        if response:
+            reviews = await db.reviews.find({"response_id": response.get("response_id")}).to_list(10)
+            mgr_rev = next((r for r in reviews if r.get("reviewer_role") == "manager"), None)
+            dir_rev = next((r for r in reviews if r.get("reviewer_role") == "director"), None)
+            mgr_score = mgr_rev.get("reviewer_total_score") if mgr_rev else None
+            dir_score = dir_rev.get("reviewer_total_score") if dir_rev else None
+        
+        status = response.get("status", "PENDING") if response else "PENDING"
+        
+        row_data = [
+            row_num - 1,
+            emp_id,
+            emp.get("name", ""),
+            emp.get("branch_id", ""),
+            emp.get("department", ""),
+            status.upper().replace("_", " "),
+        ]
+        
+        # Add answer for each question
+        answers = response.get("answers", []) if response else []
+        for q in questions:
+            ans = next((a for a in answers if a.get("question_id") == q.get("question_id")), None)
+            row_data.append(ans.get("value", "") if ans else "")
+        
+        row_data.extend([
+            response.get("total_score", "") if response else "",
+            mgr_score if mgr_score is not None else "",
+            dir_score if dir_score is not None else "",
+            response.get("final_score", "") if response else "",
+        ])
+        
+        for col, val in enumerate(row_data, 1):
+            cell = ws.cell(row=row_num, column=col, value=val)
+        
+        # Color the status cell
+        status_cell = ws.cell(row=row_num, column=6)
+        if "APPROVED" in str(status).upper():
+            status_cell.fill = green_fill
+            status_cell.font = Font(color="FFFFFF", bold=True)
+        elif "PENDING" in str(status).upper():
+            status_cell.fill = orange_fill
+            status_cell.font = Font(color="FFFFFF", bold=True)
+        
+        row_num += 1
+    
+    # Auto-width columns
+    for col in ws.columns:
+        max_length = max(len(str(cell.value or "")) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = min(max_length + 2, 30)
+    
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    
+    safe_title = form.get("title", "form").replace(" ", "_")[:30]
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={safe_title}_submissions.xlsx"}
+    )
+
+
 # Serve the web portal
 @api_router.get("/portal", response_class=HTMLResponse)
 async def serve_portal():
