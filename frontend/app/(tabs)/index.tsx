@@ -676,6 +676,28 @@ export default function Home() {
                 </View>
               </View>
             )}
+
+            {/* Store Performance Ranking for COO/Chairman */}
+            {storeRanking.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>🏆 Store Performance Ranking</Text>
+                <View style={styles.card}>
+                  {storeRanking.map((store: any, i: number) => (
+                    <View key={store.branch_id} style={styles.storeRankRow}>
+                      <Text style={[styles.storeRankNum, { color: i === 0 ? '#4CAF50' : i === 1 ? '#FF9800' : i === 2 ? '#F44336' : Colors.textSecondary }]}>#{store.rank}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.storeRankName}>{store.branch_name}</Text>
+                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{store.director_name} | {store.total_employees} emp</Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={styles.storeRankScore}>{store.avg_score}</Text>
+                        <Text style={{ fontSize: 9, color: Colors.textSecondary }}>{store.submissions} reviews</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
           </>
         )}
 
