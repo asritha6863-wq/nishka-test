@@ -116,6 +116,15 @@ export default function AdminDashboard() {
       stat: stats.totalResponses,
       statLabel: 'Responses',
     },
+    {
+      title: 'Excel Upload',
+      description: 'Upload targets & sales data from Excel',
+      icon: 'upload',
+      route: '/admin/excel-upload',
+      color: '#00BCD4',
+      stat: null,
+      statLabel: 'Import',
+    },
   ];
 
   return (
