@@ -407,13 +407,13 @@ export default function ReviewForm() {
                           const opts = [{l:'Excellent',m:mx},{l:'Very Good',m:Math.round((mx-st)*10)/10},{l:'Good',m:Math.round((mx-st*2)*10)/10},{l:'Average',m:Math.round((mx-st*3)*10)/10},{l:'Poor',m:Math.round(st*10)/10}];
                           return opts.map(opt => (
                             <TouchableOpacity key={opt.l} onPress={() => handleReviewerAnswerChange(question.question_id, opt.l)}
-                              style={{paddingVertical:4,paddingHorizontal:6,borderRadius:4,marginBottom:2,flexDirection:'row',justifyContent:'space-between',
+                              style={{paddingVertical:6,paddingHorizontal:8,borderRadius:6,marginBottom:3,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
                                 backgroundColor: reviewerAnswers[question.question_id]===opt.l ? Colors.primary : Colors.background,
                                 borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.l ? Colors.primary : Colors.border}}>
-                              <Text style={{fontSize:9,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
+                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
                                 {opt.l}
                               </Text>
-                              <Text style={{fontSize:8,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.textSecondary}}>
+                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.primary,fontWeight:'bold'}}>
                                 {opt.m}
                               </Text>
                             </TouchableOpacity>
@@ -426,13 +426,13 @@ export default function ReviewForm() {
                           const calcMarks = ((parseFloat(opt.marks)||0)/100*(question.max_marks||10)).toFixed(1);
                           return (
                             <TouchableOpacity key={opt.label} onPress={() => handleReviewerAnswerChange(question.question_id, opt.label)}
-                              style={{paddingVertical:4,paddingHorizontal:6,borderRadius:4,marginBottom:2,flexDirection:'row',justifyContent:'space-between',
+                              style={{paddingVertical:6,paddingHorizontal:8,borderRadius:6,marginBottom:3,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
                                 backgroundColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.background,
                                 borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.border}}>
-                              <Text style={{fontSize:9,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
+                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
                                 {opt.label}
                               </Text>
-                              <Text style={{fontSize:8,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textSecondary}}>
+                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.primary,fontWeight:'bold'}}>
                                 {calcMarks}
                               </Text>
                             </TouchableOpacity>
