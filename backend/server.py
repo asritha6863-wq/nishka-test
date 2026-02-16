@@ -3503,8 +3503,15 @@ async def download_template(template_type: str):
         ws.append(["employee_id", "branch_id", "days_present", "days_absent", "late_days"])
         ws.append(["EMP001", "BR001", 26, 2, 1])
         ws.append(["EMP002", "BR001", 24, 4, 3])
+    elif template_type == "incentive":
+        ws.title = "Incentive"
+        ws.append(["employee_id", "branch_id", "category", "incentive_amount", "incentive_type"])
+        ws.append(["EMP001", "BR001", "gold", 5000, "sales"])
+        ws.append(["EMP001", "BR001", "diamond", 3000, "sales"])
+        ws.append(["EMP002", "BR001", "gold", 4000, "sales"])
+        ws.append(["MGR001", "BR001", "", 2000, "performance"])
     else:
-        raise HTTPException(status_code=400, detail="Invalid template type. Use 'targets', 'sales', or 'attendance'")
+        raise HTTPException(status_code=400, detail="Invalid template type. Use 'targets', 'sales', 'attendance', or 'incentive'")
     
     output = io.BytesIO()
     wb.save(output)
