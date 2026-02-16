@@ -3615,6 +3615,62 @@ async def get_consolidated_report(form_id: str = None):
     return report
 
 
+
+@api_router.get("/reports/submission-status/{form_id}")
+async def get_submission_status(form_id: str):
+    """Get who submitted and who is pending for a published form"""
+    # Get all assignments for this form
+    assignments = await db.form_assignments.find({"form_id": form_id}).to_list(1000)
+    
+    submitted = []
+    pending = []
+    
+    for a in assignments:
+        emp_id = a.get("assigned_to")
+        emp = await db.users.find_one({"employee_id": emp_id}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "department": 1})
+        if not emp:
+            continue
+        
+        # Check if employee submitted
+        response = await db.responses.find_one({
+            "form_id": form_id,
+            "employee_id": emp_id,
+            "responder_role": "employee"
+        })
+        
+        if response:
+            submitted.append({
+                "employee_id": emp_id,
+                "name": emp.get("name", ""),
+                "role": emp.get("role", ""),
+                "branch_id": emp.get("branch_id", ""),
+                "department": emp.get("department", ""),
+                "status": response.get("status", "submitted"),
+                "total_score": response.get("total_score", 0),
+                "submitted_at": str(response.get("submitted_at", "")),
+            })
+        else:
+            pending.append({
+                "employee_id": emp_id,
+                "name": emp.get("name", ""),
+                "role": emp.get("role", ""),
+                "branch_id": emp.get("branch_id", ""),
+                "department": emp.get("department", ""),
+            })
+    
+    form = await db.forms.find_one({"form_id": form_id}, {"_id": 0, "form_id": 1, "title": 1})
+    
+    return {
+        "form_id": form_id,
+        "form_title": form.get("title", "") if form else "",
+        "total_assigned": len(assignments),
+        "total_submitted": len(submitted),
+        "total_pending": len(pending),
+        "submitted": submitted,
+        "pending": pending,
+    }
+
+
 # Serve the web portal
 @api_router.get("/portal", response_class=HTMLResponse)
 async def serve_portal():
