@@ -16,6 +16,11 @@ import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
+interface CustomOption {
+  label: string;
+  marks: string;
+}
+
 interface Question {
   question_text: string;
   question_type: string;
@@ -25,6 +30,7 @@ interface Question {
   is_mandatory: boolean;
   rating_scale?: string;
   options?: string[];
+  custom_options?: CustomOption[];
 }
 
 type SuccessState = {
