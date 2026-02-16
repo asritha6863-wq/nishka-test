@@ -247,6 +247,34 @@ export default function AdminSettings() {
             <Text style={styles.dangerButtonText}>Reset Entire Database</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Delete Individual Forms */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Delete Individual Forms</Text>
+          {forms.length === 0 ? (
+            <Text style={{ color: Colors.textSecondary, textAlign: 'center', padding: 20 }}>No forms found</Text>
+          ) : (
+            forms.map((form: any) => (
+              <View key={form.form_id} style={styles.formDeleteRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formDeleteTitle}>{form.title}</Text>
+                  <Text style={styles.formDeleteSub}>{form.form_type} | {form.status} | {form.questions?.length || 0} questions</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.formDeleteBtn}
+                  onPress={() => deleteForm(form.form_id, form.title)}
+                  disabled={deleting === form.form_id}
+                >
+                  {deleting === form.form_id ? (
+                    <ActivityIndicator size="small" color={Colors.white} />
+                  ) : (
+                    <Text style={{ color: Colors.white, fontSize: 12, fontWeight: '600' }}>🗑️ Delete</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ))
+          )}
+        </View>
       </ScrollView>
 
       {/* Branch Modal */}
