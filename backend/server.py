@@ -3498,8 +3498,13 @@ async def download_template(template_type: str):
         ws.append(["EMP001", "BR001", "gold", 450000])
         ws.append(["EMP001", "BR001", "diamond", 280000])
         ws.append(["EMP002", "BR001", "gold", 380000])
+    elif template_type == "attendance":
+        ws.title = "Attendance"
+        ws.append(["employee_id", "branch_id", "days_present", "days_absent", "late_days"])
+        ws.append(["EMP001", "BR001", 26, 2, 1])
+        ws.append(["EMP002", "BR001", 24, 4, 3])
     else:
-        raise HTTPException(status_code=400, detail="Invalid template type. Use 'targets' or 'sales'")
+        raise HTTPException(status_code=400, detail="Invalid template type. Use 'targets', 'sales', or 'attendance'")
     
     output = io.BytesIO()
     wb.save(output)
@@ -3514,9 +3519,55 @@ async def download_template(template_type: str):
 @api_router.get("/excel/uploaded-data")
 async def get_uploaded_data(data_type: str = "targets", month: int = 1, year: int = 2026):
     """Get uploaded targets or sales data"""
-    collection = db.sales_targets if data_type == "targets" else db.sales_data
+    if data_type == "targets":
+        collection = db.sales_targets
+    elif data_type == "attendance":
+        collection = db.attendance_data
+    else:
+        collection = db.sales_data
     data = await collection.find({"month": month, "year": year}, {"_id": 0}).to_list(1000)
     return data
+
+@api_router.post("/excel/upload-attendance")
+async def upload_attendance_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):
+    """Upload attendance from Excel. Columns: employee_id, branch_id, days_present, days_absent, late_days"""
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents))
+        ws = wb.active
+        headers = [cell.value.lower().strip() if cell.value else '' for cell in ws[1]]
+        rows_processed = 0
+        errors = []
+        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            row_data = dict(zip(headers, row))
+            emp_id = str(row_data.get('employee_id', '')).strip()
+            if not emp_id:
+                errors.append(f"Row {row_idx}: Missing employee_id")
+                continue
+            await db.attendance_data.update_one(
+                {"employee_id": emp_id, "month": month, "year": year},
+                {"$set": {
+                    "employee_id": emp_id,
+                    "branch_id": str(row_data.get('branch_id', '')).strip(),
+                    "days_present": int(row_data.get('days_present', 0) or 0),
+                    "days_absent": int(row_data.get('days_absent', 0) or 0),
+                    "late_days": int(row_data.get('late_days', 0) or 0),
+                    "month": month, "year": year,
+                    "updated_at": datetime.utcnow()
+                }},
+                upsert=True
+            )
+            rows_processed += 1
+        return {"message": f"Attendance uploaded: {rows_processed} rows processed", "errors": errors}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
+
+# Serve the web portal
+@api_router.get("/portal", response_class=HTMLResponse)
+async def serve_portal():
+    """Serve the data management web portal"""
+    with open(os.path.join(os.path.dirname(__file__), "static", "portal.html"), "r") as f:
+        return HTMLResponse(content=f.read())
 
 
 # Include the router
