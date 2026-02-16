@@ -79,6 +79,15 @@ export default function ReviewForm() {
       const employeeRes = await api.get(`/users/${employeeId || responseRes.data.employee_id}`);
       setEmployeeInfo(employeeRes.data);
 
+      // Load previous reviews (manager review for director, etc.)
+      try {
+        const reviewsRes = await api.get(`/responses/${responseId}/reviews`);
+        const mgrReview = (reviewsRes.data || []).find((r: any) => r.reviewer_role === 'manager');
+        if (mgrReview) setManagerReview(mgrReview);
+      } catch (e) {
+        console.log('[ReviewForm] No previous reviews found');
+      }
+
       // Initialize reviewer answers with employee's answers
       const initialAnswers: Record<string, any> = {};
       (responseRes.data.answers || []).forEach((a: any) => {
