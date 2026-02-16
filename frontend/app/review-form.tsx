@@ -134,7 +134,8 @@ export default function ReviewForm() {
         total += marksMap[reviewerAnswers[q.question_id]] || 0;
       } else if (q.question_type === 'custom_choice') {
         const opt = (q.custom_options || []).find((o: any) => o.label === reviewerAnswers[q.question_id]);
-        total += opt ? (parseFloat(opt.marks) || 0) : 0;
+        const pct = opt ? (parseFloat(opt.marks) || 0) : 0;
+        total += (pct / 100) * maxMarks;
       }
     });
     return Math.round(total * 10) / 10;
