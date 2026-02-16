@@ -3572,6 +3572,44 @@ async def upload_attendance_excel(file: UploadFile = File(...), month: int = 1, 
         raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
 
 
+@api_router.post("/excel/upload-incentive")
+async def upload_incentive_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):
+    """Upload incentive data from Excel. Columns: employee_id, branch_id, category, incentive_amount, incentive_type"""
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents))
+        ws = wb.active
+        headers = [cell.value.lower().strip() if cell.value else '' for cell in ws[1]]
+        rows_processed = 0
+        errors = []
+        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            row_data = dict(zip(headers, row))
+            emp_id = str(row_data.get('employee_id', '')).strip()
+            if not emp_id:
+                errors.append(f"Row {row_idx}: Missing employee_id")
+                continue
+            category = str(row_data.get('category', '')).strip().lower()
+            incentive_type = str(row_data.get('incentive_type', 'sales')).strip().lower()
+            await db.incentive_data.update_one(
+                {"employee_id": emp_id, "category": category, "incentive_type": incentive_type, "month": month, "year": year},
+                {"$set": {
+                    "employee_id": emp_id,
+                    "branch_id": str(row_data.get('branch_id', '')).strip(),
+                    "category": category,
+                    "incentive_amount": float(row_data.get('incentive_amount', 0) or 0),
+                    "incentive_type": incentive_type,
+                    "month": month, "year": year,
+                    "updated_at": datetime.utcnow()
+                }},
+                upsert=True
+            )
+            rows_processed += 1
+        return {"message": f"Incentive uploaded: {rows_processed} rows processed", "errors": errors}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
+
+
+
 @api_router.get("/reports/consolidated")
 async def get_consolidated_report(form_id: str = None):
     """Get consolidated report - all submissions with employee, manager, director scores"""
