@@ -132,6 +132,9 @@ export default function ReviewForm() {
           'Poor': Math.round(step * 10) / 10,
         };
         total += marksMap[reviewerAnswers[q.question_id]] || 0;
+      } else if (q.question_type === 'custom_choice') {
+        const opt = (q.custom_options || []).find((o: any) => o.label === reviewerAnswers[q.question_id]);
+        total += opt ? (parseFloat(opt.marks) || 0) : 0;
       }
     });
     return Math.round(total * 10) / 10;
