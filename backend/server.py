@@ -1161,10 +1161,30 @@ async def update_form(form_id: str, update_data: FormUpdate):
 
 @api_router.delete("/forms/{form_id}")
 async def delete_form(form_id: str):
+    # Delete the form
     result = await db.forms.delete_one({"form_id": form_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Form not found")
-    return {"message": "Form deleted successfully"}
+    
+    # Delete all related data
+    # Get response_ids first for review cleanup
+    responses = await db.responses.find({"form_id": form_id}, {"response_id": 1}).to_list(1000)
+    response_ids = [r.get("response_id") for r in responses if r.get("response_id")]
+    
+    # Delete reviews for these responses
+    if response_ids:
+        await db.reviews.delete_many({"response_id": {"$in": response_ids}})
+    
+    # Delete responses
+    await db.responses.delete_many({"form_id": form_id})
+    
+    # Delete assignments
+    await db.form_assignments.delete_many({"form_id": form_id})
+    
+    # Delete questions
+    await db.questions.delete_many({"form_id": form_id})
+    
+    return {"message": "Form and all related data deleted successfully"}
 
 @api_router.get("/forms/{form_id}/questions")
 async def get_form_questions(form_id: str):
