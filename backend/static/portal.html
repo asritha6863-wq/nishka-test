@@ -500,6 +500,91 @@ function apiDocsPage() {
     </div>`;
 }
 
+
+async function renderStoreRanking(c) {
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading store rankings...</p>';
+  try {
+    const res = await fetch(API+'/reports/store-ranking');
+    const data = await res.json();
+    if(!data.length) { c.innerHTML = '<div class="card"><p style="text-align:center;color:#999">No data yet. Upload sales data or complete assessments first.</p></div>'; return; }
+    const maxScore = Math.max(...data.map(d=>d.avg_score), 1);
+    let html = '<div class="card"><h3>All Stores Ranking - Performance Comparison</h3>';
+    // Visual bar chart
+    html += '<div style="margin:20px 0">';
+    data.forEach((s,i) => {
+      const pct = (s.avg_score/maxScore)*100;
+      const colors = ['#4CAF50','#8BC34A','#FFC107','#FF9800','#F44336'];
+      const color = colors[Math.min(i, colors.length-1)];
+      html += '<div style="display:flex;align-items:center;margin-bottom:12px">';
+      html += '<div style="width:30px;text-align:center;font-size:20px;font-weight:800;color:'+color+'">#'+s.rank+'</div>';
+      html += '<div style="width:120px;padding:0 8px"><strong>'+s.branch_name+'</strong><br><span style="font-size:11px;color:#999">'+s.director_name+'</span></div>';
+      html += '<div style="flex:1;background:#f0f0f0;border-radius:8px;height:32px;overflow:hidden"><div style="width:'+pct+'%;background:'+color+';height:100%;border-radius:8px;display:flex;align-items:center;justify-content:flex-end;padding-right:8px"><span style="color:#fff;font-weight:bold;font-size:13px">'+s.avg_score+'</span></div></div>';
+      html += '<div style="width:80px;text-align:center;font-size:11px;color:#666">'+s.submissions+' reviews</div>';
+      html += '</div>';
+    });
+    html += '</div>';
+    // Table
+    html += '<table><tr><th>Rank</th><th>Store</th><th>Director</th><th>Employees</th><th>Submissions</th><th>Avg Score</th></tr>';
+    data.forEach(s => {
+      html += '<tr><td style="text-align:center;font-weight:bold">#'+s.rank+'</td><td><strong>'+s.branch_name+'</strong></td><td>'+s.director_name+'</td><td>'+s.total_employees+'</td><td>'+s.submissions+'</td><td style="font-weight:bold;color:#C04365">'+s.avg_score+'</td></tr>';
+    });
+    html += '</table></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+}
+
+async function renderEmployeePositions(c) {
+  c.innerHTML = '<div class="card"><h3>Employee Positions by Store</h3><div class="form-row"><div class="form-group"><label>Select Store</label><select id="pos-branch" onchange="loadPositions()"><option value="">Loading...</option></select></div></div><div id="positions-data"><p style="color:#999;text-align:center;padding:20px">Select a store</p></div></div>';
+  try {
+    const res = await fetch(API+'/branches');
+    const branches = await res.json();
+    const sel = document.getElementById('pos-branch');
+    sel.innerHTML = '<option value="">-- Select Store --</option>';
+    branches.forEach(b => sel.innerHTML += '<option value="'+b.branch_id+'">'+b.name+'</option>');
+  } catch(e) {}
+}
+
+async function loadPositions() {
+  const bid = document.getElementById('pos-branch')?.value;
+  const div = document.getElementById('positions-data');
+  if(!bid) return;
+  div.innerHTML = '<p style="text-align:center;padding:20px;color:#999">Loading...</p>';
+  try {
+    const res = await fetch(API+'/reports/employee-positions/'+bid);
+    const data = await res.json();
+    if(!data.length) { div.innerHTML = '<p style="color:#999;text-align:center">No employees in this store</p>'; return; }
+    const maxScore = Math.max(...data.map(d=>d.avg_score), 1);
+    let html = '<table><tr><th>Rank</th><th>Employee</th><th>Role</th><th>Submissions</th><th>Avg Score</th><th>Performance</th></tr>';
+    data.forEach(p => {
+      const pct = maxScore > 0 ? (p.avg_score/maxScore)*100 : 0;
+      const color = pct >= 80 ? '#4CAF50' : pct >= 60 ? '#FFC107' : pct >= 40 ? '#FF9800' : '#F44336';
+      html += '<tr><td style="text-align:center;font-weight:bold">#'+p.rank+'</td><td><strong>'+p.name+'</strong><br><span style="font-size:11px;color:#999">'+p.employee_id+'</span></td><td><span style="background:#F8E8EC;color:#C04365;padding:2px 6px;border-radius:4px;font-size:10px">'+p.role.toUpperCase()+'</span></td><td>'+p.submissions+'</td><td style="font-weight:bold">'+p.avg_score+'</td><td><div style="background:#f0f0f0;border-radius:4px;height:16px;width:100px"><div style="width:'+pct+'%;background:'+color+';height:100%;border-radius:4px"></div></div></td></tr>';
+    });
+    html += '</table>';
+    div.innerHTML = html;
+  } catch(e) { div.innerHTML = '<p style="color:red">Error: '+e.message+'</p>'; }
+}
+
+async function renderHRCompleted(c) {
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading completed reviews...</p>';
+  try {
+    const res = await fetch(API+'/reports/hr-completed');
+    const data = await res.json();
+    let html = '<div class="card"><h3>Completed & Approved Reviews ('+data.length+')</h3>';
+    if(!data.length) { html += '<p style="color:#999;text-align:center">No completed reviews yet</p>'; }
+    else {
+      html += '<div style="overflow-x:auto"><table><tr><th>#</th><th>Employee</th><th>Branch</th><th>Form</th><th>Self</th><th>Manager</th><th>Director</th><th>Final</th><th>Approved</th></tr>';
+      data.forEach((r,i) => {
+        html += '<tr><td>'+(i+1)+'</td><td><strong>'+r.employee_name+'</strong><br><span style="font-size:11px;color:#999">'+r.employee_id+'</span></td><td>'+(r.branch_id||'-')+'</td><td>'+r.form_title+'</td><td style="text-align:center">'+r.self_score+'</td><td style="text-align:center;color:#FF9800;font-weight:bold">'+(r.manager_score??'-')+'</td><td style="text-align:center;color:#2196F3;font-weight:bold">'+(r.director_score??'-')+'</td><td style="text-align:center;color:#4CAF50;font-weight:bold">'+(r.final_score??'-')+'</td><td style="font-size:11px">'+r.approved_at.split('.')[0]+'</td></tr>';
+      });
+      html += '</table></div>';
+    }
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+}
+
+
 function settingsPage() {
   return `
     <div class="card"><h3>System Settings</h3>
