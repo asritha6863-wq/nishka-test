@@ -183,6 +183,8 @@ async function renderPage(page) {
     case 'categories': c.innerHTML = categoriesPage(); break;
     case 'api-config': c.innerHTML = apiConfigPage(); break;
     case 'api-docs': c.innerHTML = apiDocsPage(); break;
+    case 'forms': await renderForms(c); break;
+    case 'scores': await renderScores(c); break;
     case 'settings': c.innerHTML = settingsPage(); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
