@@ -292,6 +292,13 @@ async function loadTrackForms() {
   } catch(e) {}
 }
 
+function downloadSubmissions() {
+  const formId = document.getElementById('track-form')?.value;
+  if(!formId) { alert('Select a form first'); return; }
+  window.open(API+'/reports/download-submissions/'+formId, '_blank');
+}
+
+
 async function loadSubmissionStatus() {
   const formId = document.getElementById('track-form')?.value;
   const div = document.getElementById('submission-status');
