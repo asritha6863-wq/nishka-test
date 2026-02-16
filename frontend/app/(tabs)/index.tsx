@@ -45,6 +45,8 @@ export default function Home() {
   const [totalRetailSales, setTotalRetailSales] = useState<any>(null);
   const [hrDashboard, setHrDashboard] = useState<any>(null);
   const [categoryBreakdown, setCategoryBreakdown] = useState<any>(null);
+  const [storeRanking, setStoreRanking] = useState<any[]>([]);
+  const [employeePositions, setEmployeePositions] = useState<any[]>([]);
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
