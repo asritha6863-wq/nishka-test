@@ -174,7 +174,7 @@ async function renderPage(page) {
   switch(page) {
     case 'dashboard': c.innerHTML = await dashboardPage(); break;
     case 'upload': c.innerHTML = uploadPage(); break;
-    case 'reports': c.innerHTML = reportsPage(); break;
+    case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
     case 'users': await renderUsers(c); break;
     case 'branches': await renderBranches(c); break;
     case 'departments': await renderDepartments(c); break;
