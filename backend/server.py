@@ -3736,14 +3736,19 @@ async def download_submissions_excel(form_id: str):
         reviews = []
         mgr_score = None
         dir_score = None
+        mgr_comments = ""
+        dir_comments = ""
         if response:
             reviews = await db.reviews.find({"response_id": response.get("response_id")}).to_list(10)
             mgr_rev = next((r for r in reviews if r.get("reviewer_role") == "manager"), None)
             dir_rev = next((r for r in reviews if r.get("reviewer_role") == "director"), None)
             mgr_score = mgr_rev.get("reviewer_total_score") if mgr_rev else None
+            mgr_comments = mgr_rev.get("reviewer_comments", "") if mgr_rev else ""
             dir_score = dir_rev.get("reviewer_total_score") if dir_rev else None
+            dir_comments = dir_rev.get("reviewer_comments", "") if dir_rev else ""
         
         status = response.get("status", "PENDING") if response else "PENDING"
+        emp_comments = response.get("comments", "") if response else ""
         
         row_data = [
             row_num - 1,
@@ -3765,6 +3770,9 @@ async def download_submissions_excel(form_id: str):
             mgr_score if mgr_score is not None else "",
             dir_score if dir_score is not None else "",
             response.get("final_score", "") if response else "",
+            emp_comments,
+            mgr_comments,
+            dir_comments,
         ])
         
         for col, val in enumerate(row_data, 1):
