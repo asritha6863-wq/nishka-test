@@ -658,6 +658,47 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     marginLeft: 8,
   },
+  choiceOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 6,
+    backgroundColor: Colors.cardBackground,
+  },
+  choiceSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryLight,
+  },
+  choiceRadio: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: Colors.border,
+    marginRight: 10,
+  },
+  choiceRadioSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary,
+  },
+  choiceLabel: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textPrimary,
+    fontWeight: '500',
+  },
+  choiceLabelSelected: {
+    color: Colors.primary,
+    fontWeight: '700',
+  },
+  choiceMarks: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+  },
   textInput: {
     backgroundColor: Colors.background,
     borderWidth: 1,
