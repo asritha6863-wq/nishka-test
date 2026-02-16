@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nishka Jewellery - Data Management Portal</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#FDF5F7;color:#1A1A1A;min-height:100vh}
+.header{background:#C04365;color:#fff;padding:20px 40px;display:flex;align-items:center;justify-content:space-between}
+.header h1{font-size:22px;font-weight:700}
+.header .subtitle{font-size:13px;opacity:0.8;margin-top:2px}
+.header .badge{background:rgba(255,255,255,0.2);padding:4px 12px;border-radius:20px;font-size:12px}
+.container{max-width:1200px;margin:0 auto;padding:30px 20px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:30px}
+@media(max-width:768px){.grid{grid-template-columns:1fr}}
+.card{background:#fff;border-radius:16px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,0.06);border:1px solid #F0D4DB}
+.card h2{font-size:18px;font-weight:700;margin-bottom:6px;color:#C04365}
+.card p{font-size:13px;color:#666;margin-bottom:16px}
+.card .columns{background:#F8E8EC;padding:8px 12px;border-radius:6px;font-size:12px;color:#C04365;font-weight:600;margin-bottom:16px}
+.period-row{display:flex;gap:12px;margin-bottom:16px}
+.period-row label{font-size:13px;color:#666;display:block;margin-bottom:4px}
+.period-row input{width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:8px;font-size:16px;text-align:center;font-weight:bold}
+.btn-row{display:flex;gap:10px}
+.btn{flex:1;padding:12px;border:none;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:opacity 0.2s}
+.btn:hover{opacity:0.85}
+.btn-template{background:#fff;border:1px solid #F0D4DB;color:#1A1A1A}
+.btn-upload{background:#C04365;color:#fff}
+.btn-sales{background:#4CAF50;color:#fff}
+.btn-attendance{background:#2196F3;color:#fff}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+input[type="file"]{display:none}
+.file-label{flex:1;padding:12px;border:2px dashed #F0D4DB;border-radius:10px;text-align:center;cursor:pointer;font-size:13px;color:#666;transition:all 0.2s}
+.file-label:hover{border-color:#C04365;background:#F8E8EC}
+.file-label.has-file{border-color:#4CAF50;background:#E8F5E9;color:#2E7D32}
+.result{margin-top:16px;padding:12px;border-radius:8px;font-size:13px;display:none}
+.result.success{display:block;background:#E8F5E9;color:#2E7D32;border:1px solid #4CAF50}
+.result.error{display:block;background:#FFEBEE;color:#C62828;border:1px solid #F44336}
+.data-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+.data-table th{background:#F8E8EC;color:#C04365;padding:10px;text-align:left;font-weight:600;border-bottom:2px solid #F0D4DB}
+.data-table td{padding:8px 10px;border-bottom:1px solid #F0D4DB}
+.data-table tr:hover{background:#FDF5F7}
+.api-section{margin-top:30px}
+.api-card{background:#1A1A1A;color:#E0E0E0;border-radius:12px;padding:20px;font-family:monospace;font-size:13px;line-height:1.8}
+.api-card .method{color:#4CAF50;font-weight:bold}
+.api-card .url{color:#64B5F6}
+.api-card .desc{color:#999;font-style:italic}
+.info-box{background:#E3F2FD;border:1px solid #BBDEFB;border-radius:10px;padding:16px;margin-top:20px;font-size:13px;color:#1565C0;line-height:1.8}
+.tab-bar{display:flex;gap:4px;margin-bottom:24px;background:#fff;padding:4px;border-radius:12px;border:1px solid #F0D4DB}
+.tab{flex:1;padding:12px;text-align:center;border-radius:8px;cursor:pointer;font-size:14px;font-weight:600;color:#666;transition:all 0.2s}
+.tab.active{background:#C04365;color:#fff}
+.tab:hover:not(.active){background:#F8E8EC}
+.stats-row{display:flex;gap:16px;margin-bottom:24px}
+.stat-card{flex:1;background:#fff;border-radius:12px;padding:16px;text-align:center;border:1px solid #F0D4DB}
+.stat-card .num{font-size:28px;font-weight:800;color:#C04365}
+.stat-card .label{font-size:12px;color:#666;margin-top:4px}
+.loading{display:inline-block;width:16px;height:16px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>Nishka Jewellery - Data Portal</h1>
+    <div class="subtitle">Upload Targets, Sales & Attendance Data</div>
+  </div>
+  <span class="badge">Temporary - Until ERP/HRMS Integration</span>
+</div>
+
+<div class="container">
+  <!-- Tabs -->
+  <div class="tab-bar">
+    <div class="tab active" onclick="switchTab('upload')">Upload Data</div>
+    <div class="tab" onclick="switchTab('view')">View Data</div>
+    <div class="tab" onclick="switchTab('api')">API Reference</div>
+  </div>
+
+  <!-- Upload Tab -->
+  <div id="tab-upload">
+    <div class="stats-row" id="stats-row"></div>
+    
+    <div class="grid">
+      <!-- Upload Targets -->
+      <div class="card">
+        <h2>Upload Targets</h2>
+        <p>Upload monthly employee targets per category (Gold, Diamond, etc.)</p>
+        <div class="columns">Columns: employee_id, branch_id, category, target_amount</div>
+        <div class="period-row">
+          <div style="flex:1"><label>Month</label><input type="number" id="target-month" min="1" max="12" value=""></div>
+          <div style="flex:1"><label>Year</label><input type="number" id="target-year" min="2024" max="2030" value=""></div>
+        </div>
+        <div class="btn-row" style="margin-bottom:12px">
+          <button class="btn btn-template" onclick="downloadTemplate('targets')">⬇️ Download Template</button>
+        </div>
+        <label class="file-label" id="target-file-label" for="target-file">📂 Click to select Targets Excel file</label>
+        <input type="file" id="target-file" accept=".xlsx,.xls" onchange="fileSelected('target')">
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-upload" id="target-upload-btn" onclick="uploadFile('targets')" disabled>📤 Upload Targets</button>
+        </div>
+        <div class="result" id="target-result"></div>
+      </div>
+
+      <!-- Upload Sales -->
+      <div class="card">
+        <h2>Upload Sales Data</h2>
+        <p>Upload actual sales achieved by employees</p>
+        <div class="columns">Columns: employee_id, branch_id, category, sales_amount</div>
+        <div class="period-row">
+          <div style="flex:1"><label>Month</label><input type="number" id="sales-month" min="1" max="12" value=""></div>
+          <div style="flex:1"><label>Year</label><input type="number" id="sales-year" min="2024" max="2030" value=""></div>
+        </div>
+        <div class="btn-row" style="margin-bottom:12px">
+          <button class="btn btn-template" onclick="downloadTemplate('sales')">⬇️ Download Template</button>
+        </div>
+        <label class="file-label" id="sales-file-label" for="sales-file">📂 Click to select Sales Excel file</label>
+        <input type="file" id="sales-file" accept=".xlsx,.xls" onchange="fileSelected('sales')">
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-sales" id="sales-upload-btn" onclick="uploadFile('sales')" disabled>📤 Upload Sales</button>
+        </div>
+        <div class="result" id="sales-result"></div>
+      </div>
+
+      <!-- Upload Attendance -->
+      <div class="card">
+        <h2>Upload Attendance</h2>
+        <p>Upload employee attendance data from HRMS</p>
+        <div class="columns">Columns: employee_id, branch_id, days_present, days_absent, late_days</div>
+        <div class="period-row">
+          <div style="flex:1"><label>Month</label><input type="number" id="attendance-month" min="1" max="12" value=""></div>
+          <div style="flex:1"><label>Year</label><input type="number" id="attendance-year" min="2024" max="2030" value=""></div>
+        </div>
+        <div class="btn-row" style="margin-bottom:12px">
+          <button class="btn btn-template" onclick="downloadTemplate('attendance')">⬇️ Download Template</button>
+        </div>
+        <label class="file-label" id="attendance-file-label" for="attendance-file">📂 Click to select Attendance Excel file</label>
+        <input type="file" id="attendance-file" accept=".xlsx,.xls" onchange="fileSelected('attendance')">
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-attendance" id="attendance-upload-btn" onclick="uploadFile('attendance')" disabled>📤 Upload Attendance</button>
+        </div>
+        <div class="result" id="attendance-result"></div>
+      </div>
+
+      <!-- Info -->
+      <div class="card">
+        <h2>How It Works</h2>
+        <div class="info-box">
+          <strong>Steps:</strong><br>
+          1. Download the Excel template for the data type<br>
+          2. Fill in the data following the column format<br>
+          3. Select month and year<br>
+          4. Upload the filled Excel file<br>
+          5. Existing data for same employee+category+month gets updated<br><br>
+          <strong>Categories:</strong> gold, diamond, precia, uncut, platinum, silver, scheme, leads, google_reviews<br><br>
+          <em>This portal is temporary until ERP/HRMS API integration is complete.</em>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- View Data Tab -->
+  <div id="tab-view" style="display:none">
+    <div class="card">
+      <h2>View Uploaded Data</h2>
+      <div class="period-row">
+        <div style="flex:1"><label>Data Type</label><select id="view-type" style="width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:8px;font-size:14px"><option value="targets">Targets</option><option value="sales">Sales</option><option value="attendance">Attendance</option></select></div>
+        <div style="flex:1"><label>Month</label><input type="number" id="view-month" min="1" max="12" value=""></div>
+        <div style="flex:1"><label>Year</label><input type="number" id="view-year" min="2024" max="2030" value=""></div>
+        <div style="flex:1;display:flex;align-items:flex-end"><button class="btn btn-upload" onclick="loadData()" style="width:100%">🔍 Load</button></div>
+      </div>
+      <div id="data-display"></div>
+    </div>
+  </div>
+
+  <!-- API Tab -->
+  <div id="tab-api" style="display:none">
+    <div class="card">
+      <h2>API Reference for ERP/HRMS Team</h2>
+      <p>Use these APIs to integrate with your ERP and HRMS systems</p>
+      <div class="api-card">
+        <span class="method">POST</span> <span class="url">/api/excel/upload-targets?month=2&year=2026</span><br>
+        <span class="desc">Upload targets Excel file (multipart/form-data, field: file)</span><br><br>
+        <span class="method">POST</span> <span class="url">/api/excel/upload-sales?month=2&year=2026</span><br>
+        <span class="desc">Upload sales data Excel file</span><br><br>
+        <span class="method">POST</span> <span class="url">/api/excel/upload-attendance?month=2&year=2026</span><br>
+        <span class="desc">Upload attendance Excel file</span><br><br>
+        <span class="method">GET</span> <span class="url">/api/excel/template/targets</span><br>
+        <span class="desc">Download targets Excel template</span><br><br>
+        <span class="method">GET</span> <span class="url">/api/excel/template/sales</span><br>
+        <span class="desc">Download sales Excel template</span><br><br>
+        <span class="method">GET</span> <span class="url">/api/excel/template/attendance</span><br>
+        <span class="desc">Download attendance Excel template</span><br><br>
+        <span class="method">GET</span> <span class="url">/api/excel/uploaded-data?data_type=targets&month=2&year=2026</span><br>
+        <span class="desc">Get uploaded data as JSON</span><br><br>
+        <span class="method">GET</span> <span class="url">/api/users</span><br>
+        <span class="desc">Get all employees list</span><br><br>
+        <span class="method">GET</span> <span class="url">/api/branches</span><br>
+        <span class="desc">Get all branches</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = window.location.origin + '/api';
+const now = new Date();
+document.querySelectorAll('input[type="number"]').forEach(el => {
+  if(el.id.includes('month')) el.value = now.getMonth()+1;
+  if(el.id.includes('year')) el.value = now.getFullYear();
+});
+
+function switchTab(tab) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('[id^="tab-"]').forEach(t => t.style.display = 'none');
+  event.target.classList.add('active');
+  document.getElementById('tab-'+tab).style.display = 'block';
+  if(tab==='view') loadData();
+}
+
+function downloadTemplate(type) {
+  window.open(API+'/excel/template/'+type, '_blank');
+}
+
+function fileSelected(type) {
+  const input = document.getElementById(type+'-file');
+  const label = document.getElementById(type+'-file-label');
+  const btn = document.getElementById(type+'-upload-btn');
+  if(input.files.length > 0) {
+    label.textContent = '✅ ' + input.files[0].name;
+    label.classList.add('has-file');
+    btn.disabled = false;
+  }
+}
+
+async function uploadFile(type) {
+  const input = document.getElementById(type+'-file');
+  const month = document.getElementById(type+'-month').value;
+  const year = document.getElementById(type+'-year').value;
+  const result = document.getElementById(type+'-result');
+  const btn = document.getElementById(type+'-upload-btn');
+  
+  if(!input.files.length) return;
+  
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading"></span> Uploading...';
+  
+  const formData = new FormData();
+  formData.append('file', input.files[0]);
+  
+  try {
+    const endpoint = type === 'attendance' ? 'upload-attendance' : 'upload-'+type;
+    const res = await fetch(API+'/excel/'+endpoint+'?month='+month+'&year='+year, {method:'POST', body:formData});
+    const data = await res.json();
+    if(res.ok) {
+      result.className = 'result success';
+      result.textContent = '✅ ' + data.message + (data.errors?.length ? ' | Warnings: '+data.errors.join(', ') : '');
+    } else {
+      result.className = 'result error';
+      result.textContent = '❌ ' + (data.detail || 'Upload failed');
+    }
+  } catch(e) {
+    result.className = 'result error';
+    result.textContent = '❌ Network error: ' + e.message;
+  }
+  
+  btn.disabled = false;
+  btn.innerHTML = '📤 Upload ' + type.charAt(0).toUpperCase()+type.slice(1);
+}
+
+async function loadData() {
+  const type = document.getElementById('view-type').value;
+  const month = document.getElementById('view-month').value;
+  const year = document.getElementById('view-year').value;
+  const display = document.getElementById('data-display');
+  
+  display.innerHTML = '<p style="text-align:center;padding:20px;color:#666">Loading...</p>';
+  
+  try {
+    const res = await fetch(API+'/excel/uploaded-data?data_type='+type+'&month='+month+'&year='+year);
+    const data = await res.json();
+    
+    if(!data.length) {
+      display.innerHTML = '<p style="text-align:center;padding:20px;color:#999">No data found for this period</p>';
+      return;
+    }
+    
+    const keys = Object.keys(data[0]).filter(k => k !== 'updated_at');
+    let html = '<table class="data-table"><tr>';
+    keys.forEach(k => html += '<th>'+k.replace(/_/g,' ').toUpperCase()+'</th>');
+    html += '</tr>';
+    data.forEach(row => {
+      html += '<tr>';
+      keys.forEach(k => html += '<td>'+(row[k]??'-')+'</td>');
+      html += '</tr>';
+    });
+    html += '</table>';
+    html += '<p style="margin-top:8px;font-size:12px;color:#999">'+data.length+' rows</p>';
+    display.innerHTML = html;
+  } catch(e) {
+    display.innerHTML = '<p style="color:red">Error: '+e.message+'</p>';
+  }
+}
+</script>
+</body>
+</html>
