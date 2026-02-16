@@ -3530,6 +3530,8 @@ async def get_uploaded_data(data_type: str = "targets", month: int = 1, year: in
         collection = db.sales_targets
     elif data_type == "attendance":
         collection = db.attendance_data
+    elif data_type == "incentive":
+        collection = db.incentive_data
     else:
         collection = db.sales_data
     data = await collection.find({"month": month, "year": year}, {"_id": 0}).to_list(1000)
