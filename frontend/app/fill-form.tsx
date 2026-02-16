@@ -81,6 +81,12 @@ export default function FillForm() {
       });
       setAnswers(initialAnswers);
 
+      // Load next approver
+      try {
+        const approverRes = await api.get(`/next-approver/${user?.employee_id}`);
+        setNextApprover(approverRes.data);
+      } catch (e) {}
+
     } catch (error: any) {
       console.error('[FillForm] Error loading form:', error);
       showMessage('error', error?.message || 'Failed to load form');
