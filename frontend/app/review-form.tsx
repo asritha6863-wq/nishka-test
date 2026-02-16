@@ -534,6 +534,14 @@ export default function ReviewForm() {
             </View>
           </View>
 
+          {/* Next Approver */}
+          {nextApprover && getNextStatus() !== 'approved' && (
+            <View style={{backgroundColor:'#E3F2FD',borderRadius:10,padding:14,marginBottom:12,borderWidth:1,borderColor:'#BBDEFB',alignItems:'center'}}>
+              <Text style={{fontSize:12,color:'#1565C0'}}>Next Approval By:</Text>
+              <Text style={{fontSize:16,fontWeight:'bold',color:'#0D47A1',marginTop:4}}>{nextApprover.name} ({nextApprover.role})</Text>
+            </View>
+          )}
+
           {/* Submit Button */}
           <TouchableOpacity 
             style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
