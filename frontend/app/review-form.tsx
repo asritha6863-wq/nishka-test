@@ -324,6 +324,12 @@ export default function ReviewForm() {
                 <Text style={styles.legendText}>Manager</Text>
               </View>
             )}
+            {directorReview && (
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: '#2196F3' }]} />
+                <Text style={styles.legendText}>Director</Text>
+              </View>
+            )}
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: Colors.primary }]} />
               <Text style={styles.legendText}>Your Rating</Text>
