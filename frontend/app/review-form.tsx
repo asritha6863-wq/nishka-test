@@ -113,11 +113,17 @@ export default function ReviewForm() {
   const calculateTotalScore = () => {
     let total = 0;
     questions.forEach(q => {
-      if (q.question_type === 'rating' || q.question_type === 'number') {
-        total += parseFloat(reviewerAnswers[q.question_id]) || 0;
+      const maxMarks = q.max_marks || 10;
+      if (q.question_type === 'scoring') {
+        const achievement = parseFloat(reviewerAnswers[q.question_id]) || 0;
+        total += Math.min((achievement / 100) * maxMarks, maxMarks);
+      } else if (q.question_type === 'rating') {
+        const starValue = parseFloat(reviewerAnswers[q.question_id]) || 0;
+        const scale = q.rating_scale || 5;
+        total += (starValue / scale) * maxMarks;
       }
     });
-    return total;
+    return Math.round(total * 10) / 10;
   };
 
   const getEmployeeAnswer = (questionId: string) => {
