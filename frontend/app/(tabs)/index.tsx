@@ -108,6 +108,18 @@ export default function Home() {
         // Category breakdown for store
         const catRes = await api.get(`/sales/by-category?branch_id=${user.branch_id}&period=${period}`);
         setCategoryBreakdown(catRes.data);
+
+        // Store ranking for director view
+        try {
+          const rankRes = await api.get('/reports/store-ranking');
+          setStoreRanking(rankRes.data);
+        } catch(e) {}
+        
+        // Employee positions in director's store
+        try {
+          const posRes = await api.get(`/reports/employee-positions/${user.branch_id}`);
+          setEmployeePositions(posRes.data);
+        } catch(e) {}
       }
       
       // COO/HOD/Chairman - Total Retail Sales (NOT HR)
@@ -118,6 +130,12 @@ export default function Home() {
         // Category breakdown for all stores
         const catRes = await api.get(`/sales/by-category?period=${period}`);
         setCategoryBreakdown(catRes.data);
+
+        // Store ranking for COO/Chairman
+        try {
+          const rankRes = await api.get('/reports/store-ranking');
+          setStoreRanking(rankRes.data);
+        } catch(e) {}
       }
       
       // HR Dashboard - Organization stats (no sales)
