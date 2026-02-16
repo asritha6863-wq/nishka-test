@@ -343,20 +343,20 @@ export default function FillForm() {
                     )}
                   </View>
                 ) : question.question_type === 'multiple_choice' ? (
-                  /* CHOICE type - Likert scale options */
+                  /* CHOICE type - Excellent=max, VeryGood=max-step, Good, Average, Poor */
                   <View>
                     <Text style={styles.scoringLabel}>Select your rating</Text>
                     {(() => {
                       const maxMarks = question.max_marks || 10;
+                      const step = maxMarks / 5;
                       const options = [
-                        { label: 'Excellent', pct: 100 },
-                        { label: 'Very Good', pct: 80 },
-                        { label: 'Good', pct: 60 },
-                        { label: 'Average', pct: 40 },
-                        { label: 'Poor', pct: 20 },
+                        { label: 'Excellent', marks: maxMarks },
+                        { label: 'Very Good', marks: Math.round((maxMarks - step) * 10) / 10 },
+                        { label: 'Good', marks: Math.round((maxMarks - step * 2) * 10) / 10 },
+                        { label: 'Average', marks: Math.round((maxMarks - step * 3) * 10) / 10 },
+                        { label: 'Poor', marks: Math.round(step * 10) / 10 },
                       ];
                       return options.map(opt => {
-                        const marks = (opt.pct / 100) * maxMarks;
                         const isSelected = answers[question.question_id] === opt.label;
                         return (
                           <TouchableOpacity
@@ -366,7 +366,7 @@ export default function FillForm() {
                           >
                             <View style={[styles.choiceRadio, isSelected && styles.choiceRadioSelected]} />
                             <Text style={[styles.choiceLabel, isSelected && styles.choiceLabelSelected]}>{opt.label}</Text>
-                            <Text style={[styles.choiceMarks, isSelected && styles.choiceLabelSelected]}>{marks.toFixed(0)} marks</Text>
+                            <Text style={[styles.choiceMarks, isSelected && styles.choiceLabelSelected]}>{opt.marks} marks</Text>
                           </TouchableOpacity>
                         );
                       });
