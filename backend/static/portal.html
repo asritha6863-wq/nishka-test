@@ -3,302 +3,400 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Nishka Jewellery - Data Management Portal</title>
+<title>Nishka Jewellery - Admin Portal</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#FDF5F7;color:#1A1A1A;min-height:100vh}
-.header{background:#C04365;color:#fff;padding:20px 40px;display:flex;align-items:center;justify-content:space-between}
-.header h1{font-size:22px;font-weight:700}
-.header .subtitle{font-size:13px;opacity:0.8;margin-top:2px}
-.header .badge{background:rgba(255,255,255,0.2);padding:4px 12px;border-radius:20px;font-size:12px}
-.container{max-width:1200px;margin:0 auto;padding:30px 20px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:30px}
-@media(max-width:768px){.grid{grid-template-columns:1fr}}
-.card{background:#fff;border-radius:16px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,0.06);border:1px solid #F0D4DB}
-.card h2{font-size:18px;font-weight:700;margin-bottom:6px;color:#C04365}
-.card p{font-size:13px;color:#666;margin-bottom:16px}
-.card .columns{background:#F8E8EC;padding:8px 12px;border-radius:6px;font-size:12px;color:#C04365;font-weight:600;margin-bottom:16px}
-.period-row{display:flex;gap:12px;margin-bottom:16px}
-.period-row label{font-size:13px;color:#666;display:block;margin-bottom:4px}
-.period-row input{width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:8px;font-size:16px;text-align:center;font-weight:bold}
-.btn-row{display:flex;gap:10px}
-.btn{flex:1;padding:12px;border:none;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:opacity 0.2s}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#FDF5F7;color:#1A1A1A;display:flex;height:100vh;overflow:hidden}
+
+/* Sidebar */
+.sidebar{width:220px;background:#fff;border-right:1px solid #F0D4DB;display:flex;flex-direction:column;height:100vh;overflow-y:auto;flex-shrink:0}
+.sidebar-logo{padding:20px;border-bottom:1px solid #F0D4DB;text-align:center}
+.sidebar-logo h2{color:#C04365;font-size:18px;font-weight:800;letter-spacing:1px}
+.sidebar-logo span{font-size:9px;color:#C04365;letter-spacing:3px;display:block;margin-top:2px}
+.nav-item{padding:12px 20px;cursor:pointer;font-size:14px;color:#333;border-left:3px solid transparent;transition:all 0.15s;display:flex;align-items:center;justify-content:space-between}
+.nav-item:hover{background:#FDF5F7;color:#C04365}
+.nav-item.active{background:#F8E8EC;color:#C04365;border-left-color:#C04365;font-weight:600}
+.nav-item .arrow{font-size:10px;color:#999;transition:transform 0.2s}
+.nav-item.open .arrow{transform:rotate(90deg)}
+.sub-menu{display:none;background:#FAFAFA}
+.sub-menu.open{display:block}
+.sub-item{padding:10px 20px 10px 36px;cursor:pointer;font-size:13px;color:#666;border-left:3px solid transparent;transition:all 0.15s}
+.sub-item:hover{color:#C04365;background:#FDF5F7}
+.sub-item.active{color:#C04365;font-weight:600;border-left-color:#C04365}
+.sub-item::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:#C04365;margin-right:8px;opacity:0.4}
+.sub-item.active::before{opacity:1}
+
+/* Main Content */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.topbar{background:#C04365;color:#fff;padding:0 30px;height:56px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+.topbar h1{font-size:16px;font-weight:600}
+.topbar .user-info{display:flex;align-items:center;gap:10px;font-size:13px}
+.topbar .avatar{width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:14px}
+.content{flex:1;overflow-y:auto;padding:24px 30px}
+.page-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.page-header h2{font-size:20px;font-weight:700;color:#1A1A1A}
+.page-header .actions{display:flex;gap:8px}
+
+/* Cards */
+.card{background:#fff;border-radius:12px;padding:24px;margin-bottom:20px;border:1px solid #F0D4DB}
+.card h3{font-size:16px;font-weight:700;color:#C04365;margin-bottom:12px}
+.card p{font-size:13px;color:#666;margin-bottom:12px}
+
+/* Buttons */
+.btn{padding:8px 20px;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;transition:opacity 0.2s;display:inline-flex;align-items:center;gap:6px}
 .btn:hover{opacity:0.85}
-.btn-template{background:#fff;border:1px solid #F0D4DB;color:#1A1A1A}
-.btn-upload{background:#C04365;color:#fff}
-.btn-sales{background:#4CAF50;color:#fff}
-.btn-attendance{background:#2196F3;color:#fff}
+.btn-primary{background:#C04365;color:#fff}
+.btn-success{background:#4CAF50;color:#fff}
+.btn-info{background:#2196F3;color:#fff}
+.btn-outline{background:#fff;border:1px solid #F0D4DB;color:#333}
+.btn-sm{padding:6px 14px;font-size:12px}
 .btn:disabled{opacity:0.5;cursor:not-allowed}
-input[type="file"]{display:none}
-.file-label{flex:1;padding:12px;border:2px dashed #F0D4DB;border-radius:10px;text-align:center;cursor:pointer;font-size:13px;color:#666;transition:all 0.2s}
-.file-label:hover{border-color:#C04365;background:#F8E8EC}
-.file-label.has-file{border-color:#4CAF50;background:#E8F5E9;color:#2E7D32}
-.result{margin-top:16px;padding:12px;border-radius:8px;font-size:13px;display:none}
-.result.success{display:block;background:#E8F5E9;color:#2E7D32;border:1px solid #4CAF50}
-.result.error{display:block;background:#FFEBEE;color:#C62828;border:1px solid #F44336}
-.data-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
-.data-table th{background:#F8E8EC;color:#C04365;padding:10px;text-align:left;font-weight:600;border-bottom:2px solid #F0D4DB}
-.data-table td{padding:8px 10px;border-bottom:1px solid #F0D4DB}
-.data-table tr:hover{background:#FDF5F7}
-.api-section{margin-top:30px}
-.api-card{background:#1A1A1A;color:#E0E0E0;border-radius:12px;padding:20px;font-family:monospace;font-size:13px;line-height:1.8}
-.api-card .method{color:#4CAF50;font-weight:bold}
-.api-card .url{color:#64B5F6}
-.api-card .desc{color:#999;font-style:italic}
-.info-box{background:#E3F2FD;border:1px solid #BBDEFB;border-radius:10px;padding:16px;margin-top:20px;font-size:13px;color:#1565C0;line-height:1.8}
-.tab-bar{display:flex;gap:4px;margin-bottom:24px;background:#fff;padding:4px;border-radius:12px;border:1px solid #F0D4DB}
-.tab{flex:1;padding:12px;text-align:center;border-radius:8px;cursor:pointer;font-size:14px;font-weight:600;color:#666;transition:all 0.2s}
-.tab.active{background:#C04365;color:#fff}
-.tab:hover:not(.active){background:#F8E8EC}
-.stats-row{display:flex;gap:16px;margin-bottom:24px}
-.stat-card{flex:1;background:#fff;border-radius:12px;padding:16px;text-align:center;border:1px solid #F0D4DB}
-.stat-card .num{font-size:28px;font-weight:800;color:#C04365}
-.stat-card .label{font-size:12px;color:#666;margin-top:4px}
-.loading{display:inline-block;width:16px;height:16px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite}
+
+/* Form */
+.form-row{display:flex;gap:16px;margin-bottom:16px}
+.form-group{flex:1}
+.form-group label{display:block;font-size:12px;color:#666;margin-bottom:4px;font-weight:600}
+.form-group input,.form-group select{width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:6px;font-size:14px;color:#1A1A1A}
+.form-group input:focus,.form-group select:focus{outline:none;border-color:#C04365}
+.file-drop{border:2px dashed #F0D4DB;border-radius:8px;padding:20px;text-align:center;cursor:pointer;color:#666;font-size:13px;transition:all 0.2s;margin-bottom:12px}
+.file-drop:hover{border-color:#C04365;background:#F8E8EC}
+.file-drop.has-file{border-color:#4CAF50;background:#E8F5E9;color:#2E7D32}
+.columns-hint{background:#F8E8EC;padding:8px 12px;border-radius:6px;font-size:12px;color:#C04365;font-weight:600;margin-bottom:12px}
+
+/* Table */
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{background:#F8E8EC;color:#C04365;padding:10px 12px;text-align:left;font-weight:600;border-bottom:2px solid #F0D4DB;position:sticky;top:0}
+td{padding:8px 12px;border-bottom:1px solid #F0D4DB}
+tr:hover{background:#FDF5F7}
+
+/* Result */
+.result{padding:10px 14px;border-radius:6px;font-size:13px;margin-top:12px;display:none}
+.result.show{display:block}
+.result.success{background:#E8F5E9;color:#2E7D32;border:1px solid #4CAF50}
+.result.error{background:#FFEBEE;color:#C62828;border:1px solid #F44336}
+
+/* Stats */
+.stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px}
+.stat-box{background:#fff;border-radius:10px;padding:16px;text-align:center;border:1px solid #F0D4DB}
+.stat-box .num{font-size:28px;font-weight:800;color:#C04365}
+.stat-box .label{font-size:11px;color:#666;margin-top:4px}
+
+/* API Docs */
+.api-block{background:#1A1A1A;color:#E0E0E0;border-radius:8px;padding:16px;font-family:'Courier New',monospace;font-size:13px;line-height:2;margin-bottom:12px}
+.api-block .m{color:#4CAF50;font-weight:bold}
+.api-block .u{color:#64B5F6}
+.api-block .d{color:#999;font-style:italic}
+
+/* Tabs */
+.tabs{display:flex;gap:2px;margin-bottom:16px}
+.tab-btn{padding:8px 20px;border:none;border-radius:6px 6px 0 0;font-size:13px;font-weight:600;cursor:pointer;background:#F0D4DB;color:#666}
+.tab-btn.active{background:#C04365;color:#fff}
+
+.loading{display:inline-block;width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* Future placeholder */
+.placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px;color:#999}
+.placeholder .icon{font-size:48px;margin-bottom:16px}
+.placeholder h3{font-size:18px;color:#666;margin-bottom:8px}
+.placeholder p{font-size:13px}
 </style>
 </head>
 <body>
-<div class="header">
-  <div>
-    <h1>Nishka Jewellery - Data Portal</h1>
-    <div class="subtitle">Upload Targets, Sales & Attendance Data</div>
+
+<!-- Sidebar -->
+<div class="sidebar">
+  <div class="sidebar-logo">
+    <h2>NISHKA</h2>
+    <span>MOMENTOUS JEWELLERY</span>
   </div>
-  <span class="badge">Temporary - Until ERP/HRMS Integration</span>
+  <div class="nav-item active" onclick="navigate('dashboard')">Dashboard</div>
+  <div class="nav-item" onclick="navigate('upload')">Data Upload</div>
+  <div class="nav-item" onclick="navigate('reports')">Reports & Download</div>
+  <div class="nav-item" onclick="navigate('users')">App User List</div>
+  <div class="nav-item" onclick="toggleMenu('masters')">Masters <span class="arrow">›</span></div>
+  <div class="sub-menu" id="menu-masters">
+    <div class="sub-item" onclick="navigate('branches')">Branches</div>
+    <div class="sub-item" onclick="navigate('departments')">Departments</div>
+    <div class="sub-item" onclick="navigate('categories')">Categories</div>
+  </div>
+  <div class="nav-item" onclick="toggleMenu('integration')">External Integration <span class="arrow">›</span></div>
+  <div class="sub-menu" id="menu-integration">
+    <div class="sub-item" onclick="navigate('api-config')">API Configuration</div>
+    <div class="sub-item" onclick="navigate('api-docs')">API Documentation</div>
+  </div>
+  <div class="nav-item" onclick="navigate('settings')">System Settings</div>
 </div>
 
-<div class="container">
-  <!-- Tabs -->
-  <div class="tab-bar">
-    <div class="tab active" onclick="switchTab('upload')">Upload Data</div>
-    <div class="tab" onclick="switchTab('view')">View Data</div>
-    <div class="tab" onclick="switchTab('api')">API Reference</div>
-  </div>
-
-  <!-- Upload Tab -->
-  <div id="tab-upload">
-    <div class="stats-row" id="stats-row"></div>
-    
-    <div class="grid">
-      <!-- Upload Targets -->
-      <div class="card">
-        <h2>Upload Targets</h2>
-        <p>Upload monthly employee targets per category (Gold, Diamond, etc.)</p>
-        <div class="columns">Columns: employee_id, branch_id, category, target_amount</div>
-        <div class="period-row">
-          <div style="flex:1"><label>Month</label><input type="number" id="target-month" min="1" max="12" value=""></div>
-          <div style="flex:1"><label>Year</label><input type="number" id="target-year" min="2024" max="2030" value=""></div>
-        </div>
-        <div class="btn-row" style="margin-bottom:12px">
-          <button class="btn btn-template" onclick="downloadTemplate('targets')">⬇️ Download Template</button>
-        </div>
-        <label class="file-label" id="target-file-label" for="target-file">📂 Click to select Targets Excel file</label>
-        <input type="file" id="target-file" accept=".xlsx,.xls" onchange="fileSelected('target')">
-        <div class="btn-row" style="margin-top:12px">
-          <button class="btn btn-upload" id="target-upload-btn" onclick="uploadFile('targets')" disabled>📤 Upload Targets</button>
-        </div>
-        <div class="result" id="target-result"></div>
-      </div>
-
-      <!-- Upload Sales -->
-      <div class="card">
-        <h2>Upload Sales Data</h2>
-        <p>Upload actual sales achieved by employees</p>
-        <div class="columns">Columns: employee_id, branch_id, category, sales_amount</div>
-        <div class="period-row">
-          <div style="flex:1"><label>Month</label><input type="number" id="sales-month" min="1" max="12" value=""></div>
-          <div style="flex:1"><label>Year</label><input type="number" id="sales-year" min="2024" max="2030" value=""></div>
-        </div>
-        <div class="btn-row" style="margin-bottom:12px">
-          <button class="btn btn-template" onclick="downloadTemplate('sales')">⬇️ Download Template</button>
-        </div>
-        <label class="file-label" id="sales-file-label" for="sales-file">📂 Click to select Sales Excel file</label>
-        <input type="file" id="sales-file" accept=".xlsx,.xls" onchange="fileSelected('sales')">
-        <div class="btn-row" style="margin-top:12px">
-          <button class="btn btn-sales" id="sales-upload-btn" onclick="uploadFile('sales')" disabled>📤 Upload Sales</button>
-        </div>
-        <div class="result" id="sales-result"></div>
-      </div>
-
-      <!-- Upload Attendance -->
-      <div class="card">
-        <h2>Upload Attendance</h2>
-        <p>Upload employee attendance data from HRMS</p>
-        <div class="columns">Columns: employee_id, branch_id, days_present, days_absent, late_days</div>
-        <div class="period-row">
-          <div style="flex:1"><label>Month</label><input type="number" id="attendance-month" min="1" max="12" value=""></div>
-          <div style="flex:1"><label>Year</label><input type="number" id="attendance-year" min="2024" max="2030" value=""></div>
-        </div>
-        <div class="btn-row" style="margin-bottom:12px">
-          <button class="btn btn-template" onclick="downloadTemplate('attendance')">⬇️ Download Template</button>
-        </div>
-        <label class="file-label" id="attendance-file-label" for="attendance-file">📂 Click to select Attendance Excel file</label>
-        <input type="file" id="attendance-file" accept=".xlsx,.xls" onchange="fileSelected('attendance')">
-        <div class="btn-row" style="margin-top:12px">
-          <button class="btn btn-attendance" id="attendance-upload-btn" onclick="uploadFile('attendance')" disabled>📤 Upload Attendance</button>
-        </div>
-        <div class="result" id="attendance-result"></div>
-      </div>
-
-      <!-- Info -->
-      <div class="card">
-        <h2>How It Works</h2>
-        <div class="info-box">
-          <strong>Steps:</strong><br>
-          1. Download the Excel template for the data type<br>
-          2. Fill in the data following the column format<br>
-          3. Select month and year<br>
-          4. Upload the filled Excel file<br>
-          5. Existing data for same employee+category+month gets updated<br><br>
-          <strong>Categories:</strong> gold, diamond, precia, uncut, platinum, silver, scheme, leads, google_reviews<br><br>
-          <em>This portal is temporary until ERP/HRMS API integration is complete.</em>
-        </div>
-      </div>
+<!-- Main -->
+<div class="main">
+  <div class="topbar">
+    <h1 id="page-title">Dashboard</h1>
+    <div class="user-info">
+      <span>Admin</span>
+      <div class="avatar">👤</div>
     </div>
   </div>
-
-  <!-- View Data Tab -->
-  <div id="tab-view" style="display:none">
-    <div class="card">
-      <h2>View Uploaded Data</h2>
-      <div class="period-row">
-        <div style="flex:1"><label>Data Type</label><select id="view-type" style="width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:8px;font-size:14px"><option value="targets">Targets</option><option value="sales">Sales</option><option value="attendance">Attendance</option></select></div>
-        <div style="flex:1"><label>Month</label><input type="number" id="view-month" min="1" max="12" value=""></div>
-        <div style="flex:1"><label>Year</label><input type="number" id="view-year" min="2024" max="2030" value=""></div>
-        <div style="flex:1;display:flex;align-items:flex-end"><button class="btn btn-upload" onclick="loadData()" style="width:100%">🔍 Load</button></div>
-      </div>
-      <div id="data-display"></div>
-    </div>
-  </div>
-
-  <!-- API Tab -->
-  <div id="tab-api" style="display:none">
-    <div class="card">
-      <h2>API Reference for ERP/HRMS Team</h2>
-      <p>Use these APIs to integrate with your ERP and HRMS systems</p>
-      <div class="api-card">
-        <span class="method">POST</span> <span class="url">/api/excel/upload-targets?month=2&year=2026</span><br>
-        <span class="desc">Upload targets Excel file (multipart/form-data, field: file)</span><br><br>
-        <span class="method">POST</span> <span class="url">/api/excel/upload-sales?month=2&year=2026</span><br>
-        <span class="desc">Upload sales data Excel file</span><br><br>
-        <span class="method">POST</span> <span class="url">/api/excel/upload-attendance?month=2&year=2026</span><br>
-        <span class="desc">Upload attendance Excel file</span><br><br>
-        <span class="method">GET</span> <span class="url">/api/excel/template/targets</span><br>
-        <span class="desc">Download targets Excel template</span><br><br>
-        <span class="method">GET</span> <span class="url">/api/excel/template/sales</span><br>
-        <span class="desc">Download sales Excel template</span><br><br>
-        <span class="method">GET</span> <span class="url">/api/excel/template/attendance</span><br>
-        <span class="desc">Download attendance Excel template</span><br><br>
-        <span class="method">GET</span> <span class="url">/api/excel/uploaded-data?data_type=targets&month=2&year=2026</span><br>
-        <span class="desc">Get uploaded data as JSON</span><br><br>
-        <span class="method">GET</span> <span class="url">/api/users</span><br>
-        <span class="desc">Get all employees list</span><br><br>
-        <span class="method">GET</span> <span class="url">/api/branches</span><br>
-        <span class="desc">Get all branches</span>
-      </div>
-    </div>
+  <div class="content" id="content">
+    <!-- Pages loaded here -->
   </div>
 </div>
 
 <script>
 const API = window.location.origin + '/api';
 const now = new Date();
-document.querySelectorAll('input[type="number"]').forEach(el => {
-  if(el.id.includes('month')) el.value = now.getMonth()+1;
-  if(el.id.includes('year')) el.value = now.getFullYear();
-});
+const curMonth = now.getMonth()+1;
+const curYear = now.getFullYear();
+let currentPage = 'dashboard';
 
-function switchTab(tab) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.querySelectorAll('[id^="tab-"]').forEach(t => t.style.display = 'none');
+function toggleMenu(id) {
+  const menu = document.getElementById('menu-'+id);
+  const item = menu.previousElementSibling;
+  menu.classList.toggle('open');
+  item.classList.toggle('open');
+}
+
+function navigate(page) {
+  currentPage = page;
+  document.querySelectorAll('.nav-item,.sub-item').forEach(el => el.classList.remove('active'));
   event.target.classList.add('active');
-  document.getElementById('tab-'+tab).style.display = 'block';
-  if(tab==='view') loadData();
+  document.getElementById('page-title').textContent = getPageTitle(page);
+  renderPage(page);
 }
 
-function downloadTemplate(type) {
-  window.open(API+'/excel/template/'+type, '_blank');
+function getPageTitle(page) {
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'App User List',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings'};
+  return titles[page] || page;
 }
 
-function fileSelected(type) {
-  const input = document.getElementById(type+'-file');
-  const label = document.getElementById(type+'-file-label');
-  const btn = document.getElementById(type+'-upload-btn');
-  if(input.files.length > 0) {
-    label.textContent = '✅ ' + input.files[0].name;
-    label.classList.add('has-file');
-    btn.disabled = false;
+async function renderPage(page) {
+  const c = document.getElementById('content');
+  switch(page) {
+    case 'dashboard': c.innerHTML = await dashboardPage(); break;
+    case 'upload': c.innerHTML = uploadPage(); break;
+    case 'reports': c.innerHTML = reportsPage(); break;
+    case 'users': await renderUsers(c); break;
+    case 'branches': await renderBranches(c); break;
+    case 'departments': await renderDepartments(c); break;
+    case 'categories': c.innerHTML = categoriesPage(); break;
+    case 'api-config': c.innerHTML = apiConfigPage(); break;
+    case 'api-docs': c.innerHTML = apiDocsPage(); break;
+    case 'settings': c.innerHTML = settingsPage(); break;
+    default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
 
-async function uploadFile(type) {
-  const input = document.getElementById(type+'-file');
-  const month = document.getElementById(type+'-month').value;
-  const year = document.getElementById(type+'-year').value;
-  const result = document.getElementById(type+'-result');
-  const btn = document.getElementById(type+'-upload-btn');
-  
-  if(!input.files.length) return;
-  
-  btn.disabled = true;
-  btn.innerHTML = '<span class="loading"></span> Uploading...';
-  
-  const formData = new FormData();
-  formData.append('file', input.files[0]);
-  
+async function dashboardPage() {
+  let stats = {users:0,forms:0,branches:0,responses:0};
   try {
-    const endpoint = type === 'attendance' ? 'upload-attendance' : 'upload-'+type;
-    const res = await fetch(API+'/excel/'+endpoint+'?month='+month+'&year='+year, {method:'POST', body:formData});
-    const data = await res.json();
-    if(res.ok) {
-      result.className = 'result success';
-      result.textContent = '✅ ' + data.message + (data.errors?.length ? ' | Warnings: '+data.errors.join(', ') : '');
-    } else {
-      result.className = 'result error';
-      result.textContent = '❌ ' + (data.detail || 'Upload failed');
-    }
-  } catch(e) {
-    result.className = 'result error';
-    result.textContent = '❌ Network error: ' + e.message;
-  }
-  
-  btn.disabled = false;
-  btn.innerHTML = '📤 Upload ' + type.charAt(0).toUpperCase()+type.slice(1);
+    const [u,f,b] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches')]);
+    const users=await u.json(), forms=await f.json(), branches=await b.json();
+    stats = {users:users.length,forms:forms.length,branches:branches.length,responses:0};
+  } catch(e) {}
+  return `
+    <div class="stats-grid">
+      <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Total Users</div></div>
+      <div class="stat-box"><div class="num">${stats.forms}</div><div class="label">Forms</div></div>
+      <div class="stat-box"><div class="num">${stats.branches}</div><div class="label">Branches</div></div>
+      <div class="stat-box"><div class="num">—</div><div class="label">Pending Reviews</div></div>
+    </div>
+    <div class="card"><h3>Quick Actions</h3>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="navigate('upload')">📤 Upload Data</button>
+        <button class="btn btn-success" onclick="navigate('reports')">📊 Download Reports</button>
+        <button class="btn btn-info" onclick="navigate('users')">👥 View Users</button>
+        <button class="btn btn-outline" onclick="navigate('api-docs')">📖 API Docs</button>
+      </div>
+    </div>
+    <div class="card"><h3>Recent Activity</h3><p style="color:#999">Activity log will appear here once data is uploaded.</p></div>`;
 }
 
-async function loadData() {
-  const type = document.getElementById('view-type').value;
-  const month = document.getElementById('view-month').value;
-  const year = document.getElementById('view-year').value;
-  const display = document.getElementById('data-display');
-  
-  display.innerHTML = '<p style="text-align:center;padding:20px;color:#666">Loading...</p>';
-  
+function uploadPage() {
+  return `
+    <div class="card"><h3>Upload Targets</h3>
+      <div class="columns-hint">Columns: employee_id, branch_id, category, target_amount</div>
+      <div class="form-row">
+        <div class="form-group"><label>Month</label><input type="number" id="t-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="t-year" value="${curYear}"></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('targets')">⬇️ Template</button></div>
+      </div>
+      <div class="file-drop" id="t-drop" onclick="document.getElementById('t-file').click()">📂 Click to select Targets Excel</div>
+      <input type="file" id="t-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('t')">
+      <button class="btn btn-primary" id="t-btn" onclick="upload('targets','t')" disabled>📤 Upload Targets</button>
+      <div class="result" id="t-result"></div>
+    </div>
+    <div class="card"><h3>Upload Sales Data</h3>
+      <div class="columns-hint">Columns: employee_id, branch_id, category, sales_amount</div>
+      <div class="form-row">
+        <div class="form-group"><label>Month</label><input type="number" id="s-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="s-year" value="${curYear}"></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('sales')">⬇️ Template</button></div>
+      </div>
+      <div class="file-drop" id="s-drop" onclick="document.getElementById('s-file').click()">📂 Click to select Sales Excel</div>
+      <input type="file" id="s-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('s')">
+      <button class="btn btn-success" id="s-btn" onclick="upload('sales','s')" disabled>📤 Upload Sales</button>
+      <div class="result" id="s-result"></div>
+    </div>
+    <div class="card"><h3>Upload Attendance</h3>
+      <div class="columns-hint">Columns: employee_id, branch_id, days_present, days_absent, late_days</div>
+      <div class="form-row">
+        <div class="form-group"><label>Month</label><input type="number" id="a-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="a-year" value="${curYear}"></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('attendance')">⬇️ Template</button></div>
+      </div>
+      <div class="file-drop" id="a-drop" onclick="document.getElementById('a-file').click()">📂 Click to select Attendance Excel</div>
+      <input type="file" id="a-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('a')">
+      <button class="btn btn-info" id="a-btn" onclick="upload('attendance','a')" disabled>📤 Upload Attendance</button>
+      <div class="result" id="a-result"></div>
+    </div>`;
+}
+
+function reportsPage() {
+  return `
+    <div class="card"><h3>View & Download Data</h3>
+      <div class="form-row">
+        <div class="form-group"><label>Data Type</label><select id="r-type"><option value="targets">Targets</option><option value="sales">Sales</option><option value="attendance">Attendance</option></select></div>
+        <div class="form-group"><label>Month</label><input type="number" id="r-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="r-year" value="${curYear}"></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-primary" onclick="loadReport()">🔍 Load Data</button></div>
+      </div>
+      <div id="report-data"><p style="color:#999;text-align:center;padding:20px">Select data type and click Load</p></div>
+    </div>`;
+}
+
+async function renderUsers(c) {
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading users...</p>';
+  try {
+    const res = await fetch(API+'/users');
+    const users = await res.json();
+    let html = '<div class="card"><h3>All Users ('+users.length+')</h3><div style="overflow-x:auto"><table><tr><th>#</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Branch</th></tr>';
+    users.forEach((u,i) => {
+      html += '<tr><td>'+(i+1)+'</td><td>'+u.employee_id+'</td><td>'+u.name+'</td><td>'+(u.email||'-')+'</td><td><span style="background:#F8E8EC;color:#C04365;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span></td><td>'+(u.department||'-')+'</td><td>'+(u.branch_id||'-')+'</td></tr>';
+    });
+    html += '</table></div></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error loading users</p></div>'; }
+}
+
+async function renderBranches(c) {
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading...</p>';
+  try {
+    const res = await fetch(API+'/branches');
+    const data = await res.json();
+    let html = '<div class="card"><h3>Branches ('+data.length+')</h3><table><tr><th>#</th><th>Branch ID</th><th>Name</th><th>Location</th></tr>';
+    data.forEach((b,i) => html += '<tr><td>'+(i+1)+'</td><td>'+b.branch_id+'</td><td>'+b.name+'</td><td>'+(b.location||'-')+'</td></tr>');
+    html += '</table></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error loading</p></div>'; }
+}
+
+async function renderDepartments(c) {
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading...</p>';
+  try {
+    const res = await fetch(API+'/departments?include_inactive=true');
+    const data = await res.json();
+    let html = '<div class="card"><h3>Departments ('+data.length+')</h3><table><tr><th>#</th><th>Name</th><th>Status</th></tr>';
+    data.forEach((d,i) => html += '<tr><td>'+(i+1)+'</td><td>'+d.name+'</td><td>'+(d.is_active?'<span style="color:#4CAF50">Active</span>':'<span style="color:#999">Inactive</span>')+'</td></tr>');
+    html += '</table></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error loading</p></div>'; }
+}
+
+function categoriesPage() {
+  const cats = ['Gold','Diamond','Precia','Uncut','Platinum','Silver','Scheme','Leads','Google Reviews'];
+  let html = '<div class="card"><h3>Product Categories</h3><table><tr><th>#</th><th>Category</th><th>Code</th><th>Active</th></tr>';
+  cats.forEach((c,i) => html += '<tr><td>'+(i+1)+'</td><td>'+c+'</td><td>'+c.toLowerCase().replace(/ /g,'_')+'</td><td><span style="color:#4CAF50">Active</span></td></tr>');
+  return html + '</table></div>';
+}
+
+function apiConfigPage() {
+  return `
+    <div class="card"><h3>ERP Integration</h3><p>Configure your ERP system API credentials</p>
+      <div class="form-row"><div class="form-group"><label>API Base URL</label><input placeholder="https://your-erp.com/api"></div><div class="form-group"><label>API Key</label><input type="password" placeholder="Enter API key"></div></div>
+      <button class="btn btn-outline" disabled>Save (Coming Soon)</button>
+    </div>
+    <div class="card"><h3>HRMS Integration</h3><p>Configure your HRMS system for attendance sync</p>
+      <div class="form-row"><div class="form-group"><label>HRMS URL</label><input placeholder="https://your-hrms.com/api"></div><div class="form-group"><label>Auth Token</label><input type="password" placeholder="Enter token"></div></div>
+      <button class="btn btn-outline" disabled>Save (Coming Soon)</button>
+    </div>
+    <div class="card"><h3>SMS Integration</h3><p>Configure SMS provider for notifications</p>
+      <div class="form-row"><div class="form-group"><label>Account SID</label><input placeholder=""></div><div class="form-group"><label>Auth Token</label><input type="password" placeholder=""></div></div>
+      <button class="btn btn-outline" disabled>Save (Coming Soon)</button>
+    </div>`;
+}
+
+function apiDocsPage() {
+  return `
+    <div class="card"><h3>API Reference</h3><p>Share these endpoints with your ERP/HRMS team</p>
+      <div class="api-block"><span class="m">POST</span> <span class="u">/api/excel/upload-targets?month=2&year=2026</span><br><span class="d">Upload targets Excel (multipart/form-data, field: file)</span></div>
+      <div class="api-block"><span class="m">POST</span> <span class="u">/api/excel/upload-sales?month=2&year=2026</span><br><span class="d">Upload sales data Excel</span></div>
+      <div class="api-block"><span class="m">POST</span> <span class="u">/api/excel/upload-attendance?month=2&year=2026</span><br><span class="d">Upload attendance Excel</span></div>
+      <div class="api-block"><span class="m">GET</span> <span class="u">/api/excel/template/{targets|sales|attendance}</span><br><span class="d">Download Excel templates</span></div>
+      <div class="api-block"><span class="m">GET</span> <span class="u">/api/excel/uploaded-data?data_type=targets&month=2&year=2026</span><br><span class="d">Get uploaded data as JSON</span></div>
+      <div class="api-block"><span class="m">GET</span> <span class="u">/api/users</span> <span class="d">Get all employees</span><br><span class="m">GET</span> <span class="u">/api/branches</span> <span class="d">Get all branches</span><br><span class="m">GET</span> <span class="u">/api/departments</span> <span class="d">Get all departments</span><br><span class="m">GET</span> <span class="u">/api/forms</span> <span class="d">Get all forms</span></div>
+    </div>`;
+}
+
+function settingsPage() {
+  return `
+    <div class="card"><h3>System Settings</h3>
+      <div class="form-row"><div class="form-group"><label>Company Name</label><input value="Nishka Jewellery"></div><div class="form-group"><label>Default Currency</label><input value="AED (Dirham)"></div></div>
+      <div class="form-row"><div class="form-group"><label>Performance Cap %</label><input type="number" value="120"></div><div class="form-group"><label>Default Rating Scale</label><input type="number" value="5"></div></div>
+      <button class="btn btn-outline" disabled>Save (Coming Soon)</button>
+    </div>`;
+}
+
+// Upload helpers
+function dl(type) { window.open(API+'/excel/template/'+type,'_blank'); }
+
+function filePick(prefix) {
+  const input = document.getElementById(prefix+'-file');
+  const drop = document.getElementById(prefix+'-drop');
+  const btn = document.getElementById(prefix+'-btn');
+  if(input.files.length) { drop.textContent='✅ '+input.files[0].name; drop.classList.add('has-file'); btn.disabled=false; }
+}
+
+async function upload(type, prefix) {
+  const input = document.getElementById(prefix+'-file');
+  const month = document.getElementById(prefix+'-month').value;
+  const year = document.getElementById(prefix+'-year').value;
+  const result = document.getElementById(prefix+'-result');
+  const btn = document.getElementById(prefix+'-btn');
+  if(!input.files.length) return;
+  btn.disabled=true; btn.innerHTML='<span class="loading"></span> Uploading...';
+  const fd = new FormData(); fd.append('file', input.files[0]);
+  try {
+    const ep = type==='attendance'?'upload-attendance':'upload-'+type;
+    const res = await fetch(API+'/excel/'+ep+'?month='+month+'&year='+year,{method:'POST',body:fd});
+    const data = await res.json();
+    result.className='result show '+(res.ok?'success':'error');
+    result.textContent=(res.ok?'✅ ':'❌ ')+(data.message||data.detail||'Done');
+  } catch(e) { result.className='result show error'; result.textContent='❌ '+e.message; }
+  btn.disabled=false; btn.textContent='📤 Upload';
+}
+
+async function loadReport() {
+  const type=document.getElementById('r-type').value;
+  const month=document.getElementById('r-month').value;
+  const year=document.getElementById('r-year').value;
+  const div=document.getElementById('report-data');
+  div.innerHTML='<p style="text-align:center;padding:20px;color:#999">Loading...</p>';
   try {
     const res = await fetch(API+'/excel/uploaded-data?data_type='+type+'&month='+month+'&year='+year);
     const data = await res.json();
-    
-    if(!data.length) {
-      display.innerHTML = '<p style="text-align:center;padding:20px;color:#999">No data found for this period</p>';
-      return;
-    }
-    
-    const keys = Object.keys(data[0]).filter(k => k !== 'updated_at');
-    let html = '<table class="data-table"><tr>';
-    keys.forEach(k => html += '<th>'+k.replace(/_/g,' ').toUpperCase()+'</th>');
-    html += '</tr>';
-    data.forEach(row => {
-      html += '<tr>';
-      keys.forEach(k => html += '<td>'+(row[k]??'-')+'</td>');
-      html += '</tr>';
-    });
-    html += '</table>';
-    html += '<p style="margin-top:8px;font-size:12px;color:#999">'+data.length+' rows</p>';
-    display.innerHTML = html;
-  } catch(e) {
-    display.innerHTML = '<p style="color:red">Error: '+e.message+'</p>';
-  }
+    if(!data.length) { div.innerHTML='<p style="text-align:center;padding:20px;color:#999">No data found</p>'; return; }
+    const keys=Object.keys(data[0]).filter(k=>k!=='updated_at');
+    let html='<div style="overflow-x:auto"><table><tr>';
+    keys.forEach(k=>html+='<th>'+k.replace(/_/g,' ').toUpperCase()+'</th>');
+    html+='</tr>';
+    data.forEach(r=>{html+='<tr>';keys.forEach(k=>html+='<td>'+(r[k]??'-')+'</td>');html+='</tr>';});
+    html+='</table></div><p style="margin-top:8px;font-size:12px;color:#999">'+data.length+' rows</p>';
+    div.innerHTML=html;
+  } catch(e) { div.innerHTML='<p style="color:red">Error: '+e.message+'</p>'; }
 }
+
+// Init
+renderPage('dashboard');
 </script>
 </body>
 </html>
