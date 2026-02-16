@@ -70,7 +70,13 @@ export default function FillForm() {
       // Initialize answers
       const initialAnswers: Record<string, any> = {};
       (questionsResponse.data || []).forEach((q: any) => {
-        initialAnswers[q.question_id] = q.question_type === 'rating' ? 0 : '';
+        if (q.question_type === 'scoring') {
+          initialAnswers[q.question_id] = '';
+        } else if (q.question_type === 'rating') {
+          initialAnswers[q.question_id] = 0;
+        } else {
+          initialAnswers[q.question_id] = '';
+        }
       });
       setAnswers(initialAnswers);
 
@@ -92,11 +98,16 @@ export default function FillForm() {
   const calculateTotalScore = () => {
     let total = 0;
     questions.forEach(q => {
-      if (q.question_type === 'rating' || q.question_type === 'number') {
+      if (q.question_type === 'scoring') {
+        // Scoring: employee enters achievement %, score = (achievement/100) * max_marks, capped at max_marks
+        const achievement = parseFloat(answers[q.question_id]) || 0;
+        const maxMarks = q.max_marks || 10;
+        total += Math.min((achievement / 100) * maxMarks, maxMarks);
+      } else if (q.question_type === 'rating' || q.question_type === 'number') {
         total += parseFloat(answers[q.question_id]) || 0;
       }
     });
-    return total;
+    return Math.round(total * 10) / 10;
   };
 
   const handleSubmit = async () => {
