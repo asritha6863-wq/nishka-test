@@ -1045,6 +1045,36 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontSize: 10,
   },
+  card: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  storeRankRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  storeRankNum: {
+    width: 30,
+    fontSize: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  storeRankName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  storeRankScore: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: Colors.primary,
+  },
   noDataText: {
     color: Colors.textSecondary,
     textAlign: 'center',
