@@ -128,7 +128,8 @@ class Question(BaseModel):
     max_marks: float
     weightage: float
     question_category: Optional[str] = "quantitative"  # "quantitative" or "qualitative"
-    product_category: Optional[str] = None  # "gold", "diamond", "precia", "uncut", "platinum", "silver", "scheme", "leads", "google_reviews"
+    product_category: Optional[str] = None
+    custom_options: Optional[List[dict]] = None  # [{label: "Option A", marks: 10}, ...]  # "gold", "diamond", "precia", "uncut", "platinum", "silver", "scheme", "leads", "google_reviews"
     measurement_unit: Optional[str] = None  # "grams", "aed", "numbers"
     options: Optional[List[str]] = None  # for multiple_choice
     rating_scale: Optional[int] = None  # e.g., 5 for 1-5, 10 for 1-10
