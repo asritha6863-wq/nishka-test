@@ -423,7 +423,7 @@ export default function FillForm() {
                     {answers[question.question_id] && (
                       <View style={styles.scoringResult}>
                         <Text style={styles.scoringResultText}>
-                          {answers[question.question_id]} = {(question.custom_options || []).find((o: any) => o.label === answers[question.question_id])?.marks || 0} / {question.max_marks || 10} marks
+                          {answers[question.question_id]} ({(question.custom_options || []).find((o: any) => o.label === answers[question.question_id])?.marks || 0}%) = {((parseFloat((question.custom_options || []).find((o: any) => o.label === answers[question.question_id])?.marks || '0') / 100) * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
                         </Text>
                       </View>
                     )}
