@@ -3715,7 +3715,7 @@ async def download_submissions_excel(form_id: str):
     headers = ["#", "Employee ID", "Employee Name", "Branch", "Department", "Status"]
     for q in questions:
         headers.append(f"Q: {q.get('question_text', '')[:30]}")
-    headers.extend(["Self Score", "Manager Score", "Director Score", "Final Score"])
+    headers.extend(["Self Score", "Manager Score", "Director Score", "Final Score", "Employee Remarks", "Manager Remarks", "Director Remarks"])
     
     for col, h in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=h)
