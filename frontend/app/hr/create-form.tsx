@@ -502,6 +502,7 @@ export default function CreateForm() {
                           keyboardType="decimal-pad"
                         />
                         <Text style={{ fontSize: 12, color: Colors.textSecondary, marginRight: 4 }}>%</Text>
+                        <Text style={{ fontSize: 10, color: Colors.primary }}>={((parseFloat(opt.marks)||0)/100*getQuestionMaxMarks(question)).toFixed(1)}</Text>
                         {(question.custom_options || []).length > 1 && (
                           <TouchableOpacity onPress={() => {
                             const opts = [...(question.custom_options || [])];
