@@ -403,8 +403,9 @@ export default function CreateForm() {
                   {[
                     { key: 'scoring', label: 'Scoring (%)' },
                     { key: 'rating', label: 'Star Rating' },
+                    { key: 'multiple_choice', label: 'Rating Scale' },
+                    { key: 'custom_choice', label: 'Custom Options' },
                     { key: 'text', label: 'Text' },
-                    { key: 'multiple_choice', label: 'Choice' },
                   ].map(type => (
                     <TouchableOpacity
                       key={type.key}
