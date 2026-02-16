@@ -1904,7 +1904,7 @@ async def get_pending_responses(employee_id: str):
         
         for emp_id, emp_user in all_people.items():
             assignments = await db.form_assignments.find({
-                "assigned_to": emp_id,
+                "assigned_to": {"$in": [emp_id]} if True else emp_id,
                 "status": "active"
             }).to_list(100)
 
