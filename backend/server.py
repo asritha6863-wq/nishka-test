@@ -3562,6 +3562,59 @@ async def upload_attendance_excel(file: UploadFile = File(...), month: int = 1, 
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
 
+
+@api_router.get("/reports/consolidated")
+async def get_consolidated_report(form_id: str = None):
+    """Get consolidated report - all submissions with employee, manager, director scores"""
+    query = {}
+    if form_id:
+        query["form_id"] = form_id
+    
+    responses = await db.responses.find(query).to_list(1000)
+    report = []
+    
+    for resp in responses:
+        resp_id = resp.get("response_id")
+        emp_id = resp.get("employee_id")
+        
+        # Get employee info
+        emp = await db.users.find_one({"employee_id": emp_id}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "department": 1})
+        
+        # Get form info
+        form = await db.forms.find_one({"form_id": resp.get("form_id")}, {"_id": 0, "form_id": 1, "title": 1, "form_type": 1})
+        
+        # Get all reviews for this response
+        reviews = await db.reviews.find({"response_id": resp_id}).to_list(10)
+        
+        mgr_review = next((r for r in reviews if r.get("reviewer_role") == "manager"), None)
+        dir_review = next((r for r in reviews if r.get("reviewer_role") == "director"), None)
+        coo_review = next((r for r in reviews if r.get("reviewer_role") == "coo"), None)
+        
+        report.append({
+            "response_id": resp_id,
+            "employee_id": emp_id,
+            "employee_name": emp.get("name", "") if emp else "",
+            "employee_role": emp.get("role", "") if emp else "",
+            "branch_id": emp.get("branch_id", "") if emp else "",
+            "department": emp.get("department", "") if emp else "",
+            "form_id": resp.get("form_id"),
+            "form_title": form.get("title", "") if form else "",
+            "form_type": form.get("form_type", "") if form else "",
+            "status": resp.get("status"),
+            "self_score": resp.get("total_score", 0),
+            "manager_score": mgr_review.get("reviewer_total_score", 0) if mgr_review else None,
+            "manager_id": mgr_review.get("reviewer_id", "") if mgr_review else None,
+            "director_score": dir_review.get("reviewer_total_score", 0) if dir_review else None,
+            "director_id": dir_review.get("reviewer_id", "") if dir_review else None,
+            "coo_score": coo_review.get("reviewer_total_score", 0) if coo_review else None,
+            "final_score": resp.get("final_score"),
+            "submitted_at": str(resp.get("submitted_at", "")),
+            "approved_at": str(resp.get("approved_at", "")),
+        })
+    
+    return report
+
+
 # Serve the web portal
 @api_router.get("/portal", response_class=HTMLResponse)
 async def serve_portal():
