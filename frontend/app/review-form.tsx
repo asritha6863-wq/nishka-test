@@ -338,7 +338,7 @@ export default function ReviewForm() {
               </View>
               <Text style={styles.questionText}>{question.question_text}</Text>
               
-              {(question.question_type === 'rating' || question.question_type === 'number' || question.question_type === 'scoring') ? (
+              {(question.question_type === 'rating' || question.question_type === 'number' || question.question_type === 'scoring' || question.question_type === 'multiple_choice' || question.question_type === 'custom_choice') ? (
                 <View style={styles.ratingsRow}>
                   {/* Employee's Rating */}
                   <View style={styles.ratingColumn}>
