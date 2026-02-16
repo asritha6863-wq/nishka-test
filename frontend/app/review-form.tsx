@@ -289,17 +289,25 @@ export default function ReviewForm() {
           {/* Legend */}
           <View style={styles.legend}>
             <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: Colors.primary }]} />
-              <Text style={styles.legendText}>Employee's Rating</Text>
+              <View style={[styles.legendDot, { backgroundColor: Colors.info }]} />
+              <Text style={styles.legendText}>Employee</Text>
             </View>
+            {managerReview && (
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: Colors.warning }]} />
+                <Text style={styles.legendText}>Manager</Text>
+              </View>
+            )}
             <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: Colors.gold }]} />
+              <View style={[styles.legendDot, { backgroundColor: Colors.primary }]} />
               <Text style={styles.legendText}>Your Rating</Text>
             </View>
           </View>
 
           {/* Questions with Side-by-Side Ratings */}
-          {questions.map((question, index) => (
+          {questions.map((question, index) => {
+            const mgrAnswer = managerReview?.reviewer_answers?.find((a: any) => a.question_id === question.question_id);
+            return (
             <View key={question.question_id} style={styles.questionCard}>
               <View style={styles.questionHeader}>
                 <Text style={styles.questionNumber}>Q{index + 1}</Text>
@@ -309,7 +317,7 @@ export default function ReviewForm() {
               </View>
               <Text style={styles.questionText}>{question.question_text}</Text>
               
-              {(question.question_type === 'rating' || question.question_type === 'number') ? (
+              {(question.question_type === 'rating' || question.question_type === 'number' || question.question_type === 'scoring') ? (
                 <View style={styles.ratingsRow}>
                   {/* Employee's Rating */}
                   <View style={styles.ratingColumn}>
@@ -318,6 +326,16 @@ export default function ReviewForm() {
                       <Text style={styles.ratingValue}>{getEmployeeAnswer(question.question_id)}</Text>
                     </View>
                   </View>
+                  
+                  {/* Manager's Rating (if available) */}
+                  {managerReview && (
+                    <View style={styles.ratingColumn}>
+                      <Text style={styles.ratingLabel}>Manager</Text>
+                      <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }]}>
+                        <Text style={[styles.ratingValue, { color: Colors.warning }]}>{mgrAnswer?.value ?? '-'}</Text>
+                      </View>
+                    </View>
+                  )}
                   
                   {/* Reviewer's Rating */}
                   <View style={styles.ratingColumn}>
@@ -345,7 +363,8 @@ export default function ReviewForm() {
                 </View>
               )}
             </View>
-          ))}
+            );
+          })}
 
           {/* Employee's Comments */}
           {responseData?.comments && (
