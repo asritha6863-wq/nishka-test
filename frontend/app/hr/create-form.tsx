@@ -457,11 +457,11 @@ export default function CreateForm() {
 
                 {question.question_type === 'custom_choice' && (
                   <View>
-                    <Text style={[styles.label, { marginTop: 8 }]}>Define Your Options</Text>
+                    <Text style={[styles.label, { marginTop: 8 }]}>Define Options (Name + % of marks)</Text>
                     {(question.custom_options || [{ label: '', marks: '' }]).map((opt, optIdx) => (
                       <View key={optIdx} style={styles.customOptionRow}>
                         <TextInput
-                          style={[styles.input, { flex: 2, marginRight: 8 }]}
+                          style={[styles.input, { flex: 2, marginRight: 6, fontSize: 13, paddingVertical: 8 }]}
                           value={opt.label}
                           onChangeText={(text) => {
                             const opts = [...(question.custom_options || [{ label: '', marks: '' }])];
@@ -472,24 +472,25 @@ export default function CreateForm() {
                           placeholderTextColor={Colors.textDisabled}
                         />
                         <TextInput
-                          style={[styles.input, { flex: 1, marginRight: 8, textAlign: 'center' }]}
+                          style={[styles.input, { width: 60, marginRight: 4, textAlign: 'center', fontSize: 13, paddingVertical: 8 }]}
                           value={opt.marks}
                           onChangeText={(text) => {
                             const opts = [...(question.custom_options || [{ label: '', marks: '' }])];
                             opts[optIdx] = { ...opts[optIdx], marks: text };
                             updateQuestion(index, 'custom_options', opts);
                           }}
-                          placeholder="Marks"
+                          placeholder="%"
                           placeholderTextColor={Colors.textDisabled}
                           keyboardType="decimal-pad"
                         />
+                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginRight: 4 }}>%</Text>
                         {(question.custom_options || []).length > 1 && (
                           <TouchableOpacity onPress={() => {
                             const opts = [...(question.custom_options || [])];
                             opts.splice(optIdx, 1);
                             updateQuestion(index, 'custom_options', opts);
                           }}>
-                            <Text style={{ fontSize: 18, color: Colors.error }}>✕</Text>
+                            <Text style={{ fontSize: 16, color: Colors.error }}>✕</Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -502,7 +503,7 @@ export default function CreateForm() {
                         updateQuestion(index, 'custom_options', opts);
                       }}
                     >
-                      <Text style={{ color: Colors.primary, fontWeight: '600', fontSize: 13 }}>➕ Add Option</Text>
+                      <Text style={{ color: Colors.primary, fontWeight: '600', fontSize: 12 }}>➕ Add Option</Text>
                     </TouchableOpacity>
                   </View>
                 )}
