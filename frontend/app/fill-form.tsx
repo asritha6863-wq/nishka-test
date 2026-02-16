@@ -416,7 +416,7 @@ export default function FillForm() {
                         >
                           <View style={[styles.choiceRadio, isSelected && styles.choiceRadioSelected]} />
                           <Text style={[styles.choiceLabel, isSelected && styles.choiceLabelSelected]}>{opt.label}</Text>
-                          <Text style={[styles.choiceMarks, isSelected && styles.choiceLabelSelected]}>{opt.marks} marks</Text>
+                          <Text style={[styles.choiceMarks, isSelected && styles.choiceLabelSelected]}>{((parseFloat(opt.marks)||0)/100*(question.max_marks||10)).toFixed(1)} ({opt.marks}%)</Text>
                         </TouchableOpacity>
                       );
                     })}
