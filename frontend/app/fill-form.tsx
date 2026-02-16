@@ -463,6 +463,14 @@ export default function FillForm() {
             <Text style={styles.totalValue}>{calculateTotalScore()}</Text>
           </View>
 
+          {/* Next Approver Info */}
+          {nextApprover && (
+            <View style={styles.nextApproverCard}>
+              <Text style={styles.nextApproverLabel}>Next Approval By:</Text>
+              <Text style={styles.nextApproverName}>{nextApprover.name} ({nextApprover.role})</Text>
+            </View>
+          )}
+
           {/* Submit Button */}
           <TouchableOpacity 
             style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
