@@ -425,6 +425,17 @@ async function renderForms(c) {
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
 
+
+async function deleteFormPortal(formId, title) {
+  if(!confirm('Delete "'+title+'" and ALL its responses, reviews, assignments?')) return;
+  try {
+    const res = await fetch(API+'/forms/'+formId, {method:'DELETE'});
+    if(res.ok) { alert('Form deleted successfully'); renderForms(document.getElementById('content')); }
+    else { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+
 async function showFormSubmissions(formId) {
   const div = document.getElementById('form-submissions-detail');
   div.innerHTML = '<p style="text-align:center;padding:20px;color:#999">Loading...</p>';
