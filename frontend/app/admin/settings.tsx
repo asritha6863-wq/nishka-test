@@ -25,6 +25,8 @@ export default function AdminSettings() {
   const [branchForm, setBranchForm] = useState({ branch_id: '', name: '', location: '' });
   const [deptForm, setDeptForm] = useState({ department_id: '', name: '' });
   const [saving, setSaving] = useState(false);
+  const [forms, setForms] = useState<any[]>([]);
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -32,16 +34,31 @@ export default function AdminSettings() {
 
   const loadData = async () => {
     try {
-      const [branchesRes, deptsRes] = await Promise.all([
+      const [branchesRes, deptsRes, formsRes] = await Promise.all([
         api.get('/branches'),
         api.get('/departments'),
+        api.get('/forms'),
       ]);
       setBranches(branchesRes.data);
       setDepartments(deptsRes.data);
+      setForms(formsRes.data);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const deleteForm = async (formId: string, title: string) => {
+    if (Platform.OS === 'web' && !window.confirm(`Delete form "${title}" and all its responses, reviews, assignments?`)) return;
+    setDeleting(formId);
+    try {
+      await api.delete(`/forms/${formId}`);
+      setForms(forms.filter(f => f.form_id !== formId));
+    } catch (error: any) {
+      console.error('Error deleting form:', error);
+    } finally {
+      setDeleting(null);
     }
   };
 
