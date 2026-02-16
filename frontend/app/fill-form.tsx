@@ -492,6 +492,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    overflow: 'hidden',
   },
   questionHeader: {
     flexDirection: 'row',
