@@ -858,6 +858,19 @@ const styles = StyleSheet.create({
     color: '#1565C0',
     lineHeight: 18,
   },
+  customOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  addOptionBtn: {
+    padding: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderStyle: 'dashed',
+    borderRadius: 8,
+  },
   createButton: {
     backgroundColor: Colors.primary,
     marginHorizontal: 20,
