@@ -752,6 +752,25 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontWeight: '600',
   },
+  nextApproverCard: {
+    backgroundColor: '#E3F2FD',
+    borderRadius: 10,
+    padding: 14,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#BBDEFB',
+    alignItems: 'center',
+  },
+  nextApproverLabel: {
+    fontSize: 12,
+    color: '#1565C0',
+  },
+  nextApproverName: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#0D47A1',
+    marginTop: 4,
+  },
   textInput: {
     backgroundColor: Colors.background,
     borderWidth: 1,
