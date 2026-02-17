@@ -170,6 +170,9 @@ export default function EditForm() {
   const updateQuestion = (index: number, field: string, value: any) => {
     const newQuestions = [...questions];
     newQuestions[index] = { ...newQuestions[index], [field]: value };
+    if (field === 'question_type' && value === 'custom_choice' && !newQuestions[index].custom_options?.length) {
+      newQuestions[index].custom_options = [{ label: '', marks: '' }, { label: '', marks: '' }];
+    }
     setQuestions(newQuestions);
   };
 
