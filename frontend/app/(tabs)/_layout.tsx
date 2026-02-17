@@ -5,7 +5,7 @@ import { Text, View } from 'react-native';
 
 // Tab bar icons using emoji for web compatibility
 const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; color: string }) => (
-  <View style={{ opacity: focused ? 1 : 0.6 }}>
+  <View style={{ opacity: focused ? 1 : 0.85 }}>
     <Text style={{ fontSize: 22 }}>{emoji}</Text>
   </View>
 );
