@@ -159,6 +159,18 @@ export default function CreateForm() {
     const qualUsed = getUsedWeightage('qualitative');
     const hasQuantQuestions = questions.some(q => q.question_category === 'quantitative');
     const hasQualQuestions = questions.some(q => q.question_category === 'qualitative');
+    const quantWeight = parseFloat(formData.quantitative_weightage) || 0;
+    const qualWeight = parseFloat(formData.qualitative_weightage) || 0;
+
+    // Both categories must have questions if weightage > 0
+    if (quantWeight > 0 && !hasQuantQuestions) {
+      setErrorMessage(`Quantitative weightage is ${quantWeight}% but no quantitative questions added`);
+      return;
+    }
+    if (qualWeight > 0 && !hasQualQuestions) {
+      setErrorMessage(`Qualitative weightage is ${qualWeight}% but no qualitative questions added`);
+      return;
+    }
 
     if (hasQuantQuestions && Math.abs(quantUsed - 100) > 0.1) {
       setErrorMessage(`Quantitative weightages must total 100% (currently ${quantUsed.toFixed(1)}%)`);
