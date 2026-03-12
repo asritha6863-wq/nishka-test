@@ -69,10 +69,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - [x] Download submissions per form (with remarks, color-coded)
 - [x] Incentive API for app dashboard
 
-## Known Issues / Pending for Tomorrow
+## Fixed Issues (December 2025)
+1. ✅ **Custom Options Feature (P0)** - Fixed missing CustomOption interface and custom_options field in edit-form.tsx Question interface. Now correctly loads and displays custom options when editing forms. Full end-to-end testing passed.
+
+## Known Issues / Pending
 1. Score Dashboard shows "Score: 0.0 / 240.0" - max marks calculation needs fixing (should be 100 max)
-2. Custom Options marks display in employee form still showing raw value in some places
-3. Department edit/deactivate partially fixed for web
+2. Mobile Excel download button broken (uses window.open instead of Linking.openURL)
+3. Department edit/deactivate confirmation fails on web (Alert.alert doesn't work)
 4. Score calculation at all levels needs end-to-end verification
 5. After COO approves, HR should see completed report
 
