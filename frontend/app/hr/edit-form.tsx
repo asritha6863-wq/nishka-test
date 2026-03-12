@@ -16,6 +16,11 @@ import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
+interface CustomOption {
+  label: string;
+  marks: string;
+}
+
 interface Question {
   question_id?: string;
   question_text: string;
@@ -26,6 +31,7 @@ interface Question {
   is_mandatory: boolean;
   rating_scale?: string;
   options?: string[];
+  custom_options?: CustomOption[];
   order_index?: number;
 }
 
@@ -79,19 +85,35 @@ export default function EditForm() {
         setOriginalFormStatus(form.status);
         
         // Transform questions for editing
-        const transformedQuestions: Question[] = (form.questions || []).map((q: any) => ({
-          question_id: q.question_id,
-          question_text: q.question_text || '',
-          question_type: q.question_type || 'rating',
-          question_category: q.question_category || 'quantitative',
-          max_marks: String(q.max_marks || ''),
-          weightage: String(q.weightage || ''),
-          is_mandatory: q.is_mandatory !== false,
-          rating_scale: q.rating_scale ? String(q.rating_scale) : '5',
-          options: q.options || [],
-          custom_options: q.custom_options?.length ? q.custom_options.map((o: any) => ({ label: o.label || '', marks: String(o.marks || '') })) : undefined,
-          order_index: q.order_index,
-        }));
+        const transformedQuestions: Question[] = (form.questions || []).map((q: any) => {
+          // Handle custom_options - ensure they are properly initialized for custom_choice questions
+          let customOpts: CustomOption[] | undefined = undefined;
+          if (q.question_type === 'custom_choice') {
+            if (q.custom_options && q.custom_options.length > 0) {
+              customOpts = q.custom_options.map((o: any) => ({ 
+                label: o.label || '', 
+                marks: String(o.marks ?? '') 
+              }));
+            } else {
+              // Initialize with default empty options for custom_choice type
+              customOpts = [{ label: '', marks: '' }, { label: '', marks: '' }];
+            }
+          }
+          
+          return {
+            question_id: q.question_id,
+            question_text: q.question_text || '',
+            question_type: q.question_type || 'rating',
+            question_category: q.question_category || 'quantitative',
+            max_marks: String(q.max_marks || ''),
+            weightage: String(q.weightage || ''),
+            is_mandatory: q.is_mandatory !== false,
+            rating_scale: q.rating_scale ? String(q.rating_scale) : '5',
+            options: q.options || [],
+            custom_options: customOpts,
+            order_index: q.order_index,
+          };
+        });
         
         setQuestions(transformedQuestions.length > 0 ? transformedQuestions : [{
           question_text: '',

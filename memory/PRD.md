@@ -86,5 +86,5 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - EMP001 / test123
 
 ## URLs
-- App: https://talent-eval-suite.preview.emergentagent.com
-- Web Portal: https://talent-eval-suite.preview.emergentagent.com/api/portal
+- App: https://employee-review-hub-1.preview.emergentagent.com
+- Web Portal: https://employee-review-hub-1.preview.emergentagent.com/api/portal

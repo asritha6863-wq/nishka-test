@@ -9,7 +9,7 @@ import os
 from datetime import datetime
 import uuid
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://talent-eval-suite.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://employee-review-hub-1.preview.emergentagent.com')
 
 
 class TestMetricsAPI:
