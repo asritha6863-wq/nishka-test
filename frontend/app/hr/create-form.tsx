@@ -186,9 +186,9 @@ export default function CreateForm() {
     }
 
     // Validate custom_choice questions have options filled
-    const badCustom = questions.filter(q => q.question_type === 'custom_choice' && (!q.custom_options?.length || q.custom_options.some(o => !o.label.trim())));
+    const badCustom = questions.filter(q => q.question_type === 'custom_choice' && (!q.custom_options?.length || q.custom_options.some((o: any) => !o.label.trim() || !o.marks)));
     if (badCustom.length > 0) {
-      setErrorMessage('Custom Options questions must have all option names filled');
+      setErrorMessage('Custom Options: fill all option names AND percentage values');
       return;
     }
 

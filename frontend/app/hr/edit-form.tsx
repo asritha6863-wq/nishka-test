@@ -218,9 +218,9 @@ export default function EditForm() {
     }
 
     // Validate custom_choice questions have options filled
-    const badCustom = questions.filter(q => q.question_type === 'custom_choice' && (!q.custom_options?.length || q.custom_options.some(o => !o.label.trim())));
+    const badCustom = questions.filter(q => q.question_type === 'custom_choice' && (!q.custom_options?.length || q.custom_options.some((o: any) => !o.label.trim() || !o.marks)));
     if (badCustom.length > 0) {
-      setErrorMessage('Custom Options questions must have all option names filled');
+      setErrorMessage('Custom Options: fill all option names AND percentage values');
       return;
     }
 
@@ -237,6 +237,7 @@ export default function EditForm() {
         order_index: index,
         ...(q.question_type === 'rating' && { rating_scale: parseInt(q.rating_scale || '5') }),
         ...(q.question_type === 'multiple_choice' && { options: q.options || [] }),
+        ...(q.question_type === 'custom_choice' && { custom_options: (q.custom_options || []).map((o: any) => ({ label: o.label, marks: parseFloat(o.marks) || 0 })) }),
       }));
 
       const payload = {
@@ -453,8 +454,9 @@ export default function EditForm() {
                   {[
                     { key: 'scoring', label: 'Scoring (%)' },
                     { key: 'rating', label: 'Star Rating' },
+                    { key: 'multiple_choice', label: 'Rating Scale' },
+                    { key: 'custom_choice', label: 'Custom Options' },
                     { key: 'text', label: 'Text' },
-                    { key: 'multiple_choice', label: 'Choice' },
                   ].map(type => (
                     <TouchableOpacity
                       key={type.key}
@@ -500,6 +502,56 @@ export default function EditForm() {
                         </Text>
                       ));
                     })()}
+                  </View>
+                )}
+
+                {question.question_type === 'custom_choice' && (
+                  <View>
+                    <Text style={[styles.label, { marginTop: 8 }]}>Define Options (Name + % of marks)</Text>
+                    {(question.custom_options || [{ label: '', marks: '' }]).map((opt: any, optIdx: number) => (
+                      <View key={optIdx} style={styles.customOptionRow}>
+                        <TextInput
+                          style={[styles.input, { flex: 2, marginRight: 6, fontSize: 13, paddingVertical: 8 }]}
+                          value={opt.label}
+                          onChangeText={(text) => {
+                            const opts = [...(question.custom_options || [{ label: '', marks: '' }])];
+                            opts[optIdx] = { ...opts[optIdx], label: text };
+                            updateQuestion(index, 'custom_options', opts);
+                          }}
+                          placeholder="Option name"
+                          placeholderTextColor={Colors.textDisabled}
+                        />
+                        <TextInput
+                          style={[styles.input, { width: 60, marginRight: 4, textAlign: 'center', fontSize: 13, paddingVertical: 8 }]}
+                          value={String(opt.marks || '')}
+                          onChangeText={(text) => {
+                            const opts = [...(question.custom_options || [{ label: '', marks: '' }])];
+                            opts[optIdx] = { ...opts[optIdx], marks: text };
+                            updateQuestion(index, 'custom_options', opts);
+                          }}
+                          placeholder="%"
+                          placeholderTextColor={Colors.textDisabled}
+                          keyboardType="decimal-pad"
+                        />
+                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginRight: 4 }}>%</Text>
+                        {(question.custom_options || []).length > 1 && (
+                          <TouchableOpacity onPress={() => {
+                            const opts = [...(question.custom_options || [])];
+                            opts.splice(optIdx, 1);
+                            updateQuestion(index, 'custom_options', opts);
+                          }}>
+                            <Text style={{ fontSize: 16, color: Colors.error }}>✕</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                    <TouchableOpacity style={styles.addOptionBtn} onPress={() => {
+                      const opts = [...(question.custom_options || [{ label: '', marks: '' }])];
+                      opts.push({ label: '', marks: '' });
+                      updateQuestion(index, 'custom_options', opts);
+                    }}>
+                      <Text style={{ color: Colors.primary, fontWeight: '600', fontSize: 12 }}>+ Add Option</Text>
+                    </TouchableOpacity>
                   </View>
                 )}
 
@@ -676,6 +728,19 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: Colors.primary,
     marginBottom: 16,
+  },
+  customOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  addOptionBtn: {
+    padding: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderStyle: 'dashed',
+    borderRadius: 8,
   },
   addButton: {
     padding: 4,
