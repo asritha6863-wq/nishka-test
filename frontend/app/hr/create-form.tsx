@@ -185,6 +185,13 @@ export default function CreateForm() {
       return;
     }
 
+    // Validate custom_choice questions have options filled
+    const badCustom = questions.filter(q => q.question_type === 'custom_choice' && (!q.custom_options?.length || q.custom_options.some(o => !o.label.trim())));
+    if (badCustom.length > 0) {
+      setErrorMessage('Custom Options questions must have all option names filled');
+      return;
+    }
+
     setLoading(true);
     try {
       // Transform questions for API - auto-calculate max_marks

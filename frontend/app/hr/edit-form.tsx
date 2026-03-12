@@ -89,6 +89,7 @@ export default function EditForm() {
           is_mandatory: q.is_mandatory !== false,
           rating_scale: q.rating_scale ? String(q.rating_scale) : '5',
           options: q.options || [],
+          custom_options: q.custom_options?.length ? q.custom_options.map((o: any) => ({ label: o.label || '', marks: String(o.marks || '') })) : undefined,
           order_index: q.order_index,
         }));
         
@@ -213,6 +214,13 @@ export default function EditForm() {
     }
     if (hasQualQuestions && Math.abs(qualUsed - 100) > 0.1) {
       setErrorMessage(`Qualitative weightages must total 100% (currently ${qualUsed.toFixed(1)}%)`);
+      return;
+    }
+
+    // Validate custom_choice questions have options filled
+    const badCustom = questions.filter(q => q.question_type === 'custom_choice' && (!q.custom_options?.length || q.custom_options.some(o => !o.label.trim())));
+    if (badCustom.length > 0) {
+      setErrorMessage('Custom Options questions must have all option names filled');
       return;
     }
 
