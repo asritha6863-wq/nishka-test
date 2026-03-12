@@ -703,6 +703,10 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cardBackground,
   },
   backButton: {
+    padding: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: Colors.background,
     marginRight: 16,
   },
   headerContent: {

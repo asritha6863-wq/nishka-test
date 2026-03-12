@@ -422,7 +422,11 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.border,
   },
   backButton: {
-    padding: 4,
+    padding: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: Colors.background,
+    marginRight: 16,
   },
   headerTitle: {
     fontSize: 20,

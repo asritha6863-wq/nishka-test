@@ -220,8 +220,11 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.border,
   },
   backButton: {
-    padding: 8,
-    marginRight: 8,
+    padding: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: Colors.background,
+    marginRight: 16,
   },
   headerTitle: {
     flex: 1,

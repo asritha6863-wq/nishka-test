@@ -369,7 +369,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cardBackground,
     borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
-  backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  backBtn: { padding: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: Colors.background, marginRight: 16 },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
   content: { flex: 1, padding: 16 },
   messageBar: {
