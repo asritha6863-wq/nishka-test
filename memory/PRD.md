@@ -70,14 +70,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - [x] Incentive API for app dashboard
 
 ## Fixed Issues (December 2025)
-1. ✅ **Custom Options Feature (P0)** - Fixed missing CustomOption interface and custom_options field in edit-form.tsx Question interface. Now correctly loads and displays custom options when editing forms. Full end-to-end testing passed.
+1. ✅ **Custom Options Feature** - Fixed missing CustomOption interface and custom_options field in edit-form.tsx Question interface. Now correctly loads and displays custom options when editing forms.
+2. ✅ **Edit Form Missing Features** - Added weightage summary badges (Quant/Qual/Questions) to Edit Form to match Create Form
+3. ✅ **Answer Type Buttons Overflow** - Added flexWrap to typeButtons style so buttons wrap on mobile screens
+4. ✅ **Weightage Validation** - Added validation to prevent saving forms when Quantitative + Qualitative ≠ 100%
+5. ✅ **Back Button Consistency** - Updated back button styling across 20+ pages for better visibility
 
 ## Known Issues / Pending
-1. Score Dashboard shows "Score: 0.0 / 240.0" - max marks calculation needs fixing (should be 100 max)
-2. Mobile Excel download button broken (uses window.open instead of Linking.openURL)
-3. Department edit/deactivate confirmation fails on web (Alert.alert doesn't work)
-4. Score calculation at all levels needs end-to-end verification
-5. After COO approves, HR should see completed report
+1. Mobile Excel download button broken (uses window.open instead of Linking.openURL)
+2. Department edit/deactivate confirmation fails on web (Alert.alert doesn't work)
+3. Score calculation at all levels needs end-to-end verification
+4. After COO approves, HR should see completed report
 
 ## Credentials
 - superadmin / test123

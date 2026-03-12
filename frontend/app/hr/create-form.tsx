@@ -150,6 +150,15 @@ export default function CreateForm() {
       return;
     }
 
+    // Validate that Quantitative + Qualitative = 100%
+    const quantWeight = parseFloat(formData.quantitative_weightage) || 0;
+    const qualWeight = parseFloat(formData.qualitative_weightage) || 0;
+    const totalWeight = quantWeight + qualWeight;
+    if (Math.abs(totalWeight - 100) > 0.1) {
+      setErrorMessage(`Quantitative (${quantWeight}%) + Qualitative (${qualWeight}%) must equal 100% (currently ${totalWeight}%)`);
+      return;
+    }
+
     const invalidQuestions = questions.filter(
       q => !q.question_text || !q.weightage
     );
@@ -163,8 +172,6 @@ export default function CreateForm() {
     const qualUsed = getUsedWeightage('qualitative');
     const hasQuantQuestions = questions.some(q => q.question_category === 'quantitative');
     const hasQualQuestions = questions.some(q => q.question_category === 'qualitative');
-    const quantWeight = parseFloat(formData.quantitative_weightage) || 0;
-    const qualWeight = parseFloat(formData.qualitative_weightage) || 0;
 
     // Both categories must have questions if weightage > 0
     if (quantWeight > 0 && !hasQuantQuestions) {

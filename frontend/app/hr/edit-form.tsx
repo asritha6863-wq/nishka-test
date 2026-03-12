@@ -207,6 +207,15 @@ export default function EditForm() {
       return;
     }
 
+    // Validate that Quantitative + Qualitative = 100%
+    const quantWeight = parseFloat(formData.quantitative_weightage) || 0;
+    const qualWeight = parseFloat(formData.qualitative_weightage) || 0;
+    const totalWeight = quantWeight + qualWeight;
+    if (Math.abs(totalWeight - 100) > 0.1) {
+      setErrorMessage(`Quantitative (${quantWeight}%) + Qualitative (${qualWeight}%) must equal 100% (currently ${totalWeight}%)`);
+      return;
+    }
+
     const invalidQuestions = questions.filter(q => !q.question_text || !q.weightage);
     if (invalidQuestions.length > 0) {
       setErrorMessage('Please fill all question text and weightage');
@@ -218,8 +227,6 @@ export default function EditForm() {
     const qualUsed = getUsedWeightage('qualitative');
     const hasQuantQuestions = questions.some(q => q.question_category === 'quantitative');
     const hasQualQuestions = questions.some(q => q.question_category === 'qualitative');
-    const quantWeight = parseFloat(formData.quantitative_weightage) || 0;
-    const qualWeight = parseFloat(formData.qualitative_weightage) || 0;
 
     if (quantWeight > 0 && !hasQuantQuestions) {
       setErrorMessage(`Quantitative weightage is ${quantWeight}% but no quantitative questions added`);
@@ -425,7 +432,25 @@ export default function EditForm() {
 
           {/* Questions */}
           <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { marginBottom: 8 }]}>Questions</Text>
+            <Text style={[styles.sectionTitle, { marginBottom: 4 }]}>Questions</Text>
+            {/* Weightage Summary */}
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+              <View style={{ backgroundColor: '#E3F2FD', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
+                <Text style={{ fontSize: 11, color: '#1565C0', fontWeight: '600' }}>
+                  Quant: {getUsedWeightage('quantitative').toFixed(0)}% / 100%
+                </Text>
+              </View>
+              <View style={{ backgroundColor: '#F3E5F5', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
+                <Text style={{ fontSize: 11, color: '#7B1FA2', fontWeight: '600' }}>
+                  Qual: {getUsedWeightage('qualitative').toFixed(0)}% / 100%
+                </Text>
+              </View>
+              <View style={{ backgroundColor: questions.length > 0 ? '#E8F5E9' : '#FFF3E0', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
+                <Text style={{ fontSize: 11, color: questions.length > 0 ? '#2E7D32' : '#E65100', fontWeight: '600' }}>
+                  {questions.length} questions
+                </Text>
+              </View>
+            </View>
 
             {questions.map((question, index) => (
               <View key={index} style={styles.questionCard}>
@@ -879,7 +904,8 @@ const styles = StyleSheet.create({
   },
   typeButtons: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 6,
     marginTop: 8,
   },
   typeButton: {
