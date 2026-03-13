@@ -100,10 +100,18 @@ export default function ReviewForm() {
         setNextApprover(approverRes.data);
       } catch (e) {}
 
-      // Initialize reviewer answers with employee's answers
+      // Initialize reviewer answers with employee's answers (except for text questions)
       const initialAnswers: Record<string, any> = {};
+      const questionList = questionsRes.data || [];
       (responseRes.data.answers || []).forEach((a: any) => {
-        initialAnswers[a.question_id] = a.value;
+        // Find the question type
+        const question = questionList.find((q: any) => q.question_id === a.question_id);
+        // For text questions, don't pre-fill - reviewer needs to rate, not copy text
+        if (question?.question_type === 'text') {
+          initialAnswers[a.question_id] = ''; // Empty for reviewer to enter rating
+        } else {
+          initialAnswers[a.question_id] = a.value;
+        }
       });
       setReviewerAnswers(initialAnswers);
 
@@ -401,12 +409,12 @@ export default function ReviewForm() {
                           value={reviewerAnswers[question.question_id]?.toString() || ''}
                           onChangeText={(text) => {
                             const val = parseFloat(text) || 0;
-                            handleReviewerAnswerChange(question.question_id, Math.min(val, 100));
+                            handleReviewerAnswerChange(question.question_id, val);
                           }}
                           keyboardType="decimal-pad"
-                          placeholder="0-100%"
+                          placeholder="Achievement %"
                           placeholderTextColor={Colors.textSecondary}
-                          maxLength={5}
+                          maxLength={6}
                         />
                         <Text style={{fontSize:8,color:Colors.primary,textAlign:'center'}}>
                           ={Math.min(((parseFloat(reviewerAnswers[question.question_id])||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)}
