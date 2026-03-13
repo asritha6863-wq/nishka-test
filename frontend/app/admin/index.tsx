@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -35,10 +36,39 @@ export default function AdminDashboard() {
     branches: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [forms, setForms] = useState<any[]>([]);
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
     loadStats();
+    loadForms();
   }, []);
+
+  const loadForms = async () => {
+    try {
+      const response = await api.get('/forms');
+      setForms(response.data);
+    } catch (error) {
+      console.error('Error loading forms:', error);
+    }
+  };
+
+  const deleteForm = async (formId: string, title: string) => {
+    if (Platform.OS === 'web') {
+      if (!window.confirm(`Delete form "${title}" and all its responses?`)) return;
+    }
+    setDeleting(formId);
+    try {
+      await api.delete(`/forms/${formId}`);
+      setForms(forms.filter(f => f.form_id !== formId));
+      loadStats(); // Refresh stats
+      alert('Form deleted successfully!');
+    } catch (error) {
+      alert('Error deleting form');
+    } finally {
+      setDeleting(null);
+    }
+  };
 
   const loadStats = async () => {
     try {
@@ -237,6 +267,7 @@ export default function AdminDashboard() {
                 await api.post('/admin/clear-forms');
                 alert('All forms and responses cleared!');
                 loadStats();
+                loadForms();
               } catch (error) {
                 alert('Error clearing data');
               }
@@ -245,6 +276,34 @@ export default function AdminDashboard() {
             <Text style={{ fontSize: 20, color: Colors.white }}>🗑️</Text>
             <Text style={styles.dangerButtonText}>Clear All Forms & Responses</Text>
           </TouchableOpacity>
+        </View>
+
+        {/* Delete Individual Forms */}
+        <Text style={styles.sectionTitle}>Delete Individual Forms</Text>
+        <View style={styles.formDeleteSection}>
+          {forms.length === 0 ? (
+            <Text style={{ color: Colors.textSecondary, textAlign: 'center', padding: 20 }}>No forms found</Text>
+          ) : (
+            forms.map((form: any) => (
+              <View key={form.form_id} style={styles.formDeleteRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formDeleteTitle}>{form.title}</Text>
+                  <Text style={styles.formDeleteSub}>{form.form_type} | {form.status} | {form.questions?.length || 0} questions</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.formDeleteBtn}
+                  onPress={() => deleteForm(form.form_id, form.title)}
+                  disabled={deleting === form.form_id}
+                >
+                  {deleting === form.form_id ? (
+                    <ActivityIndicator size="small" color={Colors.white} />
+                  ) : (
+                    <Text style={{ color: Colors.white, fontSize: 12, fontWeight: '600' }}>🗑️ Delete</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ))
+          )}
         </View>
 
         <View style={{ height: 40 }} />
@@ -475,5 +534,35 @@ const styles = StyleSheet.create({
   backButtonText: {
     color: Colors.white,
     fontWeight: '600',
+  },
+  formDeleteSection: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 24,
+  },
+  formDeleteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  formDeleteTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  formDeleteSub: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  formDeleteBtn: {
+    backgroundColor: Colors.error,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
   },
 });
