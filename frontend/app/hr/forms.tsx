@@ -275,17 +275,13 @@ export default function FormsList() {
                   </View>
                 )}
 
-                {/* Approved - Can Publish + Edit */}
+                {/* Approved - Can ONLY Publish (no Edit after COO approval) */}
                 {form.status === 'approved' && (
                   <View style={styles.actionRow}>
-                    <TouchableOpacity
-                      style={[styles.actionButton, styles.editButton]}
-                      onPress={() => handleEdit(form)}
-                      data-testid={`edit-approved-btn-${form.form_id}`}
-                    >
-                      <Text style={{ fontSize: 16, color: Colors.white }}>📝</Text>
-                      <Text style={styles.actionButtonText}>Edit</Text>
-                    </TouchableOpacity>
+                    <View style={[styles.approvedBadge, { flex: 1, marginRight: 8 }]}>
+                      <Text style={{ fontSize: 16, color: '#4CAF50' }}>✅</Text>
+                      <Text style={{ fontSize: 12, color: '#4CAF50', fontWeight: '600' }}>COO Approved</Text>
+                    </View>
                     <TouchableOpacity
                       style={[styles.actionButton, styles.publishButton, { flex: 2 }]}
                       onPress={() => handlePublish(form)}
@@ -375,7 +371,12 @@ export default function FormsList() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
   },
   header: {
     flexDirection: 'row',
@@ -390,7 +391,12 @@ const styles = StyleSheet.create({
     padding: 12,
     paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: Colors.background,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
     marginRight: 16,
   },
   headerTitle: {
@@ -565,6 +571,15 @@ const styles = StyleSheet.create({
     gap: 6,
     marginTop: 8,
     backgroundColor: Colors.info + '15',
+    padding: 10,
+    borderRadius: 8,
+  },
+  approvedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#E8F5E9',
     padding: 10,
     borderRadius: 8,
   },
