@@ -395,10 +395,14 @@ export default function ReviewForm() {
                         <TextInput
                           style={[styles.ratingBox, styles.reviewerRatingBox]}
                           value={reviewerAnswers[question.question_id]?.toString() || ''}
-                          onChangeText={(text) => handleReviewerAnswerChange(question.question_id, Math.min(parseFloat(text)||0, 200))}
+                          onChangeText={(text) => {
+                            const val = parseFloat(text) || 0;
+                            handleReviewerAnswerChange(question.question_id, Math.min(val, 100));
+                          }}
                           keyboardType="decimal-pad"
-                          placeholder="%"
+                          placeholder="0-100%"
                           placeholderTextColor={Colors.textSecondary}
+                          maxLength={5}
                         />
                         <Text style={{fontSize:8,color:Colors.primary,textAlign:'center'}}>
                           ={Math.min(((parseFloat(reviewerAnswers[question.question_id])||0)/100)*(question.max_marks||10), question.max_marks||10).toFixed(1)}
@@ -474,6 +478,27 @@ export default function ReviewForm() {
                   <View style={styles.textAnswerBox}>
                     <Text style={styles.textAnswerLabel}>Employee's Answer:</Text>
                     <Text style={styles.textAnswerValue}>{getEmployeeAnswer(question.question_id)}</Text>
+                  </View>
+                  {/* Reviewer's Rating for Text Questions */}
+                  <View style={{marginTop: 12}}>
+                    <Text style={[styles.ratingLabel, {marginBottom: 8}]}>Your Rating (0-100%)</Text>
+                    <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
+                      <TextInput
+                        style={[styles.ratingBox, styles.reviewerRatingBox, {flex: 1, maxWidth: 100}]}
+                        value={reviewerAnswers[question.question_id]?.toString() || ''}
+                        onChangeText={(text) => {
+                          const val = parseFloat(text) || 0;
+                          handleReviewerAnswerChange(question.question_id, Math.min(val, 100));
+                        }}
+                        keyboardType="decimal-pad"
+                        placeholder="0-100%"
+                        placeholderTextColor={Colors.textSecondary}
+                        maxLength={5}
+                      />
+                      <Text style={{fontSize: 12, color: Colors.primary}}>
+                        = {((parseFloat(reviewerAnswers[question.question_id]) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
+                      </Text>
+                    </View>
                   </View>
                 </View>
               )}
