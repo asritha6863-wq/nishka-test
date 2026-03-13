@@ -1839,32 +1839,24 @@ async def get_next_approver(employee_id: str):
 def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) -> List[str]:
     """Returns ordered reviewer roles (excluding self).
 
-    Based on user requirement:
-    - Retail Employee: manager -> director
-    - Retail Store Manager: director -> coo (cluster director)
-    - Retail Director: coo -> chairman
-    - Head Office Employee: manager -> hod
-    - Head Office Manager: hod -> coo
+    Simplified approval chain for ALL employees:
+    - Employee: manager -> director
+    - Manager: director -> coo
+    - Director: coo -> chairman
     - HOD: coo -> chairman
-    - HR: coo
+    - HR: coo -> chairman
     - COO: chairman
 
     Note: Chairman/MD is role='chairman'. COO is role='coo'.
     """
 
     role = assessed_user.get("role")
-    dept = (assessed_user.get("department") or "").strip()
-    is_retail = dept == RETAIL_DEPARTMENT_NAME
 
     if role == "employee":
-        if is_retail:
-            return ["manager", "director"]
-        return ["manager", "hod"]
+        return ["manager", "director"]
 
     if role == "manager":
-        if is_retail:
-            return ["director", "coo"]
-        return ["hod", "coo"]
+        return ["director", "coo"]
 
     if role == "director":
         return ["coo", "chairman"]
@@ -1873,7 +1865,7 @@ def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) ->
         return ["coo", "chairman"]
 
     if role == "hr":
-        return ["coo"]
+        return ["coo", "chairman"]
 
     if role == "coo":
         return ["chairman"]
