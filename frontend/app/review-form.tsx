@@ -148,6 +148,10 @@ export default function ReviewForm() {
         const opt = (q.custom_options || []).find((o: any) => o.label === reviewerAnswers[q.question_id]);
         const pct = opt ? (parseFloat(opt.marks) || 0) : 0;
         total += (pct / 100) * maxMarks;
+      } else if (q.question_type === 'text') {
+        // Text questions: Reviewer rates the quality of text answer (0-100%)
+        const rating = parseFloat(reviewerAnswers[q.question_id]) || 0;
+        total += Math.min((rating / 100) * maxMarks, maxMarks);
       }
     });
     return Math.round(total * 10) / 10;
@@ -539,12 +543,18 @@ export default function ReviewForm() {
                 <Text style={[styles.scoreValue, { color: Colors.primary }]}>
                   {responseData?.total_score || 0}
                 </Text>
+                <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
+                  (excludes text Q's)
+                </Text>
               </View>
               <View style={styles.scoreDivider} />
               <View style={styles.scoreItem}>
                 <Text style={styles.scoreLabel}>Your Score</Text>
                 <Text style={[styles.scoreValue, { color: Colors.gold }]}>
                   {calculateTotalScore()}
+                </Text>
+                <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
+                  (all questions)
                 </Text>
               </View>
             </View>
