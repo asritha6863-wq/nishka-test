@@ -27,6 +27,7 @@ export default function CreateUser() {
   const [directors, setDirectors] = useState<any[]>([]);
   const [existingDepartments, setExistingDepartments] = useState<string[]>([]);
   const [hods, setHods] = useState<any[]>([]);
+  const [allUsers, setAllUsers] = useState<any[]>([]);
   const [profilePicture, setProfilePicture] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
@@ -40,6 +41,9 @@ export default function CreateUser() {
     director_id: '',
     hod_id: '',
     department: '',
+    reviewer_1: '',
+    reviewer_2: '',
+    reviewer_3: '',
   });
 
   useEffect(() => {
@@ -90,17 +94,19 @@ export default function CreateUser() {
 
   const loadData = async () => {
     try {
-      const [branchesRes, managersRes, directorsRes, hodsRes, departmentsRes] = await Promise.all([
+      const [branchesRes, managersRes, directorsRes, hodsRes, departmentsRes, allUsersRes] = await Promise.all([
         branchAPI.getAllBranches(),
         userAPI.getAllUsers('manager'),
         userAPI.getAllUsers('director'),
         userAPI.getAllUsers('hod'),
         departmentsAPI.list(false),
+        userAPI.getAllUsers(), // Get all users for reviewer dropdowns
       ]);
       setBranches(branchesRes.data);
       setManagers(managersRes.data);
       setDirectors(directorsRes.data);
       setHods(hodsRes.data);
+      setAllUsers(allUsersRes.data || []);
 
       const names = (departmentsRes.data || []).map((d: any) => d.name);
       setExistingDepartments(names);
@@ -150,7 +156,10 @@ export default function CreateUser() {
         manager_id: formData.manager_id || undefined,
         director_id: formData.director_id || undefined,
         department: formData.department || undefined,
-        profile_picture: profilePicture || undefined, // Include profile picture
+        profile_picture: profilePicture || undefined,
+        reviewer_1: formData.reviewer_1 || undefined,
+        reviewer_2: formData.reviewer_2 || undefined,
+        reviewer_3: formData.reviewer_3 || undefined,
       };
 
       await userAPI.createUser(payload);
@@ -430,6 +439,107 @@ export default function CreateUser() {
                 </View>
               </>
             )}
+          </View>
+
+          {/* Approval Chain - Custom Reviewers */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Approval Chain</Text>
+            <Text style={[styles.infoText, { marginBottom: 12, color: Colors.textSecondary }]}>
+              Define who will review this employee's performance forms
+            </Text>
+
+            <Text style={styles.label}>Reviewer 1 (First Level) *</Text>
+            <View style={styles.pickerContainer}>
+              <TouchableOpacity
+                style={[styles.pickerItem, !formData.reviewer_1 && styles.pickerItemActive]}
+                onPress={() => setFormData({ ...formData, reviewer_1: '' })}
+              >
+                <Text style={[styles.pickerItemText, !formData.reviewer_1 && styles.pickerItemTextActive]}>
+                  None
+                </Text>
+              </TouchableOpacity>
+              {allUsers
+                .filter(u => u.employee_id !== formData.employee_id && u.role !== 'employee')
+                .map(user => (
+                  <TouchableOpacity
+                    key={user.employee_id}
+                    style={[
+                      styles.pickerItem,
+                      formData.reviewer_1 === user.employee_id && styles.pickerItemActive,
+                    ]}
+                    onPress={() => setFormData({ ...formData, reviewer_1: user.employee_id })}
+                  >
+                    <Text style={[
+                      styles.pickerItemText,
+                      formData.reviewer_1 === user.employee_id && styles.pickerItemTextActive,
+                    ]}>
+                      {user.name} ({user.role})
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+            </View>
+
+            <Text style={styles.label}>Reviewer 2 (Second Level)</Text>
+            <View style={styles.pickerContainer}>
+              <TouchableOpacity
+                style={[styles.pickerItem, !formData.reviewer_2 && styles.pickerItemActive]}
+                onPress={() => setFormData({ ...formData, reviewer_2: '' })}
+              >
+                <Text style={[styles.pickerItemText, !formData.reviewer_2 && styles.pickerItemTextActive]}>
+                  None
+                </Text>
+              </TouchableOpacity>
+              {allUsers
+                .filter(u => u.employee_id !== formData.employee_id && u.employee_id !== formData.reviewer_1 && u.role !== 'employee')
+                .map(user => (
+                  <TouchableOpacity
+                    key={user.employee_id}
+                    style={[
+                      styles.pickerItem,
+                      formData.reviewer_2 === user.employee_id && styles.pickerItemActive,
+                    ]}
+                    onPress={() => setFormData({ ...formData, reviewer_2: user.employee_id })}
+                  >
+                    <Text style={[
+                      styles.pickerItemText,
+                      formData.reviewer_2 === user.employee_id && styles.pickerItemTextActive,
+                    ]}>
+                      {user.name} ({user.role})
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+            </View>
+
+            <Text style={styles.label}>Reviewer 3 (Final Level - Optional)</Text>
+            <View style={styles.pickerContainer}>
+              <TouchableOpacity
+                style={[styles.pickerItem, !formData.reviewer_3 && styles.pickerItemActive]}
+                onPress={() => setFormData({ ...formData, reviewer_3: '' })}
+              >
+                <Text style={[styles.pickerItemText, !formData.reviewer_3 && styles.pickerItemTextActive]}>
+                  None
+                </Text>
+              </TouchableOpacity>
+              {allUsers
+                .filter(u => u.employee_id !== formData.employee_id && u.employee_id !== formData.reviewer_1 && u.employee_id !== formData.reviewer_2 && u.role !== 'employee')
+                .map(user => (
+                  <TouchableOpacity
+                    key={user.employee_id}
+                    style={[
+                      styles.pickerItem,
+                      formData.reviewer_3 === user.employee_id && styles.pickerItemActive,
+                    ]}
+                    onPress={() => setFormData({ ...formData, reviewer_3: user.employee_id })}
+                  >
+                    <Text style={[
+                      styles.pickerItemText,
+                      formData.reviewer_3 === user.employee_id && styles.pickerItemTextActive,
+                    ]}>
+                      {user.name} ({user.role})
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+            </View>
           </View>
 
           <View style={styles.infoBox}>

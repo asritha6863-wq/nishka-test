@@ -91,6 +91,9 @@ class UserCreate(BaseModel):
     hod_id: Optional[str] = None  # For Head Office hierarchy (COO -> HOD -> Manager -> Employee)
     department: Optional[str] = None
     profile_picture: Optional[str] = None  # Base64 encoded image (< 500KB)
+    reviewer_1: Optional[str] = None  # First level approver employee_id
+    reviewer_2: Optional[str] = None  # Second level approver employee_id
+    reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
 
 class User(BaseModel):
     id: Optional[str] = None
@@ -104,6 +107,9 @@ class User(BaseModel):
     hod_id: Optional[str] = None
     department: Optional[str] = None
     profile_picture: Optional[str] = None  # Base64 encoded image
+    reviewer_1: Optional[str] = None  # First level approver employee_id
+    reviewer_2: Optional[str] = None  # Second level approver employee_id
+    reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class UserLogin(BaseModel):
@@ -119,6 +125,9 @@ class UserUpdate(BaseModel):
     hod_id: Optional[str] = None
     department: Optional[str] = None
     profile_picture: Optional[str] = None  # Base64 encoded image (< 500KB)
+    reviewer_1: Optional[str] = None  # First level approver employee_id
+    reviewer_2: Optional[str] = None  # Second level approver employee_id
+    reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
 
 # Form Models
 class Question(BaseModel):
@@ -1801,6 +1810,14 @@ async def get_next_approver(employee_id: str):
     if not user:
         return {"name": "Unknown", "role": "unknown", "employee_id": ""}
     
+    # First check if custom reviewers are defined
+    reviewer_1 = user.get("reviewer_1")
+    if reviewer_1:
+        reviewer = await db.users.find_one({"employee_id": reviewer_1}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if reviewer:
+            return {"name": reviewer["name"], "role": reviewer["role"].title(), "employee_id": reviewer["employee_id"]}
+    
+    # Fallback to role-based logic
     role = user.get("role", "")
     
     if role == "employee":
@@ -1837,19 +1854,23 @@ async def get_next_approver(employee_id: str):
 
 
 def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) -> List[str]:
-    """Returns ordered reviewer roles (excluding self).
+    """Returns ordered reviewer employee_ids from custom reviewer fields.
 
-    Simplified approval chain for ALL employees:
-    - Employee: manager -> director
-    - Manager: director -> coo
-    - Director: coo -> chairman
-    - HOD: coo -> chairman
-    - HR: coo -> chairman
-    - COO: chairman
-
-    Note: Chairman/MD is role='chairman'. COO is role='coo'.
+    New flexible approval chain using reviewer_1, reviewer_2, reviewer_3 fields.
+    If custom reviewers are not set, falls back to role-based defaults.
     """
 
+    # Check if custom reviewers are set
+    reviewer_1 = assessed_user.get("reviewer_1")
+    reviewer_2 = assessed_user.get("reviewer_2")
+    reviewer_3 = assessed_user.get("reviewer_3")
+    
+    # If custom reviewers are defined, return them as a special marker
+    # The actual lookup will be done in the calling function
+    if reviewer_1:
+        return ["_custom_reviewer"]  # Signal to use custom reviewers
+    
+    # Fallback to role-based defaults if no custom reviewers set
     role = assessed_user.get("role")
 
     if role == "employee":
@@ -1871,6 +1892,18 @@ def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) ->
         return ["chairman"]
 
     return []
+
+
+def _get_custom_reviewers_for_user(user: Dict[str, Any]) -> List[str]:
+    """Returns list of custom reviewer employee_ids for a user."""
+    reviewers = []
+    if user.get("reviewer_1"):
+        reviewers.append(user.get("reviewer_1"))
+    if user.get("reviewer_2"):
+        reviewers.append(user.get("reviewer_2"))
+    if user.get("reviewer_3"):
+        reviewers.append(user.get("reviewer_3"))
+    return reviewers
 
 @api_router.get("/responses/form/{form_id}/employee/{employee_id}")
 async def get_employee_responses(form_id: str, employee_id: str):
