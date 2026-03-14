@@ -201,6 +201,12 @@ export default function CreateForm() {
 
     setLoading(true);
     try {
+      // Check user is logged in
+      if (!user?.employee_id) {
+        setErrorMessage('User not logged in. Please log in again.');
+        return;
+      }
+      
       // Transform questions for API - auto-calculate max_marks
       const transformedQuestions = questions.map((q, index) => ({
         question_text: q.question_text,
