@@ -565,27 +565,62 @@ export default function ReviewForm() {
             />
           </View>
 
-          {/* Score Comparison Card */}
+          {/* Score Comparison Card - All Levels */}
           <View style={styles.scoreCard}>
             <Text style={styles.scoreCardTitle}>SCORE COMPARISON</Text>
-            <View style={styles.scoreRow}>
-              <View style={styles.scoreItem}>
-                <Text style={styles.scoreLabel}>Employee's Score</Text>
-                <Text style={[styles.scoreValue, { color: Colors.primary }]}>
+            <View style={[styles.scoreRow, { flexWrap: 'wrap', justifyContent: 'center' }]}>
+              {/* Employee's Score */}
+              <View style={[styles.scoreItem, { minWidth: 80 }]}>
+                <Text style={styles.scoreLabel}>Employee</Text>
+                <Text style={[styles.scoreValue, { color: Colors.primary, fontSize: 24 }]}>
                   {responseData?.total_score || 0}
                 </Text>
                 <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
-                  (excludes text Q's)
+                  (self score)
                 </Text>
               </View>
+              
+              {/* Manager's Score */}
+              {managerReview && (
+                <>
+                  <View style={styles.scoreDivider} />
+                  <View style={[styles.scoreItem, { minWidth: 80 }]}>
+                    <Text style={[styles.scoreLabel, { color: Colors.warning }]}>Manager</Text>
+                    <Text style={[styles.scoreValue, { color: Colors.warning, fontSize: 24 }]}>
+                      {managerReview?.reviewer_total_score || 0}
+                    </Text>
+                    <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
+                      ({managerReview?.reviewer_id})
+                    </Text>
+                  </View>
+                </>
+              )}
+              
+              {/* Director's Score */}
+              {directorReview && (
+                <>
+                  <View style={styles.scoreDivider} />
+                  <View style={[styles.scoreItem, { minWidth: 80 }]}>
+                    <Text style={[styles.scoreLabel, { color: '#2196F3' }]}>Director</Text>
+                    <Text style={[styles.scoreValue, { color: '#2196F3', fontSize: 24 }]}>
+                      {directorReview?.reviewer_total_score || 0}
+                    </Text>
+                    <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
+                      ({directorReview?.reviewer_id})
+                    </Text>
+                  </View>
+                </>
+              )}
+              
+              {/* Your Score (Current Reviewer) */}
               <View style={styles.scoreDivider} />
-              <View style={styles.scoreItem}>
-                <Text style={styles.scoreLabel}>Your Score</Text>
-                <Text style={[styles.scoreValue, { color: Colors.gold }]}>
+              <View style={[styles.scoreItem, { minWidth: 80 }]}>
+                <Text style={[styles.scoreLabel, { color: Colors.gold }]}>Your Score</Text>
+                <Text style={[styles.scoreValue, { color: Colors.gold, fontSize: 24 }]}>
                   {calculateTotalScore()}
                 </Text>
                 <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
-                  (all questions)
+                  (current)
                 </Text>
               </View>
             </View>
