@@ -491,6 +491,29 @@ export default function ReviewForm() {
                     <Text style={styles.textAnswerLabel}>Employee's Answer:</Text>
                     <Text style={styles.textAnswerValue}>{getEmployeeAnswer(question.question_id)}</Text>
                   </View>
+                  
+                  {/* Previous Reviewers' Ratings for Text Questions */}
+                  {managerReview && (
+                    <View style={{marginTop: 12, padding: 10, backgroundColor: Colors.warning + '10', borderRadius: 8, borderWidth: 1, borderColor: Colors.warning}}>
+                      <Text style={{fontSize: 12, fontWeight: '600', color: Colors.warning, marginBottom: 4}}>Manager's Rating:</Text>
+                      <Text style={{fontSize: 16, fontWeight: '700', color: Colors.warning}}>
+                        {mgrAnswer?.value ?? '0'}% = {((parseFloat(mgrAnswer?.value) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
+                      </Text>
+                    </View>
+                  )}
+                  
+                  {directorReview && (() => {
+                    const dirAnswer = directorReview?.reviewer_answers?.find((a: any) => a.question_id === question.question_id);
+                    return (
+                      <View style={{marginTop: 8, padding: 10, backgroundColor: '#2196F310', borderRadius: 8, borderWidth: 1, borderColor: '#2196F3'}}>
+                        <Text style={{fontSize: 12, fontWeight: '600', color: '#2196F3', marginBottom: 4}}>Director's Rating:</Text>
+                        <Text style={{fontSize: 16, fontWeight: '700', color: '#2196F3'}}>
+                          {dirAnswer?.value ?? '0'}% = {((parseFloat(dirAnswer?.value) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
+                        </Text>
+                      </View>
+                    );
+                  })()}
+                  
                   {/* Reviewer's Rating for Text Questions */}
                   <View style={{marginTop: 12}}>
                     <Text style={[styles.ratingLabel, {marginBottom: 8}]}>Your Rating (0-100%)</Text>
