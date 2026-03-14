@@ -1764,8 +1764,53 @@ async def submit_review(response_id: str, review_data: dict):
     # Save review to reviews collection
     await db.reviews.insert_one(review_record)
     
-    # Update the response status to next step
-    next_status = review_data.get("next_status", "approved")
+    # Calculate next status based on workflow (backend determines, not frontend)
+    assessed_user = await db.users.find_one({"employee_id": response.get("employee_id")})
+    reviewer_role = review_data.get("reviewer_role", "").lower()
+    
+    # Determine next status based on assessed user's role and current reviewer's role
+    assessed_role = assessed_user.get("role", "employee") if assessed_user else "employee"
+    
+    # Check custom reviewers first
+    reviewer_1 = assessed_user.get("reviewer_1") if assessed_user else None
+    reviewer_2 = assessed_user.get("reviewer_2") if assessed_user else None
+    reviewer_3 = assessed_user.get("reviewer_3") if assessed_user else None
+    
+    current_reviewer_id = review_data.get("reviewer_id")
+    
+    if reviewer_1 or reviewer_2 or reviewer_3:
+        # Custom reviewer workflow
+        if current_reviewer_id == reviewer_1 and reviewer_2:
+            next_status = "pending_director_review"  # Go to reviewer_2
+        elif current_reviewer_id == reviewer_2 and reviewer_3:
+            next_status = "pending_coo_review"  # Go to reviewer_3
+        else:
+            next_status = "approved"  # Final reviewer done
+    else:
+        # Default role-based workflow
+        if assessed_role == "employee":
+            # Employee: manager -> director -> DONE
+            if reviewer_role == "manager":
+                next_status = "pending_director_review"
+            else:
+                next_status = "approved"
+        elif assessed_role == "manager":
+            # Manager: director -> coo -> DONE
+            if reviewer_role == "director":
+                next_status = "pending_coo_review"
+            else:
+                next_status = "approved"
+        elif assessed_role in ["director", "hod", "hr"]:
+            # Director/HOD/HR: coo -> chairman -> DONE
+            if reviewer_role == "coo":
+                next_status = "pending_chairman_review"
+            else:
+                next_status = "approved"
+        elif assessed_role == "coo":
+            # COO: chairman -> DONE
+            next_status = "approved"
+        else:
+            next_status = "approved"
     
     update_data = {
         "status": next_status,
