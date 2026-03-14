@@ -44,7 +44,7 @@ export default function ReviewForm() {
   const [reviewerComments, setReviewerComments] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
-  const responseId = params.responseId as string;
+  const responseId = (params.response_id || params.responseId) as string;
   const employeeId = params.employeeId as string;
 
   // Platform-safe message helper
