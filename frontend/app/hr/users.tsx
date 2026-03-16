@@ -31,6 +31,9 @@ interface User {
   director_id?: string;
   hod_id?: string;
   profile_picture?: string;
+  reviewer_1?: string;
+  reviewer_2?: string;
+  reviewer_3?: string;
 }
 
 export default function ManageUsers() {
@@ -60,12 +63,16 @@ export default function ManageUsers() {
     email: '',
     department: '',
     profile_picture: null as string | null,
+    reviewer_1: '',
+    reviewer_2: '',
+    reviewer_3: '',
   });
   const [saving, setSaving] = useState(false);
   
   // Reference data
   const [departments, setDepartments] = useState<string[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
 
   useEffect(() => {
     loadData();
@@ -84,6 +91,7 @@ export default function ManageUsers() {
       ]);
       
       setUsers(usersRes.data);
+      setAllUsers(usersRes.data); // Store all users for reviewer dropdowns
       setDepartments((deptRes.data || []).map((d: any) => d.name));
       setBranches(branchRes.data);
     } catch (error) {
@@ -128,6 +136,9 @@ export default function ManageUsers() {
       email: user.email,
       department: user.department || '',
       profile_picture: user.profile_picture || null,
+      reviewer_1: user.reviewer_1 || '',
+      reviewer_2: user.reviewer_2 || '',
+      reviewer_3: user.reviewer_3 || '',
     });
     setEditModalVisible(true);
   };
@@ -185,6 +196,9 @@ export default function ManageUsers() {
         email: editForm.email,
         department: editForm.department || undefined,
         profile_picture: editForm.profile_picture || undefined,
+        reviewer_1: editForm.reviewer_1 || undefined,
+        reviewer_2: editForm.reviewer_2 || undefined,
+        reviewer_3: editForm.reviewer_3 || undefined,
       });
       
       Alert.alert('Success', 'User updated successfully');
@@ -468,6 +482,110 @@ export default function ManageUsers() {
                 ))}
               </View>
               
+              {/* Approval Chain Section */}
+              <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
+                Approval Chain
+              </Text>
+              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 12 }}>
+                Define who will review this employee's performance forms
+              </Text>
+              
+              {/* Reviewer 1 */}
+              <Text style={styles.label}>Reviewer 1 (First Level)</Text>
+              <View style={styles.reviewerPicker}>
+                <TouchableOpacity
+                  style={[styles.reviewerChip, !editForm.reviewer_1 && styles.reviewerChipActive]}
+                  onPress={() => setEditForm({ ...editForm, reviewer_1: '' })}
+                >
+                  <Text style={[styles.reviewerChipText, !editForm.reviewer_1 && styles.reviewerChipTextActive]}>
+                    None
+                  </Text>
+                </TouchableOpacity>
+                {allUsers
+                  .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
+                  .map(user => (
+                    <TouchableOpacity
+                      key={user.employee_id}
+                      style={[
+                        styles.reviewerChip,
+                        editForm.reviewer_1 === user.employee_id && styles.reviewerChipActive
+                      ]}
+                      onPress={() => setEditForm({ ...editForm, reviewer_1: user.employee_id })}
+                    >
+                      <Text style={[
+                        styles.reviewerChipText,
+                        editForm.reviewer_1 === user.employee_id && styles.reviewerChipTextActive
+                      ]}>
+                        {user.name} ({user.role})
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+              </View>
+              
+              {/* Reviewer 2 */}
+              <Text style={styles.label}>Reviewer 2 (Second Level)</Text>
+              <View style={styles.reviewerPicker}>
+                <TouchableOpacity
+                  style={[styles.reviewerChip, !editForm.reviewer_2 && styles.reviewerChipActive]}
+                  onPress={() => setEditForm({ ...editForm, reviewer_2: '' })}
+                >
+                  <Text style={[styles.reviewerChipText, !editForm.reviewer_2 && styles.reviewerChipTextActive]}>
+                    None
+                  </Text>
+                </TouchableOpacity>
+                {allUsers
+                  .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
+                  .map(user => (
+                    <TouchableOpacity
+                      key={user.employee_id}
+                      style={[
+                        styles.reviewerChip,
+                        editForm.reviewer_2 === user.employee_id && styles.reviewerChipActive
+                      ]}
+                      onPress={() => setEditForm({ ...editForm, reviewer_2: user.employee_id })}
+                    >
+                      <Text style={[
+                        styles.reviewerChipText,
+                        editForm.reviewer_2 === user.employee_id && styles.reviewerChipTextActive
+                      ]}>
+                        {user.name} ({user.role})
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+              </View>
+              
+              {/* Reviewer 3 */}
+              <Text style={styles.label}>Reviewer 3 (Final Level - Optional)</Text>
+              <View style={styles.reviewerPicker}>
+                <TouchableOpacity
+                  style={[styles.reviewerChip, !editForm.reviewer_3 && styles.reviewerChipActive]}
+                  onPress={() => setEditForm({ ...editForm, reviewer_3: '' })}
+                >
+                  <Text style={[styles.reviewerChipText, !editForm.reviewer_3 && styles.reviewerChipTextActive]}>
+                    None
+                  </Text>
+                </TouchableOpacity>
+                {allUsers
+                  .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
+                  .map(user => (
+                    <TouchableOpacity
+                      key={user.employee_id}
+                      style={[
+                        styles.reviewerChip,
+                        editForm.reviewer_3 === user.employee_id && styles.reviewerChipActive
+                      ]}
+                      onPress={() => setEditForm({ ...editForm, reviewer_3: user.employee_id })}
+                    >
+                      <Text style={[
+                        styles.reviewerChipText,
+                        editForm.reviewer_3 === user.employee_id && styles.reviewerChipTextActive
+                      ]}>
+                        {user.name} ({user.role})
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+              </View>
+              
               {/* Role & Branch Info (Read-only) */}
               <View style={styles.infoBox}>
                 <Text style={{ fontSize: 18, color: Colors.info }}>ℹ️</Text>
@@ -698,6 +816,7 @@ const styles = StyleSheet.create({
   },
   modalBody: {
     padding: 20,
+    flex: 1,
   },
   label: {
     color: Colors.textSecondary,
@@ -831,5 +950,31 @@ const styles = StyleSheet.create({
   saveBtnText: {
     color: Colors.background,
     fontWeight: 'bold',
+  },
+  reviewerPicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    maxHeight: 150,
+  },
+  reviewerChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: Colors.background,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  reviewerChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  reviewerChipText: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+  },
+  reviewerChipTextActive: {
+    color: Colors.background,
+    fontWeight: '600',
   },
 });

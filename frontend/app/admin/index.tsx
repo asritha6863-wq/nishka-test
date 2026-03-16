@@ -55,15 +55,48 @@ export default function AdminDashboard() {
   };
 
   const deleteForm = async (formId: string, title: string) => {
-    // Direct delete without confirmation dialog
+    // Platform-specific confirmation dialog
+    const confirmDelete = () => {
+      return new Promise<boolean>((resolve) => {
+        if (Platform.OS === 'web') {
+          // Use window.confirm for web (works on both desktop and mobile browsers)
+          const confirmed = window.confirm(`Are you sure you want to delete "${title}" and all its responses?`);
+          resolve(confirmed);
+        } else {
+          // Use Alert.alert for native mobile
+          Alert.alert(
+            'Delete Form',
+            `Are you sure you want to delete "${title}" and all its responses?`,
+            [
+              { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+              { text: 'Delete', style: 'destructive', onPress: () => resolve(true) }
+            ],
+            { cancelable: false }
+          );
+        }
+      });
+    };
+
+    const confirmed = await confirmDelete();
+    if (!confirmed) return;
+
     setDeleting(formId);
     try {
       await api.delete(`/forms/${formId}`);
-      // Remove from local state
       setForms(prev => prev.filter(f => f.form_id !== formId));
       loadStats();
+      if (Platform.OS === 'web') {
+        window.alert('Form deleted successfully!');
+      } else {
+        Alert.alert('Success', 'Form deleted successfully!');
+      }
     } catch (error) {
       console.error('Delete error:', error);
+      if (Platform.OS === 'web') {
+        window.alert('Failed to delete form');
+      } else {
+        Alert.alert('Error', 'Failed to delete form');
+      }
     } finally {
       setDeleting(null);
     }
@@ -262,13 +295,41 @@ export default function AdminDashboard() {
           <TouchableOpacity 
             style={styles.dangerButton}
             onPress={async () => {
+              // Platform-specific confirmation
+              let confirmed = false;
+              if (Platform.OS === 'web') {
+                confirmed = window.confirm('⚠️ WARNING: This will delete ALL forms and responses. This action cannot be undone. Are you sure?');
+              } else {
+                await new Promise<void>((resolve) => {
+                  Alert.alert(
+                    '⚠️ WARNING',
+                    'This will delete ALL forms and responses. This action cannot be undone. Are you sure?',
+                    [
+                      { text: 'Cancel', style: 'cancel', onPress: () => { confirmed = false; resolve(); } },
+                      { text: 'Delete All', style: 'destructive', onPress: () => { confirmed = true; resolve(); } }
+                    ],
+                    { cancelable: false }
+                  );
+                });
+              }
+              
+              if (!confirmed) return;
+              
               try {
                 await api.post('/admin/clear-forms');
-                alert('All forms and responses cleared!');
+                if (Platform.OS === 'web') {
+                  window.alert('All forms and responses cleared!');
+                } else {
+                  Alert.alert('Success', 'All forms and responses cleared!');
+                }
                 loadStats();
                 loadForms();
               } catch (error) {
-                alert('Error clearing data');
+                if (Platform.OS === 'web') {
+                  window.alert('Error clearing data');
+                } else {
+                  Alert.alert('Error', 'Error clearing data');
+                }
               }
             }}
           >

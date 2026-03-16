@@ -39,7 +39,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://employee-review-hub-1.preview.emergentagent.com"
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-hrms-portal.preview.emergentagent.com"
     }
   }
 }
