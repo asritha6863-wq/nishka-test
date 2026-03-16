@@ -106,10 +106,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 ## Future Tasks (P2-P3)
 - Full HRMS expansion (Attendance, Leave, Task Management)
 - Custom Workflow Builder
-- Quarterly Qualitative Reviews
 - Incident Reporting System
-- Annual Summary Reports
-- Company logo watermark
+
+## Completed P2-P3 Features (This Session)
+- [x] **Quarterly Qualitative Reviews** - Dedicated page for 100% qualitative quarterly assessments with Q1-Q4 grid
+- [x] **Annual Summary Reports** - Yearly performance overview with employee breakdown and bar charts
+- [x] **Company Logo Watermark** - Nishka Jewellery gold logo displayed as subtle watermark on all pages
 
 ## Credentials
 - superadmin / test123

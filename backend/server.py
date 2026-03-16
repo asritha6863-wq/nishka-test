@@ -4004,6 +4004,88 @@ async def get_hr_completed_reviews():
     return results
 
 
+@api_router.get("/reports/annual-summary")
+async def get_annual_summary(year: int = None):
+    """Get annual performance summary for all employees"""
+    if year is None:
+        year = datetime.now().year
+    
+    # Get all completed/approved responses for the year
+    all_responses = await db.responses.find({
+        "status": {"$in": ["approved", "completed"]}
+    }).to_list(5000)
+    
+    # Filter by year based on created_at
+    year_responses = []
+    for r in all_responses:
+        created = r.get("created_at")
+        if created:
+            try:
+                if isinstance(created, str):
+                    created_date = datetime.fromisoformat(created.replace('Z', '+00:00'))
+                else:
+                    created_date = created
+                if created_date.year == year:
+                    year_responses.append(r)
+            except:
+                pass
+    
+    # Group by employee
+    employee_data = {}
+    for resp in year_responses:
+        emp_id = resp.get("employee_id")
+        if not emp_id:
+            continue
+        
+        if emp_id not in employee_data:
+            emp = await db.users.find_one(
+                {"employee_id": emp_id}, 
+                {"_id": 0, "name": 1, "role": 1, "department": 1, "branch_id": 1}
+            )
+            branch = await db.branches.find_one(
+                {"branch_id": emp.get("branch_id") if emp else None},
+                {"_id": 0, "name": 1}
+            )
+            employee_data[emp_id] = {
+                "employee_id": emp_id,
+                "name": emp.get("name", "Unknown") if emp else "Unknown",
+                "role": emp.get("role", "") if emp else "",
+                "department": emp.get("department", "") if emp else "",
+                "branch_name": branch.get("name", "") if branch else "",
+                "total_reviews": 0,
+                "total_score": 0,
+                "reviews": []
+            }
+        
+        form = await db.forms.find_one(
+            {"form_id": resp.get("form_id")}, 
+            {"_id": 0, "title": 1, "form_type": 1}
+        )
+        
+        score = resp.get("final_score") or resp.get("total_score") or 0
+        
+        employee_data[emp_id]["total_reviews"] += 1
+        employee_data[emp_id]["total_score"] += score
+        employee_data[emp_id]["reviews"].append({
+            "form_title": form.get("title", "") if form else "",
+            "form_type": form.get("form_type", "") if form else "",
+            "score": score,
+            "completed_date": str(resp.get("approved_at") or resp.get("created_at") or "")[:10]
+        })
+    
+    # Calculate averages
+    summaries = []
+    for emp_id, data in employee_data.items():
+        data["avg_score"] = data["total_score"] / data["total_reviews"] if data["total_reviews"] > 0 else 0
+        del data["total_score"]
+        summaries.append(data)
+    
+    # Sort by avg_score descending
+    summaries.sort(key=lambda x: x["avg_score"], reverse=True)
+    
+    return summaries
+
+
 # Serve the web portal
 @api_router.get("/portal", response_class=HTMLResponse)
 async def serve_portal():
