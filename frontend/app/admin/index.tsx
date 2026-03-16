@@ -55,41 +55,55 @@ export default function AdminDashboard() {
   };
 
   const deleteForm = async (formId: string, title: string) => {
-    const confirmAndDelete = async () => {
-      setDeleting(formId);
-      try {
-        await api.delete(`/forms/${formId}`);
-        setForms(forms.filter(f => f.form_id !== formId));
-        loadStats();
-        if (Platform.OS === 'web') {
-          alert('Form deleted successfully!');
-        } else {
-          Alert.alert('Success', 'Form deleted successfully!');
-        }
-      } catch (error) {
-        if (Platform.OS === 'web') {
-          alert('Error deleting form');
-        } else {
-          Alert.alert('Error', 'Error deleting form');
-        }
-      } finally {
-        setDeleting(null);
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Delete form "${title}" and all its responses?`)) {
-        confirmAndDelete();
-      }
-    } else {
+    // Simple confirmation that works on both web and mobile
+    const confirmed = Platform.OS === 'web' 
+      ? window.confirm(`Delete form "${title}" and all its responses?`)
+      : true; // For mobile, we'll use Alert below
+    
+    if (Platform.OS !== 'web') {
       Alert.alert(
         'Delete Form',
         `Delete "${title}" and all its responses?`,
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Delete', style: 'destructive', onPress: confirmAndDelete }
+          { 
+            text: 'Delete', 
+            style: 'destructive', 
+            onPress: async () => {
+              setDeleting(formId);
+              try {
+                await api.delete(`/forms/${formId}`);
+                setForms(forms.filter(f => f.form_id !== formId));
+                loadStats();
+                Alert.alert('Success', 'Form deleted successfully!');
+              } catch (error) {
+                console.error('Delete error:', error);
+                Alert.alert('Error', 'Failed to delete form');
+              } finally {
+                setDeleting(null);
+              }
+            }
+          }
         ]
       );
+      return;
+    }
+    
+    // Web path
+    if (!confirmed) return;
+    
+    setDeleting(formId);
+    try {
+      await api.delete(`/forms/${formId}`);
+      setForms(forms.filter(f => f.form_id !== formId));
+      loadStats();
+      loadForms();
+      alert('Form deleted successfully!');
+    } catch (error) {
+      console.error('Delete error:', error);
+      alert('Failed to delete form');
+    } finally {
+      setDeleting(null);
     }
   };
 
