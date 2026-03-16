@@ -1,18 +1,41 @@
-# Nishka Jewellery HRMS - App Store Publishing Guide
+# Nishka One - App Store Publishing Guide
+
+## 📱 App Information
+
+**App Name:** Nishka One  
+**Tagline:** All-in-One Business Operations  
+**Bundle ID (iOS):** `com.nishka.one`  
+**Package (Android):** `com.nishka.one`
+
+### What is Nishka One?
+A comprehensive business operations platform for Nishka Jewellery covering:
+- 📊 Sales Targets & Incentives
+- 📈 Performance Reviews  
+- 💰 Fund Requests
+- 🏖️ Leave Management
+- 📋 Task Management
+- 📑 Reporting & Analytics
+
+---
 
 ## 📱 Configuration Files Created
 
 ### 1. app.json (Updated)
-- **App Name**: Nishka Jewellery HRMS
-- **iOS Bundle ID**: `com.nishkajewellery.hrms`
-- **Android Package**: `com.nishkajewellery.hrms`
-- **Scheme**: `nishka-hrms`
+- **App Name**: Nishka One
+- **iOS Bundle ID**: `com.nishka.one`
+- **Android Package**: `com.nishka.one`
+- **Scheme**: `nishka-one`
 
 ### 2. eas.json (Created)
 Three build profiles configured:
 - **development**: For testing on simulators/devices
 - **preview**: For internal distribution (TestFlight/Internal Testing)
 - **production**: For App Store/Play Store submission
+
+### 3. App Assets (Generated)
+- **icon.png** - Gold "N1" elegant app icon (1024x1024)
+- **adaptive-icon.png** - Android adaptive icon
+- **splash-image.png** - Pink gradient with Nishka One branding
 
 ---
 
@@ -149,29 +172,49 @@ EXPO_PUBLIC_BACKEND_URL=https://nishka-hrms-portal.preview.emergentagent.com
 
 **Short Description (80 chars):**
 ```
-Employee performance management for Nishka Jewellery UAE
+Nishka One - All-in-One Business Operations for Nishka Jewellery
 ```
 
 **Full Description:**
 ```
-Nishka Jewellery HRMS is a comprehensive employee performance management system designed for retail jewellery businesses.
+Nishka One is your complete business operations platform - everything you need in one powerful app.
 
-Features:
-• Multi-level performance reviews (Employee → Manager → Director → COO)
-• Custom approval workflows
+🎯 SALES & TARGETS
+• Set and track sales targets by store
+• Monitor daily, weekly, monthly performance
+• Real-time sales dashboards
+
+💰 INCENTIVES & REWARDS
+• Track incentive programs
+• View earnings and bonuses
+• Performance-based rewards
+
+📊 PERFORMANCE REVIEWS
+• Multi-level review workflow (Employee → Manager → Director → COO)
 • Quantitative and qualitative assessments
-• Sales tracking and store rankings
-• Real-time dashboards for all roles
-• Quarterly and annual performance reports
-• Excel data import/export
+• 360-degree feedback system
 
-Perfect for:
-• HR managers to create and manage performance forms
-• Employees to submit self-assessments
-• Managers and directors to review team performance
-• COO/Chairman to oversee organizational performance
+📋 TASK MANAGEMENT
+• Assign and track tasks
+• Set priorities and deadlines
+• Team collaboration
 
-Built for Nishka Jewellery UAE.
+🏖️ LEAVE & ATTENDANCE
+• Request time off
+• Track leave balances
+• Attendance monitoring
+
+💵 FUND REQUESTS
+• Submit expense requests
+• Approval workflows
+• Track request status
+
+📈 REPORTS & ANALYTICS
+• Store rankings and comparisons
+• Employee performance scores
+• Annual and quarterly summaries
+
+Built exclusively for Nishka Jewellery UAE.
 ```
 
 ---

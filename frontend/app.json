@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "Nishka Jewellery HRMS",
-    "slug": "nishka-hrms",
+    "name": "Nishka One",
+    "slug": "nishka-one",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "light",
-    "scheme": "nishka-hrms",
+    "scheme": "nishka-one",
     "splash": {
       "image": "./assets/images/splash-image.png",
       "resizeMode": "contain",
@@ -17,7 +17,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.nishkajewellery.hrms",
+      "bundleIdentifier": "com.nishka.one",
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Camera access is needed to upload profile pictures",
@@ -30,7 +30,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#C04365"
       },
-      "package": "com.nishkajewellery.hrms",
+      "package": "com.nishka.one",
       "versionCode": 1,
       "permissions": [
         "CAMERA",

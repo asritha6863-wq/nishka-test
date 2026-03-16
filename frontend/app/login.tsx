@@ -69,11 +69,11 @@ export default function Login() {
                 style={styles.logoImage}
                 resizeMode="contain"
               />
-              <Text style={styles.brandName}>NISHKA</Text>
-              <Text style={styles.brandTagline}>MOMENTOUS JEWELLERY</Text>
+              <Text style={styles.brandName}>NISHKA ONE</Text>
+              <Text style={styles.brandTagline}>All-in-One Business Operations</Text>
             </View>
-            <Text style={styles.title}>360°</Text>
-            <Text style={styles.subtitle}>Performance Management System</Text>
+            <Text style={styles.title}>Welcome</Text>
+            <Text style={styles.subtitle}>Sign in to continue</Text>
           </View>
 
           <View style={styles.form}>
