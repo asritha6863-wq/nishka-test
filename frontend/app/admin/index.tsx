@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Platform,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -54,19 +55,41 @@ export default function AdminDashboard() {
   };
 
   const deleteForm = async (formId: string, title: string) => {
+    const confirmAndDelete = async () => {
+      setDeleting(formId);
+      try {
+        await api.delete(`/forms/${formId}`);
+        setForms(forms.filter(f => f.form_id !== formId));
+        loadStats();
+        if (Platform.OS === 'web') {
+          alert('Form deleted successfully!');
+        } else {
+          Alert.alert('Success', 'Form deleted successfully!');
+        }
+      } catch (error) {
+        if (Platform.OS === 'web') {
+          alert('Error deleting form');
+        } else {
+          Alert.alert('Error', 'Error deleting form');
+        }
+      } finally {
+        setDeleting(null);
+      }
+    };
+
     if (Platform.OS === 'web') {
-      if (!window.confirm(`Delete form "${title}" and all its responses?`)) return;
-    }
-    setDeleting(formId);
-    try {
-      await api.delete(`/forms/${formId}`);
-      setForms(forms.filter(f => f.form_id !== formId));
-      loadStats(); // Refresh stats
-      alert('Form deleted successfully!');
-    } catch (error) {
-      alert('Error deleting form');
-    } finally {
-      setDeleting(null);
+      if (window.confirm(`Delete form "${title}" and all its responses?`)) {
+        confirmAndDelete();
+      }
+    } else {
+      Alert.alert(
+        'Delete Form',
+        `Delete "${title}" and all its responses?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Delete', style: 'destructive', onPress: confirmAndDelete }
+        ]
+      );
     }
   };
 
