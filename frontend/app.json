@@ -1,26 +1,28 @@
 {
   "expo": {
-    "name": "Nishka Career Compass",
-    "slug": "nishka-performance",
+    "name": "Nishka Jewellery HRMS",
+    "slug": "nishka-hrms",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "userInterfaceStyle": "dark",
-    "scheme": "nishka",
+    "userInterfaceStyle": "light",
+    "scheme": "nishka-hrms",
     "splash": {
       "image": "./assets/images/splash-image.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1a1a2e"
+      "backgroundColor": "#FFF5F7"
     },
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.nishka.performance",
+      "bundleIdentifier": "com.nishkajewellery.hrms",
+      "buildNumber": "1",
       "infoPlist": {
-        "NSCameraUsageDescription": "Scan receipts to track expenses",
-        "NSPhotoLibraryUsageDescription": "Upload documents for verification"
+        "NSCameraUsageDescription": "Camera access is needed to upload profile pictures",
+        "NSPhotoLibraryUsageDescription": "Photo library access is needed to upload profile pictures and documents",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -28,8 +30,13 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#C04365"
       },
-      "package": "com.nishka.performance",
-      "permissions": []
+      "package": "com.nishkajewellery.hrms",
+      "versionCode": 1,
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "web": {
       "favicon": "./assets/images/favicon.png",
@@ -39,7 +46,17 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-hrms-portal.preview.emergentagent.com"
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-hrms-portal.preview.emergentagent.com",
+      "eas": {
+        "projectId": "your-project-id"
+      }
+    },
+    "owner": "nishkajewellery",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/your-project-id"
     }
   }
 }
