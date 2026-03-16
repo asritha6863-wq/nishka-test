@@ -490,6 +490,11 @@ export default function ReviewForm() {
                   <View style={styles.textAnswerBox}>
                     <Text style={styles.textAnswerLabel}>Employee's Answer:</Text>
                     <Text style={styles.textAnswerValue}>{getEmployeeAnswer(question.question_id)}</Text>
+                    <View style={{marginTop: 8, padding: 8, backgroundColor: '#F5F5F5', borderRadius: 6}}>
+                      <Text style={{fontSize: 11, color: Colors.textSecondary, fontStyle: 'italic'}}>
+                        Employee Score: <Text style={{fontWeight: 'bold', color: Colors.info}}>N/A</Text> (Text questions are rated by reviewers only)
+                      </Text>
+                    </View>
                   </View>
                   
                   {/* Previous Reviewers' Ratings for Text Questions */}
@@ -497,7 +502,7 @@ export default function ReviewForm() {
                     <View style={{marginTop: 12, padding: 10, backgroundColor: Colors.warning + '10', borderRadius: 8, borderWidth: 1, borderColor: Colors.warning}}>
                       <Text style={{fontSize: 12, fontWeight: '600', color: Colors.warning, marginBottom: 4}}>Manager's Rating:</Text>
                       <Text style={{fontSize: 16, fontWeight: '700', color: Colors.warning}}>
-                        {mgrAnswer?.value ?? '0'}% = {((parseFloat(mgrAnswer?.value) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
+                        {mgrAnswer?.value ? `${mgrAnswer.value}% = ${((parseFloat(mgrAnswer.value) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / ${question.max_marks || 10} marks` : 'N/A'}
                       </Text>
                     </View>
                   )}
@@ -508,7 +513,7 @@ export default function ReviewForm() {
                       <View style={{marginTop: 8, padding: 10, backgroundColor: '#2196F310', borderRadius: 8, borderWidth: 1, borderColor: '#2196F3'}}>
                         <Text style={{fontSize: 12, fontWeight: '600', color: '#2196F3', marginBottom: 4}}>Director's Rating:</Text>
                         <Text style={{fontSize: 16, fontWeight: '700', color: '#2196F3'}}>
-                          {dirAnswer?.value ?? '0'}% = {((parseFloat(dirAnswer?.value) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks
+                          {dirAnswer?.value ? `${dirAnswer.value}% = ${((parseFloat(dirAnswer.value) || 0) / 100 * (question.max_marks || 10)).toFixed(1)} / ${question.max_marks || 10} marks` : 'N/A'}
                         </Text>
                       </View>
                     );

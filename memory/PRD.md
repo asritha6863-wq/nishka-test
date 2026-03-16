@@ -83,12 +83,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 6. ✅ **Delete Form Confirmation (Web)** - Platform-specific window.confirm for web
 7. ✅ **Clear All Forms Confirmation** - Added warning dialog
 8. ✅ **Edit User Approval Chain** - Added Reviewer 1, 2, 3 to Edit User modal
+9. ✅ **Approval Flow Preview** - Visual diagram showing approval chain dynamically
+10. ✅ **Text Question Score Display** - Shows "N/A" for employee score (text questions rated by reviewers only)
 
 ## Known Issues / Pending
-1. ~~Mobile Excel download button broken~~ - Already fixed with Linking.openURL
-2. Form weightage validation - Allow saving even if category has no questions assigned
-3. Text question employee score display - Pending user decision (show "0" or "N/A")
-4. Score calculation at all levels needs end-to-end verification
+1. Form weightage validation - Already comprehensive (validates Quant+Qual=100%, each category's questions sum to 100%)
+2. Score calculation at all levels needs end-to-end verification
+
+## Dashboard Features (Already Implemented)
+- ✅ **Bar Charts** - Sales bar charts for Employee, Manager, Director, COO dashboards
+- ✅ **Store Ranking** - "All Stores Ranking" comparison for Directors and COO/Chairman
+- ✅ **Employee Positions** - "My Employees Ranking" for Directors
 
 ## Upcoming Tasks (P1)
 - Dashboard Graphs (Sales bar charts)
