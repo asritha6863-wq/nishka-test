@@ -32,9 +32,9 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: Colors.primary,
-        tabBarInactiveTintColor: '#1A1A1A',
+        tabBarInactiveTintColor: '#333333',
         tabBarLabelStyle: {
-          fontWeight: '700',
+          fontWeight: '600',
           fontSize: 11,
         },
         tabBarStyle: {

@@ -96,9 +96,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - ✅ **Employee Positions** - "My Employees Ranking" for Directors
 
 ## Upcoming Tasks (P1)
-- Show "Next Approver" name on submission screen
-- Darken Tab Bar text for visibility
-- Add "View" option for published forms (COO/Super Admin)
+- ✅ All P1 tasks completed!
+
+## Completed P1 Features (This Session)
+- [x] Show "Next Approver" name on submission screen (already implemented)
+- [x] Darken Tab Bar text for better visibility (changed inactive color to #333333)
+- [x] Add "View" option for published forms (COO + Super Admin)
 
 ## Future Tasks (P2-P3)
 - Full HRMS expansion (Attendance, Leave, Task Management)

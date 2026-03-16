@@ -351,6 +351,12 @@ export default function AdminDashboard() {
                   <Text style={styles.formDeleteSub}>{form.form_type} | {form.status} | {form.questions?.length || 0} questions</Text>
                 </View>
                 <TouchableOpacity
+                  style={[styles.formViewBtn]}
+                  onPress={() => router.push(`/hr/edit-form?form_id=${form.form_id}&view_only=true`)}
+                >
+                  <Text style={{ color: '#2196F3', fontSize: 12, fontWeight: '600' }}>👁️ View</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
                   style={styles.formDeleteBtn}
                   onPress={() => deleteForm(form.form_id, form.title)}
                   disabled={deleting === form.form_id}
@@ -624,5 +630,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 6,
+  },
+  formViewBtn: {
+    backgroundColor: '#E3F2FD',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    marginRight: 8,
   },
 });

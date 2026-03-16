@@ -397,6 +397,15 @@ export default function FormApprovalScreen() {
                   </View>
                 </View>
 
+                {/* View Form Button for Published Forms */}
+                <TouchableOpacity
+                  style={[styles.viewEditBtn, { marginBottom: 12, backgroundColor: '#E3F2FD', borderColor: '#2196F3' }]}
+                  onPress={() => openViewModal(form)}
+                >
+                  <Text style={{ fontSize: 16 }}>👁️</Text>
+                  <Text style={[styles.viewEditBtnText, { color: '#2196F3' }]}>View Form Details</Text>
+                </TouchableOpacity>
+
                 <TouchableOpacity
                   style={[styles.actionBtn, styles.recallBtn, { width: '100%' }]}
                   onPress={() => openRecallModal(form)}
