@@ -81,3 +81,7 @@ android-sdk/
 
 # Note: .env files are NOT ignored for Emergent deployment
 # The deployment system needs these files to be tracked
+-e 
+# Environment files
+*.env
+*.env.*
