@@ -96,8 +96,6 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - ✅ **Employee Positions** - "My Employees Ranking" for Directors
 
 ## Upcoming Tasks (P1)
-- Dashboard Graphs (Sales bar charts)
-- Ranking Reports (Store-wise Director Ranking)
 - Show "Next Approver" name on submission screen
 - Darken Tab Bar text for visibility
 - Add "View" option for published forms (COO/Super Admin)
