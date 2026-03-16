@@ -5,7 +5,7 @@ import { View, ActivityIndicator, Image, StyleSheet } from 'react-native';
 import * as Font from 'expo-font';
 import Colors from '../constants/Colors';
 
-const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b2-44cb-83dc-c1a69c0808ed/images/6f20e9035025f77bda4fc6860180523c062cd5111dc6c3519ec0e4020e167f7b.png';
+const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b2-44cb-83dc-c1a69c0808ed/images/84ed1ce9e38de5290ca99b58bd8f145d1995ceaad506b4c2e067b92d4d3dd73f.png';
 
 export default function RootLayout() {
   const loadUser = useAuthStore((state) => state.loadUser);
