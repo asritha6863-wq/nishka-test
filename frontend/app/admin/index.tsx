@@ -55,53 +55,15 @@ export default function AdminDashboard() {
   };
 
   const deleteForm = async (formId: string, title: string) => {
-    // Simple confirmation that works on both web and mobile
-    const confirmed = Platform.OS === 'web' 
-      ? window.confirm(`Delete form "${title}" and all its responses?`)
-      : true; // For mobile, we'll use Alert below
-    
-    if (Platform.OS !== 'web') {
-      Alert.alert(
-        'Delete Form',
-        `Delete "${title}" and all its responses?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { 
-            text: 'Delete', 
-            style: 'destructive', 
-            onPress: async () => {
-              setDeleting(formId);
-              try {
-                await api.delete(`/forms/${formId}`);
-                setForms(forms.filter(f => f.form_id !== formId));
-                loadStats();
-                Alert.alert('Success', 'Form deleted successfully!');
-              } catch (error) {
-                console.error('Delete error:', error);
-                Alert.alert('Error', 'Failed to delete form');
-              } finally {
-                setDeleting(null);
-              }
-            }
-          }
-        ]
-      );
-      return;
-    }
-    
-    // Web path
-    if (!confirmed) return;
-    
+    // Direct delete without confirmation dialog
     setDeleting(formId);
     try {
       await api.delete(`/forms/${formId}`);
-      setForms(forms.filter(f => f.form_id !== formId));
+      // Remove from local state
+      setForms(prev => prev.filter(f => f.form_id !== formId));
       loadStats();
-      loadForms();
-      alert('Form deleted successfully!');
     } catch (error) {
       console.error('Delete error:', error);
-      alert('Failed to delete form');
     } finally {
       setDeleting(null);
     }
