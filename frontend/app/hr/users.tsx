@@ -586,6 +586,95 @@ export default function ManageUsers() {
                   ))}
               </View>
               
+              {/* Preview Approval Chain */}
+              {(editForm.reviewer_1 || editForm.reviewer_2 || editForm.reviewer_3) && (
+                <View style={styles.approvalChainPreview}>
+                  <Text style={styles.approvalChainTitle}>📋 Approval Flow Preview</Text>
+                  <View style={styles.approvalChainFlow}>
+                    {/* Employee */}
+                    <View style={styles.approvalChainNode}>
+                      <View style={[styles.approvalChainBadge, { backgroundColor: '#95A5A6' }]}>
+                        <Text style={styles.approvalChainBadgeText}>👤</Text>
+                      </View>
+                      <Text style={styles.approvalChainNodeText}>{editForm.name || editingUser?.name || 'Employee'}</Text>
+                      <Text style={styles.approvalChainNodeRole}>{editingUser?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
+                    </View>
+                    
+                    {/* Arrow to Reviewer 1 */}
+                    {editForm.reviewer_1 && (
+                      <>
+                        <View style={styles.approvalChainArrow}>
+                          <Text style={styles.approvalChainArrowText}>→</Text>
+                        </View>
+                        <View style={styles.approvalChainNode}>
+                          <View style={[styles.approvalChainBadge, { backgroundColor: '#3498DB' }]}>
+                            <Text style={styles.approvalChainBadgeText}>1️⃣</Text>
+                          </View>
+                          <Text style={styles.approvalChainNodeText}>
+                            {allUsers.find(u => u.employee_id === editForm.reviewer_1)?.name || 'Reviewer 1'}
+                          </Text>
+                          <Text style={styles.approvalChainNodeRole}>
+                            {allUsers.find(u => u.employee_id === editForm.reviewer_1)?.role?.toUpperCase() || 'REVIEWER'}
+                          </Text>
+                        </View>
+                      </>
+                    )}
+                    
+                    {/* Arrow to Reviewer 2 */}
+                    {editForm.reviewer_2 && (
+                      <>
+                        <View style={styles.approvalChainArrow}>
+                          <Text style={styles.approvalChainArrowText}>→</Text>
+                        </View>
+                        <View style={styles.approvalChainNode}>
+                          <View style={[styles.approvalChainBadge, { backgroundColor: '#9B59B6' }]}>
+                            <Text style={styles.approvalChainBadgeText}>2️⃣</Text>
+                          </View>
+                          <Text style={styles.approvalChainNodeText}>
+                            {allUsers.find(u => u.employee_id === editForm.reviewer_2)?.name || 'Reviewer 2'}
+                          </Text>
+                          <Text style={styles.approvalChainNodeRole}>
+                            {allUsers.find(u => u.employee_id === editForm.reviewer_2)?.role?.toUpperCase() || 'REVIEWER'}
+                          </Text>
+                        </View>
+                      </>
+                    )}
+                    
+                    {/* Arrow to Reviewer 3 */}
+                    {editForm.reviewer_3 && (
+                      <>
+                        <View style={styles.approvalChainArrow}>
+                          <Text style={styles.approvalChainArrowText}>→</Text>
+                        </View>
+                        <View style={styles.approvalChainNode}>
+                          <View style={[styles.approvalChainBadge, { backgroundColor: '#E74C3C' }]}>
+                            <Text style={styles.approvalChainBadgeText}>3️⃣</Text>
+                          </View>
+                          <Text style={styles.approvalChainNodeText}>
+                            {allUsers.find(u => u.employee_id === editForm.reviewer_3)?.name || 'Reviewer 3'}
+                          </Text>
+                          <Text style={styles.approvalChainNodeRole}>
+                            {allUsers.find(u => u.employee_id === editForm.reviewer_3)?.role?.toUpperCase() || 'REVIEWER'}
+                          </Text>
+                        </View>
+                      </>
+                    )}
+                    
+                    {/* Final - Completed */}
+                    <View style={styles.approvalChainArrow}>
+                      <Text style={styles.approvalChainArrowText}>→</Text>
+                    </View>
+                    <View style={styles.approvalChainNode}>
+                      <View style={[styles.approvalChainBadge, { backgroundColor: '#27AE60' }]}>
+                        <Text style={styles.approvalChainBadgeText}>✅</Text>
+                      </View>
+                      <Text style={styles.approvalChainNodeText}>Completed</Text>
+                      <Text style={styles.approvalChainNodeRole}>APPROVED</Text>
+                    </View>
+                  </View>
+                </View>
+              )}
+              
               {/* Role & Branch Info (Read-only) */}
               <View style={styles.infoBox}>
                 <Text style={{ fontSize: 18, color: Colors.info }}>ℹ️</Text>
@@ -976,5 +1065,65 @@ const styles = StyleSheet.create({
   reviewerChipTextActive: {
     color: Colors.background,
     fontWeight: '600',
+  },
+  // Approval Chain Preview Styles
+  approvalChainPreview: {
+    marginTop: 24,
+    backgroundColor: '#F8F9FA',
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  approvalChainTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  approvalChainFlow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  approvalChainNode: {
+    alignItems: 'center',
+    minWidth: 80,
+    padding: 8,
+  },
+  approvalChainBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  approvalChainBadgeText: {
+    fontSize: 18,
+  },
+  approvalChainNodeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+    maxWidth: 80,
+  },
+  approvalChainNodeRole: {
+    fontSize: 9,
+    color: Colors.textSecondary,
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  approvalChainArrow: {
+    paddingHorizontal: 4,
+  },
+  approvalChainArrowText: {
+    fontSize: 20,
+    color: Colors.primary,
+    fontWeight: 'bold',
   },
 });

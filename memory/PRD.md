@@ -20,6 +20,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - [x] Branch management
 - [x] User management (CRUD)
 - [x] **Custom Approval Chain** - HR can assign Reviewer 1, 2, 3 per employee (Create & Edit User)
+- [x] **Approval Flow Preview** - Visual diagram showing Employee → Reviewer 1 → Reviewer 2 → Reviewer 3 → Completed
 
 ### Form Builder (HR)
 - [x] Quantitative/Qualitative weightage split (e.g., 70/30)
