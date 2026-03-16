@@ -69,7 +69,7 @@ export default function Login() {
                 style={styles.logoImage}
                 resizeMode="contain"
               />
-              <Text style={styles.brandName}>NISHKA ONE</Text>
+              <Text style={styles.brandName}>Nishka One</Text>
               <Text style={styles.brandTagline}>All-in-One Business Operations</Text>
             </View>
             <Text style={styles.title}>Welcome</Text>
@@ -153,26 +153,26 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   brandName: {
-    fontSize: 36,
-    fontWeight: 'bold',
+    fontSize: 28,
+    fontWeight: '600',
     color: Colors.primary,
-    letterSpacing: 3,
+    letterSpacing: 1,
   },
   brandTagline: {
-    fontSize: 11,
-    color: Colors.textSecondary,
-    letterSpacing: 2,
-    marginTop: 4,
+    fontSize: 14,
+    color: Colors.dustyLavender,
+    letterSpacing: 0.5,
+    marginTop: 6,
   },
   title: {
-    fontSize: 32,
-    fontWeight: 'bold',
+    fontSize: 24,
+    fontWeight: '600',
     color: Colors.primary,
-    marginTop: 16,
+    marginTop: 24,
   },
   subtitle: {
-    fontSize: 13,
-    color: Colors.textSecondary,
+    fontSize: 14,
+    color: Colors.dustyLavender,
     marginTop: 8,
   },
   form: {
