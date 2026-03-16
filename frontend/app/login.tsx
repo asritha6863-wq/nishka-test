@@ -119,7 +119,7 @@ export default function Login() {
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.footer}>Jewelry Retail UAE © 2025</Text>
+          <Text style={styles.footer}>© 2026 Nishka</Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
