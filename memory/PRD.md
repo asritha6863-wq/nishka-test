@@ -127,6 +127,19 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - Each card features icon, title, description, and navigation arrow (or "Coming Soon" badge)
   - Consistent brand colors following the Nishka Brand Book
 
+- [x] **Module Access Control System** - Dynamic permission management for HR/COO/SuperAdmin:
+  - **Backend APIs**: CRUD for role-based module permissions stored in MongoDB
+    - `GET /api/module-permissions` - Fetch all role permissions
+    - `PUT /api/module-permissions/{role}` - Update permissions per role
+    - `GET /api/my-modules/{employee_id}` - Get user's allowed modules
+    - `POST /api/module-permissions/reset/{role}` - Reset to defaults
+  - **Settings Page** (`/hr/module-settings.tsx`): 
+    - Role tabs (Employee, Manager, Director, HR, HOD, COO, Chairman)
+    - Toggle switches for each of 12 modules
+    - Save & Reset to Defaults actions
+  - **Dashboard Integration**: Modules dynamically filtered based on user's role permissions
+  - SuperAdmin always has full access (cannot be modified)
+
 ## Credentials
 - superadmin / test123
 - HR001 / test123

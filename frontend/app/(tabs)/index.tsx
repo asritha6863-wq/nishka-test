@@ -292,6 +292,20 @@ export default function Home() {
   const [employeePositions, setEmployeePositions] = useState<any[]>([]);
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
+
+  // Load user's module permissions
+  const loadModulePermissions = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const response = await api.get(`/my-modules/${user.employee_id}`);
+      setModulePermissions(response.data.modules || {});
+    } catch (error) {
+      console.error('Failed to load module permissions:', error);
+      // Fall back to showing all modules on error
+      setModulePermissions({});
+    }
+  }, [user?.employee_id]);
 
   const loadNotificationCount = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -305,7 +319,42 @@ export default function Home() {
 
   useEffect(() => {
     loadNotificationCount();
-  }, [loadNotificationCount]);
+    loadModulePermissions();
+  }, [loadNotificationCount, loadModulePermissions]);
+
+  // Filter modules based on permissions
+  const getFilteredModules = () => {
+    // If no permissions loaded yet, show all by default for the role
+    if (Object.keys(modulePermissions).length === 0) {
+      return PLATFORM_MODULES.filter(m => m.roles.includes('all') || m.roles.includes(user?.role || ''));
+    }
+    
+    // Map module keys to permission keys
+    const moduleKeyMap: { [key: string]: string } = {
+      'hrms': 'hr_team',
+      'forms': 'forms',
+      'sales': 'sales',
+      'incentives': 'incentives',
+      'attendance': 'attendance',
+      'tasks': 'tasks',
+      'tickets': 'tickets',
+      'appraisals': 'appraisals',
+      'quarterly': 'quarterly',
+      'workflows': 'workflows',
+      'reports': 'reports',
+      'incidents': 'incidents',
+    };
+    
+    return PLATFORM_MODULES.filter(m => {
+      const permissionKey = moduleKeyMap[m.key] || m.key;
+      // If permission exists and is false, hide the module
+      if (modulePermissions.hasOwnProperty(permissionKey)) {
+        return modulePermissions[permissionKey];
+      }
+      // Fall back to role-based check
+      return m.roles.includes('all') || m.roles.includes(user?.role || '');
+    });
+  };
 
   const loadDashboard = async () => {
     if (!user) {
@@ -557,8 +606,7 @@ export default function Home() {
             <Text style={styles.platformSectionSubtitle}>Access all your business tools</Text>
           </View>
           <View style={styles.platformModulesGrid}>
-            {PLATFORM_MODULES
-              .filter(m => m.roles.includes('all') || m.roles.includes(user?.role || ''))
+            {getFilteredModules()
               .sort((a, b) => a.priority - b.priority)
               .map((module) => (
                 <PlatformModuleCard

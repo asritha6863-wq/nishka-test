@@ -410,6 +410,132 @@ class NotificationCreate(BaseModel):
     reference_type: Optional[str] = None
     reference_id: Optional[str] = None
 
+# Module Permission Models
+class ModulePermission(BaseModel):
+    role: str  # employee, manager, director, hr, hod, coo, chairman
+    modules: Dict[str, bool]  # {module_key: enabled}
+    updated_by: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+class ModulePermissionUpdate(BaseModel):
+    modules: Dict[str, bool]  # {module_key: enabled}
+
+# Default module permissions per role
+DEFAULT_MODULE_PERMISSIONS = {
+    "employee": {
+        "sales": True,
+        "forms": True,
+        "hr_team": False,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": False,
+        "quarterly": False,
+        "workflows": False,
+        "reports": False,
+        "incidents": True,
+    },
+    "manager": {
+        "sales": True,
+        "forms": True,
+        "hr_team": False,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": False,
+        "quarterly": False,
+        "workflows": False,
+        "reports": False,
+        "incidents": True,
+    },
+    "director": {
+        "sales": True,
+        "forms": True,
+        "hr_team": False,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": False,
+        "quarterly": False,
+        "workflows": False,
+        "reports": True,
+        "incidents": True,
+    },
+    "hr": {
+        "sales": False,
+        "forms": True,
+        "hr_team": True,
+        "incentives": False,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": True,
+        "quarterly": True,
+        "workflows": True,
+        "reports": True,
+        "incidents": True,
+    },
+    "hod": {
+        "sales": True,
+        "forms": True,
+        "hr_team": False,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": True,
+        "quarterly": True,
+        "workflows": False,
+        "reports": True,
+        "incidents": True,
+    },
+    "coo": {
+        "sales": True,
+        "forms": True,
+        "hr_team": True,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": True,
+        "quarterly": True,
+        "workflows": True,
+        "reports": True,
+        "incidents": True,
+    },
+    "chairman": {
+        "sales": True,
+        "forms": True,
+        "hr_team": True,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": False,
+        "appraisals": True,
+        "quarterly": True,
+        "workflows": False,
+        "reports": True,
+        "incidents": True,
+    },
+    "superadmin": {
+        "sales": True,
+        "forms": True,
+        "hr_team": True,
+        "incentives": True,
+        "attendance": True,
+        "tasks": True,
+        "tickets": True,
+        "appraisals": True,
+        "quarterly": True,
+        "workflows": True,
+        "reports": True,
+        "incidents": True,
+    },
+}
+
 # ============ Helper Functions ============
 
 def serialize_doc(doc: Dict) -> Dict:
@@ -640,6 +766,138 @@ async def login(credentials: UserLogin):
     user.pop("password")
     
     return {"user": user, "message": "Login successful"}
+
+# ============ Module Permission Routes ============
+
+@api_router.get("/module-permissions")
+async def get_all_module_permissions():
+    """Get module permissions for all roles (HR/COO/SuperAdmin only)"""
+    permissions = await db.module_permissions.find({}).to_list(100)
+    
+    # Build result with defaults for any missing roles
+    result = {}
+    for role in DEFAULT_MODULE_PERMISSIONS.keys():
+        # Find saved permission for this role
+        saved = next((p for p in permissions if p.get("role") == role), None)
+        if saved:
+            result[role] = {
+                "modules": saved.get("modules", DEFAULT_MODULE_PERMISSIONS[role]),
+                "updated_by": saved.get("updated_by"),
+                "updated_at": saved.get("updated_at")
+            }
+        else:
+            result[role] = {
+                "modules": DEFAULT_MODULE_PERMISSIONS[role],
+                "updated_by": None,
+                "updated_at": None
+            }
+    
+    return result
+
+@api_router.get("/module-permissions/{role}")
+async def get_role_module_permissions(role: str):
+    """Get module permissions for a specific role"""
+    if role not in DEFAULT_MODULE_PERMISSIONS and role != "superadmin":
+        raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
+    
+    # SuperAdmin always has full access
+    if role == "superadmin":
+        return {"role": role, "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]}
+    
+    permission = await db.module_permissions.find_one({"role": role})
+    if permission:
+        return {
+            "role": role,
+            "modules": permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})),
+            "updated_by": permission.get("updated_by"),
+            "updated_at": permission.get("updated_at")
+        }
+    
+    # Return defaults if no custom permission set
+    return {
+        "role": role,
+        "modules": DEFAULT_MODULE_PERMISSIONS.get(role, {}),
+        "updated_by": None,
+        "updated_at": None
+    }
+
+@api_router.put("/module-permissions/{role}")
+async def update_role_module_permissions(role: str, update: ModulePermissionUpdate, updated_by: str = "system"):
+    """Update module permissions for a role (HR/COO/SuperAdmin only)"""
+    if role not in DEFAULT_MODULE_PERMISSIONS:
+        raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
+    
+    # SuperAdmin permissions cannot be modified
+    if role == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be modified")
+    
+    update_data = {
+        "role": role,
+        "modules": update.modules,
+        "updated_by": updated_by,
+        "updated_at": datetime.utcnow()
+    }
+    
+    result = await db.module_permissions.update_one(
+        {"role": role},
+        {"$set": update_data},
+        upsert=True
+    )
+    
+    return {
+        "message": f"Permissions updated for role: {role}",
+        "role": role,
+        "modules": update.modules,
+        "updated_by": updated_by
+    }
+
+@api_router.get("/my-modules/{employee_id}")
+async def get_my_modules(employee_id: str):
+    """Get accessible modules for the current user based on their role"""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    role = user.get("role", "employee")
+    
+    # SuperAdmin always has full access
+    if role == "superadmin":
+        return {
+            "employee_id": employee_id,
+            "role": role,
+            "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]
+        }
+    
+    # Check for custom permissions
+    permission = await db.module_permissions.find_one({"role": role})
+    if permission:
+        modules = permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+    else:
+        modules = DEFAULT_MODULE_PERMISSIONS.get(role, {})
+    
+    return {
+        "employee_id": employee_id,
+        "role": role,
+        "modules": modules
+    }
+
+@api_router.post("/module-permissions/reset/{role}")
+async def reset_role_module_permissions(role: str, reset_by: str = "system"):
+    """Reset module permissions for a role to defaults (HR/COO/SuperAdmin only)"""
+    if role not in DEFAULT_MODULE_PERMISSIONS:
+        raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
+    
+    if role == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be reset")
+    
+    # Delete custom permissions, will fall back to defaults
+    await db.module_permissions.delete_one({"role": role})
+    
+    return {
+        "message": f"Permissions reset to defaults for role: {role}",
+        "role": role,
+        "modules": DEFAULT_MODULE_PERMISSIONS[role]
+    }
 
 # Notification Routes
 @api_router.get("/notifications/{employee_id}")
