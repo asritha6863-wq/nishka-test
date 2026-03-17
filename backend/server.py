@@ -1910,16 +1910,13 @@ async def delete_branch(branch_id: str):
     return {"message": "Branch deleted successfully"}
 
 
-HEAD_OFFICE_BRANCH_ID = "HEAD_OFFICE"
+HEAD_OFFICE_BRANCH_ID = "HEADOFFICE"
 RETAIL_DEPARTMENT_NAME = "Retail Sales"
 
 def _is_head_office_user(user_dict: Dict[str, Any]) -> bool:
-    dept = (user_dict.get("department") or "").strip()
-    branch = (user_dict.get("branch_id") or "").strip()
-    if branch == HEAD_OFFICE_BRANCH_ID:
-        return True
-    # fallback: any non-retail department is treated as head office
-    return bool(dept) and dept != RETAIL_DEPARTMENT_NAME
+    branch = (user_dict.get("branch_id") or "").strip().upper()
+    # Only HEAD_OFFICE branch users are considered Head Office users
+    return branch == HEAD_OFFICE_BRANCH_ID.upper()
 
 async def _validate_user_hierarchy(user_dict: Dict[str, Any]):
     """Validate hierarchy based on department/branch.
