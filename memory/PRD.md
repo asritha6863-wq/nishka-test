@@ -104,14 +104,28 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - [x] Add "View" option for published forms (COO + Super Admin)
 
 ## Future Tasks (P2-P3)
+- Implement Incident Reporting System (P1)
+- Email Integration (P2)
 - Full HRMS expansion (Attendance, Leave, Task Management)
 - Custom Workflow Builder
-- Incident Reporting System
+- Support Tickets System
+- Reports & Analytics Dashboard
 
 ## Completed P2-P3 Features (This Session)
 - [x] **Quarterly Qualitative Reviews** - Dedicated page for 100% qualitative quarterly assessments with Q1-Q4 grid
 - [x] **Annual Summary Reports** - Yearly performance overview with employee breakdown and bar charts
 - [x] **Company Logo Watermark** - Nishka Jewellery gold logo displayed as subtle watermark on all pages
+
+## Completed P0 Features (March 2026 Session)
+- [x] **Dashboard UI Redesign** - Transformed the home screen into a modern "Nishka One" platform hub with:
+  - Modern platform header with greeting, username, and role badge
+  - Branded welcome card featuring "Nishka One - Your All-in-One Business Operations Hub"
+  - Quick stats row showing Employees, Branches, and Active Forms counts
+  - 12 platform module cards in a 2-column grid layout:
+    - **Active Modules**: HR & Team, Forms & Reviews, Sales Dashboard, Incentives, Appraisals, Quarterly Reviews
+    - **Coming Soon Modules**: Attendance, Task Management, Support Tickets, Workflow Builder, Reports & Analytics, Incident Reports
+  - Each card features icon, title, description, and navigation arrow (or "Coming Soon" badge)
+  - Consistent brand colors following the Nishka Brand Book
 
 ## Credentials
 - superadmin / test123
@@ -123,5 +137,5 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - EMP001 / test123
 
 ## URLs
-- App: https://nishka-hrms-portal.preview.emergentagent.com
-- Web Portal: https://nishka-hrms-portal.preview.emergentagent.com/api/portal
+- App: https://nishka-one-hub.preview.emergentagent.com
+- Web Portal: https://nishka-one-hub.preview.emergentagent.com/api/portal

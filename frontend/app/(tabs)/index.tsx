@@ -9,6 +9,7 @@ import {
   RefreshControl,
   Dimensions,
   Image,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
@@ -16,9 +17,156 @@ import { api, notificationsAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { BarChart, PieChart } from 'react-native-gifted-charts';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 
 const screenWidth = Dimensions.get('window').width;
+const isLargeScreen = screenWidth > 768;
+
+// Module definitions for the Nishka One platform dashboard
+const PLATFORM_MODULES = [
+  { 
+    key: 'hrms', 
+    icon: 'people-outline', 
+    title: 'HR & Team', 
+    description: 'Manage employees, roles & hierarchy',
+    color: '#C04365', 
+    bgGradient: ['#C04365', '#D98CA0'],
+    route: '/hr/users', 
+    roles: ['hr', 'superadmin', 'coo', 'chairman'],
+    priority: 1
+  },
+  { 
+    key: 'forms', 
+    icon: 'document-text-outline', 
+    title: 'Forms & Reviews', 
+    description: 'Performance assessments & forms',
+    color: '#36121B', 
+    bgGradient: ['#36121B', '#967E84'],
+    route: '/hr/forms', 
+    roles: ['hr', 'superadmin', 'coo', 'chairman', 'director', 'manager'],
+    priority: 2
+  },
+  { 
+    key: 'sales', 
+    icon: 'trending-up-outline', 
+    title: 'Sales Dashboard', 
+    description: 'Track sales & performance metrics',
+    color: '#4CAF50', 
+    bgGradient: ['#4CAF50', '#81C784'],
+    route: '/hr/score-dashboard', 
+    roles: ['all'],
+    priority: 3
+  },
+  { 
+    key: 'incentives', 
+    icon: 'trophy-outline', 
+    title: 'Incentives', 
+    description: 'Targets, rewards & bonuses',
+    color: '#D4AF37', 
+    bgGradient: ['#D4AF37', '#F5D78E'],
+    route: '/hr/store-targets', 
+    roles: ['hr', 'director', 'coo', 'chairman', 'superadmin'],
+    priority: 4
+  },
+  { 
+    key: 'attendance', 
+    icon: 'calendar-outline', 
+    title: 'Attendance', 
+    description: 'Time tracking & leave management',
+    color: '#2196F3', 
+    bgGradient: ['#2196F3', '#64B5F6'],
+    route: null, 
+    roles: ['all'], 
+    comingSoon: true,
+    priority: 5
+  },
+  { 
+    key: 'tasks', 
+    icon: 'checkbox-outline', 
+    title: 'Task Management', 
+    description: 'Assign & track daily tasks',
+    color: '#967E84', 
+    bgGradient: ['#967E84', '#C4B8BB'],
+    route: null, 
+    roles: ['all'], 
+    comingSoon: true,
+    priority: 6
+  },
+  { 
+    key: 'tickets', 
+    icon: 'ticket-outline', 
+    title: 'Support Tickets', 
+    description: 'Internal helpdesk & issues',
+    color: '#9C27B0', 
+    bgGradient: ['#9C27B0', '#CE93D8'],
+    route: null, 
+    roles: ['all'], 
+    comingSoon: true,
+    priority: 7
+  },
+  { 
+    key: 'appraisals', 
+    icon: 'ribbon-outline', 
+    title: 'Appraisals', 
+    description: 'Annual reviews & promotions',
+    color: '#D98CA0', 
+    bgGradient: ['#D98CA0', '#F3C3D0'],
+    route: '/hr/annual-summary', 
+    roles: ['hr', 'superadmin', 'coo', 'chairman'],
+    priority: 8
+  },
+  { 
+    key: 'quarterly', 
+    icon: 'stats-chart-outline', 
+    title: 'Quarterly Reviews', 
+    description: 'Qualitative performance reviews',
+    color: '#FF9800', 
+    bgGradient: ['#FF9800', '#FFCC80'],
+    route: '/hr/quarterly-reviews', 
+    roles: ['hr', 'superadmin', 'coo', 'chairman'],
+    priority: 9
+  },
+  { 
+    key: 'workflows', 
+    icon: 'git-network-outline', 
+    title: 'Workflow Builder', 
+    description: 'Custom approval workflows',
+    color: '#00BCD4', 
+    bgGradient: ['#00BCD4', '#80DEEA'],
+    route: null, 
+    roles: ['hr', 'superadmin'], 
+    comingSoon: true,
+    priority: 10
+  },
+  { 
+    key: 'reports', 
+    icon: 'pie-chart-outline', 
+    title: 'Reports & Analytics', 
+    description: 'Insights & data visualization',
+    color: '#607D8B', 
+    bgGradient: ['#607D8B', '#90A4AE'],
+    route: null, 
+    roles: ['hr', 'superadmin', 'coo', 'chairman'], 
+    comingSoon: true,
+    priority: 11
+  },
+  { 
+    key: 'incidents', 
+    icon: 'warning-outline', 
+    title: 'Incident Reports', 
+    description: 'Log & track workplace incidents',
+    color: '#F44336', 
+    bgGradient: ['#F44336', '#EF9A9A'],
+    route: null, 
+    roles: ['all'], 
+    comingSoon: true,
+    priority: 12
+  },
+];
+
+// Legacy MODULES array for backward compatibility (if needed elsewhere)
+const MODULES = PLATFORM_MODULES;
 
 // Currency display component with Dirham symbol (always black numbers)
 const CurrencyValue: React.FC<{ value: number; size?: number; style?: any }> = ({ 
@@ -32,6 +180,101 @@ const CurrencyValue: React.FC<{ value: number; size?: number; style?: any }> = (
       {value.toLocaleString()}
     </Text>
   </View>
+);
+
+// Enhanced Module Card Component for Platform Hub
+const PlatformModuleCard: React.FC<{
+  icon: string;
+  title: string;
+  description: string;
+  color: string;
+  onPress: () => void;
+  comingSoon?: boolean;
+  isLarge?: boolean;
+}> = ({ icon, title, description, color, onPress, comingSoon, isLarge }) => (
+  <TouchableOpacity
+    style={[
+      styles.platformModuleCard,
+      isLarge && styles.platformModuleCardLarge,
+      comingSoon && styles.platformModuleCardDisabled
+    ]}
+    onPress={onPress}
+    activeOpacity={0.85}
+    disabled={comingSoon}
+    data-testid={`module-${title.toLowerCase().replace(/\s+/g, '-')}`}
+  >
+    <View style={[styles.platformModuleIconWrap, { backgroundColor: color }]}>
+      <Ionicons name={icon as any} size={isLarge ? 28 : 24} color="#FFFFFF" />
+    </View>
+    <View style={styles.platformModuleContent}>
+      <Text style={styles.platformModuleTitle} numberOfLines={1}>{title}</Text>
+      <Text style={styles.platformModuleDesc} numberOfLines={2}>{description}</Text>
+    </View>
+    {comingSoon && (
+      <View style={styles.comingSoonBadgeLarge}>
+        <Text style={styles.comingSoonBadgeText}>COMING SOON</Text>
+      </View>
+    )}
+    {!comingSoon && (
+      <View style={[styles.platformModuleArrow, { backgroundColor: color + '20' }]}>
+        <Ionicons name="chevron-forward" size={18} color={color} />
+      </View>
+    )}
+  </TouchableOpacity>
+);
+
+// Quick Access Module Card (smaller horizontal cards)
+const QuickAccessCard: React.FC<{
+  icon: string;
+  title: string;
+  color: string;
+  onPress: () => void;
+  comingSoon?: boolean;
+}> = ({ icon, title, color, onPress, comingSoon }) => (
+  <TouchableOpacity
+    style={[styles.quickAccessCard, comingSoon && styles.quickAccessCardDisabled]}
+    onPress={onPress}
+    activeOpacity={0.8}
+    disabled={comingSoon}
+    data-testid={`quick-${title.toLowerCase().replace(/\s+/g, '-')}`}
+  >
+    <View style={[styles.quickAccessIcon, { backgroundColor: color }]}>
+      <Ionicons name={icon as any} size={20} color="#FFFFFF" />
+    </View>
+    <Text style={styles.quickAccessTitle} numberOfLines={1}>{title}</Text>
+    {comingSoon && (
+      <View style={styles.quickAccessBadge}>
+        <Text style={styles.quickAccessBadgeText}>SOON</Text>
+      </View>
+    )}
+  </TouchableOpacity>
+);
+
+// Legacy Module Card Component (kept for backward compatibility)
+const ModuleCard: React.FC<{
+  icon: string;
+  title: string;
+  color: string;
+  onPress: () => void;
+  comingSoon?: boolean;
+}> = ({ icon, title, color, onPress, comingSoon }) => (
+  <TouchableOpacity
+    style={[styles.moduleCard, comingSoon && styles.moduleCardDisabled]}
+    onPress={onPress}
+    activeOpacity={0.8}
+    disabled={comingSoon}
+    testID={`module-${title.toLowerCase().replace(/\s/g, '-')}`}
+  >
+    <View style={[styles.moduleIconContainer, { backgroundColor: color + '15' }]}>
+      <Ionicons name={icon as any} size={24} color={color} />
+    </View>
+    <Text style={styles.moduleTitle}>{title}</Text>
+    {comingSoon && (
+      <View style={styles.comingSoonBadge}>
+        <Text style={styles.comingSoonText}>SOON</Text>
+      </View>
+    )}
+  </TouchableOpacity>
 );
 
 export default function Home() {
@@ -244,32 +487,94 @@ export default function Home() {
     <SafeAreaView style={styles.container}>
       <ScrollView
         style={styles.scrollView}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D4AF37" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>{getGreeting()},</Text>
-            <Text style={styles.userName}>{user?.name}</Text>
-          </View>
-          <View style={styles.headerRight}>
-            <TouchableOpacity 
-              style={styles.notificationBtn} 
-              onPress={() => router.push('/notifications')}
-              data-testid="notification-btn"
-            >
-              <Text style={{ fontSize: 22 }}>🔔</Text>
-              {unreadNotifications > 0 && (
-                <View style={styles.notificationBadge}>
-                  <Text style={styles.notificationBadgeText}>
-                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-            <View style={styles.roleContainer}>
-              <Text style={styles.roleText}>{user?.role?.toUpperCase()}</Text>
+        {/* Modern Platform Header */}
+        <View style={styles.platformHeader}>
+          <View style={styles.platformHeaderContent}>
+            <View style={styles.platformHeaderLeft}>
+              <Text style={styles.platformGreeting}>{getGreeting()},</Text>
+              <Text style={styles.platformUserName}>{user?.name}</Text>
+              <View style={styles.platformRoleBadge}>
+                <Ionicons name="shield-checkmark" size={12} color={Colors.white} />
+                <Text style={styles.platformRoleText}>{user?.role?.toUpperCase()}</Text>
+              </View>
             </View>
+            <View style={styles.platformHeaderRight}>
+              <TouchableOpacity 
+                style={styles.platformNotificationBtn} 
+                onPress={() => router.push('/notifications')}
+                data-testid="notification-btn"
+              >
+                <Ionicons name="notifications-outline" size={24} color={Colors.primaryDark} />
+                {unreadNotifications > 0 && (
+                  <View style={styles.platformNotificationBadge}>
+                    <Text style={styles.platformNotificationBadgeText}>
+                      {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+          
+          {/* Platform Welcome Card */}
+          <View style={styles.platformWelcomeCard}>
+            <View style={styles.platformWelcomeIcon}>
+              <Ionicons name="diamond-outline" size={32} color={Colors.white} />
+            </View>
+            <View style={styles.platformWelcomeContent}>
+              <Text style={styles.platformWelcomeTitle}>Nishka One</Text>
+              <Text style={styles.platformWelcomeSubtitle}>Your All-in-One Business Operations Hub</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Quick Stats Row - Only for HR/SuperAdmin */}
+        {['hr', 'superadmin'].includes(user?.role || '') && hrDashboard && (
+          <View style={styles.quickStatsRow}>
+            <View style={styles.quickStatItem}>
+              <Text style={styles.quickStatValue}>{hrDashboard.employee_stats?.total || 0}</Text>
+              <Text style={styles.quickStatLabel}>Employees</Text>
+            </View>
+            <View style={styles.quickStatDivider} />
+            <View style={styles.quickStatItem}>
+              <Text style={styles.quickStatValue}>{hrDashboard.organization?.branches || 0}</Text>
+              <Text style={styles.quickStatLabel}>Branches</Text>
+            </View>
+            <View style={styles.quickStatDivider} />
+            <View style={styles.quickStatItem}>
+              <Text style={styles.quickStatValue}>{hrDashboard.assessment_stats?.published_forms || 0}</Text>
+              <Text style={styles.quickStatLabel}>Active Forms</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Platform Modules Grid */}
+        <View style={styles.platformModulesSection}>
+          <View style={styles.platformSectionHeader}>
+            <Text style={styles.platformSectionTitle}>Platform Modules</Text>
+            <Text style={styles.platformSectionSubtitle}>Access all your business tools</Text>
+          </View>
+          <View style={styles.platformModulesGrid}>
+            {PLATFORM_MODULES
+              .filter(m => m.roles.includes('all') || m.roles.includes(user?.role || ''))
+              .sort((a, b) => a.priority - b.priority)
+              .map((module) => (
+                <PlatformModuleCard
+                  key={module.key}
+                  icon={module.icon}
+                  title={module.title}
+                  description={module.description}
+                  color={module.color}
+                  comingSoon={module.comingSoon}
+                  onPress={() => {
+                    if (module.route) {
+                      router.push(module.route as any);
+                    }
+                  }}
+                />
+              ))}
           </View>
         </View>
 
@@ -1517,5 +1822,354 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     marginBottom: 8,
+  },
+  
+  // ========== NEW PLATFORM DASHBOARD STYLES ==========
+  
+  // Platform Header
+  platformHeader: {
+    backgroundColor: Colors.cardBackground,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  platformHeaderContent: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 12,
+  },
+  platformHeaderLeft: {
+    flex: 1,
+  },
+  platformGreeting: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 2,
+  },
+  platformUserName: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+  },
+  platformRoleBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    alignSelf: 'flex-start',
+    gap: 4,
+  },
+  platformRoleText: {
+    color: Colors.white,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  platformHeaderRight: {
+    alignItems: 'flex-end',
+  },
+  platformNotificationBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.whisperWhite,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  platformNotificationBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: Colors.error,
+    borderRadius: 10,
+    minWidth: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 2,
+    borderColor: Colors.white,
+  },
+  platformNotificationBadgeText: {
+    color: Colors.white,
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+  
+  // Platform Welcome Card
+  platformWelcomeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary,
+    marginHorizontal: 16,
+    marginTop: 4,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    borderRadius: 16,
+    gap: 16,
+  },
+  platformWelcomeIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  platformWelcomeContent: {
+    flex: 1,
+  },
+  platformWelcomeTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.white,
+    marginBottom: 2,
+  },
+  platformWelcomeSubtitle: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.85)',
+  },
+  
+  // Quick Stats Row
+  quickStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    marginHorizontal: 16,
+    marginTop: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  quickStatItem: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  quickStatValue: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  quickStatLabel: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  quickStatDivider: {
+    width: 1,
+    height: 36,
+    backgroundColor: Colors.border,
+  },
+  
+  // Platform Modules Section
+  platformModulesSection: {
+    paddingTop: 20,
+    paddingHorizontal: 16,
+  },
+  platformSectionHeader: {
+    marginBottom: 16,
+  },
+  platformSectionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 2,
+  },
+  platformSectionSubtitle: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  platformModulesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 20,
+  },
+  
+  // Platform Module Card
+  platformModuleCard: {
+    width: '48%',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    position: 'relative',
+    minHeight: 120,
+  } as any,
+  platformModuleCardLarge: {
+    minHeight: 140,
+  },
+  platformModuleCardDisabled: {
+    opacity: 0.7,
+  },
+  platformModuleIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  platformModuleContent: {
+    flex: 1,
+  },
+  platformModuleTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 4,
+  },
+  platformModuleDesc: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    lineHeight: 15,
+  },
+  platformModuleArrow: {
+    position: 'absolute',
+    bottom: 12,
+    right: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  comingSoonBadgeLarge: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    backgroundColor: Colors.warning,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  comingSoonBadgeText: {
+    color: Colors.white,
+    fontSize: 8,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  
+  // Quick Access Cards (horizontal scroll)
+  quickAccessCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 12,
+    alignItems: 'center',
+    minWidth: 80,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginRight: 10,
+    position: 'relative',
+  },
+  quickAccessCardDisabled: {
+    opacity: 0.6,
+  },
+  quickAccessIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  quickAccessTitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+  },
+  quickAccessBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: Colors.warning,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  quickAccessBadgeText: {
+    color: Colors.white,
+    fontSize: 7,
+    fontWeight: '700',
+  },
+  
+  // Legacy Module Card Styles (for backward compatibility)
+  moduleCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    alignItems: 'center',
+    minWidth: 90,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginRight: 12,
+    position: 'relative',
+  },
+  moduleCardDisabled: {
+    opacity: 0.6,
+  },
+  moduleIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  moduleTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+  },
+  comingSoonBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: Colors.warning,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  comingSoonText: {
+    color: Colors.white,
+    fontSize: 8,
+    fontWeight: '700',
+  },
+  modulesSection: {
+    paddingVertical: 12,
+  },
+  modulesSectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    paddingHorizontal: 20,
+    marginBottom: 12,
+  },
+  modulesContainer: {
+    paddingHorizontal: 16,
   },
 });
