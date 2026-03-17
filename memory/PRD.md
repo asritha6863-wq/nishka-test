@@ -117,6 +117,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - [x] **Company Logo Watermark** - Nishka Jewellery gold logo displayed as subtle watermark on all pages
 
 ## Completed P0 Features (March 2026 Session)
+- [x] **Branch Management System** - Complete branch management for assigning approvers:
+  - **Branch Management Page** (`/hr/branches.tsx`):
+    - List view of all branches with manager/director assignment status
+    - Edit Branch modal with name, location, and approver dropdowns
+    - Add new branch functionality
+    - Web-compatible WebSelect component (replaced @react-native-picker/picker)
+  - **Backend APIs**:
+    - `GET /api/branches` - List all branches with manager_id/director_id
+    - `POST /api/branches` - Create new branch
+    - `PUT /api/branches/{branch_id}` - Update branch (name, location, manager_id, director_id)
+    - `DELETE /api/branches/{branch_id}` - Delete branch
+  - **Dashboard Integration**: Added "Branch Management" module card visible to HR/COO/SuperAdmin
+  - **Auto-fill Approval Chain**: "Auto-fill from Branch" button in User Create/Edit pages
+    - Automatically populates reviewer_1 (Branch Manager) and reviewer_2 (Branch Director)
+    - Uses `getBranchApprovers()` function that checks branch.manager_id/director_id first, then falls back to users by role+branch
+
 - [x] **Dashboard UI Redesign** - Transformed the home screen into a modern "Nishka One" platform hub with:
   - Modern platform header with greeting, username, and role badge
   - Branded welcome card featuring "Nishka One - Your All-in-One Business Operations Hub"
