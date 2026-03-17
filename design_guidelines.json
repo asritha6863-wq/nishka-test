@@ -1,0 +1,233 @@
+{
+  "identity": {
+    "persona": "E1: The Anti-AI Designer",
+    "mission": "Create a 'Digital Atelier' for Nishka Jewellery - a workspace that feels like a luxury boutique, not a spreadsheet.",
+    "principles": [
+      "Fusion over Imitation: Mix luxury retail aesthetics with enterprise utility.",
+      "Emotion First: The app should feel 'expensive' and 'precise'.",
+      "Content is King: Data is the jewel; the UI is the setting.",
+      "Zoom In: Focus on essential metrics with generous whitespace.",
+      "Negative Space: Value empty areas to let the content breathe."
+    ],
+    "anti_patterns": [
+      "Purple/Teal CTAs (Use Royal Heath/Kobi Pink instead)",
+      "Inter font everywhere (Use System Serif for Headings if possible, or distinct weights)",
+      "Center-Everything Disease (Align text left for readability)",
+      "Gradient Overload (Use solid colors or very subtle, high-end gradients)"
+    ]
+  },
+  "strategies": {
+    "context": "Mobile-First Hybrid App (React Native Expo)",
+    "theme": "Light Mode Only (Luxury White/Ivory)",
+    "typography": {
+      "headings": {
+        "family": "System",
+        "weight": "700",
+        "size": 28,
+        "lineHeight": 34,
+        "letterSpacing": 0.5,
+        "color": "#36121B" 
+      },
+      "subheadings": {
+        "family": "System",
+        "weight": "600",
+        "size": 20,
+        "lineHeight": 26,
+        "color": "#C04365"
+      },
+      "body": {
+        "family": "System",
+        "weight": "400",
+        "size": 16,
+        "lineHeight": 24,
+        "color": "#36121B"
+      },
+      "captions": {
+        "family": "System",
+        "weight": "500",
+        "size": 12,
+        "lineHeight": 16,
+        "color": "#967E84",
+        "textTransform": "uppercase",
+        "letterSpacing": 1
+      }
+    },
+    "colors": {
+      "primary": "#C04365",
+      "primaryLight": "#D98CA0",
+      "primaryLighter": "#F3C3D0",
+      "primaryDark": "#36121B",
+      "background": "#F8F3F3",
+      "cardBackground": "#FFFFFF",
+      "border": "#F3C3D0",
+      "textPrimary": "#36121B",
+      "textSecondary": "#967E84",
+      "success": "#4CAF50",
+      "warning": "#FF9800",
+      "error": "#F44336",
+      "info": "#2196F3",
+      "gold": "#D4AF37",
+      "overlay": "rgba(54, 18, 27, 0.3)"
+    },
+    "layout": {
+      "spacing": {
+        "xs": 4,
+        "s": 8,
+        "m": 16,
+        "l": 24,
+        "xl": 32,
+        "xxl": 48
+      },
+      "borderRadius": {
+        "s": 8,
+        "m": 16,
+        "l": 24,
+        "round": 9999
+      },
+      "shadows": {
+        "card": {
+          "shadowColor": "#36121B",
+          "shadowOffset": { "width": 0, "height": 4 },
+          "shadowOpacity": 0.08,
+          "shadowRadius": 12,
+          "elevation": 4
+        },
+        "floating": {
+          "shadowColor": "#C04365",
+          "shadowOffset": { "width": 0, "height": 8 },
+          "shadowOpacity": 0.15,
+          "shadowRadius": 24,
+          "elevation": 8
+        }
+      }
+    }
+  },
+  "components": {
+    "NishkaCard": {
+      "style": {
+        "backgroundColor": "#FFFFFF",
+        "borderRadius": 16,
+        "padding": 20,
+        "marginBottom": 16,
+        "borderWidth": 1,
+        "borderColor": "rgba(243, 195, 208, 0.3)"
+      },
+      "description": "Standard container for modules and data. Uses subtle shadow and border."
+    },
+    "NishkaButton": {
+      "variants": {
+        "primary": {
+          "backgroundColor": "#C04365",
+          "borderRadius": 30,
+          "paddingVertical": 16,
+          "paddingHorizontal": 32,
+          "alignItems": "center",
+          "justifyContent": "center"
+        },
+        "secondary": {
+          "backgroundColor": "#F3C3D0",
+          "borderRadius": 30,
+          "paddingVertical": 16,
+          "paddingHorizontal": 32,
+          "alignItems": "center",
+          "justifyContent": "center"
+        },
+        "outline": {
+          "backgroundColor": "transparent",
+          "borderRadius": 30,
+          "paddingVertical": 16,
+          "paddingHorizontal": 32,
+          "borderWidth": 1,
+          "borderColor": "#C04365",
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      }
+    },
+    "NishkaInput": {
+      "style": {
+        "backgroundColor": "#FFFFFF",
+        "borderRadius": 12,
+        "borderWidth": 1,
+        "borderColor": "#E5E5E5",
+        "paddingHorizontal": 16,
+        "paddingVertical": 14,
+        "fontSize": 16,
+        "color": "#36121B"
+      },
+      "focusStyle": {
+        "borderColor": "#C04365",
+        "borderWidth": 2
+      }
+    }
+  },
+  "modules": {
+    "HRMS": {
+      "icon": "people-outline",
+      "color": "#C04365",
+      "title": "HR & Team",
+      "image": "https://images.unsplash.com/photo-1542744095-fcf48d80b0fd?auto=format&fit=crop&w=800&q=80"
+    },
+    "Tasks": {
+      "icon": "checkbox-outline",
+      "color": "#967E84",
+      "title": "My Tasks",
+      "image": "https://images.unsplash.com/photo-1666800715778-4b0409bb66bf?auto=format&fit=crop&w=800&q=80"
+    },
+    "Tickets": {
+      "icon": "pricetag-outline",
+      "color": "#36121B",
+      "title": "Support Tickets",
+      "image": "https://images.unsplash.com/photo-1594994043623-ef50cf163197?auto=format&fit=crop&w=800&q=80"
+    },
+    "Incentives": {
+      "icon": "trophy-outline",
+      "color": "#D4AF37",
+      "title": "Rewards & Incentives",
+      "image": "https://images.unsplash.com/photo-1728381031272-ba3f537feadd?auto=format&fit=crop&w=800&q=80"
+    },
+    "Sales": {
+      "icon": "bar-chart-outline",
+      "color": "#4CAF50",
+      "title": "Sales Dashboard",
+      "image": "https://images.unsplash.com/photo-1585711715631-1e6bf224f092?auto=format&fit=crop&w=800&q=80"
+    },
+    "Appraisals": {
+      "icon": "ribbon-outline",
+      "color": "#F3C3D0",
+      "title": "Performance Reviews",
+      "image": "https://images.unsplash.com/photo-1622676614630-a9109126264a?auto=format&fit=crop&w=800&q=80"
+    },
+    "Workflows": {
+      "icon": "git-network-outline",
+      "color": "#2196F3",
+      "title": "Workflow Studio",
+      "image": "https://images.unsplash.com/photo-1667646639408-b320d58836e5?auto=format&fit=crop&w=800&q=80"
+    }
+  },
+  "tech_stack": {
+    "framework": "React Native Expo",
+    "navigation": "Expo Router",
+    "styling": "StyleSheet (No Tailwind)",
+    "icons": "@expo/vector-icons (Ionicons)",
+    "charts": "react-native-gifted-charts",
+    "animations": "react-native-reanimated"
+  },
+  "instructions_to_main_agent": [
+    "Do NOT use Tailwind CSS classes (e.g., 'p-4', 'bg-white'). Use StyleSheet.create({ container: { padding: 16, backgroundColor: '#FFF' } }).",
+    "Do NOT import 'lucide-react' or 'framer-motion'. Use '@expo/vector-icons' and 'react-native-reanimated'.",
+    "Use the 'Colors' constant from '/constants/Colors.ts' for all color references.",
+    "Implement the 'NishkaCard' style for all dashboard modules.",
+    "Ensure all interactive elements have 'activeOpacity={0.8}' for tactile feedback.",
+    "Keep the 'Light Mode' aesthetic strictly. No dark mode toggles.",
+    "Use 'SafeAreaView' from 'react-native-safe-area-context' for all screens."
+  ],
+  "universal_guidelines_for_main_agent": [
+    "Avoid generic centered layouts. Use left-aligned text for readability, centered components only for emphasis.",
+    "Create depth through layered design elements (Shadows, Borders, Overlays).",
+    "Do NOT apply universal transitions (e.g., 'transition: all' is for web, don't try to polyfill it).",
+    "Every interaction needs micro-feedback (e.g., button press opacity or scale).",
+    "Use generous spacing (20px+) between major sections.",
+    "All interactive elements MUST include a 'testID' attribute (e.g., testID='login-button')."
+  ]
+}
