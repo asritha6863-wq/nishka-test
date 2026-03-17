@@ -599,6 +599,7 @@ class SchemePaymentRecord(BaseModel):
     payment_reference: Optional[str] = None
     paid_by: str
     notes: Optional[str] = None
+    incentive_type: Optional[str] = "scheme"  # "scheme", "sales", "bonus", "manual", "other"
 
 # Scheme Incentive calculation constants
 SCHEME_INCENTIVE_PERCENTAGE = 0.05  # 5%
@@ -1295,6 +1296,7 @@ async def record_scheme_payment(payment: SchemePaymentRecord):
         "payment_reference": payment.payment_reference,
         "paid_by": payment.paid_by,
         "notes": payment.notes,
+        "incentive_type": payment.incentive_type or "scheme",
         "created_at": datetime.utcnow()
     }
     

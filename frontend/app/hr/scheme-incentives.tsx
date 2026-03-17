@@ -75,7 +75,12 @@ export default function SchemeIncentives() {
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<any>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [paymentData, setPaymentData] = useState({ employee_id: '', amount: '', notes: '' });
+  const [paymentData, setPaymentData] = useState({ 
+    employee_id: '', 
+    amount: '', 
+    notes: '',
+    incentive_type: 'scheme' // scheme, sales, bonus, manual, other
+  });
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [showEmployeeReport, setShowEmployeeReport] = useState(false);
   const [employeeReport, setEmployeeReport] = useState<any>(null);
@@ -188,12 +193,14 @@ export default function SchemeIncentives() {
         amount: parseFloat(paymentData.amount),
         payment_date: new Date().toISOString().split('T')[0],
         paid_by: user?.employee_id,
-        notes: paymentData.notes
+        notes: paymentData.notes,
+        incentive_type: paymentData.incentive_type
       });
       
-      Alert.alert('Success', 'Payment recorded successfully');
+      const typeLabel = paymentData.incentive_type.charAt(0).toUpperCase() + paymentData.incentive_type.slice(1);
+      Alert.alert('Success', `${typeLabel} incentive of ${paymentData.amount} AED recorded for ${paymentData.employee_id}`);
       setShowPaymentModal(false);
-      setPaymentData({ employee_id: '', amount: '', notes: '' });
+      setPaymentData({ employee_id: '', amount: '', notes: '', incentive_type: 'scheme' });
       loadDashboard();
     } catch (error) {
       Alert.alert('Error', 'Failed to record payment');
@@ -241,7 +248,7 @@ export default function SchemeIncentives() {
         <Text style={styles.headerTitle}>Scheme Incentives</Text>
         <TouchableOpacity 
           onPress={() => {
-            setPaymentData({ employee_id: '', amount: '', notes: '' });
+            setPaymentData({ employee_id: '', amount: '', notes: '', incentive_type: 'manual' });
             setShowPaymentModal(true);
           }} 
           style={styles.addPaymentBtn}
@@ -599,10 +606,42 @@ export default function SchemeIncentives() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Record Payment</Text>
+              <Text style={styles.modalTitle}>Record Incentive Payment</Text>
               <TouchableOpacity onPress={() => setShowPaymentModal(false)}>
                 <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
+            </View>
+            
+            {/* Incentive Type Selector */}
+            <Text style={styles.inputLabel}>Incentive Type</Text>
+            <View style={styles.incentiveTypeContainer}>
+              {[
+                { key: 'scheme', label: 'Scheme', icon: 'diamond-outline' },
+                { key: 'sales', label: 'Sales', icon: 'trending-up-outline' },
+                { key: 'bonus', label: 'Bonus', icon: 'gift-outline' },
+                { key: 'manual', label: 'Manual', icon: 'create-outline' },
+              ].map((type) => (
+                <TouchableOpacity
+                  key={type.key}
+                  style={[
+                    styles.incentiveTypeBtn,
+                    paymentData.incentive_type === type.key && styles.incentiveTypeBtnActive
+                  ]}
+                  onPress={() => setPaymentData({ ...paymentData, incentive_type: type.key })}
+                >
+                  <Ionicons 
+                    name={type.icon as any} 
+                    size={18} 
+                    color={paymentData.incentive_type === type.key ? Colors.white : Colors.primary} 
+                  />
+                  <Text style={[
+                    styles.incentiveTypeBtnText,
+                    paymentData.incentive_type === type.key && styles.incentiveTypeBtnTextActive
+                  ]}>
+                    {type.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
             
             <Text style={styles.inputLabel}>Employee ID</Text>
@@ -619,22 +658,23 @@ export default function SchemeIncentives() {
               style={styles.input}
               value={paymentData.amount}
               onChangeText={(text) => setPaymentData({ ...paymentData, amount: text })}
-              placeholder="e.g., 500"
+              placeholder="e.g., 100"
               placeholderTextColor={Colors.textSecondary}
               keyboardType="numeric"
             />
             
-            <Text style={styles.inputLabel}>Notes (Optional)</Text>
+            <Text style={styles.inputLabel}>Notes / Reason</Text>
             <TextInput
               style={[styles.input, { height: 80 }]}
               value={paymentData.notes}
               onChangeText={(text) => setPaymentData({ ...paymentData, notes: text })}
-              placeholder="Payment notes..."
+              placeholder="e.g., Cash incentive for March sales target"
               placeholderTextColor={Colors.textSecondary}
               multiline
             />
             
             <TouchableOpacity style={styles.savePaymentBtn} onPress={handleRecordPayment}>
+              <Ionicons name="checkmark-circle-outline" size={20} color={Colors.white} />
               <Text style={styles.savePaymentBtnText}>Record Payment</Text>
             </TouchableOpacity>
           </View>
@@ -807,7 +847,8 @@ export default function SchemeIncentives() {
                       setPaymentData({ 
                         employee_id: employeeReport.employee_id, 
                         amount: employeeReport.summary.balance_to_pay.toString(),
-                        notes: '' 
+                        notes: '',
+                        incentive_type: 'scheme'
                       });
                       setShowPaymentModal(true);
                     }}
@@ -1284,15 +1325,48 @@ const styles = StyleSheet.create({
   },
   savePaymentBtn: {
     backgroundColor: Colors.success,
+    flexDirection: 'row',
     paddingVertical: 14,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 8,
+    gap: 8,
   },
   savePaymentBtnText: {
     color: Colors.white,
     fontSize: 16,
     fontWeight: '600',
+  },
+  // Incentive Type Selector Styles
+  incentiveTypeContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 16,
+  },
+  incentiveTypeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.white,
+    gap: 6,
+  },
+  incentiveTypeBtnActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  incentiveTypeBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  incentiveTypeBtnTextActive: {
+    color: Colors.white,
   },
   
   // View Report Button
