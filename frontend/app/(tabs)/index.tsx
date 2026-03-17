@@ -37,6 +37,17 @@ const PLATFORM_MODULES = [
     priority: 1
   },
   { 
+    key: 'branches', 
+    icon: 'business-outline', 
+    title: 'Branch Management', 
+    description: 'Manage branches & assign approvers',
+    color: '#795548', 
+    bgGradient: ['#795548', '#A1887F'],
+    route: '/hr/branches', 
+    roles: ['hr', 'superadmin', 'coo'],
+    priority: 1.5
+  },
+  { 
     key: 'forms', 
     icon: 'document-text-outline', 
     title: 'Forms & Reviews', 

@@ -117,6 +117,74 @@ export default function CreateUser() {
     }
   };
 
+  // Get branch manager and director for auto-assignment
+  const getBranchApprovers = (branchId: string) => {
+    // First check if the branch has explicit manager/director assigned
+    const branch = branches.find(b => b.branch_id === branchId);
+    
+    let branchManager = null;
+    let branchDirector = null;
+    
+    // Use branch's assigned manager/director if available
+    if (branch?.manager_id) {
+      branchManager = allUsers.find(u => u.employee_id === branch.manager_id);
+    }
+    if (branch?.director_id) {
+      branchDirector = allUsers.find(u => u.employee_id === branch.director_id);
+    }
+    
+    // Fall back to finding users by branch_id and role
+    if (!branchManager) {
+      branchManager = allUsers.find(u => u.branch_id === branchId && u.role === 'manager');
+    }
+    if (!branchDirector) {
+      branchDirector = allUsers.find(u => u.branch_id === branchId && u.role === 'director');
+    }
+    
+    return { manager: branchManager, director: branchDirector };
+  };
+
+  // Auto-fill approval chain based on selected branch
+  const autoFillApprovalChain = () => {
+    if (!formData.branch_id) {
+      Alert.alert('No Branch', 'Please select a branch first to auto-fill the approval chain.');
+      return;
+    }
+    
+    const { manager, director } = getBranchApprovers(formData.branch_id);
+    
+    if (!manager && !director) {
+      Alert.alert('No Approvers Found', `No manager or director found for the selected branch.`);
+      return;
+    }
+    
+    // Don't assign the user as their own reviewer
+    const newReviewer1 = manager && manager.employee_id !== formData.employee_id 
+      ? manager.employee_id : '';
+    const newReviewer2 = director && director.employee_id !== formData.employee_id 
+      ? director.employee_id : '';
+    
+    setFormData({
+      ...formData,
+      reviewer_1: newReviewer1,
+      reviewer_2: newReviewer2,
+    });
+    
+    // Show confirmation
+    let message = 'Approval chain set:\n';
+    if (newReviewer1) message += `• Reviewer 1: ${manager?.name} (Manager)\n`;
+    if (newReviewer2) message += `• Reviewer 2: ${director?.name} (Director)`;
+    if (!newReviewer1 && !newReviewer2) {
+      message = 'Could not auto-fill: No suitable approvers found.';
+    }
+    
+    if (Platform.OS === 'web') {
+      alert(message);
+    } else {
+      Alert.alert('Auto-Fill Complete', message);
+    }
+  };
+
   const handleCreate = async () => {
     if (!formData.employee_id || !formData.name || !formData.email || !formData.department) {
       Alert.alert('Error', 'Please fill all required fields');
@@ -444,9 +512,21 @@ export default function CreateUser() {
           {/* Approval Chain - Custom Reviewers */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Approval Chain</Text>
-            <Text style={[styles.infoText, { marginBottom: 12, color: Colors.textSecondary }]}>
+            <Text style={[styles.infoText, { marginBottom: 8, color: Colors.textSecondary }]}>
               Define who will review this employee's performance forms
             </Text>
+            
+            {/* Auto-fill from Branch Button */}
+            {formData.branch_id && (
+              <TouchableOpacity 
+                style={styles.autoFillBtn}
+                onPress={autoFillApprovalChain}
+              >
+                <Text style={styles.autoFillBtnText}>
+                  ⚡ Auto-fill from Branch
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <Text style={styles.label}>Reviewer 1 (First Level) *</Text>
             <View style={styles.pickerContainer}>
@@ -862,6 +942,21 @@ const styles = StyleSheet.create({
     color: Colors.textDisabled,
     fontSize: 10,
     marginTop: 2,
+  },
+  autoFillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.info,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  autoFillBtnText: {
+    color: Colors.white,
+    fontSize: 13,
+    fontWeight: '600',
   },
   // Approval Chain Preview Styles
   approvalChainPreview: {

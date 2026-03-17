@@ -57,12 +57,22 @@ class Branch(BaseModel):
     branch_id: str
     name: str
     location: str
+    manager_id: Optional[str] = None
+    director_id: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class BranchCreate(BaseModel):
     branch_id: str
     name: str
     location: str
+    manager_id: Optional[str] = None
+    director_id: Optional[str] = None
+
+class BranchUpdate(BaseModel):
+    name: Optional[str] = None
+    location: Optional[str] = None
+    manager_id: Optional[str] = None
+    director_id: Optional[str] = None
 
 
 # Department Models

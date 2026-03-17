@@ -18,6 +18,7 @@ import { useRouter, useNavigation } from 'expo-router';
 import { userAPI, branchAPI, departmentsAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
+import { Ionicons } from '@expo/vector-icons';
 
 interface User {
   id: string;
@@ -145,8 +146,28 @@ export default function ManageUsers() {
 
   // Get branch manager and director for auto-assignment
   const getBranchApprovers = (branchId: string) => {
-    const branchManager = allUsers.find(u => u.branch_id === branchId && u.role === 'manager');
-    const branchDirector = allUsers.find(u => u.branch_id === branchId && u.role === 'director');
+    // First check if the branch has explicit manager/director assigned
+    const branch = branches.find(b => b.branch_id === branchId);
+    
+    let branchManager = null;
+    let branchDirector = null;
+    
+    // Use branch's assigned manager/director if available
+    if (branch?.manager_id) {
+      branchManager = allUsers.find(u => u.employee_id === branch.manager_id);
+    }
+    if (branch?.director_id) {
+      branchDirector = allUsers.find(u => u.employee_id === branch.director_id);
+    }
+    
+    // Fall back to finding users by branch_id and role
+    if (!branchManager) {
+      branchManager = allUsers.find(u => u.branch_id === branchId && u.role === 'manager');
+    }
+    if (!branchDirector) {
+      branchDirector = allUsers.find(u => u.branch_id === branchId && u.role === 'director');
+    }
+    
     return { manager: branchManager, director: branchDirector };
   };
 
