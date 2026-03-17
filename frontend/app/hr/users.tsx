@@ -389,12 +389,6 @@ export default function ManageUsers() {
     }
   };
 
-  const getBranchName = (branchId: string | undefined) => {
-    if (!branchId) return '-';
-    const branch = branches.find(b => b.branch_id === branchId);
-    return branch?.name || branchId;
-  };
-
   const getInitials = (name: string) => {
     return name
       .split(' ')
