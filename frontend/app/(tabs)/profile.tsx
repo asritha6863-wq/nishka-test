@@ -83,9 +83,8 @@ export default function Profile() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>About</Text>
           <View style={styles.infoCard}>
-            <Text style={styles.aboutText}>360°</Text>
-            <Text style={styles.aboutSubtext}>Performance Management System</Text>
-            <Text style={styles.aboutSubtext}>Nishka Jewellery UAE</Text>
+            <Text style={styles.aboutText}>Nishka One</Text>
+            <Text style={styles.aboutSubtext}>All-in-One Business Operations Hub</Text>
             <Text style={styles.versionText}>Version 1.0.0</Text>
           </View>
         </View>

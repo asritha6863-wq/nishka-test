@@ -202,7 +202,7 @@ export default function AdminDashboard() {
           </TouchableOpacity>
           <View>
             <Text style={styles.headerTitle}>Admin Portal</Text>
-            <Text style={styles.headerSubtitle}>Nishka Jewellery</Text>
+            <Text style={styles.headerSubtitle}>Nishka One</Text>
           </View>
         </View>
         <View style={styles.headerRight}>
