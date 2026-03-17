@@ -14,6 +14,44 @@ export const api = axios.create({
   },
 });
 
+// Retry configuration
+const MAX_RETRIES = 3;
+const RETRY_DELAY = 1000; // 1 second
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+// Add retry logic for failed requests
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const config = error.config;
+    
+    // Don't retry if it's a 4xx error (client error) or if we've exhausted retries
+    if (!config || config.__retryCount >= MAX_RETRIES) {
+      return Promise.reject(error);
+    }
+    
+    // Only retry on network errors or 5xx server errors
+    const shouldRetry = 
+      !error.response || // Network error
+      (error.response.status >= 500 && error.response.status < 600); // Server error
+    
+    if (!shouldRetry) {
+      return Promise.reject(error);
+    }
+    
+    config.__retryCount = config.__retryCount || 0;
+    config.__retryCount += 1;
+    
+    console.log(`API Retry attempt ${config.__retryCount}/${MAX_RETRIES} for ${config.url}`);
+    
+    // Wait before retrying
+    await sleep(RETRY_DELAY * config.__retryCount);
+    
+    return api(config);
+  }
+);
+
 // Add cache-busting timestamp to all GET requests
 api.interceptors.request.use((config) => {
   if (config.method?.toLowerCase() === 'get') {
@@ -25,10 +63,34 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// Health check function
+export const checkServerHealth = async (): Promise<boolean> => {
+  try {
+    const response = await api.get('/health', { timeout: 5000 });
+    return response.data?.status === 'healthy';
+  } catch (error) {
+    console.log('Health check failed:', error);
+    return false;
+  }
+};
+
 // Auth API
 export const authAPI = {
-  login: (employee_id: string, password: string) => 
-    api.post('/login', { employee_id, password }),
+  login: async (employee_id: string, password: string) => {
+    // Try health check first if login fails
+    try {
+      return await api.post('/login', { employee_id, password });
+    } catch (error: any) {
+      // If it's a network error, check if server is healthy
+      if (!error.response) {
+        const isHealthy = await checkServerHealth();
+        if (!isHealthy) {
+          throw new Error('Server is not responding. Please try again in a moment.');
+        }
+      }
+      throw error;
+    }
+  },
 };
 
 // User API

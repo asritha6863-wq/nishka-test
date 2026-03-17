@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,7 @@ import {
   Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { authAPI } from '../services/api';
+import { authAPI, checkServerHealth } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
@@ -26,11 +26,35 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [errorMessage, setErrorMessage] = useState('');
+
+  // Check server status on mount
+  useEffect(() => {
+    const checkServer = async () => {
+      setServerStatus('checking');
+      const isHealthy = await checkServerHealth();
+      setServerStatus(isHealthy ? 'online' : 'offline');
+    };
+    checkServer();
+  }, []);
 
   const handleLogin = async () => {
+    setErrorMessage('');
+    
     if (!employeeId || !password) {
-      Alert.alert('Error', 'Please enter employee ID and password');
+      setErrorMessage('Please enter employee ID and password');
       return;
+    }
+
+    // Re-check server status if offline
+    if (serverStatus === 'offline') {
+      const isHealthy = await checkServerHealth();
+      if (!isHealthy) {
+        setErrorMessage('Server is not responding. Please try again in a moment.');
+        return;
+      }
+      setServerStatus('online');
     }
 
     setLoading(true);
@@ -43,12 +67,33 @@ export default function Login() {
       console.log('Login: Success, navigating to tabs...');
       router.replace('/(tabs)');
     } catch (error: any) {
-      Alert.alert(
-        'Login Failed',
-        error.response?.data?.detail || 'Invalid credentials'
-      );
+      console.error('Login error:', error);
+      
+      let message = 'Login failed. Please try again.';
+      
+      if (error.response?.data?.detail) {
+        message = error.response.data.detail;
+      } else if (error.message?.includes('Server is not responding')) {
+        message = error.message;
+        setServerStatus('offline');
+      } else if (!error.response) {
+        message = 'Network error. Please check your connection.';
+        setServerStatus('offline');
+      }
+      
+      setErrorMessage(message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const retryConnection = async () => {
+    setServerStatus('checking');
+    setErrorMessage('');
+    const isHealthy = await checkServerHealth();
+    setServerStatus(isHealthy ? 'online' : 'offline');
+    if (!isHealthy) {
+      setErrorMessage('Server is still not responding. Please wait and try again.');
     }
   };
 
@@ -76,6 +121,35 @@ export default function Login() {
             <Text style={styles.subtitle}>Sign in to continue</Text>
           </View>
 
+          {/* Server Status Indicator */}
+          {serverStatus !== 'online' && (
+            <View style={[
+              styles.statusBanner,
+              serverStatus === 'checking' ? styles.statusChecking : styles.statusOffline
+            ]}>
+              {serverStatus === 'checking' ? (
+                <>
+                  <ActivityIndicator size="small" color="#FFF" />
+                  <Text style={styles.statusText}>Connecting to server...</Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.statusText}>⚠️ Server offline</Text>
+                  <TouchableOpacity onPress={retryConnection} style={styles.retryBtn}>
+                    <Text style={styles.retryBtnText}>Retry</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+
+          {/* Error Message */}
+          {errorMessage ? (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorText}>{errorMessage}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.form}>
             <View style={styles.inputContainer}>
               <Text style={styles.inputIcon}>👤</Text>
@@ -84,9 +158,13 @@ export default function Login() {
                 placeholder="Employee ID"
                 placeholderTextColor={Colors.textDisabled}
                 value={employeeId}
-                onChangeText={setEmployeeId}
+                onChangeText={(text) => {
+                  setEmployeeId(text);
+                  setErrorMessage('');
+                }}
                 autoCapitalize="none"
                 editable={!loading}
+                onSubmitEditing={() => {/* Focus password field */}}
               />
             </View>
 
@@ -97,9 +175,13 @@ export default function Login() {
                 placeholder="Password"
                 placeholderTextColor={Colors.textDisabled}
                 value={password}
-                onChangeText={setPassword}
+                onChangeText={(text) => {
+                  setPassword(text);
+                  setErrorMessage('');
+                }}
                 secureTextEntry={!showPassword}
                 editable={!loading}
+                onSubmitEditing={handleLogin}
               />
               <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
                 <Text style={{ fontSize: 18 }}>{showPassword ? '🙈' : '👁️'}</Text>
@@ -107,14 +189,20 @@ export default function Login() {
             </View>
 
             <TouchableOpacity
-              style={[styles.loginButton, loading && styles.loginButtonDisabled]}
+              style={[
+                styles.loginButton, 
+                loading && styles.loginButtonDisabled,
+                serverStatus === 'offline' && styles.loginButtonWarning
+              ]}
               onPress={handleLogin}
-              disabled={loading}
+              disabled={loading || serverStatus === 'checking'}
             >
               {loading ? (
                 <ActivityIndicator color={Colors.white} />
               ) : (
-                <Text style={styles.loginButtonText}>Login</Text>
+                <Text style={styles.loginButtonText}>
+                  {serverStatus === 'offline' ? 'Try Again' : 'Login'}
+                </Text>
               )}
             </TouchableOpacity>
           </View>
@@ -141,7 +229,7 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: 'center',
-    marginBottom: 48,
+    marginBottom: 32,
   },
   logoContainer: {
     alignItems: 'center',
@@ -174,6 +262,53 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.dustyLavender,
     marginTop: 8,
+  },
+  // Status banner styles
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    gap: 8,
+  },
+  statusChecking: {
+    backgroundColor: '#3498db',
+  },
+  statusOffline: {
+    backgroundColor: '#e74c3c',
+  },
+  statusText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  retryBtn: {
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 4,
+    marginLeft: 8,
+  },
+  retryBtnText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  // Error banner
+  errorBanner: {
+    backgroundColor: '#fdf2f2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  errorText: {
+    color: '#dc2626',
+    fontSize: 14,
+    textAlign: 'center',
   },
   form: {
     width: '100%',
@@ -213,6 +348,9 @@ const styles = StyleSheet.create({
   },
   loginButtonDisabled: {
     opacity: 0.6,
+  },
+  loginButtonWarning: {
+    backgroundColor: '#e67e22',
   },
   loginButtonText: {
     color: Colors.white,
