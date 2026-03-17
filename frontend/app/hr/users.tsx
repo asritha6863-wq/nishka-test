@@ -143,6 +143,54 @@ export default function ManageUsers() {
     setEditModalVisible(true);
   };
 
+  // Get branch manager and director for auto-assignment
+  const getBranchApprovers = (branchId: string) => {
+    const branchManager = allUsers.find(u => u.branch_id === branchId && u.role === 'manager');
+    const branchDirector = allUsers.find(u => u.branch_id === branchId && u.role === 'director');
+    return { manager: branchManager, director: branchDirector };
+  };
+
+  // Auto-fill approval chain based on user's branch
+  const autoFillApprovalChain = () => {
+    if (!editingUser?.branch_id) {
+      Alert.alert('No Branch', 'This user is not assigned to any branch. Please assign a branch first.');
+      return;
+    }
+    
+    const { manager, director } = getBranchApprovers(editingUser.branch_id);
+    
+    if (!manager && !director) {
+      Alert.alert('No Approvers Found', `No manager or director found for branch ${editingUser.branch_id}`);
+      return;
+    }
+    
+    // Don't assign the user as their own reviewer
+    const newReviewer1 = manager && manager.employee_id !== editingUser.employee_id 
+      ? manager.employee_id : '';
+    const newReviewer2 = director && director.employee_id !== editingUser.employee_id 
+      ? director.employee_id : '';
+    
+    setEditForm({
+      ...editForm,
+      reviewer_1: newReviewer1,
+      reviewer_2: newReviewer2,
+    });
+    
+    // Show confirmation
+    let message = 'Approval chain set:\n';
+    if (newReviewer1) message += `• Reviewer 1: ${manager?.name} (Manager)\n`;
+    if (newReviewer2) message += `• Reviewer 2: ${director?.name} (Director)`;
+    if (!newReviewer1 && !newReviewer2) {
+      message = 'Could not auto-fill: User is the manager/director of this branch.';
+    }
+    
+    if (Platform.OS === 'web') {
+      alert(message);
+    } else {
+      Alert.alert('Auto-Fill Complete', message);
+    }
+  };
+
   const pickImage = async () => {
     try {
       const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -486,105 +534,124 @@ export default function ManageUsers() {
               <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
                 Approval Chain
               </Text>
-              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 12 }}>
+              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>
                 Define who will review this employee's performance forms
               </Text>
               
-              {/* Reviewer 1 */}
-              <Text style={styles.label}>Reviewer 1 (First Level)</Text>
-              <View style={styles.reviewerPicker}>
-                <TouchableOpacity
-                  style={[styles.reviewerChip, !editForm.reviewer_1 && styles.reviewerChipActive]}
-                  onPress={() => setEditForm({ ...editForm, reviewer_1: '' })}
+              {/* Auto-fill from Branch Button */}
+              {editingUser?.branch_id && (
+                <TouchableOpacity 
+                  style={styles.autoFillBtn}
+                  onPress={autoFillApprovalChain}
                 >
-                  <Text style={[styles.reviewerChipText, !editForm.reviewer_1 && styles.reviewerChipTextActive]}>
-                    None
+                  <Ionicons name="flash-outline" size={16} color={Colors.white} />
+                  <Text style={styles.autoFillBtnText}>
+                    Auto-fill from Branch ({editingUser.branch_id})
                   </Text>
                 </TouchableOpacity>
-                {allUsers
-                  .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
-                  .map(user => (
-                    <TouchableOpacity
-                      key={user.employee_id}
-                      style={[
-                        styles.reviewerChip,
-                        editForm.reviewer_1 === user.employee_id && styles.reviewerChipActive
-                      ]}
-                      onPress={() => setEditForm({ ...editForm, reviewer_1: user.employee_id })}
-                    >
-                      <Text style={[
-                        styles.reviewerChipText,
-                        editForm.reviewer_1 === user.employee_id && styles.reviewerChipTextActive
-                      ]}>
-                        {user.name} ({user.role})
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-              </View>
+              )}
+              
+              {/* Reviewer 1 */}
+              <Text style={styles.label}>Reviewer 1 (First Level)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewerScrollView}>
+                <View style={styles.reviewerPicker}>
+                  <TouchableOpacity
+                    style={[styles.reviewerChip, !editForm.reviewer_1 && styles.reviewerChipActive]}
+                    onPress={() => setEditForm({ ...editForm, reviewer_1: '' })}
+                  >
+                    <Text style={[styles.reviewerChipText, !editForm.reviewer_1 && styles.reviewerChipTextActive]}>
+                      None
+                    </Text>
+                  </TouchableOpacity>
+                  {allUsers
+                    .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
+                    .map(user => (
+                      <TouchableOpacity
+                        key={user.employee_id}
+                        style={[
+                          styles.reviewerChip,
+                          editForm.reviewer_1 === user.employee_id && styles.reviewerChipActive
+                        ]}
+                        onPress={() => setEditForm({ ...editForm, reviewer_1: user.employee_id })}
+                      >
+                        <Text style={[
+                          styles.reviewerChipText,
+                          editForm.reviewer_1 === user.employee_id && styles.reviewerChipTextActive
+                        ]}>
+                          {user.name} ({user.role})
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                </View>
+              </ScrollView>
               
               {/* Reviewer 2 */}
               <Text style={styles.label}>Reviewer 2 (Second Level)</Text>
-              <View style={styles.reviewerPicker}>
-                <TouchableOpacity
-                  style={[styles.reviewerChip, !editForm.reviewer_2 && styles.reviewerChipActive]}
-                  onPress={() => setEditForm({ ...editForm, reviewer_2: '' })}
-                >
-                  <Text style={[styles.reviewerChipText, !editForm.reviewer_2 && styles.reviewerChipTextActive]}>
-                    None
-                  </Text>
-                </TouchableOpacity>
-                {allUsers
-                  .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
-                  .map(user => (
-                    <TouchableOpacity
-                      key={user.employee_id}
-                      style={[
-                        styles.reviewerChip,
-                        editForm.reviewer_2 === user.employee_id && styles.reviewerChipActive
-                      ]}
-                      onPress={() => setEditForm({ ...editForm, reviewer_2: user.employee_id })}
-                    >
-                      <Text style={[
-                        styles.reviewerChipText,
-                        editForm.reviewer_2 === user.employee_id && styles.reviewerChipTextActive
-                      ]}>
-                        {user.name} ({user.role})
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewerScrollView}>
+                <View style={styles.reviewerPicker}>
+                  <TouchableOpacity
+                    style={[styles.reviewerChip, !editForm.reviewer_2 && styles.reviewerChipActive]}
+                    onPress={() => setEditForm({ ...editForm, reviewer_2: '' })}
+                  >
+                    <Text style={[styles.reviewerChipText, !editForm.reviewer_2 && styles.reviewerChipTextActive]}>
+                      None
+                    </Text>
+                  </TouchableOpacity>
+                  {allUsers
+                    .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
+                    .map(user => (
+                      <TouchableOpacity
+                        key={user.employee_id}
+                        style={[
+                          styles.reviewerChip,
+                          editForm.reviewer_2 === user.employee_id && styles.reviewerChipActive
+                        ]}
+                        onPress={() => setEditForm({ ...editForm, reviewer_2: user.employee_id })}
+                      >
+                        <Text style={[
+                          styles.reviewerChipText,
+                          editForm.reviewer_2 === user.employee_id && styles.reviewerChipTextActive
+                        ]}>
+                          {user.name} ({user.role})
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                </View>
+              </ScrollView>
               
               {/* Reviewer 3 */}
               <Text style={styles.label}>Reviewer 3 (Final Level - Optional)</Text>
-              <View style={styles.reviewerPicker}>
-                <TouchableOpacity
-                  style={[styles.reviewerChip, !editForm.reviewer_3 && styles.reviewerChipActive]}
-                  onPress={() => setEditForm({ ...editForm, reviewer_3: '' })}
-                >
-                  <Text style={[styles.reviewerChipText, !editForm.reviewer_3 && styles.reviewerChipTextActive]}>
-                    None
-                  </Text>
-                </TouchableOpacity>
-                {allUsers
-                  .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
-                  .map(user => (
-                    <TouchableOpacity
-                      key={user.employee_id}
-                      style={[
-                        styles.reviewerChip,
-                        editForm.reviewer_3 === user.employee_id && styles.reviewerChipActive
-                      ]}
-                      onPress={() => setEditForm({ ...editForm, reviewer_3: user.employee_id })}
-                    >
-                      <Text style={[
-                        styles.reviewerChipText,
-                        editForm.reviewer_3 === user.employee_id && styles.reviewerChipTextActive
-                      ]}>
-                        {user.name} ({user.role})
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewerScrollView}>
+                <View style={styles.reviewerPicker}>
+                  <TouchableOpacity
+                    style={[styles.reviewerChip, !editForm.reviewer_3 && styles.reviewerChipActive]}
+                    onPress={() => setEditForm({ ...editForm, reviewer_3: '' })}
+                  >
+                    <Text style={[styles.reviewerChipText, !editForm.reviewer_3 && styles.reviewerChipTextActive]}>
+                      None
+                    </Text>
+                  </TouchableOpacity>
+                  {allUsers
+                    .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
+                    .map(user => (
+                      <TouchableOpacity
+                        key={user.employee_id}
+                        style={[
+                          styles.reviewerChip,
+                          editForm.reviewer_3 === user.employee_id && styles.reviewerChipActive
+                        ]}
+                        onPress={() => setEditForm({ ...editForm, reviewer_3: user.employee_id })}
+                      >
+                        <Text style={[
+                          styles.reviewerChipText,
+                          editForm.reviewer_3 === user.employee_id && styles.reviewerChipTextActive
+                        ]}>
+                          {user.name} ({user.role})
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                </View>
+              </ScrollView>
               
               {/* Preview Approval Chain */}
               {(editForm.reviewer_1 || editForm.reviewer_2 || editForm.reviewer_3) && (
@@ -1040,15 +1107,17 @@ const styles = StyleSheet.create({
     color: Colors.background,
     fontWeight: 'bold',
   },
+  reviewerScrollView: {
+    marginBottom: 12,
+  },
   reviewerPicker: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
-    maxHeight: 150,
+    paddingVertical: 4,
   },
   reviewerChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     backgroundColor: Colors.background,
     borderRadius: 8,
     borderWidth: 1,
@@ -1064,6 +1133,22 @@ const styles = StyleSheet.create({
   },
   reviewerChipTextActive: {
     color: Colors.background,
+    fontWeight: '600',
+  },
+  autoFillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.info,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginBottom: 16,
+    gap: 8,
+  },
+  autoFillBtnText: {
+    color: Colors.white,
+    fontSize: 13,
     fontWeight: '600',
   },
   // Approval Chain Preview Styles
