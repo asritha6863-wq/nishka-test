@@ -77,6 +77,9 @@ export default function SchemeIncentives() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentData, setPaymentData] = useState({ employee_id: '', amount: '', notes: '' });
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [showEmployeeReport, setShowEmployeeReport] = useState(false);
+  const [employeeReport, setEmployeeReport] = useState<any>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
 
   const canAccess = ['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '');
 
@@ -104,6 +107,20 @@ export default function SchemeIncentives() {
       console.error('Error loading records:', error);
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const loadEmployeeReport = useCallback(async (employeeId: string) => {
+    try {
+      setLoadingReport(true);
+      const response = await api.get(`/scheme-incentives/employee-report/${employeeId}`);
+      setEmployeeReport(response.data);
+      setShowEmployeeReport(true);
+    } catch (error) {
+      console.error('Error loading employee report:', error);
+      Alert.alert('Error', 'Failed to load employee report');
+    } finally {
+      setLoadingReport(false);
     }
   }, []);
 
@@ -313,7 +330,8 @@ export default function SchemeIncentives() {
                   <TouchableOpacity
                     key={emp.employee_id}
                     style={styles.employeeCard}
-                    onPress={() => {
+                    onPress={() => loadEmployeeReport(emp.employee_id)}
+                    onLongPress={() => {
                       setSelectedEmployee(emp.employee_id);
                       setActiveTab('records');
                       loadRecords(emp.employee_id);
@@ -324,9 +342,18 @@ export default function SchemeIncentives() {
                         <Text style={styles.employeeName}>{emp.employee_name}</Text>
                         <Text style={styles.employeeId}>{emp.employee_id} • {emp.store_branch || '-'}</Text>
                       </View>
-                      <View style={styles.schemeBadge}>
-                        <Text style={styles.schemeBadgeText}>{emp.total_schemes} schemes</Text>
-                      </View>
+                      <TouchableOpacity 
+                        style={styles.viewReportBtn}
+                        onPress={() => loadEmployeeReport(emp.employee_id)}
+                      >
+                        <Ionicons name="document-text-outline" size={16} color={Colors.primary} />
+                        <Text style={styles.viewReportBtnText}>Report</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <View style={styles.schemeBadge}>
+                      <Text style={styles.schemeBadgeText}>{emp.total_schemes} schemes</Text>
+                    </View>
+                    <View style={styles.employeeStats}>
                     </View>
                     <View style={styles.employeeStats}>
                       <View style={styles.statItem}>
@@ -610,6 +637,201 @@ export default function SchemeIncentives() {
             <TouchableOpacity style={styles.savePaymentBtn} onPress={handleRecordPayment}>
               <Text style={styles.savePaymentBtnText}>Record Payment</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Employee Report Modal */}
+      <Modal visible={showEmployeeReport} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxWidth: 600, maxHeight: '90%' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Employee Report</Text>
+              <TouchableOpacity onPress={() => setShowEmployeeReport(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            
+            {loadingReport ? (
+              <View style={{ padding: 40, alignItems: 'center' }}>
+                <ActivityIndicator size="large" color={Colors.primary} />
+              </View>
+            ) : employeeReport ? (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {/* Employee Info */}
+                <View style={styles.reportHeader}>
+                  <Text style={styles.reportEmployeeName}>{employeeReport.employee_name}</Text>
+                  <Text style={styles.reportEmployeeId}>
+                    {employeeReport.employee_id} • {employeeReport.store_branch || '-'}
+                  </Text>
+                </View>
+
+                {/* Summary Stats */}
+                <View style={styles.reportSummary}>
+                  <View style={styles.reportStatRow}>
+                    <View style={styles.reportStatItem}>
+                      <Text style={styles.reportStatValue}>{employeeReport.summary.total_schemes}</Text>
+                      <Text style={styles.reportStatLabel}>Total Schemes</Text>
+                    </View>
+                    <View style={styles.reportStatItem}>
+                      <Text style={[styles.reportStatValue, { color: Colors.success }]}>
+                        {employeeReport.summary.active_schemes}
+                      </Text>
+                      <Text style={styles.reportStatLabel}>Active</Text>
+                    </View>
+                    <View style={styles.reportStatItem}>
+                      <Text style={[styles.reportStatValue, { color: Colors.info }]}>
+                        {employeeReport.summary.completed_schemes}
+                      </Text>
+                      <Text style={styles.reportStatLabel}>Completed</Text>
+                    </View>
+                    <View style={styles.reportStatItem}>
+                      <Text style={[styles.reportStatValue, { color: Colors.error }]}>
+                        {employeeReport.summary.early_closures}
+                      </Text>
+                      <Text style={styles.reportStatLabel}>Early Closures</Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Financial Summary */}
+                <Text style={styles.reportSectionTitle}>Financial Summary</Text>
+                <View style={styles.reportFinancials}>
+                  <View style={styles.reportFinRow}>
+                    <Text style={styles.reportFinLabel}>Total First Installments:</Text>
+                    <Text style={styles.reportFinValue}>
+                      {employeeReport.summary.total_first_installments.toLocaleString()} AED
+                    </Text>
+                  </View>
+                  <View style={styles.reportFinRow}>
+                    <Text style={styles.reportFinLabel}>Gross Incentive (5%):</Text>
+                    <Text style={[styles.reportFinValue, { color: Colors.success }]}>
+                      {employeeReport.summary.gross_incentive.toLocaleString()} AED
+                    </Text>
+                  </View>
+                  <View style={styles.reportFinRow}>
+                    <Text style={styles.reportFinLabel}>Pending (Conditions not met):</Text>
+                    <Text style={[styles.reportFinValue, { color: Colors.warning }]}>
+                      {employeeReport.summary.pending_amount.toLocaleString()} AED
+                    </Text>
+                  </View>
+                  <View style={styles.reportFinRow}>
+                    <Text style={styles.reportFinLabel}>Eligible for Payment:</Text>
+                    <Text style={[styles.reportFinValue, { color: Colors.info }]}>
+                      {employeeReport.summary.eligible_amount.toLocaleString()} AED
+                    </Text>
+                  </View>
+                  <View style={styles.reportFinRow}>
+                    <Text style={styles.reportFinLabel}>Deductions (Early Closures):</Text>
+                    <Text style={[styles.reportFinValue, { color: Colors.error }]}>
+                      -{employeeReport.summary.negative_deductions.toLocaleString()} AED
+                    </Text>
+                  </View>
+                  <View style={[styles.reportFinRow, { borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 8, marginTop: 8 }]}>
+                    <Text style={[styles.reportFinLabel, { fontWeight: '700' }]}>Already Paid:</Text>
+                    <Text style={styles.reportFinValue}>
+                      {employeeReport.summary.total_paid.toLocaleString()} AED
+                    </Text>
+                  </View>
+                  <View style={[styles.reportFinRow, { backgroundColor: '#4CAF50' + '20', padding: 12, borderRadius: 8, marginTop: 8 }]}>
+                    <Text style={[styles.reportFinLabel, { fontWeight: '700', color: '#4CAF50' }]}>Balance to Pay:</Text>
+                    <Text style={[styles.reportFinValue, { fontWeight: '700', color: '#4CAF50', fontSize: 18 }]}>
+                      {employeeReport.summary.balance_to_pay.toLocaleString()} AED
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Scheme Types */}
+                <Text style={styles.reportSectionTitle}>By Scheme Type</Text>
+                <View style={styles.reportTypes}>
+                  <View style={styles.reportTypeItem}>
+                    <Ionicons name="diamond-outline" size={24} color="#D4AF37" />
+                    <Text style={styles.reportTypeName}>Golden Bonanza</Text>
+                    <Text style={styles.reportTypeCount}>
+                      {employeeReport.schemes_by_type['Golden Bonanza'] || 0}
+                    </Text>
+                  </View>
+                  <View style={styles.reportTypeItem}>
+                    <Ionicons name="trending-up-outline" size={24} color="#4CAF50" />
+                    <Text style={styles.reportTypeName}>Golden Future</Text>
+                    <Text style={styles.reportTypeCount}>
+                      {employeeReport.schemes_by_type['Golden Future'] || 0}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Monthly Breakdown */}
+                {employeeReport.schemes_by_month && employeeReport.schemes_by_month.length > 0 && (
+                  <>
+                    <Text style={styles.reportSectionTitle}>Monthly Breakdown</Text>
+                    <View style={styles.reportMonthly}>
+                      {employeeReport.schemes_by_month.slice(0, 6).map((month: any) => (
+                        <View key={month.month} style={styles.reportMonthRow}>
+                          <Text style={styles.reportMonthName}>{month.month}</Text>
+                          <Text style={styles.reportMonthSchemes}>{month.count} schemes</Text>
+                          <Text style={styles.reportMonthAmount}>
+                            {month.first_installments.toLocaleString()} AED
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                )}
+
+                {/* Payment History */}
+                {employeeReport.payments && employeeReport.payments.length > 0 && (
+                  <>
+                    <Text style={styles.reportSectionTitle}>Payment History</Text>
+                    <View style={styles.reportPayments}>
+                      {employeeReport.payments.map((payment: any, index: number) => (
+                        <View key={index} style={styles.reportPaymentRow}>
+                          <View>
+                            <Text style={styles.reportPaymentDate}>{payment.payment_date}</Text>
+                            {payment.notes && <Text style={styles.reportPaymentNotes}>{payment.notes}</Text>}
+                          </View>
+                          <Text style={styles.reportPaymentAmount}>
+                            {payment.amount.toLocaleString()} AED
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                )}
+
+                {/* Actions */}
+                <View style={styles.reportActions}>
+                  <TouchableOpacity
+                    style={styles.reportPayBtn}
+                    onPress={() => {
+                      setShowEmployeeReport(false);
+                      setPaymentData({ 
+                        employee_id: employeeReport.employee_id, 
+                        amount: employeeReport.summary.balance_to_pay.toString(),
+                        notes: '' 
+                      });
+                      setShowPaymentModal(true);
+                    }}
+                  >
+                    <Ionicons name="cash-outline" size={20} color={Colors.white} />
+                    <Text style={styles.reportPayBtnText}>Record Payment</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.reportViewRecordsBtn}
+                    onPress={() => {
+                      setShowEmployeeReport(false);
+                      setSelectedEmployee(employeeReport.employee_id);
+                      setActiveTab('records');
+                      loadRecords(employeeReport.employee_id);
+                    }}
+                  >
+                    <Ionicons name="list-outline" size={20} color={Colors.primary} />
+                    <Text style={styles.reportViewRecordsBtnText}>View All Records</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={{ height: 20 }} />
+              </ScrollView>
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -1070,6 +1292,209 @@ const styles = StyleSheet.create({
   savePaymentBtnText: {
     color: Colors.white,
     fontSize: 16,
+    fontWeight: '600',
+  },
+  
+  // View Report Button
+  viewReportBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary + '15',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 4,
+  },
+  viewReportBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  
+  // Employee Report Modal Styles
+  reportHeader: {
+    alignItems: 'center',
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    marginBottom: 16,
+  },
+  reportEmployeeName: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  reportEmployeeId: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  reportSummary: {
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+  },
+  reportStatRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  reportStatItem: {
+    alignItems: 'center',
+  },
+  reportStatValue: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  reportStatLabel: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  reportSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+    marginTop: 8,
+  },
+  reportFinancials: {
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+  },
+  reportFinRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  reportFinLabel: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  reportFinValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  reportTypes: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 16,
+  },
+  reportTypeItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.background,
+    padding: 12,
+    borderRadius: 12,
+    gap: 8,
+  },
+  reportTypeName: {
+    flex: 1,
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  reportTypeCount: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  reportMonthly: {
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  reportMonthRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  reportMonthName: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    width: 80,
+  },
+  reportMonthSchemes: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  reportMonthAmount: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.success,
+  },
+  reportPayments: {
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  reportPaymentRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  reportPaymentDate: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  reportPaymentNotes: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  reportPaymentAmount: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.success,
+  },
+  reportActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 8,
+  },
+  reportPayBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.success,
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  reportPayBtnText: {
+    color: Colors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  reportViewRecordsBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary + '15',
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  reportViewRecordsBtnText: {
+    color: Colors.primary,
+    fontSize: 14,
     fontWeight: '600',
   },
 });

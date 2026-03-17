@@ -1429,6 +1429,189 @@ async def update_scheme_record(invoice_number: str, updates: dict):
         raise HTTPException(status_code=404, detail="Record not found")
     return {"success": True, "message": f"Record {invoice_number} updated"}
 
+@api_router.get("/scheme-incentives/employee-report/{employee_id}")
+async def get_employee_scheme_report(employee_id: str):
+    """Get detailed scheme incentive report for an employee (for HR view)"""
+    records = await db.scheme_incentives.find({"employee_id": employee_id}).sort("invoice_date", -1).to_list(1000)
+    payments = await db.scheme_incentive_payments.find({"employee_id": employee_id}).sort("payment_date", -1).to_list(100)
+    
+    if not records:
+        return {
+            "employee_id": employee_id,
+            "employee_name": "Unknown",
+            "summary": {
+                "total_schemes": 0,
+                "active_schemes": 0,
+                "completed_schemes": 0,
+                "early_closures": 0,
+                "total_first_installments": 0,
+                "gross_incentive": 0,
+                "pending_amount": 0,
+                "eligible_amount": 0,
+                "negative_deductions": 0,
+                "total_paid": 0,
+                "balance_to_pay": 0,
+                "running_balance": 0
+            },
+            "schemes_by_type": {},
+            "schemes_by_month": [],
+            "records": [],
+            "payments": []
+        }
+    
+    employee_name = records[0].get("employee_name", "Unknown")
+    store_branch = records[0].get("store_branch", "-")
+    
+    # Calculate statistics
+    total_schemes = len(records)
+    active_schemes = 0
+    completed_schemes = 0
+    early_closures = 0
+    total_first_installments = 0
+    gross_incentive = 0
+    pending_amount = 0
+    eligible_amount = 0
+    negative_deductions = 0
+    
+    schemes_by_type = {"Golden Bonanza": 0, "Golden Future": 0}
+    schemes_by_month = {}
+    
+    processed_records = []
+    
+    for record in records:
+        scheme_status = record.get("scheme_status", "Active")
+        scheme_type = record.get("scheme_type", "Unknown")
+        first_installment = record.get("first_installment_amount", 0)
+        invoice_date = record.get("invoice_date", "")
+        
+        # Count by status
+        if scheme_status == "Active":
+            active_schemes += 1
+        elif scheme_status == "Completed":
+            completed_schemes += 1
+        elif scheme_status == "Closed":
+            # Check if it was early closure
+            incentive_calc = calculate_scheme_incentive_status(record)
+            if not incentive_calc["conditions_met"]:
+                early_closures += 1
+        
+        # Count by type
+        if scheme_type in schemes_by_type:
+            schemes_by_type[scheme_type] += 1
+        
+        # Count by month
+        if invoice_date:
+            month_key = invoice_date[:7]  # YYYY-MM
+            if month_key not in schemes_by_month:
+                schemes_by_month[month_key] = {"month": month_key, "count": 0, "first_installments": 0, "incentive": 0}
+            schemes_by_month[month_key]["count"] += 1
+            schemes_by_month[month_key]["first_installments"] += first_installment
+        
+        total_first_installments += first_installment
+        
+        # Calculate incentive
+        incentive_calc = calculate_scheme_incentive_status(record)
+        
+        if first_installment >= MIN_FIRST_INSTALLMENT:
+            gross_incentive += incentive_calc["incentive_amount"]
+            if invoice_date:
+                month_key = invoice_date[:7]
+                if month_key in schemes_by_month:
+                    schemes_by_month[month_key]["incentive"] += incentive_calc["incentive_amount"]
+        
+        if incentive_calc["status"] == "Pending":
+            pending_amount += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Eligible":
+            eligible_amount += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Negative":
+            negative_deductions += abs(incentive_calc["net_amount"])
+        
+        # Add to processed records
+        serialized = serialize_doc(record)
+        serialized.update(incentive_calc)
+        processed_records.append(serialized)
+    
+    # Calculate totals
+    total_paid = sum(p.get("amount", 0) for p in payments)
+    net_payable = eligible_amount - negative_deductions
+    balance_to_pay = max(0, net_payable - total_paid)
+    
+    # Running balance includes pending amounts that will become eligible
+    running_balance = balance_to_pay + pending_amount - negative_deductions
+    
+    # Sort schemes by month
+    sorted_months = sorted(schemes_by_month.values(), key=lambda x: x["month"], reverse=True)
+    
+    return {
+        "employee_id": employee_id,
+        "employee_name": employee_name,
+        "store_branch": store_branch,
+        "summary": {
+            "total_schemes": total_schemes,
+            "active_schemes": active_schemes,
+            "completed_schemes": completed_schemes,
+            "early_closures": early_closures,
+            "total_first_installments": round(total_first_installments, 2),
+            "gross_incentive": round(gross_incentive, 2),
+            "pending_amount": round(pending_amount, 2),
+            "eligible_amount": round(eligible_amount, 2),
+            "negative_deductions": round(negative_deductions, 2),
+            "total_paid": round(total_paid, 2),
+            "balance_to_pay": round(balance_to_pay, 2),
+            "running_balance": round(running_balance, 2)
+        },
+        "schemes_by_type": schemes_by_type,
+        "schemes_by_month": sorted_months,
+        "records": processed_records,
+        "payments": [serialize_doc(p) for p in payments]
+    }
+
+@api_router.get("/scheme-incentives/branch-summary")
+async def get_branch_scheme_summary():
+    """Get scheme incentive summary by branch for HR dashboard"""
+    records = await db.scheme_incentives.find({}).to_list(5000)
+    
+    branch_data = {}
+    
+    for record in records:
+        branch = record.get("store_branch") or "Unknown"
+        if branch not in branch_data:
+            branch_data[branch] = {
+                "branch": branch,
+                "total_schemes": 0,
+                "total_first_installments": 0,
+                "gross_incentive": 0,
+                "early_closures": 0,
+                "employees": set()
+            }
+        
+        branch_data[branch]["total_schemes"] += 1
+        branch_data[branch]["total_first_installments"] += record.get("first_installment_amount", 0)
+        branch_data[branch]["employees"].add(record.get("employee_id"))
+        
+        if record.get("scheme_status") == "Closed":
+            incentive_calc = calculate_scheme_incentive_status(record)
+            if not incentive_calc["conditions_met"]:
+                branch_data[branch]["early_closures"] += 1
+        
+        if record.get("first_installment_amount", 0) >= MIN_FIRST_INSTALLMENT:
+            branch_data[branch]["gross_incentive"] += record.get("first_installment_amount", 0) * SCHEME_INCENTIVE_PERCENTAGE
+    
+    # Convert sets to counts and round values
+    result = []
+    for branch, data in branch_data.items():
+        result.append({
+            "branch": branch,
+            "total_schemes": data["total_schemes"],
+            "total_employees": len(data["employees"]),
+            "total_first_installments": round(data["total_first_installments"], 2),
+            "gross_incentive": round(data["gross_incentive"], 2),
+            "early_closures": data["early_closures"]
+        })
+    
+    result.sort(key=lambda x: x["total_schemes"], reverse=True)
+    return result
+
 # Notification Routes
 @api_router.get("/notifications/{employee_id}")
 async def get_notifications(employee_id: str, limit: int = 50, unread_only: bool = False):

@@ -293,6 +293,18 @@ export default function Home() {
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
+  const [myIncentives, setMyIncentives] = useState<any>(null);
+
+  // Load user's incentive summary
+  const loadMyIncentives = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const response = await api.get(`/scheme-incentives/summary/${user.employee_id}`);
+      setMyIncentives(response.data);
+    } catch (error) {
+      console.error('Failed to load incentives:', error);
+    }
+  }, [user?.employee_id]);
 
   // Load user's module permissions
   const loadModulePermissions = useCallback(async () => {
@@ -320,7 +332,8 @@ export default function Home() {
   useEffect(() => {
     loadNotificationCount();
     loadModulePermissions();
-  }, [loadNotificationCount, loadModulePermissions]);
+    loadMyIncentives();
+  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives]);
 
   // Filter modules based on permissions
   const getFilteredModules = () => {
@@ -773,6 +786,68 @@ export default function Home() {
                   )}
                 </View>
               </View>
+            )}
+
+            {/* My Scheme Incentives Widget - For all employees */}
+            {myIncentives && myIncentives.total_schemes_enrolled > 0 && (
+              <TouchableOpacity 
+                style={styles.section}
+                onPress={() => router.push('/hr/scheme-incentives')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.sectionTitle}>💎 My Scheme Incentives</Text>
+                <View style={styles.incentiveWidget}>
+                  <View style={styles.incentiveWidgetHeader}>
+                    <View style={styles.incentiveWidgetStat}>
+                      <Text style={styles.incentiveWidgetValue}>{myIncentives.total_schemes_enrolled}</Text>
+                      <Text style={styles.incentiveWidgetLabel}>Schemes</Text>
+                    </View>
+                    <View style={styles.incentiveWidgetDivider} />
+                    <View style={styles.incentiveWidgetStat}>
+                      <Text style={[styles.incentiveWidgetValue, { color: Colors.success }]}>
+                        {myIncentives.gross_incentive_earned} AED
+                      </Text>
+                      <Text style={styles.incentiveWidgetLabel}>Earned</Text>
+                    </View>
+                    <View style={styles.incentiveWidgetDivider} />
+                    <View style={styles.incentiveWidgetStat}>
+                      <Text style={[styles.incentiveWidgetValue, { color: Colors.warning }]}>
+                        {myIncentives.pending_amount} AED
+                      </Text>
+                      <Text style={styles.incentiveWidgetLabel}>Pending</Text>
+                    </View>
+                  </View>
+                  <View style={styles.incentiveWidgetFooter}>
+                    <View style={styles.incentiveWidgetRow}>
+                      <Text style={styles.incentiveWidgetFooterLabel}>Eligible:</Text>
+                      <Text style={[styles.incentiveWidgetFooterValue, { color: Colors.info }]}>
+                        {myIncentives.eligible_amount} AED
+                      </Text>
+                    </View>
+                    {myIncentives.negative_deductions > 0 && (
+                      <View style={styles.incentiveWidgetRow}>
+                        <Text style={styles.incentiveWidgetFooterLabel}>Deductions:</Text>
+                        <Text style={[styles.incentiveWidgetFooterValue, { color: Colors.error }]}>
+                          -{myIncentives.negative_deductions} AED
+                        </Text>
+                      </View>
+                    )}
+                    <View style={styles.incentiveWidgetRow}>
+                      <Text style={styles.incentiveWidgetFooterLabel}>Paid:</Text>
+                      <Text style={styles.incentiveWidgetFooterValue}>{myIncentives.total_paid} AED</Text>
+                    </View>
+                    <View style={[styles.incentiveWidgetRow, styles.incentiveWidgetBalance]}>
+                      <Text style={styles.incentiveWidgetBalanceLabel}>Balance to Receive:</Text>
+                      <Text style={styles.incentiveWidgetBalanceValue}>
+                        {myIncentives.balance_to_pay} AED
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.incentiveWidgetTapHint}>
+                    <Text style={styles.incentiveWidgetTapHintText}>Tap to view details →</Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
             )}
           </>
         )}
@@ -2236,5 +2311,84 @@ const styles = StyleSheet.create({
   },
   modulesContainer: {
     paddingHorizontal: 16,
+  },
+  
+  // Incentive Widget Styles
+  incentiveWidget: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  incentiveWidgetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  incentiveWidgetStat: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  incentiveWidgetValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  incentiveWidgetLabel: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  incentiveWidgetDivider: {
+    width: 1,
+    height: 40,
+    backgroundColor: Colors.border,
+  },
+  incentiveWidgetFooter: {
+    marginTop: 12,
+    gap: 8,
+  },
+  incentiveWidgetRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  incentiveWidgetFooterLabel: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  incentiveWidgetFooterValue: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  incentiveWidgetBalance: {
+    marginTop: 8,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  incentiveWidgetBalanceLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  incentiveWidgetBalanceValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#4CAF50',
+  },
+  incentiveWidgetTapHint: {
+    marginTop: 12,
+    alignItems: 'center',
+  },
+  incentiveWidgetTapHintText: {
+    fontSize: 11,
+    color: Colors.primary,
+    fontWeight: '500',
   },
 });

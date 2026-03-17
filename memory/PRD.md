@@ -145,10 +145,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - **Incentive Calculation**: 5% of first installment (if ≥ 100 AED)
   - **Eligibility Conditions**: Minimum 3 installments AND 90 days from invoice date
   - **Negative Incentive**: Early closure results in negative incentive (deducted from future)
+  - **Flexible Upload**: Weekly, bi-weekly, or monthly uploads supported
+  - **Branch-wise Upload**: Excel template includes store_branch column for branch-level tracking
+  - **Carry Forward**: Negative amounts automatically carry forward to next period
   - **Backend APIs**:
     - `GET /api/scheme-incentives` - List all scheme records with calculated status
     - `GET /api/scheme-incentives/dashboard` - HR dashboard with employee summaries
     - `GET /api/scheme-incentives/summary/{employee_id}` - Individual employee summary
+    - `GET /api/scheme-incentives/employee-report/{employee_id}` - Detailed report with monthly breakdown
+    - `GET /api/scheme-incentives/branch-summary` - Branch-wise summary
     - `POST /api/scheme-incentives/upload` - Excel file upload
     - `GET /api/scheme-incentives/template` - Download Excel template
     - `POST /api/scheme-incentives/payment` - Record payment to employee
@@ -157,6 +162,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
     - Records tab: Individual scheme records with status (Eligible/Pending/Negative)
     - Upload tab: Download template + Upload Excel file
     - Payment Modal: Record payments made to employees
+    - **Employee Report Modal**: Shows total enrolled, early closures, monthly breakdown, payment history
+  - **Employee Home Page Widget**: Shows personal incentive summary (schemes, earned, pending, balance)
 
 ## Credentials
 - superadmin / test123
