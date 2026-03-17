@@ -558,6 +558,44 @@ def serialize_doc(doc: Dict) -> Dict:
             result[key] = value
     return result
 
+# ============ Scheme Incentive Models ============
+
+class SchemeIncentiveRecord(BaseModel):
+    employee_id: str
+    employee_name: str
+    store_branch: Optional[str] = None
+    customer_name: str
+    scheme_type: str  # "Golden Bonanza" or "Golden Future"
+    scheme_id: str  # Unique identifier
+    invoice_number: str
+    invoice_date: str  # YYYY-MM-DD
+    first_installment_amount: float
+    total_scheme_value: Optional[float] = None
+    installments_paid: int = 1
+    scheme_status: str = "Active"  # Active, Closed, Completed
+    closure_date: Optional[str] = None
+    last_installment_date: Optional[str] = None
+    week_number: Optional[int] = None
+    year: Optional[int] = None
+
+class SchemeIncentiveUpload(BaseModel):
+    records: List[SchemeIncentiveRecord]
+    uploaded_by: str
+
+class SchemePaymentRecord(BaseModel):
+    employee_id: str
+    amount: float
+    payment_date: str
+    payment_reference: Optional[str] = None
+    paid_by: str
+    notes: Optional[str] = None
+
+# Scheme Incentive calculation constants
+SCHEME_INCENTIVE_PERCENTAGE = 0.05  # 5%
+MIN_FIRST_INSTALLMENT = 100  # Minimum 100 AED
+MIN_INSTALLMENTS_REQUIRED = 3
+MIN_DAYS_REQUIRED = 90
+
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
@@ -898,6 +936,498 @@ async def reset_role_module_permissions(role: str, reset_by: str = "system"):
         "role": role,
         "modules": DEFAULT_MODULE_PERMISSIONS[role]
     }
+
+# ============ Scheme Incentive Routes ============
+
+def calculate_scheme_incentive_status(record: dict) -> dict:
+    """Calculate incentive status and amount for a scheme record"""
+    first_installment = record.get("first_installment_amount", 0)
+    installments_paid = record.get("installments_paid", 0)
+    invoice_date_str = record.get("invoice_date")
+    scheme_status = record.get("scheme_status", "Active")
+    
+    # Calculate incentive amount (5% of first installment if >= 100 AED)
+    incentive_amount = 0
+    if first_installment >= MIN_FIRST_INSTALLMENT:
+        incentive_amount = first_installment * SCHEME_INCENTIVE_PERCENTAGE
+    
+    # Calculate days since invoice
+    days_elapsed = 0
+    if invoice_date_str:
+        try:
+            invoice_date = datetime.strptime(invoice_date_str, "%Y-%m-%d")
+            days_elapsed = (datetime.utcnow() - invoice_date).days
+        except:
+            pass
+    
+    # Determine eligibility status
+    conditions_met = installments_paid >= MIN_INSTALLMENTS_REQUIRED and days_elapsed >= MIN_DAYS_REQUIRED
+    
+    if scheme_status == "Closed" and not conditions_met:
+        # Customer closed early - negative incentive
+        status = "Negative"
+        net_amount = -incentive_amount
+    elif scheme_status == "Completed" or (scheme_status == "Active" and conditions_met):
+        # Eligible for payout
+        status = "Eligible"
+        net_amount = incentive_amount
+    else:
+        # Still pending - conditions not yet met
+        status = "Pending"
+        net_amount = incentive_amount  # Will be payable once conditions met
+    
+    return {
+        "incentive_amount": round(incentive_amount, 2),
+        "net_amount": round(net_amount, 2),
+        "status": status,
+        "days_elapsed": days_elapsed,
+        "conditions_met": conditions_met,
+        "installments_met": installments_paid >= MIN_INSTALLMENTS_REQUIRED,
+        "days_met": days_elapsed >= MIN_DAYS_REQUIRED
+    }
+
+@api_router.get("/scheme-incentives")
+async def get_all_scheme_incentives(
+    employee_id: Optional[str] = None,
+    status: Optional[str] = None,
+    scheme_type: Optional[str] = None,
+    year: Optional[int] = None,
+    week: Optional[int] = None
+):
+    """Get all scheme incentive records with filters"""
+    query = {}
+    if employee_id:
+        query["employee_id"] = employee_id
+    if scheme_type:
+        query["scheme_type"] = scheme_type
+    if year:
+        query["year"] = year
+    if week:
+        query["week_number"] = week
+    
+    records = await db.scheme_incentives.find(query).sort("invoice_date", -1).to_list(1000)
+    
+    # Calculate incentive status for each record
+    result = []
+    for record in records:
+        incentive_calc = calculate_scheme_incentive_status(record)
+        serialized = serialize_doc(record)
+        serialized.update(incentive_calc)
+        
+        # Filter by status if provided
+        if status and incentive_calc["status"] != status:
+            continue
+        
+        result.append(serialized)
+    
+    return result
+
+@api_router.get("/scheme-incentives/summary/{employee_id}")
+async def get_employee_scheme_summary(employee_id: str):
+    """Get scheme incentive summary for an employee"""
+    records = await db.scheme_incentives.find({"employee_id": employee_id}).to_list(1000)
+    payments = await db.scheme_incentive_payments.find({"employee_id": employee_id}).to_list(1000)
+    
+    total_schemes = len(records)
+    total_first_installments = 0
+    gross_incentive = 0
+    pending_amount = 0
+    eligible_amount = 0
+    negative_amount = 0
+    
+    schemes_by_status = {"Active": 0, "Closed": 0, "Completed": 0}
+    schemes_by_type = {"Golden Bonanza": 0, "Golden Future": 0}
+    
+    for record in records:
+        first_installment = record.get("first_installment_amount", 0)
+        total_first_installments += first_installment
+        
+        # Count by status and type
+        scheme_status = record.get("scheme_status", "Active")
+        scheme_type = record.get("scheme_type", "Unknown")
+        schemes_by_status[scheme_status] = schemes_by_status.get(scheme_status, 0) + 1
+        schemes_by_type[scheme_type] = schemes_by_type.get(scheme_type, 0) + 1
+        
+        # Calculate incentive
+        incentive_calc = calculate_scheme_incentive_status(record)
+        
+        if first_installment >= MIN_FIRST_INSTALLMENT:
+            gross_incentive += incentive_calc["incentive_amount"]
+        
+        if incentive_calc["status"] == "Pending":
+            pending_amount += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Eligible":
+            eligible_amount += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Negative":
+            negative_amount += abs(incentive_calc["net_amount"])
+    
+    # Calculate total paid
+    total_paid = sum(p.get("amount", 0) for p in payments)
+    
+    # Net payable = eligible - negative - already paid
+    net_payable = eligible_amount - negative_amount
+    balance_to_pay = max(0, net_payable - total_paid)
+    
+    return {
+        "employee_id": employee_id,
+        "total_schemes_enrolled": total_schemes,
+        "schemes_by_status": schemes_by_status,
+        "schemes_by_type": schemes_by_type,
+        "total_first_installments": round(total_first_installments, 2),
+        "gross_incentive_earned": round(gross_incentive, 2),
+        "pending_amount": round(pending_amount, 2),
+        "eligible_amount": round(eligible_amount, 2),
+        "negative_deductions": round(negative_amount, 2),
+        "net_payable": round(net_payable, 2),
+        "total_paid": round(total_paid, 2),
+        "balance_to_pay": round(balance_to_pay, 2)
+    }
+
+@api_router.get("/scheme-incentives/dashboard")
+async def get_scheme_incentives_dashboard():
+    """Get overall scheme incentives dashboard for HR"""
+    records = await db.scheme_incentives.find({}).to_list(5000)
+    payments = await db.scheme_incentive_payments.find({}).to_list(5000)
+    
+    # Group by employee
+    employee_summaries = {}
+    
+    for record in records:
+        emp_id = record.get("employee_id")
+        if emp_id not in employee_summaries:
+            employee_summaries[emp_id] = {
+                "employee_id": emp_id,
+                "employee_name": record.get("employee_name", "Unknown"),
+                "store_branch": record.get("store_branch", "-"),
+                "total_schemes": 0,
+                "total_first_installments": 0,
+                "gross_incentive": 0,
+                "pending": 0,
+                "eligible": 0,
+                "negative": 0,
+                "paid": 0
+            }
+        
+        summary = employee_summaries[emp_id]
+        summary["total_schemes"] += 1
+        
+        first_installment = record.get("first_installment_amount", 0)
+        summary["total_first_installments"] += first_installment
+        
+        incentive_calc = calculate_scheme_incentive_status(record)
+        
+        if first_installment >= MIN_FIRST_INSTALLMENT:
+            summary["gross_incentive"] += incentive_calc["incentive_amount"]
+        
+        if incentive_calc["status"] == "Pending":
+            summary["pending"] += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Eligible":
+            summary["eligible"] += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Negative":
+            summary["negative"] += abs(incentive_calc["net_amount"])
+    
+    # Add payment info
+    for payment in payments:
+        emp_id = payment.get("employee_id")
+        if emp_id in employee_summaries:
+            employee_summaries[emp_id]["paid"] += payment.get("amount", 0)
+    
+    # Calculate balance for each
+    result = []
+    for emp_id, summary in employee_summaries.items():
+        summary["net_payable"] = round(summary["eligible"] - summary["negative"], 2)
+        summary["balance_to_pay"] = round(max(0, summary["net_payable"] - summary["paid"]), 2)
+        # Round all values
+        for key in ["total_first_installments", "gross_incentive", "pending", "eligible", "negative", "paid"]:
+            summary[key] = round(summary[key], 2)
+        result.append(summary)
+    
+    # Sort by balance_to_pay descending
+    result.sort(key=lambda x: x["balance_to_pay"], reverse=True)
+    
+    # Calculate totals
+    totals = {
+        "total_employees": len(result),
+        "total_schemes": sum(r["total_schemes"] for r in result),
+        "total_first_installments": round(sum(r["total_first_installments"] for r in result), 2),
+        "total_gross_incentive": round(sum(r["gross_incentive"] for r in result), 2),
+        "total_pending": round(sum(r["pending"] for r in result), 2),
+        "total_eligible": round(sum(r["eligible"] for r in result), 2),
+        "total_negative": round(sum(r["negative"] for r in result), 2),
+        "total_paid": round(sum(r["paid"] for r in result), 2),
+        "total_balance": round(sum(r["balance_to_pay"] for r in result), 2)
+    }
+    
+    return {
+        "employees": result,
+        "totals": totals
+    }
+
+@api_router.post("/scheme-incentives/upload")
+async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: str = "system"):
+    """Upload scheme incentives from Excel file"""
+    import io
+    from openpyxl import load_workbook
+    
+    if not file.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="Please upload an Excel file (.xlsx or .xls)")
+    
+    try:
+        contents = await file.read()
+        workbook = load_workbook(io.BytesIO(contents))
+        sheet = workbook.active
+        
+        # Get headers from first row
+        headers = [cell.value.lower().replace(" ", "_") if cell.value else f"col_{i}" 
+                   for i, cell in enumerate(sheet[1])]
+        
+        records_added = 0
+        records_updated = 0
+        errors = []
+        
+        for row_idx, row in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
+            try:
+                # Create record dict from row
+                record_data = dict(zip(headers, row))
+                
+                # Skip empty rows
+                if not record_data.get("employee_id") or not record_data.get("invoice_number"):
+                    continue
+                
+                # Parse and validate data
+                invoice_date = record_data.get("invoice_date")
+                if isinstance(invoice_date, datetime):
+                    invoice_date = invoice_date.strftime("%Y-%m-%d")
+                elif invoice_date:
+                    invoice_date = str(invoice_date)[:10]
+                
+                closure_date = record_data.get("closure_date")
+                if isinstance(closure_date, datetime):
+                    closure_date = closure_date.strftime("%Y-%m-%d")
+                elif closure_date:
+                    closure_date = str(closure_date)[:10]
+                
+                last_installment_date = record_data.get("last_installment_date")
+                if isinstance(last_installment_date, datetime):
+                    last_installment_date = last_installment_date.strftime("%Y-%m-%d")
+                elif last_installment_date:
+                    last_installment_date = str(last_installment_date)[:10]
+                
+                # Calculate week number and year from invoice date
+                week_number = None
+                year = None
+                if invoice_date:
+                    try:
+                        inv_dt = datetime.strptime(invoice_date, "%Y-%m-%d")
+                        week_number = inv_dt.isocalendar()[1]
+                        year = inv_dt.year
+                    except:
+                        pass
+                
+                # Generate scheme_id if not provided
+                scheme_id = record_data.get("scheme_id") or f"SCH-{record_data.get('invoice_number')}"
+                
+                document = {
+                    "employee_id": str(record_data.get("employee_id", "")).strip(),
+                    "employee_name": str(record_data.get("employee_name", "")).strip(),
+                    "store_branch": str(record_data.get("store_branch", "")).strip() if record_data.get("store_branch") else None,
+                    "customer_name": str(record_data.get("customer_name", "")).strip(),
+                    "scheme_type": str(record_data.get("scheme_type", "")).strip(),
+                    "scheme_id": scheme_id,
+                    "invoice_number": str(record_data.get("invoice_number", "")).strip(),
+                    "invoice_date": invoice_date,
+                    "first_installment_amount": float(record_data.get("first_installment_amount", 0) or 0),
+                    "total_scheme_value": float(record_data.get("total_scheme_value", 0) or 0) if record_data.get("total_scheme_value") else None,
+                    "installments_paid": int(record_data.get("installments_paid", 1) or 1),
+                    "scheme_status": str(record_data.get("scheme_status", "Active")).strip(),
+                    "closure_date": closure_date if closure_date else None,
+                    "last_installment_date": last_installment_date if last_installment_date else None,
+                    "week_number": week_number,
+                    "year": year,
+                    "uploaded_by": uploaded_by,
+                    "uploaded_at": datetime.utcnow(),
+                    "updated_at": datetime.utcnow()
+                }
+                
+                # Upsert based on invoice_number
+                result = await db.scheme_incentives.update_one(
+                    {"invoice_number": document["invoice_number"]},
+                    {"$set": document},
+                    upsert=True
+                )
+                
+                if result.upserted_id:
+                    records_added += 1
+                else:
+                    records_updated += 1
+                    
+            except Exception as e:
+                errors.append(f"Row {row_idx}: {str(e)}")
+        
+        return {
+            "success": True,
+            "records_added": records_added,
+            "records_updated": records_updated,
+            "total_processed": records_added + records_updated,
+            "errors": errors[:10] if errors else []  # Return first 10 errors
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
+
+@api_router.post("/scheme-incentives/payment")
+async def record_scheme_payment(payment: SchemePaymentRecord):
+    """Record a payment made to an employee for scheme incentives"""
+    payment_doc = {
+        "employee_id": payment.employee_id,
+        "amount": payment.amount,
+        "payment_date": payment.payment_date,
+        "payment_reference": payment.payment_reference,
+        "paid_by": payment.paid_by,
+        "notes": payment.notes,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.scheme_incentive_payments.insert_one(payment_doc)
+    
+    return {
+        "success": True,
+        "payment_id": str(result.inserted_id),
+        "message": f"Payment of {payment.amount} AED recorded for {payment.employee_id}"
+    }
+
+@api_router.get("/scheme-incentives/payments/{employee_id}")
+async def get_employee_payments(employee_id: str):
+    """Get all payments made to an employee"""
+    payments = await db.scheme_incentive_payments.find(
+        {"employee_id": employee_id}
+    ).sort("payment_date", -1).to_list(100)
+    
+    return [serialize_doc(p) for p in payments]
+
+@api_router.get("/scheme-incentives/template")
+async def download_scheme_template():
+    """Download Excel template for scheme incentive upload"""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Scheme Incentives"
+    
+    # Define headers
+    headers = [
+        "employee_id", "employee_name", "store_branch", "customer_name",
+        "scheme_type", "invoice_number", "invoice_date", "first_installment_amount",
+        "total_scheme_value", "installments_paid", "scheme_status", 
+        "closure_date", "last_installment_date"
+    ]
+    
+    # Style definitions
+    header_fill = PatternFill(start_color="C04365", end_color="C04365", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+    thin_border = Border(
+        left=Side(style='thin'), right=Side(style='thin'),
+        top=Side(style='thin'), bottom=Side(style='thin')
+    )
+    
+    # Write headers
+    for col, header in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal='center')
+        cell.border = thin_border
+    
+    # Add sample data
+    sample_data = [
+        ["EMP001", "Ahmed Ali", "Dubai Mall", "John Doe", "Golden Bonanza", 
+         "INV-2024-001", "2024-01-15", 500, 5000, 4, "Active", "", "2024-04-15"],
+        ["EMP002", "Sara Khan", "Marina Mall", "Jane Smith", "Golden Future",
+         "INV-2024-002", "2024-02-01", 1000, 10000, 2, "Active", "", "2024-03-01"],
+        ["EMP001", "Ahmed Ali", "Dubai Mall", "Bob Wilson", "Golden Bonanza",
+         "INV-2024-003", "2023-10-01", 200, 2000, 5, "Completed", "", "2024-02-01"],
+        ["EMP003", "Mohammed Hassan", "City Center", "Alice Brown", "Golden Future",
+         "INV-2024-004", "2024-01-20", 150, 1500, 1, "Closed", "2024-02-15", "2024-01-20"],
+    ]
+    
+    for row_idx, row_data in enumerate(sample_data, 2):
+        for col_idx, value in enumerate(row_data, 1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=value)
+            cell.border = thin_border
+    
+    # Adjust column widths
+    column_widths = [12, 18, 15, 18, 15, 18, 12, 22, 18, 16, 14, 12, 20]
+    for col, width in enumerate(column_widths, 1):
+        ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = width
+    
+    # Add instructions sheet
+    instructions = wb.create_sheet("Instructions")
+    instructions_content = [
+        ["Scheme Incentive Upload Instructions"],
+        [""],
+        ["Column Descriptions:"],
+        ["employee_id", "Employee ID (required) - Must match system employee ID"],
+        ["employee_name", "Employee Name (required)"],
+        ["store_branch", "Store/Branch name (optional)"],
+        ["customer_name", "Customer Name (required)"],
+        ["scheme_type", "Scheme Type (required) - 'Golden Bonanza' or 'Golden Future'"],
+        ["invoice_number", "Invoice Number (required) - Unique identifier"],
+        ["invoice_date", "Invoice/Enrollment Date (required) - Format: YYYY-MM-DD"],
+        ["first_installment_amount", "First Installment Amount in AED (required)"],
+        ["total_scheme_value", "Total Scheme Value in AED (optional)"],
+        ["installments_paid", "Number of installments paid so far (default: 1)"],
+        ["scheme_status", "Status: Active, Closed, or Completed (default: Active)"],
+        ["closure_date", "Date customer closed (if applicable) - Format: YYYY-MM-DD"],
+        ["last_installment_date", "Last installment payment date - Format: YYYY-MM-DD"],
+        [""],
+        ["Incentive Rules:"],
+        ["- 5% of first installment (if >= 100 AED)"],
+        ["- Conditions: Minimum 3 installments AND 90 days from invoice date"],
+        ["- If customer closes before conditions met: Negative incentive (deducted)"],
+    ]
+    
+    for row_idx, content in enumerate(instructions_content, 1):
+        if isinstance(content, list):
+            for col_idx, value in enumerate(content, 1):
+                instructions.cell(row=row_idx, column=col_idx, value=value)
+        else:
+            instructions.cell(row=row_idx, column=1, value=content)
+    
+    instructions.column_dimensions['A'].width = 25
+    instructions.column_dimensions['B'].width = 60
+    
+    # Save to bytes
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=scheme_incentive_template.xlsx"}
+    )
+
+@api_router.delete("/scheme-incentives/{invoice_number}")
+async def delete_scheme_record(invoice_number: str):
+    """Delete a scheme incentive record"""
+    result = await db.scheme_incentives.delete_one({"invoice_number": invoice_number})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Record not found")
+    return {"success": True, "message": f"Record {invoice_number} deleted"}
+
+@api_router.put("/scheme-incentives/{invoice_number}")
+async def update_scheme_record(invoice_number: str, updates: dict):
+    """Update a scheme incentive record"""
+    updates["updated_at"] = datetime.utcnow()
+    result = await db.scheme_incentives.update_one(
+        {"invoice_number": invoice_number},
+        {"$set": updates}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Record not found")
+    return {"success": True, "message": f"Record {invoice_number} updated"}
 
 # Notification Routes
 @api_router.get("/notifications/{employee_id}")

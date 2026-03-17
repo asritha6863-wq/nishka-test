@@ -1,0 +1,1075 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  Platform,
+  TextInput,
+  Modal,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { api } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import Colors from '../../constants/Colors';
+import { Ionicons } from '@expo/vector-icons';
+
+interface EmployeeSummary {
+  employee_id: string;
+  employee_name: string;
+  store_branch: string;
+  total_schemes: number;
+  total_first_installments: number;
+  gross_incentive: number;
+  pending: number;
+  eligible: number;
+  negative: number;
+  paid: number;
+  net_payable: number;
+  balance_to_pay: number;
+}
+
+interface DashboardTotals {
+  total_employees: number;
+  total_schemes: number;
+  total_first_installments: number;
+  total_gross_incentive: number;
+  total_pending: number;
+  total_eligible: number;
+  total_negative: number;
+  total_paid: number;
+  total_balance: number;
+}
+
+interface SchemeRecord {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  customer_name: string;
+  scheme_type: string;
+  invoice_number: string;
+  invoice_date: string;
+  first_installment_amount: number;
+  installments_paid: number;
+  scheme_status: string;
+  status: string;
+  incentive_amount: number;
+  net_amount: number;
+  days_elapsed: number;
+  conditions_met: boolean;
+}
+
+export default function SchemeIncentives() {
+  const router = useRouter();
+  const user = useAuthStore((state) => state.user);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'records' | 'upload'>('dashboard');
+  const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
+  const [totals, setTotals] = useState<DashboardTotals | null>(null);
+  const [records, setRecords] = useState<SchemeRecord[]>([]);
+  const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadResult, setUploadResult] = useState<any>(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentData, setPaymentData] = useState({ employee_id: '', amount: '', notes: '' });
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+
+  const canAccess = ['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '');
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      setLoading(true);
+      const response = await api.get('/scheme-incentives/dashboard');
+      setEmployees(response.data.employees || []);
+      setTotals(response.data.totals || null);
+    } catch (error) {
+      console.error('Error loading dashboard:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadRecords = useCallback(async (employeeId?: string) => {
+    try {
+      setLoading(true);
+      const params = new URLSearchParams();
+      if (employeeId) params.append('employee_id', employeeId);
+      const response = await api.get(`/scheme-incentives?${params.toString()}`);
+      setRecords(response.data || []);
+    } catch (error) {
+      console.error('Error loading records:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (canAccess) {
+      loadDashboard();
+    }
+  }, [canAccess, loadDashboard]);
+
+  const handleDownloadTemplate = async () => {
+    try {
+      const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+      const url = `${baseUrl}/api/scheme-incentives/template`;
+      if (Platform.OS === 'web') {
+        window.open(url, '_blank');
+      } else {
+        Alert.alert('Download', 'Template download is available on web version');
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Failed to download template');
+    }
+  };
+
+  const handleFileUpload = async (event: any) => {
+    if (Platform.OS !== 'web') return;
+    
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    setUploading(true);
+    setUploadResult(null);
+    
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      
+      const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+      const response = await fetch(`${baseUrl}/api/scheme-incentives/upload?uploaded_by=${user?.employee_id}`, {
+        method: 'POST',
+        body: formData,
+      });
+      
+      const result = await response.json();
+      setUploadResult(result);
+      
+      if (result.success) {
+        loadDashboard();
+      }
+    } catch (error) {
+      setUploadResult({ success: false, error: 'Upload failed' });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleRecordPayment = async () => {
+    if (!paymentData.employee_id || !paymentData.amount) {
+      Alert.alert('Error', 'Please fill employee ID and amount');
+      return;
+    }
+    
+    try {
+      await api.post('/scheme-incentives/payment', {
+        employee_id: paymentData.employee_id,
+        amount: parseFloat(paymentData.amount),
+        payment_date: new Date().toISOString().split('T')[0],
+        paid_by: user?.employee_id,
+        notes: paymentData.notes
+      });
+      
+      Alert.alert('Success', 'Payment recorded successfully');
+      setShowPaymentModal(false);
+      setPaymentData({ employee_id: '', amount: '', notes: '' });
+      loadDashboard();
+    } catch (error) {
+      Alert.alert('Error', 'Failed to record payment');
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'Eligible': return Colors.success;
+      case 'Pending': return Colors.warning;
+      case 'Negative': return Colors.error;
+      default: return Colors.textSecondary;
+    }
+  };
+
+  const filteredRecords = records.filter(r => 
+    filterStatus === 'all' || r.status === filterStatus
+  );
+
+  if (!canAccess) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Scheme Incentives</Text>
+          <View style={{ width: 40 }} />
+        </View>
+        <View style={styles.accessDenied}>
+          <Ionicons name="lock-closed" size={64} color={Colors.textSecondary} />
+          <Text style={styles.accessDeniedText}>Access Denied</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Scheme Incentives</Text>
+        <TouchableOpacity 
+          onPress={() => {
+            setPaymentData({ employee_id: '', amount: '', notes: '' });
+            setShowPaymentModal(true);
+          }} 
+          style={styles.addPaymentBtn}
+        >
+          <Ionicons name="cash-outline" size={20} color={Colors.white} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Tabs */}
+      <View style={styles.tabsContainer}>
+        {(['dashboard', 'records', 'upload'] as const).map((tab) => (
+          <TouchableOpacity
+            key={tab}
+            style={[styles.tab, activeTab === tab && styles.tabActive]}
+            onPress={() => {
+              setActiveTab(tab);
+              if (tab === 'records') loadRecords(selectedEmployee || undefined);
+            }}
+          >
+            <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>
+              {tab === 'dashboard' ? 'Dashboard' : tab === 'records' ? 'Records' : 'Upload'}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      ) : (
+        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+          {/* Dashboard Tab */}
+          {activeTab === 'dashboard' && (
+            <>
+              {/* Summary Cards */}
+              {totals && (
+                <View style={styles.summaryGrid}>
+                  <View style={[styles.summaryCard, { backgroundColor: Colors.primary + '15' }]}>
+                    <Text style={styles.summaryValue}>{totals.total_schemes}</Text>
+                    <Text style={styles.summaryLabel}>Total Schemes</Text>
+                  </View>
+                  <View style={[styles.summaryCard, { backgroundColor: Colors.success + '15' }]}>
+                    <Text style={[styles.summaryValue, { color: Colors.success }]}>
+                      {totals.total_gross_incentive.toLocaleString()} AED
+                    </Text>
+                    <Text style={styles.summaryLabel}>Gross Incentive</Text>
+                  </View>
+                  <View style={[styles.summaryCard, { backgroundColor: Colors.warning + '15' }]}>
+                    <Text style={[styles.summaryValue, { color: Colors.warning }]}>
+                      {totals.total_pending.toLocaleString()} AED
+                    </Text>
+                    <Text style={styles.summaryLabel}>Pending</Text>
+                  </View>
+                  <View style={[styles.summaryCard, { backgroundColor: Colors.info + '15' }]}>
+                    <Text style={[styles.summaryValue, { color: Colors.info }]}>
+                      {totals.total_eligible.toLocaleString()} AED
+                    </Text>
+                    <Text style={styles.summaryLabel}>Eligible</Text>
+                  </View>
+                  <View style={[styles.summaryCard, { backgroundColor: Colors.error + '15' }]}>
+                    <Text style={[styles.summaryValue, { color: Colors.error }]}>
+                      -{totals.total_negative.toLocaleString()} AED
+                    </Text>
+                    <Text style={styles.summaryLabel}>Deductions</Text>
+                  </View>
+                  <View style={[styles.summaryCard, { backgroundColor: '#4CAF50' + '15' }]}>
+                    <Text style={[styles.summaryValue, { color: '#4CAF50' }]}>
+                      {totals.total_balance.toLocaleString()} AED
+                    </Text>
+                    <Text style={styles.summaryLabel}>Balance to Pay</Text>
+                  </View>
+                </View>
+              )}
+
+              {/* Employee List */}
+              <Text style={styles.sectionTitle}>Employee Summary</Text>
+              {employees.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Ionicons name="document-text-outline" size={48} color={Colors.textSecondary} />
+                  <Text style={styles.emptyText}>No scheme data yet</Text>
+                  <Text style={styles.emptySubtext}>Upload scheme data to see incentive calculations</Text>
+                </View>
+              ) : (
+                employees.map((emp) => (
+                  <TouchableOpacity
+                    key={emp.employee_id}
+                    style={styles.employeeCard}
+                    onPress={() => {
+                      setSelectedEmployee(emp.employee_id);
+                      setActiveTab('records');
+                      loadRecords(emp.employee_id);
+                    }}
+                  >
+                    <View style={styles.employeeHeader}>
+                      <View>
+                        <Text style={styles.employeeName}>{emp.employee_name}</Text>
+                        <Text style={styles.employeeId}>{emp.employee_id} • {emp.store_branch || '-'}</Text>
+                      </View>
+                      <View style={styles.schemeBadge}>
+                        <Text style={styles.schemeBadgeText}>{emp.total_schemes} schemes</Text>
+                      </View>
+                    </View>
+                    <View style={styles.employeeStats}>
+                      <View style={styles.statItem}>
+                        <Text style={styles.statLabel}>First Install.</Text>
+                        <Text style={styles.statValue}>{emp.total_first_installments.toLocaleString()}</Text>
+                      </View>
+                      <View style={styles.statItem}>
+                        <Text style={styles.statLabel}>Gross</Text>
+                        <Text style={[styles.statValue, { color: Colors.success }]}>
+                          {emp.gross_incentive.toLocaleString()}
+                        </Text>
+                      </View>
+                      <View style={styles.statItem}>
+                        <Text style={styles.statLabel}>Pending</Text>
+                        <Text style={[styles.statValue, { color: Colors.warning }]}>
+                          {emp.pending.toLocaleString()}
+                        </Text>
+                      </View>
+                      <View style={styles.statItem}>
+                        <Text style={styles.statLabel}>Paid</Text>
+                        <Text style={[styles.statValue, { color: Colors.info }]}>
+                          {emp.paid.toLocaleString()}
+                        </Text>
+                      </View>
+                      <View style={styles.statItem}>
+                        <Text style={styles.statLabel}>Balance</Text>
+                        <Text style={[styles.statValue, { color: '#4CAF50', fontWeight: '700' }]}>
+                          {emp.balance_to_pay.toLocaleString()}
+                        </Text>
+                      </View>
+                    </View>
+                    {emp.negative > 0 && (
+                      <View style={styles.negativeWarning}>
+                        <Ionicons name="warning" size={14} color={Colors.error} />
+                        <Text style={styles.negativeWarningText}>
+                          -{emp.negative.toLocaleString()} AED deductions from early closures
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ))
+              )}
+            </>
+          )}
+
+          {/* Records Tab */}
+          {activeTab === 'records' && (
+            <>
+              {/* Filter */}
+              <View style={styles.filterRow}>
+                <Text style={styles.filterLabel}>Filter by Status:</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  {['all', 'Eligible', 'Pending', 'Negative'].map((status) => (
+                    <TouchableOpacity
+                      key={status}
+                      style={[styles.filterChip, filterStatus === status && styles.filterChipActive]}
+                      onPress={() => setFilterStatus(status)}
+                    >
+                      <Text style={[styles.filterChipText, filterStatus === status && styles.filterChipTextActive]}>
+                        {status === 'all' ? 'All' : status}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+
+              {selectedEmployee && (
+                <TouchableOpacity 
+                  style={styles.clearFilter}
+                  onPress={() => {
+                    setSelectedEmployee(null);
+                    loadRecords();
+                  }}
+                >
+                  <Text style={styles.clearFilterText}>
+                    Showing: {selectedEmployee} • Tap to show all
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              {filteredRecords.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Ionicons name="list-outline" size={48} color={Colors.textSecondary} />
+                  <Text style={styles.emptyText}>No records found</Text>
+                </View>
+              ) : (
+                filteredRecords.map((record) => (
+                  <View key={record.id || record.invoice_number} style={styles.recordCard}>
+                    <View style={styles.recordHeader}>
+                      <View>
+                        <Text style={styles.recordInvoice}>{record.invoice_number}</Text>
+                        <Text style={styles.recordCustomer}>{record.customer_name}</Text>
+                      </View>
+                      <View style={[styles.statusBadge, { backgroundColor: getStatusColor(record.status) + '20' }]}>
+                        <Text style={[styles.statusBadgeText, { color: getStatusColor(record.status) }]}>
+                          {record.status}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.recordDetails}>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>Employee:</Text>
+                        <Text style={styles.recordValue}>{record.employee_name} ({record.employee_id})</Text>
+                      </View>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>Scheme:</Text>
+                        <Text style={styles.recordValue}>{record.scheme_type}</Text>
+                      </View>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>Invoice Date:</Text>
+                        <Text style={styles.recordValue}>{record.invoice_date}</Text>
+                      </View>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>1st Installment:</Text>
+                        <Text style={styles.recordValue}>{record.first_installment_amount} AED</Text>
+                      </View>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>Installments Paid:</Text>
+                        <Text style={styles.recordValue}>{record.installments_paid} / 3 min</Text>
+                      </View>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>Days Elapsed:</Text>
+                        <Text style={styles.recordValue}>{record.days_elapsed} / 90 min</Text>
+                      </View>
+                      <View style={styles.recordRow}>
+                        <Text style={styles.recordLabel}>Incentive (5%):</Text>
+                        <Text style={[styles.recordValue, { fontWeight: '700', color: getStatusColor(record.status) }]}>
+                          {record.status === 'Negative' ? '-' : ''}{record.incentive_amount} AED
+                        </Text>
+                      </View>
+                    </View>
+                    {!record.conditions_met && record.status !== 'Negative' && (
+                      <View style={styles.conditionsNote}>
+                        <Ionicons name="time-outline" size={14} color={Colors.warning} />
+                        <Text style={styles.conditionsNoteText}>
+                          Waiting for conditions: {record.installments_paid < 3 ? '3 installments' : ''} 
+                          {record.installments_paid < 3 && record.days_elapsed < 90 ? ' & ' : ''}
+                          {record.days_elapsed < 90 ? '90 days' : ''}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                ))
+              )}
+            </>
+          )}
+
+          {/* Upload Tab */}
+          {activeTab === 'upload' && (
+            <View style={styles.uploadSection}>
+              <View style={styles.uploadCard}>
+                <Ionicons name="cloud-upload-outline" size={48} color={Colors.primary} />
+                <Text style={styles.uploadTitle}>Upload Scheme Data</Text>
+                <Text style={styles.uploadSubtitle}>
+                  Upload Excel file with scheme enrollment data
+                </Text>
+                
+                <TouchableOpacity style={styles.templateBtn} onPress={handleDownloadTemplate}>
+                  <Ionicons name="download-outline" size={20} color={Colors.primary} />
+                  <Text style={styles.templateBtnText}>Download Template</Text>
+                </TouchableOpacity>
+
+                {Platform.OS === 'web' && (
+                  <View style={styles.uploadInputWrapper}>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls"
+                      onChange={handleFileUpload}
+                      style={{ display: 'none' }}
+                      id="file-upload"
+                    />
+                    <label htmlFor="file-upload" style={{ cursor: 'pointer', width: '100%' }}>
+                      <View style={styles.uploadBtn}>
+                        {uploading ? (
+                          <ActivityIndicator size="small" color={Colors.white} />
+                        ) : (
+                          <>
+                            <Ionicons name="cloud-upload" size={20} color={Colors.white} />
+                            <Text style={styles.uploadBtnText}>Select & Upload File</Text>
+                          </>
+                        )}
+                      </View>
+                    </label>
+                  </View>
+                )}
+
+                {uploadResult && (
+                  <View style={[styles.uploadResult, { 
+                    backgroundColor: uploadResult.success ? Colors.success + '15' : Colors.error + '15' 
+                  }]}>
+                    <Ionicons 
+                      name={uploadResult.success ? "checkmark-circle" : "close-circle"} 
+                      size={24} 
+                      color={uploadResult.success ? Colors.success : Colors.error} 
+                    />
+                    <View style={styles.uploadResultContent}>
+                      <Text style={[styles.uploadResultTitle, { 
+                        color: uploadResult.success ? Colors.success : Colors.error 
+                      }]}>
+                        {uploadResult.success ? 'Upload Successful!' : 'Upload Failed'}
+                      </Text>
+                      {uploadResult.success ? (
+                        <Text style={styles.uploadResultText}>
+                          Added: {uploadResult.records_added} • Updated: {uploadResult.records_updated}
+                        </Text>
+                      ) : (
+                        <Text style={styles.uploadResultText}>{uploadResult.error || 'Unknown error'}</Text>
+                      )}
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              {/* Instructions */}
+              <View style={styles.instructionsCard}>
+                <Text style={styles.instructionsTitle}>Incentive Rules</Text>
+                <View style={styles.rule}>
+                  <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
+                  <Text style={styles.ruleText}>5% of first installment (if ≥ 100 AED)</Text>
+                </View>
+                <View style={styles.rule}>
+                  <Ionicons name="time" size={16} color={Colors.warning} />
+                  <Text style={styles.ruleText}>Minimum 3 installments required</Text>
+                </View>
+                <View style={styles.rule}>
+                  <Ionicons name="calendar" size={16} color={Colors.warning} />
+                  <Text style={styles.ruleText}>90 days from invoice date required</Text>
+                </View>
+                <View style={styles.rule}>
+                  <Ionicons name="close-circle" size={16} color={Colors.error} />
+                  <Text style={styles.ruleText}>Early closure = Negative incentive (deducted)</Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      )}
+
+      {/* Payment Modal */}
+      <Modal visible={showPaymentModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Record Payment</Text>
+              <TouchableOpacity onPress={() => setShowPaymentModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            
+            <Text style={styles.inputLabel}>Employee ID</Text>
+            <TextInput
+              style={styles.input}
+              value={paymentData.employee_id}
+              onChangeText={(text) => setPaymentData({ ...paymentData, employee_id: text })}
+              placeholder="e.g., EMP001"
+              placeholderTextColor={Colors.textSecondary}
+            />
+            
+            <Text style={styles.inputLabel}>Amount (AED)</Text>
+            <TextInput
+              style={styles.input}
+              value={paymentData.amount}
+              onChangeText={(text) => setPaymentData({ ...paymentData, amount: text })}
+              placeholder="e.g., 500"
+              placeholderTextColor={Colors.textSecondary}
+              keyboardType="numeric"
+            />
+            
+            <Text style={styles.inputLabel}>Notes (Optional)</Text>
+            <TextInput
+              style={[styles.input, { height: 80 }]}
+              value={paymentData.notes}
+              onChangeText={(text) => setPaymentData({ ...paymentData, notes: text })}
+              placeholder="Payment notes..."
+              placeholderTextColor={Colors.textSecondary}
+              multiline
+            />
+            
+            <TouchableOpacity style={styles.savePaymentBtn} onPress={handleRecordPayment}>
+              <Text style={styles.savePaymentBtnText}>Record Payment</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  addPaymentBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabsContainer: {
+    flexDirection: 'row',
+    backgroundColor: Colors.cardBackground,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    gap: 8,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: Colors.background,
+    alignItems: 'center',
+  },
+  tabActive: {
+    backgroundColor: Colors.primary,
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  tabTextActive: {
+    color: Colors.white,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  content: {
+    flex: 1,
+    padding: 16,
+  },
+  accessDenied: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  accessDeniedText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginTop: 16,
+  },
+  summaryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 20,
+  },
+  summaryCard: {
+    width: '48%',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  summaryValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.primary,
+    marginBottom: 4,
+  },
+  summaryLabel: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+  },
+  emptyState: {
+    alignItems: 'center',
+    padding: 40,
+  },
+  emptyText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  emptySubtext: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  employeeCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  employeeHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  employeeName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  employeeId: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  schemeBadge: {
+    backgroundColor: Colors.primary + '20',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  schemeBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  employeeStats: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  statItem: {
+    flex: 1,
+    minWidth: '18%',
+    alignItems: 'center',
+  },
+  statLabel: {
+    fontSize: 10,
+    color: Colors.textSecondary,
+    marginBottom: 2,
+  },
+  statValue: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  negativeWarning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    padding: 8,
+    backgroundColor: Colors.error + '10',
+    borderRadius: 8,
+    gap: 6,
+  },
+  negativeWarningText: {
+    fontSize: 11,
+    color: Colors.error,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 8,
+  },
+  filterLabel: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginRight: 8,
+  },
+  filterChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  filterChipText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: Colors.white,
+  },
+  clearFilter: {
+    backgroundColor: Colors.primary + '15',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  clearFilterText: {
+    fontSize: 12,
+    color: Colors.primary,
+    textAlign: 'center',
+  },
+  recordCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  recordHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  recordInvoice: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  recordCustomer: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  recordDetails: {
+    gap: 6,
+  },
+  recordRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  recordLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  recordValue: {
+    fontSize: 12,
+    color: Colors.textPrimary,
+  },
+  conditionsNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    padding: 8,
+    backgroundColor: Colors.warning + '10',
+    borderRadius: 8,
+    gap: 6,
+  },
+  conditionsNoteText: {
+    fontSize: 11,
+    color: Colors.warning,
+    flex: 1,
+  },
+  uploadSection: {
+    gap: 16,
+  },
+  uploadCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: Colors.border,
+    borderStyle: 'dashed',
+  },
+  uploadTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginTop: 12,
+  },
+  uploadSubtitle: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  templateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary + '15',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 8,
+    marginTop: 16,
+    gap: 8,
+  },
+  templateBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  uploadInputWrapper: {
+    width: '100%',
+    marginTop: 16,
+  },
+  uploadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+    paddingVertical: 14,
+    borderRadius: 8,
+    gap: 8,
+  },
+  uploadBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.white,
+  },
+  uploadResult: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 12,
+    marginTop: 16,
+    width: '100%',
+    gap: 12,
+  },
+  uploadResultContent: {
+    flex: 1,
+  },
+  uploadResultTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  uploadResultText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  instructionsCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  instructionsTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+  },
+  rule: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 8,
+  },
+  ruleText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    flex: 1,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 20,
+    width: '100%',
+    maxWidth: 400,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 14,
+    color: Colors.textPrimary,
+    marginBottom: 16,
+  },
+  savePaymentBtn: {
+    backgroundColor: Colors.success,
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  savePaymentBtnText: {
+    color: Colors.white,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});

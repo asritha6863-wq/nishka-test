@@ -140,6 +140,24 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - **Dashboard Integration**: Modules dynamically filtered based on user's role permissions
   - SuperAdmin always has full access (cannot be modified)
 
+- [x] **Scheme Incentives System** - Complete incentive management for Golden Bonanza & Golden Future schemes:
+  - **Two Scheme Types**: Golden Bonanza (amount-based) & Golden Future (weight-based)
+  - **Incentive Calculation**: 5% of first installment (if ≥ 100 AED)
+  - **Eligibility Conditions**: Minimum 3 installments AND 90 days from invoice date
+  - **Negative Incentive**: Early closure results in negative incentive (deducted from future)
+  - **Backend APIs**:
+    - `GET /api/scheme-incentives` - List all scheme records with calculated status
+    - `GET /api/scheme-incentives/dashboard` - HR dashboard with employee summaries
+    - `GET /api/scheme-incentives/summary/{employee_id}` - Individual employee summary
+    - `POST /api/scheme-incentives/upload` - Excel file upload
+    - `GET /api/scheme-incentives/template` - Download Excel template
+    - `POST /api/scheme-incentives/payment` - Record payment to employee
+  - **Frontend Page** (`/hr/scheme-incentives.tsx`):
+    - Dashboard tab: Summary cards (Total Schemes, Gross, Pending, Eligible, Deductions, Balance)
+    - Records tab: Individual scheme records with status (Eligible/Pending/Negative)
+    - Upload tab: Download template + Upload Excel file
+    - Payment Modal: Record payments made to employees
+
 ## Credentials
 - superadmin / test123
 - HR001 / test123

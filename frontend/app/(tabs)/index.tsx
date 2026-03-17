@@ -62,10 +62,10 @@ const PLATFORM_MODULES = [
     key: 'incentives', 
     icon: 'trophy-outline', 
     title: 'Incentives', 
-    description: 'Targets, rewards & bonuses',
+    description: 'Scheme incentives & bonuses',
     color: '#D4AF37', 
     bgGradient: ['#D4AF37', '#F5D78E'],
-    route: '/hr/store-targets', 
+    route: '/hr/scheme-incentives', 
     roles: ['hr', 'director', 'coo', 'chairman', 'superadmin'],
     priority: 4
   },

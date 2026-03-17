@@ -22,6 +22,7 @@ const actions = [
   { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees' },
   { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store' },
   { route: '/hr/score-dashboard', emoji: '📊', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores' },
+  { route: '/hr/scheme-incentives', emoji: '💎', color: '#D4AF37', title: 'Scheme Incentives', sub: 'Golden Bonanza & Golden Future' },
   { route: '/hr/quarterly-reviews', emoji: '📅', color: '#00BCD4', title: 'Quarterly Reviews', sub: '100% qualitative assessments' },
   { route: '/hr/annual-summary', emoji: '📈', color: '#FF5722', title: 'Annual Summary', sub: 'Yearly performance reports' },
   { route: '/hr/module-settings', emoji: '🔐', color: '#607D8B', title: 'Module Access', sub: 'Control module visibility per role' },
