@@ -571,7 +571,7 @@ export default function Home() {
           <View style={styles.platformWelcomeCard}>
             <View style={styles.platformWelcomeLogoWrap}>
               <Image 
-                source={require('../../assets/images/nishka_logo.png')} 
+                source={require('../../assets/images/nishka_emblem_only.png')} 
                 style={styles.platformWelcomeLogo}
                 resizeMode="contain"
               />
