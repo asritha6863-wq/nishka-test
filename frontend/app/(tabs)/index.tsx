@@ -569,8 +569,12 @@ export default function Home() {
           
           {/* Platform Welcome Card */}
           <View style={styles.platformWelcomeCard}>
-            <View style={styles.platformWelcomeIcon}>
-              <Ionicons name="diamond-outline" size={32} color={Colors.white} />
+            <View style={styles.platformWelcomeLogoWrap}>
+              <Image 
+                source={require('../../assets/images/nishka_logo.png')} 
+                style={styles.platformWelcomeLogo}
+                resizeMode="contain"
+              />
             </View>
             <View style={styles.platformWelcomeContent}>
               <Text style={styles.platformWelcomeTitle}>Nishka One</Text>
@@ -1976,6 +1980,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  platformWelcomeLogoWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 12,
+    backgroundColor: Colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+  },
+  platformWelcomeLogo: {
+    width: 48,
+    height: 48,
   },
   platformWelcomeContent: {
     flex: 1,
