@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { View, ActivityIndicator, Image, StyleSheet } from 'react-native';
 import * as Font from 'expo-font';
+import { Ionicons } from '@expo/vector-icons';
 import Colors from '../constants/Colors';
 
 const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b2-44cb-83dc-c1a69c0808ed/images/84ed1ce9e38de5290ca99b58bd8f145d1995ceaad506b4c2e067b92d4d3dd73f.png';
@@ -14,6 +15,10 @@ export default function RootLayout() {
   useEffect(() => {
     async function loadFonts() {
       try {
+        // Load Ionicons font for web compatibility
+        await Font.loadAsync({
+          ...Ionicons.font,
+        });
         setFontsLoaded(true);
       } catch (e) {
         console.warn('Font loading error:', e);
