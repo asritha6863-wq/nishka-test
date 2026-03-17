@@ -132,6 +132,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - **Auto-fill Approval Chain**: "Auto-fill from Branch" button in User Create/Edit pages
     - Automatically populates reviewer_1 (Branch Manager) and reviewer_2 (Branch Director)
     - Uses `getBranchApprovers()` function that checks branch.manager_id/director_id first, then falls back to users by role+branch
+  - **Quick Branch Assignment** (in Users List):
+    - Each user card shows their current branch with a clickable indicator
+    - Clicking opens a modal to quickly change the user's branch
+    - Automatically fills the approval chain when a new branch is assigned
+    - Shows "No Branch" for unassigned users
 
 - [x] **Dashboard UI Redesign** - Transformed the home screen into a modern "Nishka One" platform hub with:
   - Modern platform header with greeting, username, and role badge

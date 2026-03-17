@@ -70,6 +70,11 @@ export default function ManageUsers() {
   });
   const [saving, setSaving] = useState(false);
   
+  // Quick Branch Assignment Modal State
+  const [branchModalVisible, setBranchModalVisible] = useState(false);
+  const [branchAssignUser, setBranchAssignUser] = useState<User | null>(null);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+  
   // Reference data
   const [departments, setDepartments] = useState<string[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
@@ -210,6 +215,68 @@ export default function ManageUsers() {
     } else {
       Alert.alert('Auto-Fill Complete', message);
     }
+  };
+
+  // Quick Branch Assignment functions
+  const openBranchModal = (user: User) => {
+    setBranchAssignUser(user);
+    setSelectedBranchId(user.branch_id || '');
+    setBranchModalVisible(true);
+  };
+
+  const handleQuickBranchAssign = async () => {
+    if (!branchAssignUser) return;
+    
+    try {
+      setSaving(true);
+      
+      // Get branch approvers for auto-fill
+      const { manager, director } = getBranchApprovers(selectedBranchId);
+      
+      // Prepare update data
+      const updateData: any = {
+        branch_id: selectedBranchId || null,
+      };
+      
+      // Auto-fill approval chain if branch has designated approvers
+      if (selectedBranchId && (manager || director)) {
+        if (manager && manager.employee_id !== branchAssignUser.employee_id) {
+          updateData.reviewer_1 = manager.employee_id;
+        }
+        if (director && director.employee_id !== branchAssignUser.employee_id) {
+          updateData.reviewer_2 = director.employee_id;
+        }
+      }
+      
+      await userAPI.updateUser(branchAssignUser.employee_id, updateData);
+      
+      let successMsg = `Branch updated to ${selectedBranchId || 'None'}`;
+      if (updateData.reviewer_1 || updateData.reviewer_2) {
+        successMsg += '\n\nApproval chain auto-filled:';
+        if (updateData.reviewer_1) successMsg += `\n• Reviewer 1: ${manager?.name}`;
+        if (updateData.reviewer_2) successMsg += `\n• Reviewer 2: ${director?.name}`;
+      }
+      
+      if (Platform.OS === 'web') {
+        alert(successMsg);
+      } else {
+        Alert.alert('Success', successMsg);
+      }
+      
+      setBranchModalVisible(false);
+      loadData();
+    } catch (error: any) {
+      console.error('Error updating branch:', error);
+      Alert.alert('Error', error?.response?.data?.detail || 'Failed to update branch');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const getBranchName = (branchId?: string) => {
+    if (!branchId) return 'No Branch';
+    const branch = branches.find(b => b.branch_id === branchId);
+    return branch ? branch.name : branchId;
   };
 
   const pickImage = async () => {
@@ -443,6 +510,20 @@ export default function ManageUsers() {
                   <Text style={styles.userDepartment}>{user.department}</Text>
                 )}
               </View>
+              {/* Branch Quick Assign */}
+              <TouchableOpacity 
+                style={styles.branchQuickAssign}
+                onPress={() => openBranchModal(user)}
+              >
+                <Ionicons name="business-outline" size={14} color={user.branch_id ? Colors.primary : '#999'} />
+                <Text style={[
+                  styles.branchQuickText,
+                  !user.branch_id && styles.branchQuickTextEmpty
+                ]}>
+                  {getBranchName(user.branch_id)}
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color="#999" />
+              </TouchableOpacity>
             </View>
             
             {/* Actions */}
@@ -786,6 +867,128 @@ export default function ManageUsers() {
                 disabled={saving}
               >
                 <Text style={styles.saveBtnText}>{saving ? 'Saving...' : 'Save Changes'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Quick Branch Assignment Modal */}
+      <Modal
+        visible={branchModalVisible}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setBranchModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: 500 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Assign Branch</Text>
+              <TouchableOpacity onPress={() => setBranchModalVisible(false)}>
+                <Text style={{ fontSize: 24 }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            
+            <View style={{ padding: 16 }}>
+              {/* User Info */}
+              <View style={styles.branchModalUserInfo}>
+                <Ionicons name="person-circle-outline" size={40} color={Colors.primary} />
+                <View style={{ marginLeft: 12, flex: 1 }}>
+                  <Text style={styles.branchModalUserName}>{branchAssignUser?.name}</Text>
+                  <Text style={styles.branchModalUserId}>{branchAssignUser?.employee_id}</Text>
+                </View>
+              </View>
+              
+              {/* Current Branch */}
+              <Text style={styles.label}>Current Branch</Text>
+              <View style={styles.readOnlyField}>
+                <Ionicons name="business-outline" size={18} color="#666" />
+                <Text style={[styles.readOnlyText, { marginLeft: 8 }]}>
+                  {getBranchName(branchAssignUser?.branch_id)}
+                </Text>
+              </View>
+              
+              {/* Select New Branch */}
+              <Text style={[styles.label, { marginTop: 16 }]}>Select Branch</Text>
+              <View style={styles.branchSelectWrapper}>
+                {Platform.OS === 'web' ? (
+                  <select
+                    value={selectedBranchId}
+                    onChange={(e: any) => setSelectedBranchId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: 50,
+                      backgroundColor: '#F5F5F5',
+                      color: '#333',
+                      border: '1px solid #E0E0E0',
+                      borderRadius: 8,
+                      paddingLeft: 12,
+                      paddingRight: 12,
+                      fontSize: 14,
+                      outline: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <option value="">No Branch</option>
+                    {branches.map((b) => (
+                      <option key={b.branch_id} value={b.branch_id}>
+                        {b.name} ({b.branch_id})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <ScrollView style={{ maxHeight: 150 }}>
+                    <TouchableOpacity
+                      style={[
+                        styles.branchOption,
+                        selectedBranchId === '' && styles.branchOptionSelected
+                      ]}
+                      onPress={() => setSelectedBranchId('')}
+                    >
+                      <Text style={styles.branchOptionText}>No Branch</Text>
+                      {selectedBranchId === '' && <Ionicons name="checkmark" size={20} color={Colors.primary} />}
+                    </TouchableOpacity>
+                    {branches.map((b) => (
+                      <TouchableOpacity
+                        key={b.branch_id}
+                        style={[
+                          styles.branchOption,
+                          selectedBranchId === b.branch_id && styles.branchOptionSelected
+                        ]}
+                        onPress={() => setSelectedBranchId(b.branch_id)}
+                      >
+                        <View>
+                          <Text style={styles.branchOptionText}>{b.name}</Text>
+                          <Text style={styles.branchOptionId}>{b.branch_id}</Text>
+                        </View>
+                        {selectedBranchId === b.branch_id && <Ionicons name="checkmark" size={20} color={Colors.primary} />}
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+              
+              {/* Auto-fill Info */}
+              {selectedBranchId && (
+                <View style={styles.branchAutoFillInfo}>
+                  <Ionicons name="flash" size={16} color={Colors.primary} />
+                  <Text style={styles.branchAutoFillText}>
+                    Approval chain will be auto-filled from branch approvers
+                  </Text>
+                </View>
+              )}
+              
+              {/* Save Button */}
+              <TouchableOpacity
+                style={[styles.saveButton, saving && { opacity: 0.6 }]}
+                onPress={handleQuickBranchAssign}
+                disabled={saving}
+              >
+                {saving ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.saveButtonText}>Save & Auto-fill Chain</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -1231,5 +1434,87 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: Colors.primary,
     fontWeight: 'bold',
+  },
+  // Quick Branch Assignment Styles
+  branchQuickAssign: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    backgroundColor: '#F5F5F5',
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+    gap: 4,
+  },
+  branchQuickText: {
+    fontSize: 11,
+    color: Colors.primary,
+    fontWeight: '500',
+    marginHorizontal: 4,
+  },
+  branchQuickTextEmpty: {
+    color: '#999',
+    fontStyle: 'italic',
+  },
+  branchModalUserInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    backgroundColor: '#F5F5F5',
+    borderRadius: 12,
+    marginBottom: 16,
+  },
+  branchModalUserName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  branchModalUserId: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  branchSelectWrapper: {
+    backgroundColor: '#F5F5F5',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    overflow: 'hidden',
+  },
+  branchOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E0E0E0',
+  },
+  branchOptionSelected: {
+    backgroundColor: Colors.primary + '15',
+  },
+  branchOptionText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    fontWeight: '500',
+  },
+  branchOptionId: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  branchAutoFillInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    padding: 10,
+    backgroundColor: Colors.primary + '10',
+    borderRadius: 8,
+    gap: 8,
+  },
+  branchAutoFillText: {
+    fontSize: 12,
+    color: Colors.primary,
+    flex: 1,
   },
 });
