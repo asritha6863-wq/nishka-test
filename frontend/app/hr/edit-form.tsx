@@ -137,10 +137,14 @@ export default function EditForm() {
   }, [form_id]);
 
   const handleWeightageChange = (field: 'quantitative_weightage' | 'qualitative_weightage', value: string) => {
-    const numValue = parseFloat(value) || 0;
+    // Limit input to 0-100
+    let numValue = parseFloat(value) || 0;
+    if (numValue > 100) numValue = 100;
+    if (numValue < 0) numValue = 0;
+    
     const otherField = field === 'quantitative_weightage' ? 'qualitative_weightage' : 'quantitative_weightage';
     const otherValue = Math.max(0, 100 - numValue);
-    setFormData({ ...formData, [field]: value, [otherField]: String(otherValue) });
+    setFormData({ ...formData, [field]: String(numValue), [otherField]: String(otherValue) });
   };
 
   const getUsedWeightage = (category: string, excludeIndex?: number) => {
@@ -177,7 +181,7 @@ export default function EditForm() {
       question_type: 'rating',
       question_category: autoCategory,
       max_marks: '',
-      weightage: remaining > 0 ? String(remaining) : '',
+      weightage: remaining > 0 ? String(Math.min(remaining, 100)) : '',
       is_mandatory: true,
       rating_scale: '5',
     }]);
@@ -192,6 +196,15 @@ export default function EditForm() {
 
   const updateQuestion = (index: number, field: string, value: any) => {
     const newQuestions = [...questions];
+    
+    // Limit weightage to 0-100
+    if (field === 'weightage') {
+      let numValue = parseFloat(value) || 0;
+      if (numValue > 100) numValue = 100;
+      if (numValue < 0) numValue = 0;
+      value = String(numValue);
+    }
+    
     newQuestions[index] = { ...newQuestions[index], [field]: value };
     if (field === 'question_type' && value === 'custom_choice' && !newQuestions[index].custom_options?.length) {
       newQuestions[index].custom_options = [{ label: '', marks: '' }, { label: '', marks: '' }];

@@ -106,10 +106,14 @@ export default function CreateForm() {
   };
 
   const handleWeightageChange = (field: 'quantitative_weightage' | 'qualitative_weightage', value: string) => {
-    const numValue = parseFloat(value) || 0;
+    // Limit input to 0-100
+    let numValue = parseFloat(value) || 0;
+    if (numValue > 100) numValue = 100;
+    if (numValue < 0) numValue = 0;
+    
     const otherField = field === 'quantitative_weightage' ? 'qualitative_weightage' : 'quantitative_weightage';
     const otherValue = Math.max(0, 100 - numValue);
-    setFormData({ ...formData, [field]: value, [otherField]: String(otherValue) });
+    setFormData({ ...formData, [field]: String(numValue), [otherField]: String(otherValue) });
   };
 
   const removeQuestion = (index: number) => {
@@ -121,6 +125,15 @@ export default function CreateForm() {
 
   const updateQuestion = (index: number, field: string, value: any) => {
     const newQuestions = [...questions];
+    
+    // Limit weightage to 0-100
+    if (field === 'weightage') {
+      let numValue = parseFloat(value) || 0;
+      if (numValue > 100) numValue = 100;
+      if (numValue < 0) numValue = 0;
+      value = String(numValue);
+    }
+    
     newQuestions[index] = { ...newQuestions[index], [field]: value };
     // Auto-init custom_options when switching to custom_choice
     if (field === 'question_type' && value === 'custom_choice' && !newQuestions[index].custom_options?.length) {
