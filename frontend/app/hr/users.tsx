@@ -875,7 +875,7 @@ export default function ManageUsers() {
         onRequestClose={() => setBranchModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { maxHeight: 500 }]}>
+          <View style={[styles.modalContent, { maxHeight: '80%' }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Assign Branch</Text>
               <TouchableOpacity onPress={() => setBranchModalVisible(false)}>
@@ -883,7 +883,7 @@ export default function ManageUsers() {
               </TouchableOpacity>
             </View>
             
-            <View style={{ padding: 16 }}>
+            <ScrollView style={{ padding: 16 }} showsVerticalScrollIndicator={true}>
               {/* User Info */}
               <View style={styles.branchModalUserInfo}>
                 <Ionicons name="person-circle-outline" size={40} color={Colors.primary} />
@@ -984,7 +984,7 @@ export default function ManageUsers() {
                   <Text style={styles.saveButtonText}>Save & Auto-fill Chain</Text>
                 )}
               </TouchableOpacity>
-            </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
