@@ -637,6 +637,25 @@ class SchemePaymentRecord(BaseModel):
     notes: Optional[str] = None
     incentive_type: Optional[str] = "scheme"  # "scheme", "sales", "bonus", "manual", "other"
 
+# Scheme Target Models
+class SchemeTargetCreate(BaseModel):
+    branch_id: str
+    employee_id: Optional[str] = None  # If None, it's a branch-level target
+    scheme_type: str  # "Golden Bonanza", "Golden Future", "All"
+    target_count: int  # Number of schemes to achieve
+    target_amount: float  # Total scheme value target
+    period_type: str  # "weekly", "monthly", "yearly"
+    period_start: str  # YYYY-MM-DD
+    period_end: str  # YYYY-MM-DD
+    set_by: str  # Director/HR employee_id
+
+class SchemePayoutBatch(BaseModel):
+    payout_date: str  # YYYY-MM-DD
+    period_start: str  # Start of period being paid
+    period_end: str  # End of period being paid
+    processed_by: str  # HR employee_id
+    notes: Optional[str] = None
+
 # ===========================================
 # SOP (Standard Operating Procedure) Models
 # ===========================================
@@ -1364,7 +1383,340 @@ async def get_scheme_incentives_dashboard():
         "totals": totals
     }
 
-@api_router.post("/scheme-incentives/upload")
+# ============ Comprehensive Scheme Performance APIs ============
+
+@api_router.get("/scheme-incentives/employee-performance/{employee_id}")
+async def get_employee_scheme_performance(
+    employee_id: str,
+    period: str = "monthly",  # weekly, monthly, yearly
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    week: Optional[int] = None
+):
+    """Get comprehensive scheme performance for an employee"""
+    from datetime import datetime
+    
+    now = datetime.utcnow()
+    if not year:
+        year = now.year
+    if not month:
+        month = now.month
+    
+    # Build date range based on period
+    if period == "weekly":
+        # Get current week's data
+        start_of_week = now - timedelta(days=now.weekday())
+        end_of_week = start_of_week + timedelta(days=6)
+        date_query = {
+            "invoice_date": {
+                "$gte": start_of_week.strftime("%Y-%m-%d"),
+                "$lte": end_of_week.strftime("%Y-%m-%d")
+            }
+        }
+    elif period == "monthly":
+        # Get current month's data
+        date_query = {
+            "invoice_date": {
+                "$gte": f"{year}-{month:02d}-01",
+                "$lte": f"{year}-{month:02d}-31"
+            }
+        }
+    else:  # yearly
+        date_query = {
+            "invoice_date": {
+                "$gte": f"{year}-01-01",
+                "$lte": f"{year}-12-31"
+            }
+        }
+    
+    # Get all schemes for this employee in the period
+    query = {"employee_id": employee_id, **date_query}
+    records = await db.scheme_incentives.find(query).to_list(1000)
+    
+    # Get all payments for this employee
+    payments = await db.scheme_incentive_payments.find({"employee_id": employee_id}).to_list(500)
+    total_paid = sum(p.get("amount", 0) for p in payments)
+    
+    # Get scheme targets for this employee
+    target_query = {"employee_id": employee_id, "year": year}
+    if period == "monthly":
+        target_query["month"] = month
+    targets = await db.scheme_targets.find(target_query).to_list(10)
+    
+    # Calculate performance metrics
+    total_schemes = len(records)
+    total_first_installments = sum(r.get("first_installment_amount", 0) for r in records)
+    
+    # Calculate incentive breakdown
+    gross_incentive = 0
+    pending_incentive = 0
+    eligible_incentive = 0
+    deducted_incentive = 0
+    
+    golden_bonanza_count = 0
+    golden_future_count = 0
+    golden_bonanza_value = 0
+    golden_future_value = 0
+    
+    for record in records:
+        incentive_calc = calculate_scheme_incentive_status(record)
+        gross_incentive += incentive_calc["incentive_amount"]
+        
+        if incentive_calc["status"] == "Pending":
+            pending_incentive += incentive_calc["incentive_amount"]
+        elif incentive_calc["status"] == "Eligible":
+            eligible_incentive += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Negative":
+            deducted_incentive += abs(incentive_calc["net_amount"])
+        
+        # Count by scheme type
+        scheme_type = record.get("scheme_type", "")
+        if "Bonanza" in scheme_type:
+            golden_bonanza_count += 1
+            golden_bonanza_value += record.get("first_installment_amount", 0)
+        elif "Future" in scheme_type:
+            golden_future_count += 1
+            golden_future_value += record.get("first_installment_amount", 0)
+    
+    # Get target info
+    target_count = 0
+    target_amount = 0
+    for t in targets:
+        target_count += t.get("target_count", 0)
+        target_amount += t.get("target_amount", 0)
+    
+    # Calculate net and balance
+    net_earned = eligible_incentive - deducted_incentive
+    balance_pending = max(0, net_earned - total_paid)
+    
+    return {
+        "employee_id": employee_id,
+        "period": period,
+        "year": year,
+        "month": month if period == "monthly" else None,
+        
+        # Targets
+        "target": {
+            "scheme_count": target_count,
+            "scheme_amount": round(target_amount, 2)
+        },
+        
+        # Achieved
+        "achieved": {
+            "total_schemes": total_schemes,
+            "total_amount": round(total_first_installments, 2),
+            "achievement_percentage": round((total_schemes / target_count * 100) if target_count > 0 else 0, 1)
+        },
+        
+        # By Scheme Type
+        "by_scheme_type": {
+            "golden_bonanza": {
+                "count": golden_bonanza_count,
+                "value": round(golden_bonanza_value, 2)
+            },
+            "golden_future": {
+                "count": golden_future_count,
+                "value": round(golden_future_value, 2)
+            }
+        },
+        
+        # Incentive Breakdown
+        "incentives": {
+            "gross_earned": round(gross_incentive, 2),
+            "pending": round(pending_incentive, 2),
+            "eligible": round(eligible_incentive, 2),
+            "deducted_early_close": round(deducted_incentive, 2),
+            "net_earned": round(net_earned, 2)
+        },
+        
+        # Payout Status
+        "payout": {
+            "total_received": round(total_paid, 2),
+            "balance_pending": round(balance_pending, 2)
+        }
+    }
+
+@api_router.get("/scheme-incentives/branch-performance/{branch_id}")
+async def get_branch_scheme_performance(
+    branch_id: str,
+    period: str = "monthly",
+    year: Optional[int] = None,
+    month: Optional[int] = None
+):
+    """Get scheme performance summary for a branch"""
+    now = datetime.utcnow()
+    if not year:
+        year = now.year
+    if not month:
+        month = now.month
+    
+    # Build date range
+    if period == "monthly":
+        date_query = {
+            "invoice_date": {
+                "$gte": f"{year}-{month:02d}-01",
+                "$lte": f"{year}-{month:02d}-31"
+            }
+        }
+    else:  # yearly
+        date_query = {
+            "invoice_date": {
+                "$gte": f"{year}-01-01",
+                "$lte": f"{year}-12-31"
+            }
+        }
+    
+    # Get all schemes for this branch
+    query = {"store_branch": branch_id, **date_query}
+    records = await db.scheme_incentives.find(query).to_list(2000)
+    
+    # Group by employee
+    employee_performance = {}
+    for record in records:
+        emp_id = record.get("employee_id")
+        if emp_id not in employee_performance:
+            employee_performance[emp_id] = {
+                "employee_id": emp_id,
+                "employee_name": record.get("employee_name", "Unknown"),
+                "total_schemes": 0,
+                "total_value": 0,
+                "gross_incentive": 0,
+                "eligible": 0,
+                "pending": 0,
+                "deducted": 0
+            }
+        
+        emp = employee_performance[emp_id]
+        emp["total_schemes"] += 1
+        emp["total_value"] += record.get("first_installment_amount", 0)
+        
+        incentive_calc = calculate_scheme_incentive_status(record)
+        emp["gross_incentive"] += incentive_calc["incentive_amount"]
+        
+        if incentive_calc["status"] == "Eligible":
+            emp["eligible"] += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Pending":
+            emp["pending"] += incentive_calc["incentive_amount"]
+        elif incentive_calc["status"] == "Negative":
+            emp["deducted"] += abs(incentive_calc["net_amount"])
+    
+    # Convert to list and sort by total schemes
+    employees = list(employee_performance.values())
+    employees.sort(key=lambda x: x["total_schemes"], reverse=True)
+    
+    # Round values
+    for emp in employees:
+        emp["total_value"] = round(emp["total_value"], 2)
+        emp["gross_incentive"] = round(emp["gross_incentive"], 2)
+        emp["eligible"] = round(emp["eligible"], 2)
+        emp["pending"] = round(emp["pending"], 2)
+        emp["deducted"] = round(emp["deducted"], 2)
+        emp["net_earned"] = round(emp["eligible"] - emp["deducted"], 2)
+    
+    # Branch totals
+    totals = {
+        "total_schemes": sum(e["total_schemes"] for e in employees),
+        "total_value": round(sum(e["total_value"] for e in employees), 2),
+        "gross_incentive": round(sum(e["gross_incentive"] for e in employees), 2),
+        "eligible": round(sum(e["eligible"] for e in employees), 2),
+        "pending": round(sum(e["pending"] for e in employees), 2),
+        "deducted": round(sum(e["deducted"] for e in employees), 2),
+        "net_earned": round(sum(e["net_earned"] for e in employees), 2)
+    }
+    
+    return {
+        "branch_id": branch_id,
+        "period": period,
+        "year": year,
+        "month": month if period == "monthly" else None,
+        "employees": employees,
+        "totals": totals
+    }
+
+@api_router.post("/scheme-targets")
+async def create_scheme_target(target: SchemeTargetCreate):
+    """Create scheme target for branch or employee"""
+    target_data = target.dict()
+    target_data["target_id"] = str(uuid.uuid4())
+    target_data["created_at"] = datetime.utcnow()
+    
+    await db.scheme_targets.insert_one(target_data)
+    target_data.pop("_id", None)
+    return target_data
+
+@api_router.get("/scheme-targets")
+async def get_scheme_targets(
+    branch_id: Optional[str] = None,
+    employee_id: Optional[str] = None,
+    year: Optional[int] = None,
+    month: Optional[int] = None
+):
+    """Get scheme targets with filters"""
+    query = {}
+    if branch_id:
+        query["branch_id"] = branch_id
+    if employee_id:
+        query["employee_id"] = employee_id
+    if year:
+        query["year"] = year
+    if month:
+        query["month"] = month
+    
+    targets = await db.scheme_targets.find(query, {"_id": 0}).to_list(100)
+    return targets
+
+@api_router.post("/scheme-incentives/process-payout")
+async def process_scheme_payout(payout: SchemePayoutBatch):
+    """Process payout for a batch of scheme incentives"""
+    # Get all eligible schemes in the period
+    records = await db.scheme_incentives.find({
+        "invoice_date": {
+            "$gte": payout.period_start,
+            "$lte": payout.period_end
+        }
+    }).to_list(5000)
+    
+    # Calculate eligible amounts per employee
+    employee_payouts = {}
+    for record in records:
+        incentive_calc = calculate_scheme_incentive_status(record)
+        if incentive_calc["status"] == "Eligible":
+            emp_id = record.get("employee_id")
+            if emp_id not in employee_payouts:
+                employee_payouts[emp_id] = {
+                    "employee_id": emp_id,
+                    "employee_name": record.get("employee_name", "Unknown"),
+                    "amount": 0,
+                    "scheme_count": 0
+                }
+            employee_payouts[emp_id]["amount"] += incentive_calc["net_amount"]
+            employee_payouts[emp_id]["scheme_count"] += 1
+    
+    # Create payment records
+    payments_created = []
+    for emp_id, payout_info in employee_payouts.items():
+        if payout_info["amount"] > 0:
+            payment_record = {
+                "payment_id": str(uuid.uuid4()),
+                "employee_id": emp_id,
+                "amount": round(payout_info["amount"], 2),
+                "payment_date": payout.payout_date,
+                "period_start": payout.period_start,
+                "period_end": payout.period_end,
+                "paid_by": payout.processed_by,
+                "notes": payout.notes,
+                "incentive_type": "scheme",
+                "created_at": datetime.utcnow()
+            }
+            await db.scheme_incentive_payments.insert_one(payment_record)
+            payment_record.pop("_id", None)
+            payments_created.append(payment_record)
+    
+    return {
+        "message": f"Payout processed for {len(payments_created)} employees",
+        "total_amount": round(sum(p["amount"] for p in payments_created), 2),
+        "payments": payments_created
+    }
 async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: str = "system"):
     """Upload scheme incentives from Excel file"""
     import io
