@@ -11,6 +11,44 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### SOP Approval Workflow (NEW - March 2026)
+- [x] **SOP Submission for Approval** (`POST /api/sops/submit-for-approval`)
+  - HR creates SOP as Draft → Submits to COO/Chairman/Director for approval
+  - Configurable approver selection (not hardcoded)
+  - Creates notification for approver
+  - SOP status changes to `pending_approval`
+
+- [x] **SOP Approval/Rejection** (`POST /api/sops/approval-action`)
+  - Approver can approve → status becomes `active` (published)
+  - Approver can reject → status becomes `rejected` with reason
+  - Notifies HR of the decision
+
+- [x] **Pending Approvals View** (`GET /api/sops/pending-approvals/{approver_id}`)
+  - COO/Chairman/Director can view all SOPs pending their approval
+
+- [x] **Frontend: SOP Edit Page Updates**
+  - "Save as Draft" button for creating/updating
+  - "Submit for Approval" button (only for draft/rejected SOPs)
+  - Approver selection modal with COO/Chairman/Director options
+  - Approval status banner showing current status and approver info
+  - Rejection reason displayed for rejected SOPs
+
+### Watermark System (UPDATED - March 2026)
+- [x] **Subtle Scattered Watermarks**
+  - Reduced from 20 dense marks to 3 subtle marks
+  - Positions: top-left (15%, 10%), center (45%, 40%), bottom-right (20% from bottom, 15% from right)
+  - Opacity: 0.04 (very light)
+  - Shows employee_id and timestamp
+  - Rotation: -25 degrees
+  - Only visible on web platform
+
+### Mock Email System (NEW - March 2026)
+- [x] **Email Queue Collection** (`db.email_queue`)
+  - Password reset emails stored in database
+  - Ready for future Outlook integration
+  - Fields: type, to_email, to_name, subject, body, status, created_at
+  - Flag: `mock_email: true`
+
 ### Password Management System (NEW - March 2026)
 - [x] **Admin Password Reset** (`POST /api/password/reset`)
   - HR/COO/SuperAdmin can reset any user's password
