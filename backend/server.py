@@ -5492,6 +5492,55 @@ async def get_employee_acknowledgments(employee_id: str):
     ).to_list(1000)
     return acks
 
+@api_router.get("/sops/completion-status/{employee_id}")
+async def get_sop_completion_status(employee_id: str):
+    """Get SOP completion status for an employee's dashboard"""
+    # Get employee info to determine their role
+    employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    user_role = employee.get("role", "employee")
+    
+    # Get all active SOPs applicable to this user's role
+    applicable_sops = await db.sops.find(
+        {
+            "status": "active",
+            "roles_applicable": {"$in": [user_role, "all"]}
+        },
+        {"_id": 0, "sop_code": 1, "title": 1, "category": 1}
+    ).to_list(1000)
+    
+    # Get employee's acknowledgments
+    acks = await db.sop_acknowledgments.find(
+        {"employee_id": employee_id},
+        {"_id": 0, "sop_code": 1, "acknowledged_at": 1}
+    ).to_list(1000)
+    acknowledged_codes = {ack["sop_code"] for ack in acks}
+    
+    # Calculate stats
+    total_applicable = len(applicable_sops)
+    total_acknowledged = len([sop for sop in applicable_sops if sop["sop_code"] in acknowledged_codes])
+    pending = total_applicable - total_acknowledged
+    
+    # Get pending SOPs details (limit to 5 for dashboard)
+    pending_sops = [
+        {"sop_code": sop["sop_code"], "title": sop["title"], "category": sop["category"]}
+        for sop in applicable_sops 
+        if sop["sop_code"] not in acknowledged_codes
+    ][:5]
+    
+    completion_percentage = round((total_acknowledged / total_applicable * 100) if total_applicable > 0 else 0)
+    
+    return {
+        "total_applicable": total_applicable,
+        "total_acknowledged": total_acknowledged,
+        "pending": pending,
+        "completion_percentage": completion_percentage,
+        "pending_sops": pending_sops,
+        "is_complete": pending == 0 and total_applicable > 0
+    }
+
 @api_router.get("/sops/stats/dashboard")
 async def get_sop_dashboard_stats():
     """Get SOP dashboard statistics for admin"""

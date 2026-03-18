@@ -41,6 +41,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - Multi-select for categories, roles, status
   - Dynamic step management (add/remove steps)
   - **BUG FIX (March 2026)**: Added `isAuthLoading` check before role authorization to prevent "Access Denied" showing before auth completes
+
+- [x] **SOP Compliance Tracker Widget** (Dashboard)
+  - Shows completion percentage in circular progress indicator
+  - Displays count of completed vs total applicable SOPs
+  - Lists pending SOPs with "view more" option
+  - Clickable to navigate to full SOP list
+  - Auto-loads based on user's role and applicable SOPs
 - [x] **SOP Backend APIs**
   - `GET /api/sops` - List all SOPs (with auto-seed)
   - `GET /api/sops/{sop_code}` - Get single SOP

@@ -305,6 +305,18 @@ export default function Home() {
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
   const [myIncentives, setMyIncentives] = useState<any>(null);
+  const [sopStatus, setSopStatus] = useState<any>(null);
+
+  // Load SOP completion status
+  const loadSopStatus = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const response = await api.get(`/sops/completion-status/${user.employee_id}`);
+      setSopStatus(response.data);
+    } catch (error) {
+      console.error('Failed to load SOP status:', error);
+    }
+  }, [user?.employee_id]);
 
   // Load user's incentive summary
   const loadMyIncentives = useCallback(async () => {
@@ -344,7 +356,8 @@ export default function Home() {
     loadNotificationCount();
     loadModulePermissions();
     loadMyIncentives();
-  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives]);
+    loadSopStatus();
+  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus]);
 
   // Filter modules based on permissions
   const getFilteredModules = () => {
@@ -653,6 +666,81 @@ export default function Home() {
               ))}
           </View>
         </View>
+
+        {/* SOP Compliance Tracker - For all users */}
+        {sopStatus && sopStatus.total_applicable > 0 && (
+          <TouchableOpacity 
+            style={styles.section}
+            onPress={() => router.push('/(tabs)/sops')}
+            activeOpacity={0.8}
+            testID="sop-tracker-widget"
+          >
+            <Text style={styles.sectionTitle}>📋 SOP Compliance</Text>
+            <View style={styles.sopTrackerWidget}>
+              {/* Progress Header */}
+              <View style={styles.sopTrackerHeader}>
+                <View style={styles.sopProgressCircle}>
+                  <Text style={styles.sopProgressPercent}>{sopStatus.completion_percentage}%</Text>
+                </View>
+                <View style={styles.sopTrackerStats}>
+                  <View style={styles.sopStatRow}>
+                    <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
+                    <Text style={styles.sopStatText}>
+                      {sopStatus.total_acknowledged} of {sopStatus.total_applicable} SOPs completed
+                    </Text>
+                  </View>
+                  {sopStatus.pending > 0 && (
+                    <View style={styles.sopStatRow}>
+                      <Ionicons name="time-outline" size={16} color={Colors.warning} />
+                      <Text style={styles.sopStatText}>{sopStatus.pending} pending</Text>
+                    </View>
+                  )}
+                  {sopStatus.is_complete && (
+                    <View style={styles.sopCompleteBadge}>
+                      <Ionicons name="ribbon" size={14} color="#FFFFFF" />
+                      <Text style={styles.sopCompleteBadgeText}>All Complete!</Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+
+              {/* Progress Bar */}
+              <View style={styles.sopProgressBarContainer}>
+                <View style={styles.sopProgressBar}>
+                  <View 
+                    style={[
+                      styles.sopProgressFill, 
+                      { 
+                        width: `${sopStatus.completion_percentage}%`,
+                        backgroundColor: sopStatus.is_complete ? Colors.success : Colors.primary
+                      }
+                    ]} 
+                  />
+                </View>
+              </View>
+
+              {/* Pending SOPs List */}
+              {sopStatus.pending_sops && sopStatus.pending_sops.length > 0 && (
+                <View style={styles.sopPendingList}>
+                  <Text style={styles.sopPendingTitle}>Pending SOPs:</Text>
+                  {sopStatus.pending_sops.slice(0, 3).map((sop: any) => (
+                    <View key={sop.sop_code} style={styles.sopPendingItem}>
+                      <View style={styles.sopPendingDot} />
+                      <Text style={styles.sopPendingText} numberOfLines={1}>{sop.title}</Text>
+                    </View>
+                  ))}
+                  {sopStatus.pending > 3 && (
+                    <Text style={styles.sopPendingMore}>+{sopStatus.pending - 3} more</Text>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.sopTrackerTapHint}>
+                <Text style={styles.sopTrackerTapHintText}>Tap to view all SOPs →</Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+        )}
 
         {/* Period Filter - Only for Director, COO, HOD, Chairman */}
         {canSeePeriodFilters && (
@@ -2398,6 +2486,121 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   incentiveWidgetTapHintText: {
+    fontSize: 11,
+    color: Colors.primary,
+    fontWeight: '500',
+  },
+  // SOP Tracker Widget Styles
+  sopTrackerWidget: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  sopTrackerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  sopProgressCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: Colors.primary + '15',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+    borderWidth: 3,
+    borderColor: Colors.primary,
+  },
+  sopProgressPercent: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  sopTrackerStats: {
+    flex: 1,
+  },
+  sopStatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+    gap: 6,
+  },
+  sopStatText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  sopCompleteBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.success,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    alignSelf: 'flex-start',
+    marginTop: 4,
+    gap: 4,
+  },
+  sopCompleteBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  sopProgressBarContainer: {
+    marginBottom: 12,
+  },
+  sopProgressBar: {
+    height: 8,
+    backgroundColor: Colors.border,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  sopProgressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  sopPendingList: {
+    backgroundColor: Colors.background,
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 8,
+  },
+  sopPendingTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+  },
+  sopPendingItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 6,
+    gap: 8,
+  },
+  sopPendingDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.warning,
+  },
+  sopPendingText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    flex: 1,
+  },
+  sopPendingMore: {
+    fontSize: 11,
+    color: Colors.primary,
+    fontWeight: '500',
+    marginTop: 4,
+  },
+  sopTrackerTapHint: {
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  sopTrackerTapHintText: {
     fontSize: 11,
     color: Colors.primary,
     fontWeight: '500',
