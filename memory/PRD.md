@@ -11,36 +11,69 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
-### Role-Based Navigation (NEW - March 2026)
+### Role-Based Navigation (UPDATED - March 2026)
 | Role | Tab 1 | Tab 2 | Tab 3 | Tab 4 | Tab 5 |
 |------|-------|-------|-------|-------|-------|
-| Employee | Home | Tasks | Incentives | SOPs | Profile |
-| Manager | Home | Tasks | Team | SOPs | Profile |
-| Director | Home | Tasks | Sales | Team | Profile |
+| Employee | Home | Incentives | Assignments | SOPs | Profile |
+| Manager | Home | Assignments | Team | SOPs | Profile |
+| Director | Home | Assignments | Sales | Team | Profile |
 | HR/Admin | Home | Team | Admin | Reports | Profile |
 | COO/Chairman/HOD | Home | Analytics | Team | Admin | Profile |
 
-### Unified Task Management System (NEW - March 2026)
-- [x] **Unified Tasks Tab** (`/app/(tabs)/tasks.tsx`)
-  - Combined view of ALL tasks in one place
-  - **SOP Daily Tasks**: Auto-generated from SOPs with daily checklist enabled
-  - **Assigned Tasks**: Manual tasks from Manager/HR
-  - Filter tabs: All, SOP Tasks, Assigned, Pending, Done
-  - Task completion with timestamps
-  - Due dates and priority badges (HIGH/MEDIUM/LOW)
+### Restructured Task & SOP System (UPDATED - March 2026)
+
+#### SOPs Tab with Sub-tabs (`/app/(tabs)/sops.tsx`)
+- [x] **Daily Checklist Sub-tab**
+  - Shows SOP-based daily tasks grouped by SOP
+  - Today's Progress with percentage and "All done!" trophy badge
+  - Task completion with timestamps (e.g., "Completed at 12:52 PM")
+  - Tasks grouped by SOP (Store Opening Procedure - 5/5 completed)
+  - Individual task checkboxes with step number, title, description
+  
+- [x] **All SOPs Sub-tab**
+  - Search box: "Search SOPs..."
+  - Category filter chips: All, Store Ops, Sales, Inventory, Security, Finance, HR, Customer
+  - SOP cards with status dot, code, title, description, category, applicable roles
+  - Daily checklist badge indicator on SOPs
+
+#### Assignments Tab (Manual Tasks Only) (`/app/(tabs)/tasks.tsx`)
+- [x] **Renamed from "Tasks" to "Assignments"**
+  - Header: "Assignments - Tasks assigned by your manager"
+  - Stats cards: Total, Pending, Done
+  - Filter tabs: All, Pending, Completed
+  - Task cards with due dates and priority badges (HIGH/MEDIUM/LOW/URGENT)
   - Recurring task indicators
+  - NO SOP daily tasks - only manually assigned tasks
 
 - [x] **Task Assignment APIs**
   - `POST /api/tasks` - Create and assign tasks
-  - `GET /api/tasks/unified/{employee_id}` - Get all tasks (SOP + manual)
+  - `GET /api/tasks/my-tasks/{employee_id}` - Get assigned tasks only
   - `POST /api/tasks/{task_id}/complete` - Complete a task
-  - `GET /api/tasks/my-tasks/{employee_id}` - Get assigned tasks
   - `GET /api/tasks/assigned-by/{manager_id}` - Manager's assigned tasks
 
 - [x] **Today's Tasks Widget** (Dashboard)
-  - Circular progress showing unified % completion
+  - Circular progress showing daily SOP checklist % completion
   - Quick stats: done/pending counts
-  - Tap to navigate to full Tasks page
+  - Tap to navigate to SOPs page Daily Checklist
+
+### HR SOP Admin Views (NEW - March 2026)
+- [x] **SOP Role Matrix** (`/app/hr/sop-roles-matrix.tsx`)
+  - Grid view: SOPs vs Roles (EMP, MAN, DIR, HR, COO, HOD, CHA)
+  - Click checkboxes to toggle role assignments
+  - Daily checklist toggle column
+  - Legend showing Assigned/Not Assigned/Daily Checklist
+  - Link to SOPs by Role view
+  
+- [x] **SOPs by Role** (`/app/hr/sop-by-role.tsx`)
+  - Role selector chips with SOP counts per role
+  - Summary card showing selected role, SOP count, Daily/Active stats
+  - SOPs grouped by category (Store Operations, Sales, etc.)
+  - Each SOP card shows code, title, role count, Daily badge
+  - Link back to Role Matrix view
+
+- [x] **HR Control Panel Integration**
+  - Added "SOP Role Matrix" action card
+  - Added "SOPs by Role" action card
 
 ### SOP Module (NEW - March 2026)
 - [x] **SOP List Page** (`/app/(tabs)/sops.tsx`)
