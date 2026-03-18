@@ -1,35 +1,36 @@
 import { Stack } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useAuthStore } from '../store/authStore';
-import { View, ActivityIndicator, Image, StyleSheet } from 'react-native';
-import * as Font from 'expo-font';
+import { View, ActivityIndicator, Image, StyleSheet, Platform } from 'react-native';
+import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
+import * as SplashScreen from 'expo-splash-screen';
 import Colors from '../constants/Colors';
 
 const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b2-44cb-83dc-c1a69c0808ed/images/84ed1ce9e38de5290ca99b58bd8f145d1995ceaad506b4c2e067b92d4d3dd73f.png';
 
+// Prevent auto-hiding splash screen
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
 export default function RootLayout() {
   const loadUser = useAuthStore((state) => state.loadUser);
-  const [fontsLoaded, setFontsLoaded] = useState(false);
+  
+  // Load Ionicons font
+  const [fontsLoaded, fontError] = useFonts({
+    ...Ionicons.font,
+  });
 
   useEffect(() => {
-    async function loadFonts() {
-      try {
-        // Load Ionicons font for web compatibility
-        await Font.loadAsync({
-          ...Ionicons.font,
-        });
-        setFontsLoaded(true);
-      } catch (e) {
-        console.warn('Font loading error:', e);
-        setFontsLoaded(true); // Continue anyway
-      }
-    }
     loadUser();
-    loadFonts();
   }, []);
 
-  if (!fontsLoaded) {
+  useEffect(() => {
+    if (fontsLoaded || fontError) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [fontsLoaded, fontError]);
+
+  if (!fontsLoaded && !fontError) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background }}>
         <ActivityIndicator size="large" color={Colors.primary} />
