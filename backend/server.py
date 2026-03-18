@@ -601,6 +601,43 @@ class SchemePaymentRecord(BaseModel):
     notes: Optional[str] = None
     incentive_type: Optional[str] = "scheme"  # "scheme", "sales", "bonus", "manual", "other"
 
+# ===========================================
+# SOP (Standard Operating Procedure) Models
+# ===========================================
+
+class SOPStep(BaseModel):
+    step_no: int
+    step_title: str
+    step_description: str
+    attachment_url: Optional[str] = None
+
+class SOPCreate(BaseModel):
+    sop_code: str
+    title: str
+    category: str  # store_operations, sales, inventory, security, finance, hr, customer_service
+    department: str
+    country_scope: str = "Global"  # UAE, India, Global
+    description: str
+    steps: List[SOPStep] = []
+    roles_applicable: List[str] = []
+    status: str = "active"  # draft, active, archived
+    version: str = "1.0"
+
+class SOPUpdate(BaseModel):
+    title: Optional[str] = None
+    category: Optional[str] = None
+    department: Optional[str] = None
+    country_scope: Optional[str] = None
+    description: Optional[str] = None
+    steps: Optional[List[SOPStep]] = None
+    roles_applicable: Optional[List[str]] = None
+    status: Optional[str] = None
+    version: Optional[str] = None
+
+class SOPAcknowledge(BaseModel):
+    employee_id: str
+    sop_code: str
+
 # Scheme Incentive calculation constants
 SCHEME_INCENTIVE_PERCENTAGE = 0.05  # 5%
 MIN_FIRST_INSTALLMENT = 100  # Minimum 100 AED
@@ -5081,6 +5118,401 @@ async def get_annual_summary(year: int = None):
     summaries.sort(key=lambda x: x["avg_score"], reverse=True)
     
     return summaries
+
+
+# ===========================================
+# SOP (Standard Operating Procedure) Endpoints
+# ===========================================
+
+# Sample SOPs for jewelry retail
+SAMPLE_SOPS = [
+    # Store Operations
+    {
+        "sop_code": "SOP-STORE-001",
+        "title": "Store Opening Procedure",
+        "category": "store_operations",
+        "department": "Retail",
+        "country_scope": "Global",
+        "description": "Standard procedure for opening the jewelry store each day, including security checks, display setup, and system initialization.",
+        "steps": [
+            {"step_no": 1, "step_title": "Security Check", "step_description": "Verify alarm system status and check for any signs of tampering."},
+            {"step_no": 2, "step_title": "Vault Opening", "step_description": "Open vault using dual-key system with authorized personnel present."},
+            {"step_no": 3, "step_title": "Display Setup", "step_description": "Arrange jewelry displays according to merchandising guidelines."},
+            {"step_no": 4, "step_title": "System Login", "step_description": "Initialize POS system and verify cash float."},
+            {"step_no": 5, "step_title": "Staff Briefing", "step_description": "Brief team on daily targets and any special promotions."}
+        ],
+        "roles_applicable": ["manager", "employee"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-STORE-002",
+        "title": "Store Closing Procedure",
+        "category": "store_operations",
+        "department": "Retail",
+        "country_scope": "Global",
+        "description": "Standard procedure for closing the jewelry store, including cash reconciliation, vault securing, and security activation.",
+        "steps": [
+            {"step_no": 1, "step_title": "Customer Exit", "step_description": "Ensure all customers have left and lock entrance doors."},
+            {"step_no": 2, "step_title": "Cash Reconciliation", "step_description": "Count cash and reconcile with POS system."},
+            {"step_no": 3, "step_title": "Jewelry Count", "step_description": "Verify all display pieces against inventory list."},
+            {"step_no": 4, "step_title": "Vault Securing", "step_description": "Return all jewelry to vault and secure with dual-key system."},
+            {"step_no": 5, "step_title": "Alarm Activation", "step_description": "Activate security alarm and verify all entry points are secure."}
+        ],
+        "roles_applicable": ["manager", "employee"],
+        "status": "active",
+        "version": "1.0"
+    },
+    # Sales
+    {
+        "sop_code": "SOP-SALES-001",
+        "title": "Customer Greeting Protocol",
+        "category": "sales",
+        "department": "Sales",
+        "country_scope": "Global",
+        "description": "Standard procedure for greeting and welcoming customers to create a positive first impression.",
+        "steps": [
+            {"step_no": 1, "step_title": "Initial Greeting", "step_description": "Greet customer within 30 seconds of entry with warm smile and eye contact."},
+            {"step_no": 2, "step_title": "Offer Assistance", "step_description": "Ask if they need help or prefer to browse independently."},
+            {"step_no": 3, "step_title": "Identify Occasion", "step_description": "Politely inquire about the occasion or purpose of their visit."},
+            {"step_no": 4, "step_title": "Guide to Collection", "step_description": "Direct customer to appropriate collection based on their needs."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-SALES-002",
+        "title": "High Value Sale Authorization",
+        "category": "sales",
+        "department": "Sales",
+        "country_scope": "Global",
+        "description": "Procedure for processing high-value jewelry sales requiring manager approval.",
+        "steps": [
+            {"step_no": 1, "step_title": "Verify Customer", "step_description": "Collect and verify customer identification documents."},
+            {"step_no": 2, "step_title": "Manager Approval", "step_description": "Request manager authorization for sales above AED 50,000."},
+            {"step_no": 3, "step_title": "Payment Verification", "step_description": "Verify payment method and complete transaction."},
+            {"step_no": 4, "step_title": "Documentation", "step_description": "Complete all required documentation including KYC forms."}
+        ],
+        "roles_applicable": ["manager", "director"],
+        "status": "active",
+        "version": "1.0"
+    },
+    # Inventory
+    {
+        "sop_code": "SOP-INV-001",
+        "title": "Daily Inventory Count",
+        "category": "inventory",
+        "department": "Inventory",
+        "country_scope": "Global",
+        "description": "Daily procedure for counting and verifying jewelry inventory against system records.",
+        "steps": [
+            {"step_no": 1, "step_title": "Prepare Count Sheet", "step_description": "Generate inventory count sheet from system."},
+            {"step_no": 2, "step_title": "Physical Count", "step_description": "Count all display and vault items by category."},
+            {"step_no": 3, "step_title": "Record Discrepancies", "step_description": "Note any discrepancies between physical and system count."},
+            {"step_no": 4, "step_title": "Report Submission", "step_description": "Submit count report to inventory manager."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-INV-002",
+        "title": "Gold Receiving Procedure",
+        "category": "inventory",
+        "department": "Inventory",
+        "country_scope": "Global",
+        "description": "Procedure for receiving gold jewelry shipments from suppliers.",
+        "steps": [
+            {"step_no": 1, "step_title": "Document Verification", "step_description": "Verify delivery documents and invoice match order."},
+            {"step_no": 2, "step_title": "Weight Verification", "step_description": "Weigh each piece and verify against invoice weight."},
+            {"step_no": 3, "step_title": "Quality Check", "step_description": "Inspect hallmark and quality standards compliance."},
+            {"step_no": 4, "step_title": "System Entry", "step_description": "Enter received items into inventory system with SKU."},
+            {"step_no": 5, "step_title": "Storage", "step_description": "Store items in designated vault location."}
+        ],
+        "roles_applicable": ["manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    # Security
+    {
+        "sop_code": "SOP-SEC-001",
+        "title": "Vault Access Control",
+        "category": "security",
+        "department": "Security",
+        "country_scope": "Global",
+        "description": "Procedure for controlling and documenting access to the jewelry vault.",
+        "steps": [
+            {"step_no": 1, "step_title": "Authorization Check", "step_description": "Verify that person has vault access authorization."},
+            {"step_no": 2, "step_title": "Dual Key Protocol", "step_description": "Use dual-key system with two authorized personnel."},
+            {"step_no": 3, "step_title": "Log Entry", "step_description": "Record entry in vault access log with date, time, and purpose."},
+            {"step_no": 4, "step_title": "CCTV Verification", "step_description": "Ensure CCTV is recording before vault access."}
+        ],
+        "roles_applicable": ["manager", "director"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-SEC-002",
+        "title": "Theft Incident Reporting",
+        "category": "security",
+        "department": "Security",
+        "country_scope": "Global",
+        "description": "Procedure for reporting and documenting theft or suspicious activity.",
+        "steps": [
+            {"step_no": 1, "step_title": "Immediate Action", "step_description": "Secure the area and prevent suspect from leaving if safe."},
+            {"step_no": 2, "step_title": "Alert Management", "step_description": "Immediately notify store manager and security."},
+            {"step_no": 3, "step_title": "Police Report", "step_description": "Contact local police and file official report."},
+            {"step_no": 4, "step_title": "Evidence Collection", "step_description": "Preserve CCTV footage and witness statements."},
+            {"step_no": 5, "step_title": "Document Incident", "step_description": "Complete incident report form with all details."}
+        ],
+        "roles_applicable": ["employee", "manager", "director"],
+        "status": "active",
+        "version": "1.0"
+    },
+    # Finance
+    {
+        "sop_code": "SOP-FIN-001",
+        "title": "Cash Handling Procedure",
+        "category": "finance",
+        "department": "Finance",
+        "country_scope": "Global",
+        "description": "Standard procedure for handling cash transactions and maintaining cash security.",
+        "steps": [
+            {"step_no": 1, "step_title": "Count Receipt", "step_description": "Count cash in front of customer and confirm amount."},
+            {"step_no": 2, "step_title": "Verify Authenticity", "step_description": "Check for counterfeit notes using UV light."},
+            {"step_no": 3, "step_title": "Process Transaction", "step_description": "Enter transaction in POS and provide receipt."},
+            {"step_no": 4, "step_title": "Secure Cash", "step_description": "Store large amounts in safe immediately."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-FIN-002",
+        "title": "VAT Compliance Procedure (UAE)",
+        "category": "finance",
+        "department": "Finance",
+        "country_scope": "UAE",
+        "description": "Procedure for ensuring VAT compliance on all sales transactions in UAE.",
+        "steps": [
+            {"step_no": 1, "step_title": "VAT Calculation", "step_description": "Apply 5% VAT on all taxable goods and services."},
+            {"step_no": 2, "step_title": "Tax Invoice", "step_description": "Issue tax invoice with TRN and VAT breakdown."},
+            {"step_no": 3, "step_title": "Record Keeping", "step_description": "Maintain records for minimum 5 years."},
+            {"step_no": 4, "step_title": "Monthly Filing", "step_description": "Submit VAT returns by 28th of following month."}
+        ],
+        "roles_applicable": ["manager", "hr"],
+        "status": "active",
+        "version": "1.0"
+    },
+    # HR
+    {
+        "sop_code": "SOP-HR-001",
+        "title": "Employee Onboarding",
+        "category": "hr",
+        "department": "HR",
+        "country_scope": "Global",
+        "description": "Standard procedure for onboarding new employees.",
+        "steps": [
+            {"step_no": 1, "step_title": "Document Collection", "step_description": "Collect all required documents (ID, visa, certificates)."},
+            {"step_no": 2, "step_title": "System Setup", "step_description": "Create employee profile in HR and POS systems."},
+            {"step_no": 3, "step_title": "Orientation", "step_description": "Conduct company orientation and store tour."},
+            {"step_no": 4, "step_title": "Training Assignment", "step_description": "Assign mandatory training modules and SOPs."},
+            {"step_no": 5, "step_title": "Buddy Assignment", "step_description": "Assign experienced buddy for first month."}
+        ],
+        "roles_applicable": ["hr"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-HR-002",
+        "title": "Staff Grooming Standards",
+        "category": "hr",
+        "department": "HR",
+        "country_scope": "Global",
+        "description": "Guidelines for staff appearance and grooming standards.",
+        "steps": [
+            {"step_no": 1, "step_title": "Uniform", "step_description": "Wear clean, pressed company uniform daily."},
+            {"step_no": 2, "step_title": "Personal Hygiene", "step_description": "Maintain high standards of personal hygiene."},
+            {"step_no": 3, "step_title": "Jewelry Guidelines", "step_description": "Wear minimal personal jewelry; company pieces allowed."},
+            {"step_no": 4, "step_title": "Name Badge", "step_description": "Wear visible name badge at all times."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    # Customer Service
+    {
+        "sop_code": "SOP-CUST-001",
+        "title": "Customer Complaint Handling",
+        "category": "customer_service",
+        "department": "Customer Service",
+        "country_scope": "Global",
+        "description": "Procedure for handling and resolving customer complaints professionally.",
+        "steps": [
+            {"step_no": 1, "step_title": "Listen Actively", "step_description": "Listen to customer concern without interruption."},
+            {"step_no": 2, "step_title": "Apologize", "step_description": "Apologize for inconvenience regardless of fault."},
+            {"step_no": 3, "step_title": "Document Issue", "step_description": "Record complaint details in customer service system."},
+            {"step_no": 4, "step_title": "Resolve", "step_description": "Offer appropriate solution within authority level."},
+            {"step_no": 5, "step_title": "Escalate if Needed", "step_description": "Escalate to manager if beyond resolution authority."},
+            {"step_no": 6, "step_title": "Follow Up", "step_description": "Follow up within 24 hours to ensure satisfaction."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-CUST-002",
+        "title": "Jewelry Return & Exchange",
+        "category": "customer_service",
+        "department": "Customer Service",
+        "country_scope": "Global",
+        "description": "Procedure for processing jewelry returns and exchanges.",
+        "steps": [
+            {"step_no": 1, "step_title": "Verify Purchase", "step_description": "Check original receipt and purchase date (within 7 days)."},
+            {"step_no": 2, "step_title": "Inspect Item", "step_description": "Inspect item for damage or alterations."},
+            {"step_no": 3, "step_title": "Confirm Eligibility", "step_description": "Verify item meets return policy criteria."},
+            {"step_no": 4, "step_title": "Process Return", "step_description": "Process refund/exchange in POS system."},
+            {"step_no": 5, "step_title": "Update Inventory", "step_description": "Return item to inventory or mark for inspection."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    },
+    {
+        "sop_code": "SOP-CUST-003",
+        "title": "Bridal Consultation Process",
+        "category": "customer_service",
+        "department": "Sales",
+        "country_scope": "Global",
+        "description": "Procedure for conducting bridal jewelry consultations.",
+        "steps": [
+            {"step_no": 1, "step_title": "Appointment Booking", "step_description": "Schedule 60-90 minute appointment for bride."},
+            {"step_no": 2, "step_title": "Preparation", "step_description": "Prepare private viewing area with refreshments."},
+            {"step_no": 3, "step_title": "Needs Assessment", "step_description": "Understand wedding theme, outfit colors, and budget."},
+            {"step_no": 4, "step_title": "Collection Presentation", "step_description": "Present curated selection based on preferences."},
+            {"step_no": 5, "step_title": "Try-On", "step_description": "Allow try-on with proper lighting and mirror."},
+            {"step_no": 6, "step_title": "Follow Up", "step_description": "Send thank you message and images of selected pieces."}
+        ],
+        "roles_applicable": ["employee", "manager"],
+        "status": "active",
+        "version": "1.0"
+    }
+]
+
+@api_router.get("/sops")
+async def get_all_sops():
+    """Get all SOPs"""
+    sops = await db.sops.find({}, {"_id": 0}).to_list(1000)
+    
+    # Seed sample SOPs if none exist
+    if not sops:
+        for sop_data in SAMPLE_SOPS:
+            sop_data["created_at"] = datetime.utcnow()
+            sop_data["updated_at"] = datetime.utcnow()
+            await db.sops.insert_one(sop_data)
+        sops = await db.sops.find({}, {"_id": 0}).to_list(1000)
+    
+    return sops
+
+@api_router.get("/sops/{sop_code}")
+async def get_sop_by_code(sop_code: str):
+    """Get a specific SOP by code"""
+    sop = await db.sops.find_one({"sop_code": sop_code}, {"_id": 0})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    return sop
+
+@api_router.post("/sops")
+async def create_sop(sop: SOPCreate):
+    """Create a new SOP (HR/Admin only)"""
+    # Check if SOP code already exists
+    existing = await db.sops.find_one({"sop_code": sop.sop_code})
+    if existing:
+        raise HTTPException(status_code=400, detail="SOP code already exists")
+    
+    sop_data = sop.dict()
+    sop_data["created_at"] = datetime.utcnow()
+    sop_data["updated_at"] = datetime.utcnow()
+    
+    await db.sops.insert_one(sop_data)
+    
+    return {**sop_data, "_id": None}
+
+@api_router.put("/sops/{sop_code}")
+async def update_sop(sop_code: str, sop: SOPUpdate):
+    """Update an existing SOP"""
+    existing = await db.sops.find_one({"sop_code": sop_code})
+    if not existing:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    
+    update_data = {k: v for k, v in sop.dict().items() if v is not None}
+    update_data["updated_at"] = datetime.utcnow()
+    
+    await db.sops.update_one(
+        {"sop_code": sop_code},
+        {"$set": update_data}
+    )
+    
+    updated = await db.sops.find_one({"sop_code": sop_code}, {"_id": 0})
+    return updated
+
+@api_router.delete("/sops/{sop_code}")
+async def delete_sop(sop_code: str):
+    """Delete an SOP"""
+    result = await db.sops.delete_one({"sop_code": sop_code})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    return {"message": "SOP deleted successfully"}
+
+@api_router.post("/sops/acknowledge")
+async def acknowledge_sop(data: SOPAcknowledge):
+    """Mark an SOP as acknowledged by an employee"""
+    ack_data = {
+        "employee_id": data.employee_id,
+        "sop_code": data.sop_code,
+        "acknowledged_at": datetime.utcnow()
+    }
+    
+    # Upsert acknowledgment
+    await db.sop_acknowledgments.update_one(
+        {"employee_id": data.employee_id, "sop_code": data.sop_code},
+        {"$set": ack_data},
+        upsert=True
+    )
+    
+    return {"message": "SOP acknowledged successfully"}
+
+@api_router.get("/sops/acknowledgments/{employee_id}")
+async def get_employee_acknowledgments(employee_id: str):
+    """Get all SOP acknowledgments for an employee"""
+    acks = await db.sop_acknowledgments.find(
+        {"employee_id": employee_id},
+        {"_id": 0}
+    ).to_list(1000)
+    return acks
+
+@api_router.get("/sops/stats/dashboard")
+async def get_sop_dashboard_stats():
+    """Get SOP dashboard statistics for admin"""
+    total_sops = await db.sops.count_documents({})
+    active_sops = await db.sops.count_documents({"status": "active"})
+    
+    # SOPs by category
+    pipeline = [
+        {"$group": {"_id": "$category", "count": {"$sum": 1}}}
+    ]
+    by_category = await db.sops.aggregate(pipeline).to_list(100)
+    
+    # Total acknowledgments
+    total_acks = await db.sop_acknowledgments.count_documents({})
+    
+    return {
+        "total_sops": total_sops,
+        "active_sops": active_sops,
+        "total_acknowledgments": total_acks,
+        "by_category": {item["_id"]: item["count"] for item in by_category}
+    }
 
 
 # Serve the web portal

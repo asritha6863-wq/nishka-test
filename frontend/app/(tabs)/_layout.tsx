@@ -10,22 +10,76 @@ const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; c
   </View>
 );
 
+// Role-based tab configuration
+const getTabsForRole = (role: string) => {
+  const roleConfig: Record<string, { tabs: string[], labels: Record<string, string> }> = {
+    // Employee: Home, Incentives, SOPs, Profile
+    employee: {
+      tabs: ['index', 'incentives', 'sops', 'profile'],
+      labels: { index: 'Home', incentives: 'Incentives', sops: 'SOPs', profile: 'Profile' }
+    },
+    // Manager: Home, Team, Incentives, SOPs, Profile
+    manager: {
+      tabs: ['index', 'team', 'incentives', 'sops', 'profile'],
+      labels: { index: 'Home', team: 'Team', incentives: 'Incentives', sops: 'SOPs', profile: 'Profile' }
+    },
+    // Director: Home, Sales, Team, Incentives, Profile
+    director: {
+      tabs: ['index', 'sales', 'team', 'incentives', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', team: 'Team', incentives: 'Incentives', profile: 'Profile' }
+    },
+    // HR/Admin: Home, Team, Admin, Reports, Profile
+    hr: {
+      tabs: ['index', 'team', 'hr', 'reports', 'profile'],
+      labels: { index: 'Home', team: 'Team', hr: 'Admin', reports: 'Reports', profile: 'Profile' }
+    },
+    // COO/Chairman/HOD: Home, Analytics, Team, Admin, Profile
+    coo: {
+      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+    },
+    chairman: {
+      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+    },
+    hod: {
+      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+    },
+    // Super Admin: Full access
+    superadmin: {
+      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+    },
+  };
+
+  return roleConfig[role] || roleConfig.employee;
+};
+
+// Tab icons mapping
+const tabIcons: Record<string, string> = {
+  index: '🏠',
+  team: '👥',
+  hr: '⚙️',
+  profile: '👤',
+  incentives: '💰',
+  sops: '📋',
+  sales: '📊',
+  analytics: '📈',
+  reports: '📑',
+  assessments: '📝',
+};
+
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
+  const role = user?.role || 'employee';
+  const config = getTabsForRole(role);
+
+  // Check if a tab should be visible for the current role
+  const isTabVisible = (tabName: string) => config.tabs.includes(tabName);
   
-  // Roles that can see Team tab:
-  // - Manager: sees their employees
-  // - Director: sees managers and employees
-  // - HOD: sees their respective team (managers + employees)
-  // - COO: sees all teams
-  // - HR: sees all employees
-  // - Chairman: sees HODs, COO, and Retail Directors
-  // - Super Admin: sees everything
-  const canSeeTeam = ['manager', 'director', 'hod', 'coo', 'hr', 'chairman', 'superadmin'].includes(user?.role || '');
-  
-  // Roles that can see HR Panel:
-  // - HR and Super Admin only
-  const canSeeHRPanel = ['hr', 'superadmin'].includes(user?.role || '');
+  // Get label for a tab
+  const getTabLabel = (tabName: string) => config.labels[tabName] || tabName;
 
   return (
     <Tabs
@@ -47,10 +101,80 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Home',
+          title: getTabLabel('index'),
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji="🏠" focused={focused} color={color} />
+            <TabIcon emoji={tabIcons.index} focused={focused} color={color} />
           ),
+        }}
+      />
+      <Tabs.Screen
+        name="incentives"
+        options={{
+          title: getTabLabel('incentives'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.incentives} focused={focused} color={color} />
+          ),
+          href: isTabVisible('incentives') ? '/incentives' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="sops"
+        options={{
+          title: getTabLabel('sops'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.sops} focused={focused} color={color} />
+          ),
+          href: isTabVisible('sops') ? '/sops' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="sales"
+        options={{
+          title: getTabLabel('sales'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.sales} focused={focused} color={color} />
+          ),
+          href: isTabVisible('sales') ? '/sales' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="analytics"
+        options={{
+          title: getTabLabel('analytics'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.analytics} focused={focused} color={color} />
+          ),
+          href: isTabVisible('analytics') ? '/analytics' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="team"
+        options={{
+          title: getTabLabel('team'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.team} focused={focused} color={color} />
+          ),
+          href: isTabVisible('team') ? '/team' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="hr"
+        options={{
+          title: getTabLabel('hr'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.hr} focused={focused} color={color} />
+          ),
+          href: isTabVisible('hr') ? '/hr' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="reports"
+        options={{
+          title: getTabLabel('reports'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.reports} focused={focused} color={color} />
+          ),
+          href: isTabVisible('reports') ? '/reports' : null,
         }}
       />
       <Tabs.Screen
@@ -58,36 +182,17 @@ export default function TabsLayout() {
         options={{
           title: 'Assessments',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji="📋" focused={focused} color={color} />
+            <TabIcon emoji={tabIcons.assessments} focused={focused} color={color} />
           ),
-        }}
-      />
-      <Tabs.Screen
-        name="team"
-        options={{
-          title: 'Team',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji="👥" focused={focused} color={color} />
-          ),
-          href: canSeeTeam ? '/team' : null, // Hide tab for employees
-        }}
-      />
-      <Tabs.Screen
-        name="hr"
-        options={{
-          title: 'HR Panel',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji="⚙️" focused={focused} color={color} />
-          ),
-          href: canSeeHRPanel ? '/hr' : null, // Hide tab for non-HR roles
+          href: null, // Hidden - accessed from Home dashboard
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Profile',
+          title: getTabLabel('profile'),
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji="👤" focused={focused} color={color} />
+            <TabIcon emoji={tabIcons.profile} focused={focused} color={color} />
           ),
         }}
       />

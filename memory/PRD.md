@@ -11,6 +11,30 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### Role-Based Navigation (NEW - March 2026)
+| Role | Tab 1 | Tab 2 | Tab 3 | Tab 4 | Tab 5 |
+|------|-------|-------|-------|-------|-------|
+| Employee | Home | Incentives | SOPs | Profile | - |
+| Manager | Home | Team | Incentives | SOPs | Profile |
+| Director | Home | Sales | Team | Incentives | Profile |
+| HR/Admin | Home | Team | Admin | Reports | Profile |
+| COO/Chairman/HOD | Home | Analytics | Team | Admin | Profile |
+
+### SOP Module (NEW - March 2026)
+- [x] **SOP List Page** (`/app/(tabs)/sops.tsx`)
+  - View all SOPs with search and category filters
+  - Categories: Store Ops, Sales, Inventory, Security, Finance, HR, Customer Service
+  - 15 sample SOPs seeded for jewelry retail
+- [x] **SOP Backend APIs**
+  - `GET /api/sops` - List all SOPs
+  - `GET /api/sops/{sop_code}` - Get single SOP
+  - `POST /api/sops` - Create SOP (HR/Admin)
+  - `PUT /api/sops/{sop_code}` - Update SOP
+  - `DELETE /api/sops/{sop_code}` - Delete SOP
+  - `POST /api/sops/acknowledge` - Employee acknowledges SOP
+  - `GET /api/sops/acknowledgments/{employee_id}` - Get acknowledgments
+  - `GET /api/sops/stats/dashboard` - SOP statistics
+
 ### Core System
 - [x] Role-based login (employee, manager, director, hr, coo, chairman, hod, superadmin)
 - [x] Super Admin profile with full access
