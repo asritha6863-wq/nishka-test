@@ -308,12 +308,12 @@ export default function Home() {
   const [sopStatus, setSopStatus] = useState<any>(null);
   const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
 
-  // Load daily task stats
+  // Load daily task stats (unified - includes both SOP and manual tasks)
   const loadDailyTaskStats = useCallback(async () => {
     if (!user?.employee_id) return;
     try {
-      const response = await api.get(`/sops/daily-tasks/stats/${user.employee_id}`);
-      setDailyTaskStats(response.data);
+      const response = await api.get(`/tasks/unified/${user.employee_id}`);
+      setDailyTaskStats(response.data.stats);
     } catch (error) {
       console.error('Failed to load daily task stats:', error);
     }
@@ -680,8 +680,8 @@ export default function Home() {
           </View>
         </View>
 
-        {/* Daily Tasks Widget - For employees with daily SOPs */}
-        {dailyTaskStats && dailyTaskStats.total_tasks > 0 && (
+        {/* Daily Tasks Widget - For employees with tasks */}
+        {dailyTaskStats && dailyTaskStats.total > 0 && (
           <TouchableOpacity 
             style={styles.section}
             onPress={() => router.push('/(tabs)/tasks')}
@@ -694,24 +694,24 @@ export default function Home() {
               <View style={styles.dailyTasksHeader}>
                 <View style={[
                   styles.dailyTasksCircle,
-                  dailyTaskStats.is_complete && styles.dailyTasksCircleComplete
+                  dailyTaskStats.percentage === 100 && styles.dailyTasksCircleComplete
                 ]}>
                   <Text style={[
                     styles.dailyTasksPercent,
-                    dailyTaskStats.is_complete && styles.dailyTasksPercentComplete
+                    dailyTaskStats.percentage === 100 && styles.dailyTasksPercentComplete
                   ]}>
-                    {dailyTaskStats.completion_percentage}%
+                    {dailyTaskStats.percentage}%
                   </Text>
                 </View>
                 <View style={styles.dailyTasksStats}>
                   <View style={styles.dailyTasksStatRow}>
                     <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
-                    <Text style={styles.dailyTasksStatValue}>{dailyTaskStats.completed_tasks}</Text>
+                    <Text style={styles.dailyTasksStatValue}>{dailyTaskStats.completed}</Text>
                     <Text style={styles.dailyTasksStatLabel}>done</Text>
                   </View>
                   <View style={styles.dailyTasksStatRow}>
                     <Ionicons name="time-outline" size={18} color={Colors.warning} />
-                    <Text style={styles.dailyTasksStatValue}>{dailyTaskStats.pending_tasks}</Text>
+                    <Text style={styles.dailyTasksStatValue}>{dailyTaskStats.pending}</Text>
                     <Text style={styles.dailyTasksStatLabel}>pending</Text>
                   </View>
                 </View>
@@ -723,15 +723,15 @@ export default function Home() {
                   style={[
                     styles.dailyTasksProgressFill, 
                     { 
-                      width: `${dailyTaskStats.completion_percentage}%`,
-                      backgroundColor: dailyTaskStats.is_complete ? Colors.success : Colors.primary
+                      width: `${dailyTaskStats.percentage}%`,
+                      backgroundColor: dailyTaskStats.percentage === 100 ? Colors.success : Colors.primary
                     }
                   ]} 
                 />
               </View>
 
               {/* Complete Banner */}
-              {dailyTaskStats.is_complete ? (
+              {dailyTaskStats.percentage === 100 && dailyTaskStats.total > 0 ? (
                 <View style={styles.dailyTasksCompleteBanner}>
                   <Ionicons name="trophy" size={16} color="#FFD700" />
                   <Text style={styles.dailyTasksCompleteText}>All tasks completed!</Text>

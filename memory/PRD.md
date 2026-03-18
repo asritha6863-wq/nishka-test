@@ -20,33 +20,27 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 | HR/Admin | Home | Team | Admin | Reports | Profile |
 | COO/Chairman/HOD | Home | Analytics | Team | Admin | Profile |
 
-### Daily SOP Tasks System (NEW - March 2026)
-- [x] **Daily Tasks Tab** (`/app/(tabs)/tasks.tsx`)
-  - Full checklist view with tasks grouped by SOP
-  - Pie chart showing daily completion percentage
-  - Filter tabs: All, Pending, Completed
-  - One-tap task completion with timestamps
-  - Tasks reset automatically each day
-  - Shows task descriptions and completion time
+### Unified Task Management System (NEW - March 2026)
+- [x] **Unified Tasks Tab** (`/app/(tabs)/tasks.tsx`)
+  - Combined view of ALL tasks in one place
+  - **SOP Daily Tasks**: Auto-generated from SOPs with daily checklist enabled
+  - **Assigned Tasks**: Manual tasks from Manager/HR
+  - Filter tabs: All, SOP Tasks, Assigned, Pending, Done
+  - Task completion with timestamps
+  - Due dates and priority badges (HIGH/MEDIUM/LOW)
+  - Recurring task indicators
+
+- [x] **Task Assignment APIs**
+  - `POST /api/tasks` - Create and assign tasks
+  - `GET /api/tasks/unified/{employee_id}` - Get all tasks (SOP + manual)
+  - `POST /api/tasks/{task_id}/complete` - Complete a task
+  - `GET /api/tasks/my-tasks/{employee_id}` - Get assigned tasks
+  - `GET /api/tasks/assigned-by/{manager_id}` - Manager's assigned tasks
 
 - [x] **Today's Tasks Widget** (Dashboard)
-  - Circular progress showing % completion
+  - Circular progress showing unified % completion
   - Quick stats: done/pending counts
-  - Progress bar visualization
-  - "All tasks completed" celebration banner
   - Tap to navigate to full Tasks page
-
-- [x] **HR Features**
-  - Toggle which SOPs require daily checklist
-  - Monthly completion reports by employee
-  - View all employee task history
-  - API: `PUT /api/sops/{sop_code}/toggle-daily-checklist`
-  - API: `GET /api/sops/daily-tasks/report`
-
-- [x] **SOP List Filtering**
-  - Employees only see unacknowledged active SOPs
-  - HR/Admin see all SOPs including drafts
-  - Acknowledged SOPs hidden from employee list
 
 ### SOP Module (NEW - March 2026)
 - [x] **SOP List Page** (`/app/(tabs)/sops.tsx`)
