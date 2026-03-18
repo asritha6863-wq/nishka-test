@@ -5423,6 +5423,15 @@ async def get_all_sops():
     
     return sops
 
+@api_router.get("/sops/with-daily-checklist")
+async def get_sops_with_daily_checklist_route():
+    """Get all SOPs that have daily checklist enabled (for HR to manage)"""
+    sops = await db.sops.find(
+        {"requires_daily_checklist": True},
+        {"_id": 0, "sop_code": 1, "title": 1, "category": 1, "roles_applicable": 1}
+    ).to_list(100)
+    return sops
+
 @api_router.get("/sops/{sop_code}")
 async def get_sop_by_code(sop_code: str):
     """Get a specific SOP by code"""
@@ -5877,15 +5886,6 @@ async def get_daily_tasks_report(
         "total_completions": len(completions),
         "report": report
     }
-
-@api_router.get("/sops/with-daily-checklist")
-async def get_sops_with_daily_checklist():
-    """Get all SOPs that have daily checklist enabled (for HR to manage)"""
-    sops = await db.sops.find(
-        {"requires_daily_checklist": True},
-        {"_id": 0, "sop_code": 1, "title": 1, "category": 1, "roles_applicable": 1}
-    ).to_list(100)
-    return sops
 
 @api_router.put("/sops/{sop_code}/toggle-daily-checklist")
 async def toggle_daily_checklist(sop_code: str, enable: bool = True):

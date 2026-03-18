@@ -14,11 +14,39 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 ### Role-Based Navigation (NEW - March 2026)
 | Role | Tab 1 | Tab 2 | Tab 3 | Tab 4 | Tab 5 |
 |------|-------|-------|-------|-------|-------|
-| Employee | Home | Incentives | SOPs | Profile | - |
-| Manager | Home | Team | Incentives | SOPs | Profile |
-| Director | Home | Sales | Team | Incentives | Profile |
+| Employee | Home | Tasks | Incentives | SOPs | Profile |
+| Manager | Home | Tasks | Team | SOPs | Profile |
+| Director | Home | Tasks | Sales | Team | Profile |
 | HR/Admin | Home | Team | Admin | Reports | Profile |
 | COO/Chairman/HOD | Home | Analytics | Team | Admin | Profile |
+
+### Daily SOP Tasks System (NEW - March 2026)
+- [x] **Daily Tasks Tab** (`/app/(tabs)/tasks.tsx`)
+  - Full checklist view with tasks grouped by SOP
+  - Pie chart showing daily completion percentage
+  - Filter tabs: All, Pending, Completed
+  - One-tap task completion with timestamps
+  - Tasks reset automatically each day
+  - Shows task descriptions and completion time
+
+- [x] **Today's Tasks Widget** (Dashboard)
+  - Circular progress showing % completion
+  - Quick stats: done/pending counts
+  - Progress bar visualization
+  - "All tasks completed" celebration banner
+  - Tap to navigate to full Tasks page
+
+- [x] **HR Features**
+  - Toggle which SOPs require daily checklist
+  - Monthly completion reports by employee
+  - View all employee task history
+  - API: `PUT /api/sops/{sop_code}/toggle-daily-checklist`
+  - API: `GET /api/sops/daily-tasks/report`
+
+- [x] **SOP List Filtering**
+  - Employees only see unacknowledged active SOPs
+  - HR/Admin see all SOPs including drafts
+  - Acknowledged SOPs hidden from employee list
 
 ### SOP Module (NEW - March 2026)
 - [x] **SOP List Page** (`/app/(tabs)/sops.tsx`)
