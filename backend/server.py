@@ -13,7 +13,15 @@ from datetime import datetime, timedelta
 from bson import ObjectId
 import bcrypt
 import uuid
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+
+# Optional: emergentintegrations only available in Emergent environment
+try:
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    EMERGENT_AVAILABLE = True
+except ImportError:
+    EMERGENT_AVAILABLE = False
+    LlmChat = None
+    UserMessage = None
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
