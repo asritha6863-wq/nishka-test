@@ -5483,6 +5483,67 @@ async def acknowledge_sop(data: SOPAcknowledge):
     
     return {"message": "SOP acknowledged successfully"}
 
+@api_router.get("/sops/{sop_code}/acknowledgment-report")
+async def get_sop_acknowledgment_report(sop_code: str):
+    """Get acknowledgment report for a specific SOP - who acknowledged and who's pending"""
+    # Get the SOP
+    sop = await db.sops.find_one({"sop_code": sop_code}, {"_id": 0})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    
+    # Get all users who should acknowledge this SOP (based on roles_applicable)
+    roles_applicable = sop.get("roles_applicable", [])
+    
+    # Get all users with these roles
+    applicable_users = await db.users.find(
+        {"role": {"$in": roles_applicable}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1}
+    ).to_list(1000)
+    
+    # Get all acknowledgments for this SOP
+    acknowledgments = await db.sop_acknowledgments.find(
+        {"sop_code": sop_code},
+        {"_id": 0, "employee_id": 1, "acknowledged_at": 1}
+    ).to_list(1000)
+    
+    ack_map = {ack["employee_id"]: ack["acknowledged_at"] for ack in acknowledgments}
+    
+    # Build the report
+    acknowledged_users = []
+    pending_users = []
+    
+    for user in applicable_users:
+        emp_id = user["employee_id"]
+        if emp_id in ack_map:
+            acknowledged_users.append({
+                "employee_id": emp_id,
+                "name": user.get("name", emp_id),
+                "role": user.get("role", ""),
+                "branch_id": user.get("branch_id"),
+                "acknowledged_at": ack_map[emp_id].isoformat() if ack_map[emp_id] else None
+            })
+        else:
+            pending_users.append({
+                "employee_id": emp_id,
+                "name": user.get("name", emp_id),
+                "role": user.get("role", ""),
+                "branch_id": user.get("branch_id")
+            })
+    
+    total = len(applicable_users)
+    acknowledged_count = len(acknowledged_users)
+    
+    return {
+        "sop_code": sop_code,
+        "sop_title": sop.get("title", ""),
+        "total_applicable": total,
+        "acknowledged_count": acknowledged_count,
+        "pending_count": total - acknowledged_count,
+        "completion_percentage": round((acknowledged_count / total * 100) if total > 0 else 0),
+        "acknowledged_users": acknowledged_users,
+        "pending_users": pending_users
+    }
+
 @api_router.get("/sops/acknowledgments/{employee_id}")
 async def get_employee_acknowledgments(employee_id: str):
     """Get all SOP acknowledgments for an employee"""

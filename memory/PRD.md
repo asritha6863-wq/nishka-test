@@ -48,6 +48,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - Lists pending SOPs with "view more" option
   - Clickable to navigate to full SOP list
   - Auto-loads based on user's role and applicable SOPs
+
+- [x] **SOP Acknowledgment System**
+  - Employees can read and acknowledge SOPs from the detail page
+  - Acknowledgment button with confirmation text
+  - Tracks who acknowledged and when
+  - Updates dashboard compliance tracker automatically
+
+- [x] **SOP Acknowledgment Report** (`/app/hr/sop-report.tsx`)
+  - HR/Admin can view acknowledgment status for any SOP
+  - Shows total applicable employees, acknowledged count, pending count
+  - Progress bar with completion percentage
+  - Tab-based view: Pending vs Acknowledged users
+  - Search filter by name, employee ID, or branch
+  - Shows acknowledgment timestamp for completed users
 - [x] **SOP Backend APIs**
   - `GET /api/sops` - List all SOPs (with auto-seed)
   - `GET /api/sops/{sop_code}` - Get single SOP

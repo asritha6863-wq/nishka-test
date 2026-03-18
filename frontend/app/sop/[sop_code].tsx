@@ -178,12 +178,22 @@ export default function SOPDetailPage() {
         </View>
         {/* Edit button for HR/Admin */}
         {['hr', 'superadmin', 'coo'].includes(user?.role || '') && (
-          <TouchableOpacity 
-            onPress={() => router.push(`/hr/sop-edit?sop_code=${sop.sop_code}`)}
-            style={styles.editButton}
-          >
-            <Ionicons name="create-outline" size={22} color={Colors.primary} />
-          </TouchableOpacity>
+          <View style={styles.adminButtons}>
+            <TouchableOpacity 
+              onPress={() => router.push(`/hr/sop-report?sop_code=${sop.sop_code}`)}
+              style={styles.reportButton}
+              testID="view-report-button"
+            >
+              <Ionicons name="stats-chart-outline" size={22} color={Colors.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity 
+              onPress={() => router.push(`/hr/sop-edit?sop_code=${sop.sop_code}`)}
+              style={styles.editButton}
+              testID="edit-sop-button"
+            >
+              <Ionicons name="create-outline" size={22} color={Colors.primary} />
+            </TouchableOpacity>
+          </View>
         )}
       </View>
 
@@ -372,6 +382,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: Colors.textPrimary,
+  },
+  adminButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  reportButton: {
+    padding: 8,
   },
   editButton: {
     padding: 8,
