@@ -51,13 +51,30 @@ export default function SOPsTab() {
   const [selectedCategory, setSelectedCategory] = useState('all');
 
   useEffect(() => {
-    loadSOPs();
-  }, []);
+    if (user?.role) {
+      loadSOPs();
+    }
+  }, [user?.role]);
 
   const loadSOPs = async () => {
     try {
       const response = await api.get('/sops');
-      setSOPs(response.data);
+      // Filter SOPs based on user role
+      const userRole = user?.role || 'employee';
+      const isAdmin = ['hr', 'superadmin', 'coo'].includes(userRole);
+      
+      const filteredByRole = response.data.filter((sop: any) => {
+        // Admins can see all SOPs
+        if (isAdmin) return true;
+        
+        // Regular users only see active SOPs applicable to their role
+        const isActive = sop.status === 'active';
+        const isApplicable = sop.roles_applicable?.includes(userRole) || 
+                            sop.roles_applicable?.includes('all');
+        return isActive && isApplicable;
+      });
+      
+      setSOPs(filteredByRole);
     } catch (error) {
       console.error('Failed to load SOPs:', error);
     } finally {
