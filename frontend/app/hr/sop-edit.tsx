@@ -66,6 +66,7 @@ export default function SOPEditPage() {
   const router = useRouter();
   const params = useLocalSearchParams<{ sop_code?: string }>();
   const user = useAuthStore((state) => state.user);
+  const isAuthLoading = useAuthStore((state) => state.isLoading);
   const isEditing = !!params.sop_code;
   
   const [loading, setLoading] = useState(isEditing);
@@ -121,16 +122,20 @@ export default function SOPEditPage() {
       return;
     }
 
+    console.log('Saving SOP:', form.sop_code);
     setSaving(true);
     try {
       if (isEditing) {
         await api.put(`/sops/${params.sop_code}`, form);
         Alert.alert('Success', 'SOP updated successfully');
       } else {
-        await api.post('/sops', form);
+        console.log('Creating new SOP...');
+        const response = await api.post('/sops', form);
+        console.log('SOP created:', response.data);
         Alert.alert('Success', 'SOP created successfully');
       }
-      router.back();
+      // Use replace instead of back to navigate to SOPs list
+      router.replace('/(tabs)/sops');
     } catch (error: any) {
       console.error('Failed to save SOP:', error);
       Alert.alert('Error', error.response?.data?.detail || 'Failed to save SOP');
@@ -194,7 +199,19 @@ export default function SOPEditPage() {
     setForm({ ...form, roles_applicable: roles });
   };
 
-  // Check authorization
+  // Show loading while auth is being checked
+  if (isAuthLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={{ marginTop: 12, color: Colors.textSecondary }}>Loading...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Check authorization after auth is loaded
   if (!['hr', 'superadmin', 'coo'].includes(user?.role || '')) {
     return (
       <SafeAreaView style={styles.container}>
@@ -464,6 +481,7 @@ export default function SOPEditPage() {
           style={[styles.saveButton, saving && styles.saveButtonDisabled]}
           onPress={handleSave}
           disabled={saving}
+          testID="save-sop-button"
         >
           {saving ? (
             <ActivityIndicator size="small" color={Colors.white} />
