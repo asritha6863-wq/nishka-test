@@ -11,6 +11,42 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### Password Management System (NEW - March 2026)
+- [x] **Admin Password Reset** (`POST /api/password/reset`)
+  - HR/COO/SuperAdmin can reset any user's password
+  - Generates secure temporary password (12 chars, all requirements met)
+  - Sets `must_change_password` flag on user account
+  - Returns temporary password for admin to share with employee
+  
+- [x] **Password Change** (`POST /api/password/change`)
+  - User changes their own password
+  - Validates password strength before accepting
+  - Clears `must_change_password` flag after successful change
+  - If forced reset, doesn't require current password
+  
+- [x] **Password Validation** (`POST /api/password/validate`)
+  - Validates password strength without saving
+  - Returns is_valid, errors array, and strength level
+  
+- [x] **Strong Password Requirements**
+  - Minimum 8 characters
+  - At least 1 uppercase letter (A-Z)
+  - At least 1 lowercase letter (a-z)
+  - At least 1 number (0-9)
+  - At least 1 special character (!@#$%^&*()_+-=[]{}|;:,.<>?)
+
+- [x] **Frontend: Password Reset Modal** (HR Manage Users)
+  - Key icon button on each user card
+  - Confirmation dialog with password requirements info
+  - Displays temporary password after reset with copy button
+  - Warning about secure sharing
+
+- [x] **Frontend: Forced Password Change** (Login Page)
+  - Modal appears when `must_change_password` is true
+  - Password strength indicator (5 checks with visual feedback)
+  - Confirm password validation
+  - Can't proceed until password meets all requirements
+
 ### Role-Based Navigation (UPDATED - March 2026)
 | Role | Tab 1 | Tab 2 | Tab 3 | Tab 4 | Tab 5 |
 |------|-------|-------|-------|-------|-------|
