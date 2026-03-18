@@ -25,8 +25,23 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
   - View all SOPs with search and category filters
   - Categories: Store Ops, Sales, Inventory, Security, Finance, HR, Customer Service
   - 15 sample SOPs seeded for jewelry retail
+  - Create SOP button for HR/Admin (pink + icon)
+- [x] **SOP Detail Page** (`/app/sop/[sop_code].tsx`)
+  - Full SOP view with info card, steps accordion
+  - Category icon, department, country scope
+  - Version and status badges
+  - Applicable roles display
+  - Expandable procedure steps
+  - SOP Acknowledgment feature for employees
+- [x] **SOP Create/Edit Page** (`/app/hr/sop-edit.tsx`)
+  - Create new SOPs (HR/Admin only)
+  - Edit existing SOPs
+  - Delete SOPs with confirmation
+  - Form sections: Basic Info, Classification, Procedure Steps
+  - Multi-select for categories, roles, status
+  - Dynamic step management (add/remove steps)
 - [x] **SOP Backend APIs**
-  - `GET /api/sops` - List all SOPs
+  - `GET /api/sops` - List all SOPs (with auto-seed)
   - `GET /api/sops/{sop_code}` - Get single SOP
   - `POST /api/sops` - Create SOP (HR/Admin)
   - `PUT /api/sops/{sop_code}` - Update SOP

@@ -116,14 +116,27 @@ export default function SOPsTab() {
     );
   }
 
+  // Check if user is admin
+  const isAdmin = ['hr', 'superadmin', 'coo'].includes(user?.role || '');
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Standard Operating Procedures</Text>
-        <Text style={styles.headerSubtitle}>
-          {filteredSOPs.length} SOPs available
-        </Text>
+        <View style={styles.headerLeft}>
+          <Text style={styles.headerTitle}>Standard Operating Procedures</Text>
+          <Text style={styles.headerSubtitle}>
+            {filteredSOPs.length} SOPs available
+          </Text>
+        </View>
+        {isAdmin && (
+          <TouchableOpacity 
+            style={styles.createBtn}
+            onPress={() => router.push('/hr/sop-edit')}
+          >
+            <Ionicons name="add-circle" size={24} color={Colors.white} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Search Bar */}
@@ -249,8 +262,14 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     padding: 20,
     paddingBottom: 12,
+  },
+  headerLeft: {
+    flex: 1,
   },
   headerTitle: {
     fontSize: 24,
@@ -261,6 +280,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.textSecondary,
     marginTop: 4,
+  },
+  createBtn: {
+    backgroundColor: Colors.primary,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 4,
   },
   searchContainer: {
     flexDirection: 'row',
