@@ -13,20 +13,20 @@ const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; c
 // Role-based tab configuration
 const getTabsForRole = (role: string) => {
   const roleConfig: Record<string, { tabs: string[], labels: Record<string, string> }> = {
-    // Employee: Home, Incentives, SOPs, Profile
+    // Employee: Home, Tasks, Incentives, SOPs, Profile
     employee: {
-      tabs: ['index', 'incentives', 'sops', 'profile'],
-      labels: { index: 'Home', incentives: 'Incentives', sops: 'SOPs', profile: 'Profile' }
+      tabs: ['index', 'tasks', 'incentives', 'sops', 'profile'],
+      labels: { index: 'Home', tasks: 'Tasks', incentives: 'Incentives', sops: 'SOPs', profile: 'Profile' }
     },
-    // Manager: Home, Team, Incentives, SOPs, Profile
+    // Manager: Home, Tasks, Team, SOPs, Profile
     manager: {
-      tabs: ['index', 'team', 'incentives', 'sops', 'profile'],
-      labels: { index: 'Home', team: 'Team', incentives: 'Incentives', sops: 'SOPs', profile: 'Profile' }
+      tabs: ['index', 'tasks', 'team', 'sops', 'profile'],
+      labels: { index: 'Home', tasks: 'Tasks', team: 'Team', sops: 'SOPs', profile: 'Profile' }
     },
-    // Director: Home, Sales, Team, Incentives, Profile
+    // Director: Home, Tasks, Sales, Team, Profile
     director: {
-      tabs: ['index', 'sales', 'team', 'incentives', 'profile'],
-      labels: { index: 'Home', sales: 'Sales', team: 'Team', incentives: 'Incentives', profile: 'Profile' }
+      tabs: ['index', 'tasks', 'sales', 'team', 'profile'],
+      labels: { index: 'Home', tasks: 'Tasks', sales: 'Sales', team: 'Team', profile: 'Profile' }
     },
     // HR/Admin: Home, Team, Admin, Reports, Profile
     hr: {
@@ -68,6 +68,7 @@ const tabIcons: Record<string, string> = {
   analytics: '📈',
   reports: '📑',
   assessments: '📝',
+  tasks: '✅',
 };
 
 export default function TabsLayout() {
@@ -115,6 +116,16 @@ export default function TabsLayout() {
             <TabIcon emoji={tabIcons.incentives} focused={focused} color={color} />
           ),
           href: isTabVisible('incentives') ? '/incentives' : null,
+        }}
+      />
+      <Tabs.Screen
+        name="tasks"
+        options={{
+          title: getTabLabel('tasks'),
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon emoji={tabIcons.tasks} focused={focused} color={color} />
+          ),
+          href: isTabVisible('tasks') ? '/tasks' : null,
         }}
       />
       <Tabs.Screen

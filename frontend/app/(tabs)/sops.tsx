@@ -50,11 +50,25 @@ export default function SOPsTab() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
 
+  const [acknowledgments, setAcknowledgments] = useState<string[]>([]);
+
   useEffect(() => {
     if (user?.role) {
       loadSOPs();
+      loadAcknowledgments();
     }
   }, [user?.role]);
+
+  const loadAcknowledgments = async () => {
+    if (!user?.employee_id) return;
+    try {
+      const response = await api.get(`/sops/acknowledgments/${user.employee_id}`);
+      const ackCodes = response.data.map((ack: any) => ack.sop_code);
+      setAcknowledgments(ackCodes);
+    } catch (error) {
+      console.error('Failed to load acknowledgments:', error);
+    }
+  };
 
   const loadSOPs = async () => {
     try {
@@ -93,7 +107,14 @@ export default function SOPsTab() {
                           sop.sop_code.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           sop.description.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCategory = selectedCategory === 'all' || sop.category === selectedCategory;
-    return matchesSearch && matchesCategory;
+    
+    // For non-admin users, hide acknowledged SOPs
+    const userRole = user?.role || 'employee';
+    const isAdmin = ['hr', 'superadmin', 'coo'].includes(userRole);
+    const isAcknowledged = acknowledgments.includes(sop.sop_code);
+    const hideAcknowledged = !isAdmin && isAcknowledged;
+    
+    return matchesSearch && matchesCategory && !hideAcknowledged;
   });
 
   const getCategoryColor = (category: string) => {

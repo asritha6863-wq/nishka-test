@@ -622,6 +622,7 @@ class SOPCreate(BaseModel):
     roles_applicable: List[str] = []
     status: str = "active"  # draft, active, archived
     version: str = "1.0"
+    requires_daily_checklist: bool = False  # HR can enable this for daily task tracking
 
 class SOPUpdate(BaseModel):
     title: Optional[str] = None
@@ -633,10 +634,17 @@ class SOPUpdate(BaseModel):
     roles_applicable: Optional[List[str]] = None
     status: Optional[str] = None
     version: Optional[str] = None
+    requires_daily_checklist: Optional[bool] = None
 
 class SOPAcknowledge(BaseModel):
     employee_id: str
     sop_code: str
+
+class DailyTaskComplete(BaseModel):
+    employee_id: str
+    sop_code: str
+    step_no: int
+    notes: Optional[str] = None
 
 # Scheme Incentive calculation constants
 SCHEME_INCENTIVE_PERCENTAGE = 0.05  # 5%
@@ -5623,6 +5631,274 @@ async def get_sop_dashboard_stats():
         "total_acknowledgments": total_acks,
         "by_category": {item["_id"]: item["count"] for item in by_category}
     }
+
+
+# ==================== DAILY SOP TASKS SYSTEM ====================
+
+@api_router.get("/sops/daily-tasks/{employee_id}")
+async def get_daily_tasks(employee_id: str):
+    """Get today's daily tasks for an employee based on acknowledged SOPs with daily checklist enabled"""
+    # Get employee info
+    employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "branch_id": 1})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    user_role = employee.get("role", "employee")
+    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    # Get SOPs that:
+    # 1. Have daily checklist enabled
+    # 2. Are active
+    # 3. Are applicable to this user's role
+    # 4. User has acknowledged
+    acknowledged_sops = await db.sop_acknowledgments.find(
+        {"employee_id": employee_id},
+        {"_id": 0, "sop_code": 1}
+    ).to_list(1000)
+    acknowledged_codes = [ack["sop_code"] for ack in acknowledged_sops]
+    
+    daily_sops = await db.sops.find(
+        {
+            "sop_code": {"$in": acknowledged_codes},
+            "status": "active",
+            "requires_daily_checklist": True,
+            "roles_applicable": {"$in": [user_role, "all"]}
+        },
+        {"_id": 0}
+    ).to_list(100)
+    
+    # Get today's completions for this employee
+    completions = await db.sop_daily_completions.find(
+        {
+            "employee_id": employee_id,
+            "completed_date": {"$gte": today}
+        },
+        {"_id": 0}
+    ).to_list(1000)
+    
+    completion_keys = {f"{c['sop_code']}_{c['step_no']}" for c in completions}
+    
+    # Build task list
+    tasks = []
+    for sop in daily_sops:
+        for step in sop.get("steps", []):
+            task_key = f"{sop['sop_code']}_{step['step_no']}"
+            completion = next((c for c in completions if f"{c['sop_code']}_{c['step_no']}" == task_key), None)
+            tasks.append({
+                "sop_code": sop["sop_code"],
+                "sop_title": sop["title"],
+                "step_no": step["step_no"],
+                "step_title": step["step_title"],
+                "step_description": step["step_description"],
+                "is_completed": task_key in completion_keys,
+                "completed_at": completion["completed_at"].isoformat() if completion else None,
+                "completed_by": completion["employee_id"] if completion else None,
+                "notes": completion.get("notes") if completion else None
+            })
+    
+    return {
+        "date": today.isoformat(),
+        "employee_id": employee_id,
+        "tasks": tasks,
+        "total_tasks": len(tasks),
+        "completed_tasks": len([t for t in tasks if t["is_completed"]])
+    }
+
+@api_router.post("/sops/daily-tasks/complete")
+async def complete_daily_task(data: DailyTaskComplete):
+    """Mark a daily task as complete"""
+    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    # Check if already completed today
+    existing = await db.sop_daily_completions.find_one({
+        "employee_id": data.employee_id,
+        "sop_code": data.sop_code,
+        "step_no": data.step_no,
+        "completed_date": {"$gte": today}
+    })
+    
+    if existing:
+        return {"message": "Task already completed today", "already_completed": True}
+    
+    # Record completion
+    completion = {
+        "employee_id": data.employee_id,
+        "sop_code": data.sop_code,
+        "step_no": data.step_no,
+        "notes": data.notes,
+        "completed_at": datetime.utcnow(),
+        "completed_date": today
+    }
+    await db.sop_daily_completions.insert_one(completion)
+    
+    return {"message": "Task completed successfully", "completed_at": completion["completed_at"].isoformat()}
+
+@api_router.delete("/sops/daily-tasks/uncomplete")
+async def uncomplete_daily_task(employee_id: str, sop_code: str, step_no: int):
+    """Undo a daily task completion (uncheck)"""
+    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    result = await db.sop_daily_completions.delete_one({
+        "employee_id": employee_id,
+        "sop_code": sop_code,
+        "step_no": step_no,
+        "completed_date": {"$gte": today}
+    })
+    
+    if result.deleted_count == 0:
+        return {"message": "Task was not completed", "was_completed": False}
+    
+    return {"message": "Task uncompleted successfully"}
+
+@api_router.get("/sops/daily-tasks/stats/{employee_id}")
+async def get_daily_task_stats(employee_id: str):
+    """Get today's task completion stats for dashboard pie chart"""
+    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    # Get employee info
+    employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not employee:
+        return {"total_tasks": 0, "completed_tasks": 0, "completion_percentage": 0}
+    
+    user_role = employee.get("role", "employee")
+    
+    # Get acknowledged SOPs with daily checklist
+    acknowledged_sops = await db.sop_acknowledgments.find(
+        {"employee_id": employee_id},
+        {"_id": 0, "sop_code": 1}
+    ).to_list(1000)
+    acknowledged_codes = [ack["sop_code"] for ack in acknowledged_sops]
+    
+    daily_sops = await db.sops.find(
+        {
+            "sop_code": {"$in": acknowledged_codes},
+            "status": "active",
+            "requires_daily_checklist": True,
+            "roles_applicable": {"$in": [user_role, "all"]}
+        },
+        {"_id": 0, "sop_code": 1, "steps": 1}
+    ).to_list(100)
+    
+    # Count total tasks
+    total_tasks = sum(len(sop.get("steps", [])) for sop in daily_sops)
+    
+    # Count today's completions
+    completed_tasks = await db.sop_daily_completions.count_documents({
+        "employee_id": employee_id,
+        "completed_date": {"$gte": today}
+    })
+    
+    completion_percentage = round((completed_tasks / total_tasks * 100) if total_tasks > 0 else 0)
+    
+    return {
+        "date": today.isoformat(),
+        "total_tasks": total_tasks,
+        "completed_tasks": completed_tasks,
+        "pending_tasks": total_tasks - completed_tasks,
+        "completion_percentage": completion_percentage,
+        "is_complete": completed_tasks >= total_tasks and total_tasks > 0
+    }
+
+@api_router.get("/sops/daily-tasks/report")
+async def get_daily_tasks_report(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    employee_id: Optional[str] = None,
+    branch_id: Optional[str] = None
+):
+    """Get daily tasks completion report for HR/Admin - monthly view"""
+    # Default to current month if no dates provided
+    if not start_date:
+        today = datetime.utcnow()
+        start_date = today.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    if not end_date:
+        today = datetime.utcnow()
+        # Last day of current month
+        next_month = today.replace(day=28) + timedelta(days=4)
+        end_date = (next_month - timedelta(days=next_month.day)).replace(hour=23, minute=59, second=59).isoformat()
+    
+    start = datetime.fromisoformat(start_date.replace('Z', '+00:00').replace('+00:00', ''))
+    end = datetime.fromisoformat(end_date.replace('Z', '+00:00').replace('+00:00', ''))
+    
+    # Build query for completions
+    query = {
+        "completed_date": {"$gte": start, "$lte": end}
+    }
+    if employee_id:
+        query["employee_id"] = employee_id
+    
+    # Get all completions in date range
+    completions = await db.sop_daily_completions.find(query, {"_id": 0}).to_list(10000)
+    
+    # Get users for filtering by branch
+    users_query = {}
+    if branch_id:
+        users_query["branch_id"] = branch_id
+    users = await db.users.find(users_query, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1}).to_list(1000)
+    user_map = {u["employee_id"]: u for u in users}
+    
+    if branch_id:
+        valid_employees = set(user_map.keys())
+        completions = [c for c in completions if c["employee_id"] in valid_employees]
+    
+    # Aggregate by date and employee
+    daily_stats = {}
+    for comp in completions:
+        date_key = comp["completed_date"].strftime("%Y-%m-%d")
+        emp_id = comp["employee_id"]
+        
+        if date_key not in daily_stats:
+            daily_stats[date_key] = {}
+        if emp_id not in daily_stats[date_key]:
+            daily_stats[date_key][emp_id] = {"completed": 0, "user": user_map.get(emp_id, {"name": emp_id})}
+        
+        daily_stats[date_key][emp_id]["completed"] += 1
+    
+    # Format report
+    report = []
+    for date_key in sorted(daily_stats.keys(), reverse=True):
+        day_data = {
+            "date": date_key,
+            "employees": []
+        }
+        for emp_id, data in daily_stats[date_key].items():
+            day_data["employees"].append({
+                "employee_id": emp_id,
+                "name": data["user"].get("name", emp_id),
+                "role": data["user"].get("role", ""),
+                "branch_id": data["user"].get("branch_id", ""),
+                "tasks_completed": data["completed"]
+            })
+        report.append(day_data)
+    
+    return {
+        "start_date": start_date,
+        "end_date": end_date,
+        "total_completions": len(completions),
+        "report": report
+    }
+
+@api_router.get("/sops/with-daily-checklist")
+async def get_sops_with_daily_checklist():
+    """Get all SOPs that have daily checklist enabled (for HR to manage)"""
+    sops = await db.sops.find(
+        {"requires_daily_checklist": True},
+        {"_id": 0, "sop_code": 1, "title": 1, "category": 1, "roles_applicable": 1}
+    ).to_list(100)
+    return sops
+
+@api_router.put("/sops/{sop_code}/toggle-daily-checklist")
+async def toggle_daily_checklist(sop_code: str, enable: bool = True):
+    """Enable or disable daily checklist for an SOP (HR/Admin only)"""
+    result = await db.sops.update_one(
+        {"sop_code": sop_code},
+        {"$set": {"requires_daily_checklist": enable, "updated_at": datetime.utcnow()}}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    
+    return {"message": f"Daily checklist {'enabled' if enable else 'disabled'} for {sop_code}"}
 
 
 # Serve the web portal

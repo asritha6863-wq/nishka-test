@@ -306,6 +306,18 @@ export default function Home() {
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
   const [myIncentives, setMyIncentives] = useState<any>(null);
   const [sopStatus, setSopStatus] = useState<any>(null);
+  const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
+
+  // Load daily task stats
+  const loadDailyTaskStats = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const response = await api.get(`/sops/daily-tasks/stats/${user.employee_id}`);
+      setDailyTaskStats(response.data);
+    } catch (error) {
+      console.error('Failed to load daily task stats:', error);
+    }
+  }, [user?.employee_id]);
 
   // Load SOP completion status
   const loadSopStatus = useCallback(async () => {
@@ -357,7 +369,8 @@ export default function Home() {
     loadModulePermissions();
     loadMyIncentives();
     loadSopStatus();
-  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus]);
+    loadDailyTaskStats();
+  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats]);
 
   // Filter modules based on permissions
   const getFilteredModules = () => {
@@ -666,6 +679,71 @@ export default function Home() {
               ))}
           </View>
         </View>
+
+        {/* Daily Tasks Widget - For employees with daily SOPs */}
+        {dailyTaskStats && dailyTaskStats.total_tasks > 0 && (
+          <TouchableOpacity 
+            style={styles.section}
+            onPress={() => router.push('/(tabs)/tasks')}
+            activeOpacity={0.8}
+            testID="daily-tasks-widget"
+          >
+            <Text style={styles.sectionTitle}>✅ Today's Tasks</Text>
+            <View style={styles.dailyTasksWidget}>
+              {/* Progress Circle and Stats */}
+              <View style={styles.dailyTasksHeader}>
+                <View style={[
+                  styles.dailyTasksCircle,
+                  dailyTaskStats.is_complete && styles.dailyTasksCircleComplete
+                ]}>
+                  <Text style={[
+                    styles.dailyTasksPercent,
+                    dailyTaskStats.is_complete && styles.dailyTasksPercentComplete
+                  ]}>
+                    {dailyTaskStats.completion_percentage}%
+                  </Text>
+                </View>
+                <View style={styles.dailyTasksStats}>
+                  <View style={styles.dailyTasksStatRow}>
+                    <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
+                    <Text style={styles.dailyTasksStatValue}>{dailyTaskStats.completed_tasks}</Text>
+                    <Text style={styles.dailyTasksStatLabel}>done</Text>
+                  </View>
+                  <View style={styles.dailyTasksStatRow}>
+                    <Ionicons name="time-outline" size={18} color={Colors.warning} />
+                    <Text style={styles.dailyTasksStatValue}>{dailyTaskStats.pending_tasks}</Text>
+                    <Text style={styles.dailyTasksStatLabel}>pending</Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Progress Bar */}
+              <View style={styles.dailyTasksProgressBar}>
+                <View 
+                  style={[
+                    styles.dailyTasksProgressFill, 
+                    { 
+                      width: `${dailyTaskStats.completion_percentage}%`,
+                      backgroundColor: dailyTaskStats.is_complete ? Colors.success : Colors.primary
+                    }
+                  ]} 
+                />
+              </View>
+
+              {/* Complete Banner */}
+              {dailyTaskStats.is_complete ? (
+                <View style={styles.dailyTasksCompleteBanner}>
+                  <Ionicons name="trophy" size={16} color="#FFD700" />
+                  <Text style={styles.dailyTasksCompleteText}>All tasks completed!</Text>
+                </View>
+              ) : (
+                <View style={styles.dailyTasksTapHint}>
+                  <Text style={styles.dailyTasksTapHintText}>Tap to complete your tasks →</Text>
+                </View>
+              )}
+            </View>
+          </TouchableOpacity>
+        )}
 
         {/* SOP Compliance Tracker - For all users */}
         {sopStatus && sopStatus.total_applicable > 0 && (
@@ -2601,6 +2679,95 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   sopTrackerTapHintText: {
+    fontSize: 11,
+    color: Colors.primary,
+    fontWeight: '500',
+  },
+  // Daily Tasks Widget Styles
+  dailyTasksWidget: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  dailyTasksHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  dailyTasksCircle: {
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    backgroundColor: Colors.primary + '15',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+    borderWidth: 4,
+    borderColor: Colors.primary,
+  },
+  dailyTasksCircleComplete: {
+    backgroundColor: Colors.success + '15',
+    borderColor: Colors.success,
+  },
+  dailyTasksPercent: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  dailyTasksPercentComplete: {
+    color: Colors.success,
+  },
+  dailyTasksStats: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  dailyTasksStatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dailyTasksStatValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  dailyTasksStatLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  dailyTasksProgressBar: {
+    height: 8,
+    backgroundColor: Colors.border,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginBottom: 12,
+  },
+  dailyTasksProgressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  dailyTasksCompleteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.success + '15',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  dailyTasksCompleteText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.success,
+  },
+  dailyTasksTapHint: {
+    alignItems: 'center',
+  },
+  dailyTasksTapHintText: {
     fontSize: 11,
     color: Colors.primary,
     fontWeight: '500',
