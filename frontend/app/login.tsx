@@ -11,12 +11,68 @@ import {
   Alert,
   ActivityIndicator,
   Image,
+  Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { authAPI, checkServerHealth } from '../services/api';
+import { authAPI, checkServerHealth, api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
+
+// Password strength indicator component
+const PasswordStrengthIndicator = ({ password }: { password: string }) => {
+  const checks = {
+    length: password.length >= 8,
+    uppercase: /[A-Z]/.test(password),
+    lowercase: /[a-z]/.test(password),
+    number: /\d/.test(password),
+    special: /[!@#$%^&*()_+\-=\[\]{}|;:,.<>?]/.test(password),
+  };
+  
+  const passedCount = Object.values(checks).filter(Boolean).length;
+  const strength = passedCount <= 2 ? 'weak' : passedCount <= 4 ? 'medium' : 'strong';
+  const strengthColor = strength === 'weak' ? '#dc2626' : strength === 'medium' ? '#f59e0b' : '#10b981';
+  
+  return (
+    <View style={strengthStyles.container}>
+      <View style={strengthStyles.barContainer}>
+        <View style={[strengthStyles.bar, { backgroundColor: passedCount >= 1 ? strengthColor : '#e5e7eb' }]} />
+        <View style={[strengthStyles.bar, { backgroundColor: passedCount >= 3 ? strengthColor : '#e5e7eb' }]} />
+        <View style={[strengthStyles.bar, { backgroundColor: passedCount >= 5 ? strengthColor : '#e5e7eb' }]} />
+      </View>
+      <Text style={[strengthStyles.label, { color: strengthColor }]}>
+        {strength.charAt(0).toUpperCase() + strength.slice(1)}
+      </Text>
+      <View style={strengthStyles.checkList}>
+        <Text style={[strengthStyles.check, checks.length && strengthStyles.checkPassed]}>
+          {checks.length ? '✓' : '○'} At least 8 characters
+        </Text>
+        <Text style={[strengthStyles.check, checks.uppercase && strengthStyles.checkPassed]}>
+          {checks.uppercase ? '✓' : '○'} One uppercase letter
+        </Text>
+        <Text style={[strengthStyles.check, checks.lowercase && strengthStyles.checkPassed]}>
+          {checks.lowercase ? '✓' : '○'} One lowercase letter
+        </Text>
+        <Text style={[strengthStyles.check, checks.number && strengthStyles.checkPassed]}>
+          {checks.number ? '✓' : '○'} One number
+        </Text>
+        <Text style={[strengthStyles.check, checks.special && strengthStyles.checkPassed]}>
+          {checks.special ? '✓' : '○'} One special character (!@#$%^&*)
+        </Text>
+      </View>
+    </View>
+  );
+};
+
+const strengthStyles = StyleSheet.create({
+  container: { marginTop: 8 },
+  barContainer: { flexDirection: 'row', gap: 4, marginBottom: 4 },
+  bar: { flex: 1, height: 4, borderRadius: 2 },
+  label: { fontSize: 12, fontWeight: '600', marginBottom: 8 },
+  checkList: { gap: 2 },
+  check: { fontSize: 11, color: '#9ca3af' },
+  checkPassed: { color: '#10b981' },
+});
 
 export default function Login() {
   const router = useRouter();
@@ -28,6 +84,14 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [errorMessage, setErrorMessage] = useState('');
+  
+  // Password change modal state
+  const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
+  const [pendingUser, setPendingUser] = useState<any>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
 
   // Check server status on mount
   useEffect(() => {
@@ -63,6 +127,15 @@ export default function Login() {
       resetLogoutFlag();
       
       const response = await authAPI.login(employeeId, password);
+      
+      // Check if password change is required
+      if (response.data.must_change_password) {
+        setPendingUser(response.data.user);
+        setShowPasswordChangeModal(true);
+        setLoading(false);
+        return;
+      }
+      
       await setUser(response.data.user);
       console.log('Login: Success, navigating to tabs...');
       router.replace('/(tabs)');
@@ -84,6 +157,57 @@ export default function Login() {
       setErrorMessage(message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePasswordChange = async () => {
+    setPasswordError('');
+    
+    if (!newPassword || !confirmPassword) {
+      setPasswordError('Please fill in all fields');
+      return;
+    }
+    
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match');
+      return;
+    }
+    
+    // Validate password strength
+    const checks = {
+      length: newPassword.length >= 8,
+      uppercase: /[A-Z]/.test(newPassword),
+      lowercase: /[a-z]/.test(newPassword),
+      number: /\d/.test(newPassword),
+      special: /[!@#$%^&*()_+\-=\[\]{}|;:,.<>?]/.test(newPassword),
+    };
+    
+    if (!Object.values(checks).every(Boolean)) {
+      setPasswordError('Password does not meet all requirements');
+      return;
+    }
+    
+    setChangingPassword(true);
+    try {
+      await api.post('/password/change', {
+        employee_id: pendingUser.employee_id,
+        new_password: newPassword
+      });
+      
+      // Password changed successfully, complete login
+      await setUser(pendingUser);
+      setShowPasswordChangeModal(false);
+      router.replace('/(tabs)');
+    } catch (error: any) {
+      console.error('Password change error:', error);
+      const detail = error.response?.data?.detail;
+      if (typeof detail === 'object' && detail.errors) {
+        setPasswordError(detail.errors.join(', '));
+      } else {
+        setPasswordError(detail || 'Failed to change password');
+      }
+    } finally {
+      setChangingPassword(false);
     }
   };
 
@@ -134,7 +258,7 @@ export default function Login() {
                 </>
               ) : (
                 <>
-                  <Text style={styles.statusText}>⚠️ Server offline</Text>
+                  <Text style={styles.statusText}>Server offline</Text>
                   <TouchableOpacity onPress={retryConnection} style={styles.retryBtn}>
                     <Text style={styles.retryBtnText}>Retry</Text>
                   </TouchableOpacity>
@@ -210,6 +334,81 @@ export default function Login() {
           <Text style={styles.footer}>© 2026 Nishka</Text>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Password Change Modal */}
+      <Modal
+        visible={showPasswordChangeModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => {}}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>🔐 Change Password Required</Text>
+              <Text style={styles.modalSubtitle}>
+                Your password has been reset. Please create a new password to continue.
+              </Text>
+            </View>
+
+            {passwordError ? (
+              <View style={styles.errorBanner}>
+                <Text style={styles.errorText}>{passwordError}</Text>
+              </View>
+            ) : null}
+
+            <View style={styles.modalForm}>
+              <Text style={styles.inputLabel}>New Password</Text>
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputIcon}>🔑</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter new password"
+                  placeholderTextColor={Colors.textDisabled}
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  secureTextEntry
+                  editable={!changingPassword}
+                />
+              </View>
+              
+              {newPassword.length > 0 && (
+                <PasswordStrengthIndicator password={newPassword} />
+              )}
+
+              <Text style={[styles.inputLabel, { marginTop: 16 }]}>Confirm Password</Text>
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputIcon}>🔑</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Confirm new password"
+                  placeholderTextColor={Colors.textDisabled}
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  secureTextEntry
+                  editable={!changingPassword}
+                />
+              </View>
+              
+              {confirmPassword.length > 0 && newPassword !== confirmPassword && (
+                <Text style={styles.mismatchError}>Passwords do not match</Text>
+              )}
+
+              <TouchableOpacity
+                style={[styles.loginButton, changingPassword && styles.loginButtonDisabled]}
+                onPress={handlePasswordChange}
+                disabled={changingPassword}
+              >
+                {changingPassword ? (
+                  <ActivityIndicator color={Colors.white} />
+                ) : (
+                  <Text style={styles.loginButtonText}>Set New Password</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -333,6 +532,12 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     fontSize: 16,
   },
+  inputLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+  },
   loginButton: {
     backgroundColor: Colors.primary,
     height: 56,
@@ -362,5 +567,50 @@ const styles = StyleSheet.create({
     color: Colors.textDisabled,
     marginTop: 32,
     fontSize: 12,
+  },
+  // Modal styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalContent: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  modalHeader: {
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 8,
+    lineHeight: 20,
+  },
+  modalForm: {
+    width: '100%',
+  },
+  mismatchError: {
+    fontSize: 12,
+    color: '#dc2626',
+    marginTop: 4,
   },
 });

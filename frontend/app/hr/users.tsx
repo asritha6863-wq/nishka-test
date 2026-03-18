@@ -15,10 +15,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useNavigation } from 'expo-router';
-import { userAPI, branchAPI, departmentsAPI } from '../../services/api';
+import { userAPI, branchAPI, departmentsAPI, api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
+import { useAuthStore } from '../../store/authStore';
 
 interface User {
   id: string;
@@ -40,6 +41,7 @@ interface User {
 export default function ManageUsers() {
   const router = useRouter();
   const navigation = useNavigation();
+  const currentUser = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -74,6 +76,12 @@ export default function ManageUsers() {
   const [branchModalVisible, setBranchModalVisible] = useState(false);
   const [branchAssignUser, setBranchAssignUser] = useState<User | null>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+  
+  // Password Reset Modal State
+  const [passwordResetModalVisible, setPasswordResetModalVisible] = useState(false);
+  const [resetUser, setResetUser] = useState<User | null>(null);
+  const [resettingPassword, setResettingPassword] = useState(false);
+  const [tempPassword, setTempPassword] = useState<string | null>(null);
   
   // Reference data
   const [departments, setDepartments] = useState<string[]>([]);
@@ -376,6 +384,37 @@ export default function ManageUsers() {
     }
   };
 
+  const handleResetPassword = async () => {
+    if (!resetUser || !currentUser) return;
+    
+    setResettingPassword(true);
+    try {
+      const response = await api.post('/password/reset', {
+        employee_id: resetUser.employee_id,
+        reset_by: currentUser.employee_id
+      });
+      
+      setTempPassword(response.data.temporary_password);
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to reset password');
+      setPasswordResetModalVisible(false);
+    } finally {
+      setResettingPassword(false);
+    }
+  };
+
+  const openPasswordResetModal = (user: User) => {
+    setResetUser(user);
+    setTempPassword(null);
+    setPasswordResetModalVisible(true);
+  };
+
+  const closePasswordResetModal = () => {
+    setPasswordResetModalVisible(false);
+    setResetUser(null);
+    setTempPassword(null);
+  };
+
   const getRoleColor = (role: string) => {
     switch (role) {
       case 'chairman': return '#FFD700';
@@ -527,6 +566,13 @@ export default function ManageUsers() {
                 onPress={() => openEditModal(user)}
               >
                 <Text style={{ fontSize: 18, color: Colors.primary }}>✏️</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.actionBtnKey]}
+                onPress={() => openPasswordResetModal(user)}
+                data-testid={`password-reset-btn-${user.employee_id}`}
+              >
+                <Ionicons name="key-outline" size={18} color="#f59e0b" />
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.actionBtn, styles.actionBtnDanger]}
@@ -985,6 +1031,115 @@ export default function ManageUsers() {
                 )}
               </TouchableOpacity>
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Password Reset Modal */}
+      <Modal
+        visible={passwordResetModalVisible}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={closePasswordResetModal}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxWidth: 400 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Reset Password</Text>
+              <TouchableOpacity onPress={closePasswordResetModal}>
+                <Text style={{ fontSize: 24 }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            
+            <View style={{ padding: 16 }}>
+              {/* User Info */}
+              <View style={styles.branchModalUserInfo}>
+                <Ionicons name="person-circle-outline" size={40} color={Colors.primary} />
+                <View style={{ marginLeft: 12, flex: 1 }}>
+                  <Text style={styles.branchModalUserName}>{resetUser?.name}</Text>
+                  <Text style={styles.branchModalUserId}>{resetUser?.employee_id}</Text>
+                </View>
+              </View>
+              
+              {tempPassword ? (
+                // Show temporary password
+                <View>
+                  <View style={styles.successBanner}>
+                    <Ionicons name="checkmark-circle" size={24} color="#10b981" />
+                    <Text style={styles.successText}>Password reset successfully!</Text>
+                  </View>
+                  
+                  <Text style={styles.label}>Temporary Password</Text>
+                  <View style={styles.tempPasswordBox}>
+                    <Text style={styles.tempPasswordText} selectable>{tempPassword}</Text>
+                    <TouchableOpacity 
+                      onPress={() => {
+                        if (Platform.OS === 'web' && navigator.clipboard) {
+                          navigator.clipboard.writeText(tempPassword);
+                          Alert.alert('Copied', 'Password copied to clipboard');
+                        }
+                      }}
+                      style={styles.copyButton}
+                    >
+                      <Ionicons name="copy-outline" size={20} color={Colors.primary} />
+                    </TouchableOpacity>
+                  </View>
+                  
+                  <View style={styles.warningBox}>
+                    <Ionicons name="warning" size={18} color="#f59e0b" />
+                    <Text style={styles.warningText}>
+                      Please share this password securely with the employee. They will be required to change it on their next login.
+                    </Text>
+                  </View>
+                  
+                  <TouchableOpacity
+                    style={styles.saveButton}
+                    onPress={closePasswordResetModal}
+                  >
+                    <Text style={styles.saveButtonText}>Done</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                // Confirm reset
+                <View>
+                  <View style={styles.warningBox}>
+                    <Ionicons name="warning" size={18} color="#f59e0b" />
+                    <Text style={styles.warningText}>
+                      This will generate a new temporary password for {resetUser?.name}. They will be required to change it on their next login.
+                    </Text>
+                  </View>
+                  
+                  <View style={styles.passwordRequirements}>
+                    <Text style={styles.passwordReqTitle}>New password requirements:</Text>
+                    <Text style={styles.passwordReqItem}>• At least 8 characters</Text>
+                    <Text style={styles.passwordReqItem}>• One uppercase letter (A-Z)</Text>
+                    <Text style={styles.passwordReqItem}>• One lowercase letter (a-z)</Text>
+                    <Text style={styles.passwordReqItem}>• One number (0-9)</Text>
+                    <Text style={styles.passwordReqItem}>• One special character (!@#$%^&*)</Text>
+                  </View>
+                  
+                  <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
+                    <TouchableOpacity
+                      style={[styles.cancelButton, { flex: 1 }]}
+                      onPress={closePasswordResetModal}
+                    >
+                      <Text style={styles.cancelButtonText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.saveButton, { flex: 1, backgroundColor: '#f59e0b' }, resettingPassword && { opacity: 0.6 }]}
+                      onPress={handleResetPassword}
+                      disabled={resettingPassword}
+                    >
+                      {resettingPassword ? (
+                        <ActivityIndicator size="small" color="#FFF" />
+                      ) : (
+                        <Text style={styles.saveButtonText}>Reset Password</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+            </View>
           </View>
         </View>
       </Modal>
@@ -1510,5 +1665,92 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.primary,
     flex: 1,
+  },
+  // Password Reset Modal Styles
+  actionBtnKey: {
+    backgroundColor: '#fef3c7',
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#d1fae5',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    gap: 8,
+  },
+  successText: {
+    color: '#10b981',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  tempPasswordBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f3f4f6',
+    padding: 16,
+    borderRadius: 8,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+  },
+  tempPasswordText: {
+    flex: 1,
+    fontSize: 18,
+    fontFamily: Platform.OS === 'web' ? 'monospace' : 'Courier',
+    fontWeight: '600',
+    color: '#1f2937',
+    letterSpacing: 1,
+  },
+  copyButton: {
+    padding: 8,
+    backgroundColor: Colors.primary + '15',
+    borderRadius: 6,
+  },
+  warningBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#fef3c7',
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 16,
+    gap: 8,
+  },
+  warningText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#92400e',
+    lineHeight: 18,
+  },
+  passwordRequirements: {
+    backgroundColor: '#f9fafb',
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 16,
+  },
+  passwordReqTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#374151',
+    marginBottom: 8,
+  },
+  passwordReqItem: {
+    fontSize: 12,
+    color: '#6b7280',
+    marginLeft: 4,
+    marginBottom: 4,
+  },
+  cancelButton: {
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    backgroundColor: '#f3f4f6',
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+  },
+  cancelButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
   },
 });

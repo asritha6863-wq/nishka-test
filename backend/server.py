@@ -685,6 +685,57 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
+import re
+import secrets
+import string
+
+def validate_password_strength(password: str) -> dict:
+    """
+    Validate password strength - Strong requirements:
+    - Minimum 8 characters
+    - At least 1 uppercase letter
+    - At least 1 lowercase letter
+    - At least 1 number
+    - At least 1 special character (!@#$%^&*()_+-=[]{}|;:,.<>?)
+    """
+    errors = []
+    
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters long")
+    if not re.search(r'[A-Z]', password):
+        errors.append("Password must contain at least 1 uppercase letter")
+    if not re.search(r'[a-z]', password):
+        errors.append("Password must contain at least 1 lowercase letter")
+    if not re.search(r'\d', password):
+        errors.append("Password must contain at least 1 number")
+    if not re.search(r'[!@#$%^&*()_+\-=\[\]{}|;:,.<>?]', password):
+        errors.append("Password must contain at least 1 special character (!@#$%^&*()_+-=[]{}|;:,.<>?)")
+    
+    return {
+        "is_valid": len(errors) == 0,
+        "errors": errors,
+        "strength": "strong" if len(errors) == 0 else ("medium" if len(errors) <= 2 else "weak")
+    }
+
+def generate_temporary_password() -> str:
+    """Generate a secure temporary password that meets all requirements"""
+    # Ensure at least one of each required character type
+    uppercase = secrets.choice(string.ascii_uppercase)
+    lowercase = secrets.choice(string.ascii_lowercase)
+    digit = secrets.choice(string.digits)
+    special = secrets.choice('!@#$%^&*()_+-=')
+    
+    # Fill remaining with random characters
+    remaining_length = 8  # Total 12 characters
+    all_chars = string.ascii_letters + string.digits + '!@#$%^&*()_+-='
+    remaining = ''.join(secrets.choice(all_chars) for _ in range(remaining_length))
+    
+    # Combine and shuffle
+    password_list = list(uppercase + lowercase + digit + special + remaining)
+    secrets.SystemRandom().shuffle(password_list)
+    
+    return ''.join(password_list)
+
 def calculate_advanced_score(question: Dict, target_value: float, achieved_value: float) -> Dict:
     """
     Calculate score based on question type and scoring rules
@@ -886,7 +937,14 @@ async def login(credentials: UserLogin):
     user.pop("_id")
     user.pop("password")
     
-    return {"user": user, "message": "Login successful"}
+    # Include must_change_password flag in response
+    must_change = user.get("must_change_password", False)
+    
+    return {
+        "user": user, 
+        "message": "Login successful",
+        "must_change_password": must_change
+    }
 
 # ============ Module Permission Routes ============
 
@@ -2134,6 +2192,102 @@ async def delete_user(employee_id: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
     return {"message": "User deleted successfully"}
+
+# ============ Password Management APIs ============
+
+class PasswordResetRequest(BaseModel):
+    employee_id: str
+    reset_by: str  # Employee ID of admin performing reset
+
+class PasswordChangeRequest(BaseModel):
+    employee_id: str
+    current_password: Optional[str] = None  # Optional for forced reset
+    new_password: str
+
+class PasswordValidateRequest(BaseModel):
+    password: str
+
+@api_router.post("/password/validate")
+async def validate_password(request: PasswordValidateRequest):
+    """Validate password strength without saving"""
+    result = validate_password_strength(request.password)
+    return result
+
+@api_router.post("/password/reset")
+async def reset_user_password(request: PasswordResetRequest):
+    """Admin resets a user's password - generates temporary password"""
+    # Verify the user exists
+    user = await db.users.find_one({"employee_id": request.employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Verify the admin has permission (hr, coo, superadmin)
+    admin = await db.users.find_one({"employee_id": request.reset_by})
+    if not admin or admin.get("role") not in ["hr", "coo", "superadmin"]:
+        raise HTTPException(status_code=403, detail="Only HR, COO, or SuperAdmin can reset passwords")
+    
+    # Generate temporary password
+    temp_password = generate_temporary_password()
+    
+    # Update user with new password and force change flag
+    await db.users.update_one(
+        {"employee_id": request.employee_id},
+        {
+            "$set": {
+                "password": hash_password(temp_password),
+                "must_change_password": True,
+                "password_reset_at": datetime.utcnow(),
+                "password_reset_by": request.reset_by
+            }
+        }
+    )
+    
+    return {
+        "success": True,
+        "message": f"Password reset for {request.employee_id}",
+        "temporary_password": temp_password,
+        "note": "User must change password on next login"
+    }
+
+@api_router.post("/password/change")
+async def change_password(request: PasswordChangeRequest):
+    """User changes their own password"""
+    user = await db.users.find_one({"employee_id": request.employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # If not a forced reset, verify current password
+    must_change = user.get("must_change_password", False)
+    if not must_change:
+        if not request.current_password:
+            raise HTTPException(status_code=400, detail="Current password is required")
+        if not verify_password(request.current_password, user["password"]):
+            raise HTTPException(status_code=401, detail="Current password is incorrect")
+    
+    # Validate new password strength
+    validation = validate_password_strength(request.new_password)
+    if not validation["is_valid"]:
+        raise HTTPException(
+            status_code=400, 
+            detail={"message": "Password does not meet requirements", "errors": validation["errors"]}
+        )
+    
+    # Update password and clear the force change flag
+    await db.users.update_one(
+        {"employee_id": request.employee_id},
+        {
+            "$set": {
+                "password": hash_password(request.new_password),
+                "must_change_password": False,
+                "password_changed_at": datetime.utcnow()
+            }
+        }
+    )
+    
+    return {
+        "success": True,
+        "message": "Password changed successfully"
+    }
 
 @api_router.get("/users/branch/{branch_id}")
 async def get_branch_users(branch_id: str):
