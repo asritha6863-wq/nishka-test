@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -57,10 +58,14 @@ const COUNTRIES = ['Global', 'UAE', 'India'];
 const ROLES = ['employee', 'manager', 'director', 'hr', 'coo', 'hod'];
 
 const STATUSES = [
-  { key: 'draft', label: 'Draft' },
-  { key: 'active', label: 'Active' },
-  { key: 'archived', label: 'Archived' },
+  { key: 'draft', label: 'Draft', color: '#9ca3af' },
+  { key: 'pending_approval', label: 'Pending Approval', color: '#f59e0b' },
+  { key: 'active', label: 'Active', color: '#10b981' },
+  { key: 'rejected', label: 'Rejected', color: '#ef4444' },
+  { key: 'archived', label: 'Archived', color: '#6b7280' },
 ];
+
+const APPROVER_ROLES = ['coo', 'chairman', 'director'];
 
 export default function SOPEditPage() {
   const router = useRouter();
@@ -71,6 +76,10 @@ export default function SOPEditPage() {
   
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
+  const [submittingForApproval, setSubmittingForApproval] = useState(false);
+  const [approvers, setApprovers] = useState<any[]>([]);
+  const [selectedApprover, setSelectedApprover] = useState<string>('');
+  const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [form, setForm] = useState<SOPForm>({
     sop_code: '',
     title: '',
@@ -83,17 +92,32 @@ export default function SOPEditPage() {
     status: 'draft',
     version: '1.0',
   });
+  const [sopDetails, setSOPDetails] = useState<any>(null); // Full SOP data including approval info
 
   useEffect(() => {
     if (isEditing) {
       loadSOP();
     }
+    loadApprovers();
   }, [params.sop_code]);
+
+  const loadApprovers = async () => {
+    try {
+      const response = await api.get('/users');
+      const validApprovers = response.data.filter((u: any) => 
+        APPROVER_ROLES.includes(u.role)
+      );
+      setApprovers(validApprovers);
+    } catch (error) {
+      console.error('Failed to load approvers:', error);
+    }
+  };
 
   const loadSOP = async () => {
     try {
       const response = await api.get(`/sops/${params.sop_code}`);
       setForm(response.data);
+      setSOPDetails(response.data);
     } catch (error) {
       console.error('Failed to load SOP:', error);
       Alert.alert('Error', 'Failed to load SOP');
@@ -125,14 +149,19 @@ export default function SOPEditPage() {
     console.log('Saving SOP:', form.sop_code);
     setSaving(true);
     try {
+      const dataToSave = {
+        ...form,
+        created_by: user?.employee_id,
+      };
+      
       if (isEditing) {
-        await api.put(`/sops/${params.sop_code}`, form);
+        await api.put(`/sops/${params.sop_code}`, dataToSave);
         Alert.alert('Success', 'SOP updated successfully');
       } else {
         console.log('Creating new SOP...');
-        const response = await api.post('/sops', form);
+        const response = await api.post('/sops', dataToSave);
         console.log('SOP created:', response.data);
-        Alert.alert('Success', 'SOP created successfully');
+        Alert.alert('Success', 'SOP created successfully as Draft. Submit for approval when ready.');
       }
       // Use replace instead of back to navigate to SOPs list
       router.replace('/(tabs)/sops');
@@ -141,6 +170,30 @@ export default function SOPEditPage() {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to save SOP');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSubmitForApproval = async () => {
+    if (!selectedApprover) {
+      Alert.alert('Error', 'Please select an approver');
+      return;
+    }
+    
+    setSubmittingForApproval(true);
+    try {
+      await api.post('/sops/submit-for-approval', {
+        sop_code: form.sop_code,
+        approver_id: selectedApprover,
+        submitted_by: user?.employee_id
+      });
+      
+      Alert.alert('Success', 'SOP submitted for approval');
+      setShowApprovalModal(false);
+      router.replace('/(tabs)/sops');
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit for approval');
+    } finally {
+      setSubmittingForApproval(false);
     }
   };
 
@@ -489,14 +542,124 @@ export default function SOPEditPage() {
             <>
               <Ionicons name="checkmark-circle-outline" size={22} color={Colors.white} />
               <Text style={styles.saveButtonText}>
-                {isEditing ? 'Update SOP' : 'Create SOP'}
+                {isEditing ? 'Update SOP' : 'Save as Draft'}
               </Text>
             </>
           )}
         </TouchableOpacity>
 
+        {/* Submit for Approval Button - Only show for draft/rejected SOPs */}
+        {isEditing && (form.status === 'draft' || form.status === 'rejected') && (
+          <TouchableOpacity
+            style={styles.submitApprovalButton}
+            onPress={() => setShowApprovalModal(true)}
+          >
+            <Ionicons name="send-outline" size={20} color={Colors.white} />
+            <Text style={styles.submitApprovalButtonText}>Submit for Approval</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Approval Status Banner */}
+        {isEditing && sopDetails && (
+          <View style={[
+            styles.approvalBanner,
+            { backgroundColor: STATUSES.find(s => s.key === form.status)?.color + '20' || '#f3f4f6' }
+          ]}>
+            <View style={[
+              styles.approvalStatusDot,
+              { backgroundColor: STATUSES.find(s => s.key === form.status)?.color || '#9ca3af' }
+            ]} />
+            <View style={styles.approvalBannerContent}>
+              <Text style={styles.approvalStatusText}>
+                Status: {STATUSES.find(s => s.key === form.status)?.label || form.status}
+              </Text>
+              {sopDetails.approver_id && (
+                <Text style={styles.approvalInfo}>
+                  Approver: {approvers.find(a => a.employee_id === sopDetails.approver_id)?.name || sopDetails.approver_id}
+                </Text>
+              )}
+              {sopDetails.rejection_reason && (
+                <Text style={styles.rejectionReason}>
+                  Rejection reason: {sopDetails.rejection_reason}
+                </Text>
+              )}
+            </View>
+          </View>
+        )}
+
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Submit for Approval Modal */}
+      <Modal
+        visible={showApprovalModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setShowApprovalModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Submit for Approval</Text>
+              <TouchableOpacity onPress={() => setShowApprovalModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            
+            <View style={styles.modalBody}>
+              <Text style={styles.modalSubtitle}>
+                Select an approver for "{form.title}"
+              </Text>
+              
+              <Text style={styles.label}>Select Approver *</Text>
+              {approvers.length === 0 ? (
+                <Text style={styles.noApproversText}>No approvers available</Text>
+              ) : (
+                <View style={styles.approverList}>
+                  {approvers.map((approver) => (
+                    <TouchableOpacity
+                      key={approver.employee_id}
+                      style={[
+                        styles.approverOption,
+                        selectedApprover === approver.employee_id && styles.approverOptionSelected
+                      ]}
+                      onPress={() => setSelectedApprover(approver.employee_id)}
+                    >
+                      <View style={styles.approverInfo}>
+                        <Text style={styles.approverName}>{approver.name}</Text>
+                        <Text style={styles.approverRole}>{approver.role.toUpperCase()}</Text>
+                      </View>
+                      {selectedApprover === approver.employee_id && (
+                        <Ionicons name="checkmark-circle" size={22} color={Colors.primary} />
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+              
+              <View style={styles.modalButtons}>
+                <TouchableOpacity
+                  style={styles.modalCancelButton}
+                  onPress={() => setShowApprovalModal(false)}
+                >
+                  <Text style={styles.modalCancelButtonText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalSubmitButton, submittingForApproval && { opacity: 0.6 }]}
+                  onPress={handleSubmitForApproval}
+                  disabled={submittingForApproval || !selectedApprover}
+                >
+                  {submittingForApproval ? (
+                    <ActivityIndicator size="small" color={Colors.white} />
+                  ) : (
+                    <Text style={styles.modalSubmitButtonText}>Submit</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -715,5 +878,163 @@ const styles = StyleSheet.create({
     color: Colors.white,
     fontSize: 16,
     fontWeight: '600',
+  },
+  // Approval workflow styles
+  submitApprovalButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f59e0b',
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 8,
+    marginTop: 12,
+  },
+  submitApprovalButtonText: {
+    color: Colors.white,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  approvalBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 14,
+    borderRadius: 10,
+    marginTop: 16,
+    gap: 10,
+  },
+  approvalStatusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 4,
+  },
+  approvalBannerContent: {
+    flex: 1,
+  },
+  approvalStatusText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  approvalInfo: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  rejectionReason: {
+    fontSize: 12,
+    color: '#dc2626',
+    marginTop: 6,
+    fontStyle: 'italic',
+  },
+  // Modal styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    width: '100%',
+    maxWidth: 400,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  modalBody: {
+    padding: 16,
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 16,
+  },
+  noApproversText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontStyle: 'italic',
+    textAlign: 'center',
+    padding: 20,
+  },
+  approverList: {
+    gap: 8,
+    marginTop: 8,
+  },
+  approverOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.background,
+  },
+  approverOptionSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary + '10',
+  },
+  approverInfo: {
+    flex: 1,
+  },
+  approverName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  approverRole: {
+    fontSize: 12,
+    color: Colors.primary,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  modalCancelButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 10,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  modalCancelButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  modalSubmitButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 10,
+    backgroundColor: '#f59e0b',
+    alignItems: 'center',
+  },
+  modalSubmitButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.white,
   },
 });

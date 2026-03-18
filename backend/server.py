@@ -620,9 +620,15 @@ class SOPCreate(BaseModel):
     description: str
     steps: List[SOPStep] = []
     roles_applicable: List[str] = []
-    status: str = "active"  # draft, active, archived
+    status: str = "draft"  # draft, pending_approval, approved, rejected, active, archived
     version: str = "1.0"
     requires_daily_checklist: bool = False  # HR can enable this for daily task tracking
+    # Approval workflow fields
+    approver_id: Optional[str] = None  # COO, Chairman, or Director employee_id
+    created_by: Optional[str] = None  # HR employee_id who created
+    submitted_for_approval: bool = False
+    approval_comments: Optional[str] = None
+    rejection_reason: Optional[str] = None
 
 class SOPUpdate(BaseModel):
     title: Optional[str] = None
@@ -635,6 +641,20 @@ class SOPUpdate(BaseModel):
     status: Optional[str] = None
     version: Optional[str] = None
     requires_daily_checklist: Optional[bool] = None
+    approver_id: Optional[str] = None
+    approval_comments: Optional[str] = None
+    rejection_reason: Optional[str] = None
+
+class SOPSubmitForApproval(BaseModel):
+    sop_code: str
+    approver_id: str  # COO, Chairman, or Director employee_id
+    submitted_by: str  # HR employee_id
+
+class SOPApprovalAction(BaseModel):
+    sop_code: str
+    action: str  # "approve" or "reject"
+    approver_id: str
+    comments: Optional[str] = None
 
 class SOPAcknowledge(BaseModel):
     employee_id: str
@@ -2242,11 +2262,48 @@ async def reset_user_password(request: PasswordResetRequest):
         }
     )
     
+    # Create mock email record (for future Outlook integration)
+    email_record = {
+        "type": "password_reset",
+        "to_email": user.get("email"),
+        "to_name": user.get("name"),
+        "to_employee_id": request.employee_id,
+        "subject": "Nishka One - Your Password Has Been Reset",
+        "body": f"""
+Dear {user.get('name')},
+
+Your password for Nishka One has been reset by {admin.get('name')} ({admin.get('role').upper()}).
+
+Your temporary password is: {temp_password}
+
+Please log in using this temporary password. You will be required to create a new password upon login.
+
+Password Requirements:
+- At least 8 characters
+- At least 1 uppercase letter (A-Z)
+- At least 1 lowercase letter (a-z)
+- At least 1 number (0-9)
+- At least 1 special character (!@#$%^&*)
+
+If you did not request this reset, please contact HR immediately.
+
+Best regards,
+Nishka One System
+        """.strip(),
+        "status": "pending",  # pending, sent, failed
+        "created_at": datetime.utcnow(),
+        "created_by": request.reset_by,
+        "mock_email": True  # Flag indicating this is a mock email
+    }
+    await db.email_queue.insert_one(email_record)
+    
     return {
         "success": True,
         "message": f"Password reset for {request.employee_id}",
         "temporary_password": temp_password,
-        "note": "User must change password on next login"
+        "note": "User must change password on next login",
+        "email_queued": True,
+        "email_to": user.get("email")
     }
 
 @api_router.post("/password/change")
@@ -5662,6 +5719,131 @@ async def delete_sop(sop_code: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="SOP not found")
     return {"message": "SOP deleted successfully"}
+
+# ============ SOP Approval Workflow APIs ============
+
+@api_router.post("/sops/submit-for-approval")
+async def submit_sop_for_approval(data: SOPSubmitForApproval):
+    """Submit an SOP for approval - HR sends to COO/Chairman/Director"""
+    # Validate SOP exists
+    sop = await db.sops.find_one({"sop_code": data.sop_code})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    
+    # Validate approver exists and has right role
+    approver = await db.users.find_one({"employee_id": data.approver_id})
+    if not approver:
+        raise HTTPException(status_code=404, detail="Approver not found")
+    if approver.get("role") not in ["coo", "chairman", "director"]:
+        raise HTTPException(status_code=400, detail="Approver must be COO, Chairman, or Director")
+    
+    # Update SOP status
+    await db.sops.update_one(
+        {"sop_code": data.sop_code},
+        {"$set": {
+            "status": "pending_approval",
+            "approver_id": data.approver_id,
+            "submitted_by": data.submitted_by,
+            "submitted_at": datetime.utcnow(),
+            "submitted_for_approval": True,
+            "updated_at": datetime.utcnow()
+        }}
+    )
+    
+    # Create notification for approver
+    await db.notifications.insert_one({
+        "employee_id": data.approver_id,
+        "type": "sop_approval_request",
+        "title": "SOP Approval Required",
+        "message": f"SOP '{sop.get('title')}' ({data.sop_code}) requires your approval",
+        "data": {"sop_code": data.sop_code},
+        "read": False,
+        "created_at": datetime.utcnow()
+    })
+    
+    return {"message": "SOP submitted for approval", "approver_id": data.approver_id}
+
+@api_router.post("/sops/approval-action")
+async def process_sop_approval(data: SOPApprovalAction):
+    """Approve or reject an SOP"""
+    # Validate SOP exists
+    sop = await db.sops.find_one({"sop_code": data.sop_code})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    
+    # Validate this is the assigned approver
+    if sop.get("approver_id") != data.approver_id:
+        raise HTTPException(status_code=403, detail="You are not the assigned approver for this SOP")
+    
+    if sop.get("status") != "pending_approval":
+        raise HTTPException(status_code=400, detail="SOP is not pending approval")
+    
+    if data.action == "approve":
+        new_status = "active"
+        update_data = {
+            "status": new_status,
+            "approved_at": datetime.utcnow(),
+            "approved_by": data.approver_id,
+            "approval_comments": data.comments,
+            "updated_at": datetime.utcnow()
+        }
+        message = f"SOP '{sop.get('title')}' has been approved"
+    elif data.action == "reject":
+        new_status = "rejected"
+        update_data = {
+            "status": new_status,
+            "rejected_at": datetime.utcnow(),
+            "rejected_by": data.approver_id,
+            "rejection_reason": data.comments,
+            "updated_at": datetime.utcnow()
+        }
+        message = f"SOP '{sop.get('title')}' has been rejected"
+    else:
+        raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
+    
+    await db.sops.update_one(
+        {"sop_code": data.sop_code},
+        {"$set": update_data}
+    )
+    
+    # Notify the creator
+    if sop.get("created_by") or sop.get("submitted_by"):
+        notify_id = sop.get("created_by") or sop.get("submitted_by")
+        await db.notifications.insert_one({
+            "employee_id": notify_id,
+            "type": "sop_approval_result",
+            "title": f"SOP {data.action.capitalize()}d",
+            "message": message + (f". Reason: {data.comments}" if data.comments and data.action == "reject" else ""),
+            "data": {"sop_code": data.sop_code, "action": data.action},
+            "read": False,
+            "created_at": datetime.utcnow()
+        })
+    
+    return {"message": message, "status": new_status}
+
+@api_router.get("/sops/pending-approvals/{approver_id}")
+async def get_pending_sop_approvals(approver_id: str):
+    """Get all SOPs pending approval for a specific approver"""
+    pending = await db.sops.find(
+        {"approver_id": approver_id, "status": "pending_approval"},
+        {"_id": 0}
+    ).to_list(100)
+    return pending
+
+@api_router.get("/sops/my-drafts/{creator_id}")
+async def get_my_draft_sops(creator_id: str):
+    """Get all draft/rejected SOPs created by a specific user"""
+    drafts = await db.sops.find(
+        {
+            "$or": [
+                {"created_by": creator_id},
+                {"submitted_by": creator_id}
+            ],
+            "status": {"$in": ["draft", "rejected"]}
+        },
+        {"_id": 0}
+    ).to_list(100)
+    return drafts
 
 @api_router.post("/sops/acknowledge")
 async def acknowledge_sop(data: SOPAcknowledge):

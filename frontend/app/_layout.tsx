@@ -151,20 +151,24 @@ export default function RootLayout() {
         />
       </View>
 
-      {/* Employee ID + Timestamp Watermark (Web only) */}
+      {/* Employee ID + Timestamp Watermark (Web only) - Subtle scattered marks */}
       {Platform.OS === 'web' && user && (
         <View style={styles.userWatermarkContainer} pointerEvents="none">
-          {/* Diagonal watermarks across screen */}
-          {[0, 1, 2, 3, 4].map((row) => (
-            <View key={row} style={styles.watermarkRow}>
-              {[0, 1, 2, 3].map((col) => (
-                <View key={col} style={styles.watermarkItem}>
-                  <Text style={styles.watermarkText}>{user.employee_id}</Text>
-                  <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
-                </View>
-              ))}
-            </View>
-          ))}
+          {/* Top-left watermark */}
+          <View style={[styles.watermarkItem, styles.watermarkTopLeft]}>
+            <Text style={styles.watermarkText}>{user.employee_id}</Text>
+            <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
+          </View>
+          {/* Center watermark */}
+          <View style={[styles.watermarkItem, styles.watermarkCenter]}>
+            <Text style={styles.watermarkText}>{user.employee_id}</Text>
+            <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
+          </View>
+          {/* Bottom-right watermark */}
+          <View style={[styles.watermarkItem, styles.watermarkBottomRight]}>
+            <Text style={styles.watermarkText}>{user.employee_id}</Text>
+            <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
+          </View>
         </View>
       )}
     </View>
@@ -183,7 +187,7 @@ const styles = StyleSheet.create({
     width: 100,
     height: 100,
   },
-  // User Employee ID + Timestamp Watermark
+  // User Employee ID + Timestamp Watermark - Subtle scattered
   userWatermarkContainer: {
     position: 'absolute',
     top: 0,
@@ -191,27 +195,35 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 9999,
-    justifyContent: 'space-around',
     overflow: 'hidden',
   },
-  watermarkRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
   watermarkItem: {
+    position: 'absolute',
     alignItems: 'center',
     transform: [{ rotate: '-25deg' }],
-    opacity: 0.07,
+    opacity: 0.04,
+  },
+  watermarkTopLeft: {
+    top: '15%',
+    left: '10%',
+  },
+  watermarkCenter: {
+    top: '45%',
+    left: '40%',
+  },
+  watermarkBottomRight: {
+    bottom: '20%',
+    right: '15%',
   },
   watermarkText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#333',
-    letterSpacing: 2,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#666',
+    letterSpacing: 1,
   },
   watermarkTime: {
-    fontSize: 9,
-    color: '#333',
+    fontSize: 8,
+    color: '#666',
     marginTop: 2,
   },
 });
