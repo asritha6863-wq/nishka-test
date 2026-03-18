@@ -120,6 +120,7 @@ class UserCreate(BaseModel):
     email: str
     password: str
     role: str  # "superadmin", "hr", "chairman", "coo", "director", "manager", "hod", "employee"
+    designation: Optional[str] = None  # Job title like "Sales Executive", "Store Manager", etc.
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
@@ -136,6 +137,7 @@ class User(BaseModel):
     name: str
     email: str
     role: str
+    designation: Optional[str] = None  # Job title
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
@@ -154,6 +156,7 @@ class UserLogin(BaseModel):
 class UserUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
+    designation: Optional[str] = None  # Job title
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
@@ -163,6 +166,31 @@ class UserUpdate(BaseModel):
     reviewer_1: Optional[str] = None  # First level approver employee_id
     reviewer_2: Optional[str] = None  # Second level approver employee_id
     reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
+
+# List of valid designations
+DESIGNATIONS = [
+    "Trainee",
+    "Sales Trainee",
+    "Sales Executive",
+    "Executive",
+    "Senior Sales Executive",
+    "Assistant Sales Manager",
+    "Assistant Manager",
+    "Senior Manager",
+    "Store Manager",
+    "Management Trainee",
+    "Assistant Store Head",
+    "Store Head",
+    "Cluster Head",
+    "Zonal Head",
+    "Regional Head",
+    "National Head",
+]
+
+@api_router.get("/designations")
+async def get_designations():
+    """Get list of valid designations"""
+    return DESIGNATIONS
 
 # Form Models
 class Question(BaseModel):
@@ -860,6 +888,10 @@ def calculate_advanced_score(question: Dict, target_value: float, achieved_value
 
 async def generate_ai_summary(form_data: Dict, responses: List[Response]) -> str:
     """Generate AI summary for annual reports"""
+    # Check if Emergent integrations are available
+    if not EMERGENT_AVAILABLE or LlmChat is None:
+        return "AI summary is only available in Emergent environment."
+    
     try:
         chat = LlmChat(
             api_key=EMERGENT_LLM_KEY,
