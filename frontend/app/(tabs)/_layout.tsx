@@ -13,20 +13,20 @@ const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; c
 // Role-based tab configuration
 const getTabsForRole = (role: string) => {
   const roleConfig: Record<string, { tabs: string[], labels: Record<string, string> }> = {
-    // Employee: Home, Tasks, Incentives, SOPs, Profile
+    // Employee: Home, Assignments, SOPs, Incentives, Profile
     employee: {
-      tabs: ['index', 'tasks', 'incentives', 'sops', 'profile'],
-      labels: { index: 'Home', tasks: 'Tasks', incentives: 'Incentives', sops: 'SOPs', profile: 'Profile' }
+      tabs: ['index', 'tasks', 'sops', 'incentives', 'profile'],
+      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
     },
-    // Manager: Home, Tasks, Team, SOPs, Profile
+    // Manager: Home, Assignments, SOPs, Team, Profile
     manager: {
-      tabs: ['index', 'tasks', 'team', 'sops', 'profile'],
-      labels: { index: 'Home', tasks: 'Tasks', team: 'Team', sops: 'SOPs', profile: 'Profile' }
+      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
-    // Director: Home, Tasks, Sales, Team, Profile
+    // Director: Home, Assignments, SOPs, Team, Profile
     director: {
-      tabs: ['index', 'tasks', 'sales', 'team', 'profile'],
-      labels: { index: 'Home', tasks: 'Tasks', sales: 'Sales', team: 'Team', profile: 'Profile' }
+      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
     // HR/Admin: Home, Team, Admin, Reports, Profile
     hr: {
@@ -68,7 +68,7 @@ const tabIcons: Record<string, string> = {
   analytics: '📈',
   reports: '📑',
   assessments: '📝',
-  tasks: '✅',
+  tasks: '📌',
 };
 
 export default function TabsLayout() {
