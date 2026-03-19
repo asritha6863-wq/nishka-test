@@ -41,6 +41,7 @@ interface Attachment {
   uri: string;
   type: string;
   size?: number;
+  base64?: string;
 }
 
 export default function CreateTicketPage() {
@@ -62,6 +63,15 @@ export default function CreateTicketPage() {
   const [storeId, setStoreId] = useState(user?.branch_id || '');
   const [deviceName, setDeviceName] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [compressionQuality, setCompressionQuality] = useState<'high' | 'medium' | 'low'>('medium');
+  const [showCompressionOptions, setShowCompressionOptions] = useState(false);
+
+  // Compression quality mapping
+  const compressionValues = {
+    high: 0.9,
+    medium: 0.6,
+    low: 0.3,
+  };
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -102,7 +112,7 @@ export default function CreateTicketPage() {
     }
   };
 
-  // Pick image from camera
+  // Pick image from camera - with option for multiple captures
   const pickFromCamera = async () => {
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
@@ -111,20 +121,40 @@ export default function CreateTicketPage() {
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        quality: 0.7,
-      });
+      // Loop for multiple photo capture
+      let continueCapturing = true;
+      while (continueCapturing) {
+        const result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: false, // Disable editing for faster multi-capture
+          quality: compressionValues[compressionQuality],
+          base64: true, // Get base64 for web compatibility
+        });
 
-      if (!result.canceled && result.assets[0]) {
-        const asset = result.assets[0];
-        const newAttachment: Attachment = {
-          name: `photo_${Date.now()}.jpg`,
-          uri: asset.uri,
-          type: 'image/jpeg',
-        };
-        setAttachments([...attachments, newAttachment]);
+        if (!result.canceled && result.assets[0]) {
+          const asset = result.assets[0];
+          const newAttachment: Attachment = {
+            name: `photo_${Date.now()}.jpg`,
+            uri: asset.uri,
+            type: 'image/jpeg',
+            base64: asset.base64,
+          };
+          setAttachments(prev => [...prev, newAttachment]);
+          
+          // Ask if user wants to take another photo
+          await new Promise<void>((resolve) => {
+            Alert.alert(
+              'Photo Added',
+              'Do you want to take another photo?',
+              [
+                { text: 'Yes, Take More', onPress: () => resolve() },
+                { text: 'Done', onPress: () => { continueCapturing = false; resolve(); } },
+              ]
+            );
+          });
+        } else {
+          continueCapturing = false;
+        }
       }
     } catch (error) {
       console.error('Camera error:', error);
@@ -132,7 +162,7 @@ export default function CreateTicketPage() {
     }
   };
 
-  // Pick image from gallery
+  // Pick images from gallery - multiple selection enabled
   const pickFromGallery = async () => {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -144,7 +174,9 @@ export default function CreateTicketPage() {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsMultipleSelection: true,
-        quality: 0.7,
+        selectionLimit: 10, // Allow up to 10 images
+        quality: compressionValues[compressionQuality],
+        base64: true,
       });
 
       if (!result.canceled && result.assets.length > 0) {
@@ -152,8 +184,10 @@ export default function CreateTicketPage() {
           name: `image_${Date.now()}_${index}.jpg`,
           uri: asset.uri,
           type: 'image/jpeg',
+          base64: asset.base64,
         }));
-        setAttachments([...attachments, ...newAttachments]);
+        setAttachments(prev => [...prev, ...newAttachments]);
+        Alert.alert('Success', `${result.assets.length} image(s) added`);
       }
     } catch (error) {
       console.error('Gallery error:', error);
@@ -249,33 +283,55 @@ export default function CreateTicketPage() {
       
       if (response.data.success) {
         const ticketId = response.data.ticket.ticket_id;
+        let uploadedCount = 0;
+        let failedCount = 0;
         
-        // Upload attachments if any
+        // Upload attachments if any using base64 endpoint
         if (attachments.length > 0) {
           for (const attachment of attachments) {
             try {
-              const formData = new FormData();
-              formData.append('file', {
-                uri: attachment.uri,
-                type: attachment.type,
-                name: attachment.name,
-              } as any);
-              
-              await api.post(`/tickets/${ticketId}/attachments?uploaded_by=${user?.employee_id}`, formData, {
-                headers: {
-                  'Content-Type': 'multipart/form-data',
-                },
-              });
+              if (attachment.base64) {
+                // Use base64 upload for images with base64 data
+                await api.post(`/tickets/${ticketId}/attachments/base64?uploaded_by=${user?.employee_id}`, {
+                  filename: attachment.name,
+                  content_type: attachment.type,
+                  base64_data: attachment.base64,
+                });
+                uploadedCount++;
+              } else {
+                // For PDFs or files without base64, try FormData (mobile)
+                const formData = new FormData();
+                formData.append('file', {
+                  uri: attachment.uri,
+                  type: attachment.type,
+                  name: attachment.name,
+                } as any);
+                
+                await api.post(`/tickets/${ticketId}/attachments?uploaded_by=${user?.employee_id}`, formData, {
+                  headers: {
+                    'Content-Type': 'multipart/form-data',
+                  },
+                });
+                uploadedCount++;
+              }
             } catch (uploadError) {
               console.error('Attachment upload error:', uploadError);
-              // Continue even if attachment upload fails
+              failedCount++;
             }
           }
         }
         
+        let message = `Ticket ${ticketId} has been created and sent for approval.`;
+        if (uploadedCount > 0) {
+          message += ` ${uploadedCount} attachment(s) uploaded.`;
+        }
+        if (failedCount > 0) {
+          message += ` ${failedCount} attachment(s) failed to upload.`;
+        }
+        
         Alert.alert(
           'Ticket Created',
-          `Ticket ${ticketId} has been created and sent for approval.${attachments.length > 0 ? ` ${attachments.length} attachment(s) uploaded.` : ''}`,
+          message,
           [
             {
               text: 'View Ticket',
@@ -297,6 +353,7 @@ export default function CreateTicketPage() {
         );
       }
     } catch (error: any) {
+      console.error('Ticket creation error:', error);
       Alert.alert('Error', error.response?.data?.detail || 'Failed to create ticket');
     } finally {
       setSubmitting(false);
@@ -549,6 +606,30 @@ export default function CreateTicketPage() {
                   <Ionicons name="document-outline" size={22} color={Colors.primary} />
                   <Text style={styles.attachmentButtonText}>PDF</Text>
                 </TouchableOpacity>
+              </View>
+
+              {/* Compression Quality Selector */}
+              <View style={styles.compressionSection}>
+                <Text style={styles.compressionLabel}>Image Quality:</Text>
+                <View style={styles.compressionOptions}>
+                  {(['high', 'medium', 'low'] as const).map((quality) => (
+                    <TouchableOpacity
+                      key={quality}
+                      style={[
+                        styles.compressionOption,
+                        compressionQuality === quality && styles.compressionOptionActive
+                      ]}
+                      onPress={() => setCompressionQuality(quality)}
+                    >
+                      <Text style={[
+                        styles.compressionOptionText,
+                        compressionQuality === quality && styles.compressionOptionTextActive
+                      ]}>
+                        {quality === 'high' ? 'High (Best)' : quality === 'medium' ? 'Medium' : 'Low (Smallest)'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
             </View>
 
@@ -926,5 +1007,43 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Colors.textPrimary,
     fontWeight: '500',
+  },
+  compressionSection: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  compressionLabel: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+  },
+  compressionOptions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  compressionOption: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+  },
+  compressionOptionActive: {
+    backgroundColor: `${Colors.primary}15`,
+    borderColor: Colors.primary,
+  },
+  compressionOptionText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    fontWeight: '500',
+  },
+  compressionOptionTextActive: {
+    color: Colors.primary,
+    fontWeight: '600',
   },
 });

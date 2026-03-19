@@ -8161,6 +8161,96 @@ async def get_it_engineers():
 UPLOAD_DIR = Path("/tmp/ticket_attachments")
 UPLOAD_DIR.mkdir(exist_ok=True)
 
+class Base64AttachmentUpload(BaseModel):
+    filename: str
+    content_type: str
+    base64_data: str
+
+@api_router.post("/tickets/{ticket_id}/attachments/base64")
+async def upload_ticket_attachment_base64(
+    ticket_id: str,
+    uploaded_by: str,
+    attachment: Base64AttachmentUpload
+):
+    """Upload an attachment to a ticket using base64 encoding (for web compatibility)"""
+    import base64
+    
+    # Verify ticket exists
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Validate file type
+    allowed_types = [
+        "image/jpeg", "image/png", "image/gif", "image/webp",
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ]
+    
+    if attachment.content_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"File type {attachment.content_type} not allowed")
+    
+    # Decode base64
+    try:
+        # Remove data URL prefix if present
+        base64_data = attachment.base64_data
+        if ',' in base64_data:
+            base64_data = base64_data.split(',')[1]
+        content = base64.b64decode(base64_data)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 data: {str(e)}")
+    
+    # Generate unique filename
+    file_ext = attachment.filename.split('.')[-1] if '.' in attachment.filename else 'bin'
+    unique_filename = f"{ticket_id}_{uuid.uuid4().hex[:8]}.{file_ext}"
+    file_path = UPLOAD_DIR / unique_filename
+    
+    # Save file
+    try:
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
+    
+    # Create attachment record
+    att_record = {
+        "attachment_id": f"ATT-{uuid.uuid4().hex[:8].upper()}",
+        "filename": attachment.filename,
+        "file_path": str(file_path),
+        "content_type": attachment.content_type,
+        "size": len(content),
+        "uploaded_by": uploaded_by,
+        "uploaded_at": datetime.utcnow().isoformat()
+    }
+    
+    # Update ticket with new attachment
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$push": {"attachments": att_record}}
+    )
+    
+    # Add activity log
+    await db.ticket_activity.insert_one({
+        "log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}",
+        "ticket_id": ticket_id,
+        "action": "attachment_added",
+        "details": f"Attached file: {attachment.filename}",
+        "performed_by": uploaded_by,
+        "created_at": datetime.utcnow().isoformat()
+    })
+    
+    return {
+        "success": True,
+        "message": "Attachment uploaded successfully",
+        "attachment": {
+            "attachment_id": att_record["attachment_id"],
+            "filename": att_record["filename"],
+            "content_type": att_record["content_type"],
+            "size": att_record["size"]
+        }
+    }
+
 @api_router.post("/tickets/{ticket_id}/attachments")
 async def upload_ticket_attachment(
     ticket_id: str,
