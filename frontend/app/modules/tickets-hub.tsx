@@ -1,0 +1,613 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  TextInput,
+  Modal,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { useAuthStore } from '../../store/authStore';
+import { api } from '../../services/api';
+
+// Tab configuration based on role
+const getTabs = (role: string) => {
+  const baseTabs = [
+    { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', roles: ['all'] },
+    { key: 'pending', label: 'Pending Approval', icon: 'time-outline', roles: ['director', 'coo', 'chairman'] },
+    { key: 'it-queue', label: 'IT Queue', icon: 'construct-outline', roles: ['it_engineer', 'it_manager', 'hr', 'coo', 'superadmin'] },
+    { key: 'all', label: 'All Tickets', icon: 'list-outline', roles: ['it_manager', 'hr', 'coo', 'chairman', 'superadmin'] },
+    { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', roles: ['it_manager', 'hr', 'coo', 'chairman', 'superadmin'] },
+  ];
+  
+  return baseTabs.filter(tab => 
+    tab.roles.includes('all') || tab.roles.includes(role)
+  );
+};
+
+const PRIORITY_COLORS: Record<string, string> = {
+  critical: '#EF4444',
+  high: '#F97316',
+  medium: '#EAB308',
+  low: '#3B82F6',
+};
+
+const STATUS_COLORS: Record<string, string> = {
+  open: '#6B7280',
+  pending_approval: '#F59E0B',
+  approved: '#10B981',
+  rejected: '#EF4444',
+  assigned: '#3B82F6',
+  in_progress: '#8B5CF6',
+  waiting_user: '#F59E0B',
+  resolved: '#22C55E',
+  closed: '#6B7280',
+  escalated: '#EF4444',
+};
+
+interface Ticket {
+  ticket_id: string;
+  title: string;
+  description: string;
+  category: string;
+  type_name: string;
+  priority: string;
+  status: string;
+  store_name: string;
+  device_name?: string;
+  created_by_name: string;
+  assigned_to_name?: string;
+  created_at: string;
+  sla_resolution_due: string;
+}
+
+export default function TicketsHubPage() {
+  const router = useRouter();
+  const { user, isLoading: authLoading } = useAuthStore();
+  const [activeTab, setActiveTab] = useState('my-tickets');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [dashboardData, setDashboardData] = useState<any>(null);
+  const [categories, setCategories] = useState<any>({});
+  
+  // Create ticket modal
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  
+  const visibleTabs = getTabs(user?.role || 'employee');
+
+  // Redirect to login if not authenticated after loading completes
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/login');
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!authLoading && user?.employee_id) {
+      loadData();
+    }
+  }, [authLoading, user?.employee_id, activeTab]);
+
+  const loadData = async () => {
+    try {
+      // Load categories on first load
+      if (Object.keys(categories).length === 0) {
+        const catRes = await api.get('/ticket-categories');
+        setCategories(catRes.data);
+      }
+      
+      let ticketData: Ticket[] = [];
+      
+      if (activeTab === 'my-tickets') {
+        const res = await api.get(`/tickets/my-tickets/${user?.employee_id}?role=${user?.role}`);
+        ticketData = res.data;
+      } else if (activeTab === 'pending') {
+        const res = await api.get('/tickets?status=pending_approval');
+        ticketData = res.data.tickets;
+      } else if (activeTab === 'it-queue') {
+        const res = await api.get('/tickets?status=approved');
+        const assigned = await api.get(`/tickets?assigned_to=${user?.employee_id}`);
+        ticketData = [...res.data.tickets, ...assigned.data.tickets.filter((t: Ticket) => t.status !== 'approved')];
+      } else if (activeTab === 'all') {
+        const res = await api.get('/tickets');
+        ticketData = res.data.tickets;
+      } else if (activeTab === 'dashboard') {
+        const res = await api.get('/tickets/dashboard/it');
+        setDashboardData(res.data);
+      }
+      
+      setTickets(ticketData);
+    } catch (error) {
+      console.error('Error loading tickets:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadData();
+  };
+
+  const getTimeAgo = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
+    
+    if (diff < 60) return 'Just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
+  };
+
+  const getSLAStatus = (ticket: Ticket) => {
+    if (['closed', 'resolved', 'rejected'].includes(ticket.status)) return null;
+    
+    const now = new Date();
+    const due = new Date(ticket.sla_resolution_due);
+    const diff = due.getTime() - now.getTime();
+    const hours = Math.floor(diff / (1000 * 60 * 60));
+    const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    
+    if (diff < 0) return { text: 'SLA Breached', color: '#EF4444' };
+    if (hours < 1) return { text: `${mins}m left`, color: '#EF4444' };
+    if (hours < 4) return { text: `${hours}h ${mins}m`, color: '#F97316' };
+    return { text: `${hours}h left`, color: '#22C55E' };
+  };
+
+  const renderTicketCard = (ticket: Ticket) => {
+    const sla = getSLAStatus(ticket);
+    
+    return (
+      <TouchableOpacity
+        key={ticket.ticket_id}
+        style={styles.ticketCard}
+        onPress={() => router.push(`/tickets/${ticket.ticket_id}`)}
+      >
+        <View style={styles.ticketHeader}>
+          <View style={[styles.priorityBadge, { backgroundColor: PRIORITY_COLORS[ticket.priority] }]}>
+            <Text style={styles.priorityText}>{ticket.priority.toUpperCase()}</Text>
+          </View>
+          <Text style={styles.ticketId}>{ticket.ticket_id}</Text>
+          <Text style={styles.timeAgo}>{getTimeAgo(ticket.created_at)}</Text>
+        </View>
+        
+        <Text style={styles.ticketTitle} numberOfLines={2}>{ticket.title}</Text>
+        
+        <View style={styles.ticketMeta}>
+          <Ionicons name="storefront-outline" size={14} color={Colors.textSecondary} />
+          <Text style={styles.ticketMetaText}>{ticket.store_name}</Text>
+          {ticket.device_name && (
+            <>
+              <Text style={styles.ticketMetaDot}>•</Text>
+              <Ionicons name="hardware-chip-outline" size={14} color={Colors.textSecondary} />
+              <Text style={styles.ticketMetaText}>{ticket.device_name}</Text>
+            </>
+          )}
+        </View>
+        
+        <View style={styles.ticketFooter}>
+          <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLORS[ticket.status]}20` }]}>
+            <Text style={[styles.statusText, { color: STATUS_COLORS[ticket.status] }]}>
+              {ticket.status.replace('_', ' ').toUpperCase()}
+            </Text>
+          </View>
+          
+          {ticket.assigned_to_name && (
+            <View style={styles.assignee}>
+              <Ionicons name="person-outline" size={14} color={Colors.textSecondary} />
+              <Text style={styles.assigneeText}>{ticket.assigned_to_name}</Text>
+            </View>
+          )}
+          
+          {sla && (
+            <View style={[styles.slaBadge, { backgroundColor: `${sla.color}20` }]}>
+              <Ionicons name="time-outline" size={12} color={sla.color} />
+              <Text style={[styles.slaText, { color: sla.color }]}>{sla.text}</Text>
+            </View>
+          )}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderDashboard = () => {
+    if (!dashboardData) return null;
+    
+    return (
+      <View style={styles.dashboardContent}>
+        {/* Stats Grid */}
+        <View style={styles.statsGrid}>
+          <View style={[styles.statCard, { backgroundColor: '#EF444420' }]}>
+            <Text style={[styles.statValue, { color: '#EF4444' }]}>{dashboardData.priority_counts?.critical || 0}</Text>
+            <Text style={styles.statLabel}>Critical</Text>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: '#F9731620' }]}>
+            <Text style={[styles.statValue, { color: '#F97316' }]}>{dashboardData.priority_counts?.high || 0}</Text>
+            <Text style={styles.statLabel}>High</Text>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: '#3B82F620' }]}>
+            <Text style={[styles.statValue, { color: '#3B82F6' }]}>{dashboardData.unassigned || 0}</Text>
+            <Text style={styles.statLabel}>Unassigned</Text>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: '#EF444420' }]}>
+            <Text style={[styles.statValue, { color: '#EF4444' }]}>{dashboardData.sla_breached || 0}</Text>
+            <Text style={styles.statLabel}>SLA Breach</Text>
+          </View>
+        </View>
+        
+        {/* Status Summary */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Status Overview</Text>
+          <View style={styles.statusGrid}>
+            {Object.entries(dashboardData.status_counts || {}).map(([status, count]) => (
+              <View key={status} style={styles.statusItem}>
+                <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[status] || '#6B7280' }]} />
+                <Text style={styles.statusItemText}>{status.replace('_', ' ')}</Text>
+                <Text style={styles.statusItemCount}>{count as number}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+        
+        {/* Critical Tickets */}
+        {dashboardData.critical_tickets?.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Critical Tickets</Text>
+            {dashboardData.critical_tickets.map((ticket: Ticket) => renderTicketCard(ticket))}
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  // Show loading while auth is being hydrated
+  if (authLoading || loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading Tickets...'}</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+  
+  // Don't render anything if user not loaded (will redirect)
+  if (!user) {
+    return null;
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Support Tickets</Text>
+        <TouchableOpacity onPress={() => router.push('/tickets/create')} style={styles.addButton}>
+          <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Sub-tabs */}
+      <View style={styles.tabContainer}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
+          {visibleTabs.map((tab) => (
+            <TouchableOpacity
+              key={tab.key}
+              style={[styles.tab, activeTab === tab.key && styles.tabActive]}
+              onPress={() => setActiveTab(tab.key)}
+              data-testid={`ticket-tab-${tab.key}`}
+            >
+              <Ionicons 
+                name={tab.icon as any} 
+                size={18} 
+                color={activeTab === tab.key ? '#fff' : Colors.textSecondary} 
+              />
+              <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* Content */}
+      <ScrollView 
+        style={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        contentContainerStyle={{ paddingBottom: 100 }}
+      >
+        {activeTab === 'dashboard' ? (
+          renderDashboard()
+        ) : (
+          <View style={styles.ticketList}>
+            {tickets.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Ionicons name="ticket-outline" size={48} color={Colors.textDisabled} />
+                <Text style={styles.emptyText}>No tickets found</Text>
+                <TouchableOpacity 
+                  style={styles.createButton}
+                  onPress={() => router.push('/tickets/create')}
+                >
+                  <Ionicons name="add" size={20} color="#fff" />
+                  <Text style={styles.createButtonText}>Create Ticket</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              tickets.map(ticket => renderTicketCard(ticket))
+            )}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    color: Colors.textSecondary,
+  },
+  tabContainer: {
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  tabScroll: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  tab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: Colors.background,
+    marginRight: 8,
+    gap: 6,
+  },
+  tabActive: {
+    backgroundColor: Colors.primary,
+  },
+  tabText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    fontWeight: '500',
+  },
+  tabTextActive: {
+    color: '#fff',
+  },
+  content: {
+    flex: 1,
+  },
+  ticketList: {
+    padding: 16,
+  },
+  ticketCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  ticketHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  priorityBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    marginRight: 8,
+  },
+  priorityText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  ticketId: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    flex: 1,
+  },
+  timeAgo: {
+    fontSize: 12,
+    color: Colors.textDisabled,
+  },
+  ticketTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+    lineHeight: 20,
+  },
+  ticketMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    gap: 4,
+  },
+  ticketMetaText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  ticketMetaDot: {
+    color: Colors.textDisabled,
+    marginHorizontal: 4,
+  },
+  ticketFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  statusText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  assignee: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flex: 1,
+  },
+  assigneeText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  slaBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    gap: 4,
+  },
+  slaText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: Colors.textDisabled,
+    marginTop: 12,
+    marginBottom: 20,
+  },
+  createButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 10,
+    gap: 8,
+  },
+  createButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  dashboardContent: {
+    padding: 16,
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 20,
+  },
+  statCard: {
+    flex: 1,
+    minWidth: '45%',
+    borderRadius: 12,
+    padding: 16,
+    alignItems: 'center',
+  },
+  statValue: {
+    fontSize: 28,
+    fontWeight: '700',
+  },
+  statLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  section: {
+    marginBottom: 20,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+  },
+  statusGrid: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  statusItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 10,
+  },
+  statusItemText: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textPrimary,
+    textTransform: 'capitalize',
+  },
+  statusItemCount: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+});

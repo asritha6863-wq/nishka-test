@@ -110,7 +110,7 @@ The following test accounts have been created for testing:
 
 - **Web Preview**: Check your Expo console for the web URL
 - **Mobile**: Scan QR code with Expo Go app
-- **Backend API**: https://jewel-ops.preview.emergentagent.com/api
+- **Backend API**: https://nishka-one.preview.emergentagent.com/api
 
 ---
 

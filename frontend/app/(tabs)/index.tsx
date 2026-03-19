@@ -119,12 +119,12 @@ const PLATFORM_MODULES = [
     key: 'tickets', 
     icon: 'ticket-outline', 
     title: 'Support Tickets', 
-    description: 'Internal helpdesk & issues',
+    description: 'IT helpdesk & issue tracking',
     color: '#9C27B0', 
     bgGradient: ['#9C27B0', '#CE93D8'],
-    route: null, 
+    route: '/modules/tickets-hub', 
     roles: ['all'], 
-    comingSoon: true,
+    comingSoon: false,
     priority: 7
   },
   { 

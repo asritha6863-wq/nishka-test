@@ -341,3 +341,62 @@ export const designationAPI = {
   delete: (name: string, deleted_by: string) => 
     api.delete(`/designations/${encodeURIComponent(name)}?deleted_by=${deleted_by}`),
 };
+
+// Ticket API
+export const ticketAPI = {
+  // Categories and types
+  getCategories: () => api.get('/ticket-categories'),
+  getTypes: (category?: string) => {
+    const url = category ? `/ticket-types?category=${category}` : '/ticket-types';
+    return api.get(url);
+  },
+  getPriorities: () => api.get('/ticket-priorities'),
+  
+  // Ticket CRUD
+  create: (data: any, created_by: string) => 
+    api.post(`/tickets?created_by=${created_by}`, data),
+  getAll: (params?: { status?: string; priority?: string; category?: string; assigned_to?: string }) => {
+    const searchParams = new URLSearchParams();
+    if (params?.status) searchParams.append('status', params.status);
+    if (params?.priority) searchParams.append('priority', params.priority);
+    if (params?.category) searchParams.append('category', params.category);
+    if (params?.assigned_to) searchParams.append('assigned_to', params.assigned_to);
+    const query = searchParams.toString();
+    return api.get(`/tickets${query ? `?${query}` : ''}`);
+  },
+  getById: (ticketId: string) => api.get(`/tickets/${ticketId}`),
+  getMyTickets: (employeeId: string, role: string) => 
+    api.get(`/tickets/my-tickets/${employeeId}?role=${role}`),
+  
+  // Workflow actions
+  approve: (ticketId: string, approvedBy: string, notes?: string) =>
+    api.post(`/tickets/${ticketId}/approve?approved_by=${approvedBy}`, { notes }),
+  reject: (ticketId: string, rejectedBy: string, reason: string) =>
+    api.post(`/tickets/${ticketId}/reject?rejected_by=${rejectedBy}`, { reason }),
+  assign: (ticketId: string, assignedTo: string, assignedBy: string) =>
+    api.post(`/tickets/${ticketId}/assign?assigned_by=${assignedBy}`, { assigned_to: assignedTo }),
+  start: (ticketId: string, engineerId: string) =>
+    api.post(`/tickets/${ticketId}/start?engineer_id=${engineerId}`),
+  resolve: (ticketId: string, engineerId: string, resolution: string, rootCause?: string) =>
+    api.post(`/tickets/${ticketId}/resolve?engineer_id=${engineerId}`, { resolution, root_cause: rootCause }),
+  close: (ticketId: string, closedBy: string) =>
+    api.post(`/tickets/${ticketId}/close?closed_by=${closedBy}`),
+  reopen: (ticketId: string, reopenedBy: string, reason: string) =>
+    api.post(`/tickets/${ticketId}/reopen?reopened_by=${reopenedBy}`, { reason }),
+  
+  // Comments
+  getComments: (ticketId: string) => api.get(`/tickets/${ticketId}/comments`),
+  addComment: (ticketId: string, comment: string, createdBy: string, isInternal?: boolean) =>
+    api.post(`/tickets/${ticketId}/comments?created_by=${createdBy}`, { comment, is_internal: isInternal || false }),
+  
+  // Activity log
+  getActivity: (ticketId: string) => api.get(`/tickets/${ticketId}/activity`),
+  
+  // Dashboards
+  getITDashboard: () => api.get('/tickets/dashboard/it'),
+  getStoreDashboard: (storeId: string) => api.get(`/tickets/dashboard/store/${storeId}`),
+  
+  // IT Engineers
+  getITEngineers: () => api.get('/it-engineers'),
+  getAvailableEngineers: () => api.get('/it-engineers/available'),
+};

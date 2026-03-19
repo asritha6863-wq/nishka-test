@@ -38,7 +38,7 @@ interface SOP {
 
 export default function SOPHubPage() {
   const router = useRouter();
-  const user = useAuthStore((state) => state.user);
+  const { user, isLoading: authLoading } = useAuthStore();
   const [activeTab, setActiveTab] = useState('my-sops');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -49,11 +49,18 @@ export default function SOPHubPage() {
   const isHR = ['hr', 'superadmin', 'coo', 'chairman', 'director'].includes(user?.role || '');
   const visibleTabs = isHR ? SOP_TABS : SOP_TABS.filter(t => !HR_ONLY_TABS.includes(t.key));
 
+  // Redirect to login if not authenticated after loading completes
   useEffect(() => {
-    if (user?.employee_id) {
+    if (!authLoading && !user) {
+      router.replace('/login');
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!authLoading && user?.employee_id) {
       loadData();
     }
-  }, [user?.employee_id]);
+  }, [authLoading, user?.employee_id]);
 
   const loadData = async () => {
     if (!user?.employee_id) {
@@ -106,15 +113,21 @@ export default function SOPHubPage() {
     }
   };
 
-  if (loading) {
+  // Show loading while auth is being hydrated
+  if (authLoading || loading) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Loading SOP Hub...</Text>
+          <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading SOP Hub...'}</Text>
         </View>
       </SafeAreaView>
     );
+  }
+
+  // Don't render anything if user not loaded (will redirect)
+  if (!user) {
+    return null;
   }
 
   return (

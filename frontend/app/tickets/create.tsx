@@ -1,0 +1,626 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { useAuthStore } from '../../store/authStore';
+import { api } from '../../services/api';
+
+interface TicketType {
+  code: string;
+  name: string;
+  priority: string;
+  sla_hours: number;
+  category?: string;
+  category_name?: string;
+}
+
+interface Category {
+  name: string;
+  icon: string;
+  color: string;
+  types: TicketType[];
+}
+
+export default function CreateTicketPage() {
+  const router = useRouter();
+  const { user, isLoading: authLoading } = useAuthStore();
+  
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [categories, setCategories] = useState<Record<string, Category>>({});
+  const [stores, setStores] = useState<any[]>([]);
+  
+  // Form state
+  const [step, setStep] = useState(1); // 1: Category, 2: Type, 3: Details
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedType, setSelectedType] = useState<TicketType | null>(null);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [storeId, setStoreId] = useState(user?.branch_id || '');
+  const [deviceName, setDeviceName] = useState('');
+
+  // Redirect to login if not authenticated after loading completes
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/login');
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      loadData();
+    }
+  }, [authLoading, user]);
+
+  const loadData = async () => {
+    try {
+      const [catRes, storeRes] = await Promise.all([
+        api.get('/ticket-categories'),
+        api.get('/branches'),
+      ]);
+      setCategories(catRes.data);
+      setStores(storeRes.data || []);
+      
+      // Set default store
+      if (user?.branch_id) {
+        setStoreId(user.branch_id);
+      }
+    } catch (error) {
+      console.error('Error loading data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const selectCategory = (catKey: string) => {
+    setSelectedCategory(catKey);
+    setSelectedType(null);
+    setStep(2);
+  };
+
+  const selectType = (type: TicketType) => {
+    setSelectedType(type);
+    setTitle(type.name);
+    setStep(3);
+  };
+
+  const goBack = () => {
+    if (step === 3) {
+      setStep(2);
+    } else if (step === 2) {
+      setStep(1);
+      setSelectedCategory(null);
+    } else {
+      router.back();
+    }
+  };
+
+  const submitTicket = async () => {
+    if (!selectedType || !title || !description || !storeId) {
+      Alert.alert('Error', 'Please fill in all required fields');
+      return;
+    }
+    
+    setSubmitting(true);
+    try {
+      const response = await api.post(`/tickets?created_by=${user?.employee_id}`, {
+        title,
+        description,
+        category: selectedCategory,
+        type_code: selectedType.code,
+        store_id: storeId,
+        device_name: deviceName || null,
+      });
+      
+      if (response.data.success) {
+        Alert.alert(
+          'Ticket Created',
+          `Ticket ${response.data.ticket.ticket_id} has been created and sent for approval.`,
+          [
+            {
+              text: 'View Ticket',
+              onPress: () => router.replace(`/tickets/${response.data.ticket.ticket_id}`),
+            },
+            {
+              text: 'Create Another',
+              onPress: () => {
+                setStep(1);
+                setSelectedCategory(null);
+                setSelectedType(null);
+                setTitle('');
+                setDescription('');
+                setDeviceName('');
+              },
+            },
+          ]
+        );
+      }
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to create ticket');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const getPriorityColor = (priority: string) => {
+    const colors: Record<string, string> = {
+      critical: '#EF4444',
+      high: '#F97316',
+      medium: '#EAB308',
+      low: '#3B82F6',
+    };
+    return colors[priority] || '#6B7280';
+  };
+
+  // Show loading while auth is being hydrated
+  if (authLoading || loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading...'}</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Don't render anything if user not loaded (will redirect)
+  if (!user) {
+    return null;
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={goBack} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>
+          {step === 1 ? 'Select Category' : step === 2 ? 'Select Issue Type' : 'Ticket Details'}
+        </Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      {/* Progress */}
+      <View style={styles.progressContainer}>
+        <View style={styles.progressBar}>
+          <View style={[styles.progressFill, { width: `${(step / 3) * 100}%` }]} />
+        </View>
+        <Text style={styles.progressText}>Step {step} of 3</Text>
+      </View>
+
+      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 100 }}>
+        {/* Step 1: Category Selection */}
+        {step === 1 && (
+          <View style={styles.stepContent}>
+            <Text style={styles.stepTitle}>What type of issue are you facing?</Text>
+            <View style={styles.categoryGrid}>
+              {Object.entries(categories).map(([key, cat]) => (
+                <TouchableOpacity
+                  key={key}
+                  style={styles.categoryCard}
+                  onPress={() => selectCategory(key)}
+                  data-testid={`category-${key}`}
+                >
+                  <View style={[styles.categoryIcon, { backgroundColor: `${cat.color}20` }]}>
+                    <Ionicons name={cat.icon as any} size={28} color={cat.color} />
+                  </View>
+                  <Text style={styles.categoryName}>{cat.name}</Text>
+                  <Text style={styles.categoryCount}>{cat.types.length} issue types</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Step 2: Type Selection */}
+        {step === 2 && selectedCategory && categories[selectedCategory] && (
+          <View style={styles.stepContent}>
+            <View style={styles.selectedCategoryBadge}>
+              <Ionicons 
+                name={categories[selectedCategory].icon as any} 
+                size={16} 
+                color={categories[selectedCategory].color} 
+              />
+              <Text style={styles.selectedCategoryText}>{categories[selectedCategory].name}</Text>
+            </View>
+            
+            <Text style={styles.stepTitle}>Select the specific issue</Text>
+            
+            {categories[selectedCategory].types.map((type) => (
+              <TouchableOpacity
+                key={type.code}
+                style={styles.typeCard}
+                onPress={() => selectType(type)}
+                data-testid={`type-${type.code}`}
+              >
+                <View style={styles.typeInfo}>
+                  <Text style={styles.typeName}>{type.name}</Text>
+                  <Text style={styles.typeCode}>{type.code}</Text>
+                </View>
+                <View style={styles.typeRight}>
+                  <View style={[styles.priorityBadge, { backgroundColor: `${getPriorityColor(type.priority)}20` }]}>
+                    <Text style={[styles.priorityText, { color: getPriorityColor(type.priority) }]}>
+                      {type.priority.toUpperCase()}
+                    </Text>
+                  </View>
+                  <Text style={styles.slaText}>SLA: {type.sla_hours}h</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {/* Step 3: Details */}
+        {step === 3 && selectedType && (
+          <View style={styles.stepContent}>
+            {/* Selected Type Summary */}
+            <View style={styles.selectedSummary}>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Category:</Text>
+                <Text style={styles.summaryValue}>{categories[selectedCategory!]?.name}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Issue Type:</Text>
+                <Text style={styles.summaryValue}>{selectedType.name}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Priority:</Text>
+                <View style={[styles.priorityBadge, { backgroundColor: `${getPriorityColor(selectedType.priority)}20` }]}>
+                  <Text style={[styles.priorityText, { color: getPriorityColor(selectedType.priority) }]}>
+                    {selectedType.priority.toUpperCase()}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Form Fields */}
+            <View style={styles.formSection}>
+              <Text style={styles.fieldLabel}>Title *</Text>
+              <TextInput
+                style={styles.input}
+                value={title}
+                onChangeText={setTitle}
+                placeholder="Brief description of the issue"
+                placeholderTextColor={Colors.textDisabled}
+              />
+            </View>
+
+            <View style={styles.formSection}>
+              <Text style={styles.fieldLabel}>Description *</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={description}
+                onChangeText={setDescription}
+                placeholder="Provide detailed information about the issue. Include any error messages, what you were doing when it happened, and what you've already tried."
+                placeholderTextColor={Colors.textDisabled}
+                multiline
+                numberOfLines={5}
+                textAlignVertical="top"
+              />
+            </View>
+
+            <View style={styles.formSection}>
+              <Text style={styles.fieldLabel}>Store/Branch *</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.storeScroll}>
+                {stores.map((store) => (
+                  <TouchableOpacity
+                    key={store.branch_id}
+                    style={[styles.storeChip, storeId === store.branch_id && styles.storeChipActive]}
+                    onPress={() => setStoreId(store.branch_id)}
+                  >
+                    <Text style={[styles.storeChipText, storeId === store.branch_id && styles.storeChipTextActive]}>
+                      {store.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            <View style={styles.formSection}>
+              <Text style={styles.fieldLabel}>Device/Equipment (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={deviceName}
+                onChangeText={setDeviceName}
+                placeholder="e.g., POS Counter 2, Printer Station 1"
+                placeholderTextColor={Colors.textDisabled}
+              />
+            </View>
+
+            {/* Submit Button */}
+            <TouchableOpacity
+              style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
+              onPress={submitTicket}
+              disabled={submitting}
+            >
+              {submitting ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <>
+                  <Ionicons name="send" size={20} color="#fff" />
+                  <Text style={styles.submitButtonText}>Submit Ticket</Text>
+                </>
+              )}
+            </TouchableOpacity>
+            
+            <Text style={styles.submitHint}>
+              Your ticket will be sent to the Store Director for approval before being assigned to IT.
+            </Text>
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    color: Colors.textSecondary,
+  },
+  progressContainer: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Colors.cardBackground,
+  },
+  progressBar: {
+    height: 4,
+    backgroundColor: Colors.border,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: Colors.primary,
+    borderRadius: 2,
+  },
+  progressText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 6,
+    textAlign: 'center',
+  },
+  content: {
+    flex: 1,
+  },
+  stepContent: {
+    padding: 16,
+  },
+  stepTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 16,
+  },
+  categoryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  categoryCard: {
+    width: '47%',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  categoryIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  categoryName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+  },
+  categoryCount: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  selectedCategoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.cardBackground,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 16,
+    gap: 6,
+  },
+  selectedCategoryText: {
+    fontSize: 13,
+    color: Colors.textPrimary,
+    fontWeight: '500',
+  },
+  typeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  typeInfo: {
+    flex: 1,
+  },
+  typeName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  typeCode: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  typeRight: {
+    alignItems: 'flex-end',
+  },
+  priorityBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  priorityText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  slaText: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  selectedSummary: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  summaryLabel: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    width: 90,
+  },
+  summaryValue: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+    flex: 1,
+  },
+  formSection: {
+    marginBottom: 18,
+  },
+  fieldLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+  },
+  input: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: Colors.textPrimary,
+  },
+  textArea: {
+    minHeight: 120,
+    textAlignVertical: 'top',
+  },
+  storeScroll: {
+    flexDirection: 'row',
+  },
+  storeChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginRight: 8,
+  },
+  storeChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  storeChipText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  storeChipTextActive: {
+    color: '#fff',
+    fontWeight: '600',
+  },
+  submitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+    paddingVertical: 16,
+    borderRadius: 12,
+    gap: 8,
+    marginTop: 10,
+  },
+  submitButtonDisabled: {
+    opacity: 0.6,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  submitHint: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 12,
+    lineHeight: 18,
+  },
+});

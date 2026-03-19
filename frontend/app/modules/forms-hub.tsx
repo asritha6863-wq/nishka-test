@@ -24,7 +24,7 @@ const FORMS_TABS = [
 
 export default function FormsHubPage() {
   const router = useRouter();
-  const user = useAuthStore((state) => state.user);
+  const { user, isLoading: authLoading } = useAuthStore();
   const [activeTab, setActiveTab] = useState('status');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -33,9 +33,18 @@ export default function FormsHubPage() {
 
   const isHR = ['hr', 'superadmin', 'coo', 'chairman', 'director', 'manager'].includes(user?.role || '');
 
+  // Redirect to login if not authenticated after loading completes
   useEffect(() => {
-    loadData();
-  }, []);
+    if (!authLoading && !user) {
+      router.replace('/login');
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      loadData();
+    }
+  }, [authLoading, user]);
 
   const loadData = async () => {
     try {
@@ -71,15 +80,21 @@ export default function FormsHubPage() {
     }
   };
 
-  if (loading) {
+  // Show loading while auth is being hydrated
+  if (authLoading || loading) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Loading Forms Hub...</Text>
+          <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading Forms Hub...'}</Text>
         </View>
       </SafeAreaView>
     );
+  }
+
+  // Don't render anything if user not loaded (will redirect)
+  if (!user) {
+    return null;
   }
 
   return (

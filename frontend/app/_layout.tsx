@@ -140,6 +140,12 @@ export default function RootLayout() {
         <Stack.Screen name="hr/store-targets" />
         <Stack.Screen name="hr/score-dashboard" />
         <Stack.Screen name="director/distribute-targets" />
+        <Stack.Screen name="modules/tickets-hub" />
+        <Stack.Screen name="modules/sop-hub" />
+        <Stack.Screen name="modules/hr-hub" />
+        <Stack.Screen name="modules/forms-hub" />
+        <Stack.Screen name="tickets/create" />
+        <Stack.Screen name="tickets/[ticket_id]" />
       </Stack>
       
       {/* Company Logo Watermark */}

@@ -1,0 +1,1453 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  TextInput,
+  Alert,
+  Modal,
+  RefreshControl,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { useAuthStore } from '../../store/authStore';
+import { ticketAPI, api } from '../../services/api';
+
+const PRIORITY_COLORS: Record<string, string> = {
+  critical: '#EF4444',
+  high: '#F97316',
+  medium: '#EAB308',
+  low: '#3B82F6',
+};
+
+const STATUS_COLORS: Record<string, string> = {
+  open: '#6B7280',
+  pending_approval: '#F59E0B',
+  approved: '#10B981',
+  rejected: '#EF4444',
+  assigned: '#3B82F6',
+  in_progress: '#8B5CF6',
+  waiting_user: '#F59E0B',
+  resolved: '#22C55E',
+  closed: '#6B7280',
+  escalated: '#EF4444',
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  open: 'Open',
+  pending_approval: 'Pending Approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  assigned: 'Assigned',
+  in_progress: 'In Progress',
+  waiting_user: 'Waiting on User',
+  resolved: 'Resolved',
+  closed: 'Closed',
+  escalated: 'Escalated',
+};
+
+interface Ticket {
+  ticket_id: string;
+  title: string;
+  description: string;
+  category: string;
+  type_code: string;
+  type_name: string;
+  priority: string;
+  status: string;
+  store_id: string;
+  store_name: string;
+  device_name?: string;
+  created_by: string;
+  created_by_name: string;
+  approved_by?: string;
+  approved_by_name?: string;
+  approved_at?: string;
+  assigned_to?: string;
+  assigned_to_name?: string;
+  assigned_at?: string;
+  created_at: string;
+  updated_at: string;
+  resolved_at?: string;
+  closed_at?: string;
+  resolution_notes?: string;
+  root_cause?: string;
+  sla_response_due: string;
+  sla_resolution_due: string;
+  sla_breached: boolean;
+  store_feedback?: string;
+  store_rating?: number;
+}
+
+interface Comment {
+  comment_id: string;
+  ticket_id: string;
+  comment: string;
+  comment_type: string;
+  created_by: string;
+  created_by_name: string;
+  created_by_role: string;
+  is_internal: boolean;
+  created_at: string;
+}
+
+interface Activity {
+  log_id: string;
+  ticket_id: string;
+  action: string;
+  old_value?: string;
+  new_value?: string;
+  performed_by: string;
+  performed_by_name: string;
+  details: string;
+  created_at: string;
+}
+
+export default function TicketDetailPage() {
+  const router = useRouter();
+  const { ticket_id } = useLocalSearchParams<{ ticket_id: string }>();
+  const { user, isLoading: authLoading } = useAuthStore();
+  
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [activity, setActivity] = useState<Activity[]>([]);
+  const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'activity'>('details');
+  
+  // Modals
+  const [showCommentModal, setShowCommentModal] = useState(false);
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [showResolveModal, setShowResolveModal] = useState(false);
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  
+  // Form state
+  const [newComment, setNewComment] = useState('');
+  const [isInternalComment, setIsInternalComment] = useState(false);
+  const [resolution, setResolution] = useState('');
+  const [rootCause, setRootCause] = useState('');
+  const [rejectReason, setRejectReason] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [rating, setRating] = useState(5);
+  const [engineers, setEngineers] = useState<any[]>([]);
+  const [selectedEngineer, setSelectedEngineer] = useState('');
+  const [actionLoading, setActionLoading] = useState(false);
+
+  // Redirect to login if not authenticated
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/login');
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!authLoading && user && ticket_id) {
+      loadTicket();
+    }
+  }, [authLoading, user, ticket_id]);
+
+  const loadTicket = async () => {
+    try {
+      const response = await ticketAPI.getById(ticket_id!);
+      setTicket(response.data.ticket);
+      setComments(response.data.comments || []);
+      setActivity(response.data.activity || []);
+    } catch (error) {
+      console.error('Error loading ticket:', error);
+      Alert.alert('Error', 'Failed to load ticket details');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadTicket();
+  };
+
+  const loadEngineers = async () => {
+    try {
+      const response = await api.get('/users?role=it_engineer');
+      setEngineers(response.data || []);
+    } catch (error) {
+      console.error('Error loading engineers:', error);
+    }
+  };
+
+  // Role-based permissions
+  const canApprove = ['director', 'coo', 'chairman', 'superadmin'].includes(user?.role || '');
+  const canAssign = ['it_manager', 'hr', 'coo', 'superadmin'].includes(user?.role || '');
+  const canResolve = ticket?.assigned_to === user?.employee_id || ['it_manager', 'superadmin'].includes(user?.role || '');
+  const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
+  const canComment = true; // Everyone can comment
+
+  // Action handlers
+  const handleApprove = async () => {
+    setActionLoading(true);
+    try {
+      await ticketAPI.approve(ticket_id!, user!.employee_id);
+      Alert.alert('Success', 'Ticket approved');
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to approve ticket');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!rejectReason.trim()) {
+      Alert.alert('Error', 'Please provide a reason for rejection');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await ticketAPI.reject(ticket_id!, user!.employee_id, rejectReason);
+      Alert.alert('Success', 'Ticket rejected');
+      setShowRejectModal(false);
+      setRejectReason('');
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to reject ticket');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAssign = async () => {
+    if (!selectedEngineer) {
+      Alert.alert('Error', 'Please select an engineer');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await ticketAPI.assign(ticket_id!, selectedEngineer, user!.employee_id);
+      Alert.alert('Success', 'Ticket assigned');
+      setShowAssignModal(false);
+      setSelectedEngineer('');
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to assign ticket');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleStart = async () => {
+    setActionLoading(true);
+    try {
+      await ticketAPI.start(ticket_id!, user!.employee_id);
+      Alert.alert('Success', 'Started working on ticket');
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to start ticket');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleResolve = async () => {
+    if (!resolution.trim()) {
+      Alert.alert('Error', 'Please provide resolution notes');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await ticketAPI.resolve(ticket_id!, user!.employee_id, resolution, rootCause);
+      Alert.alert('Success', 'Ticket resolved');
+      setShowResolveModal(false);
+      setResolution('');
+      setRootCause('');
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to resolve ticket');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    setActionLoading(true);
+    try {
+      await api.post(`/tickets/${ticket_id}/confirm?confirmed_by=${user!.employee_id}`, {
+        feedback,
+        rating
+      });
+      Alert.alert('Success', 'Resolution confirmed');
+      setShowConfirmModal(false);
+      setFeedback('');
+      setRating(5);
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to confirm resolution');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAddComment = async () => {
+    if (!newComment.trim()) {
+      Alert.alert('Error', 'Please enter a comment');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await ticketAPI.addComment(ticket_id!, newComment, user!.employee_id, isInternalComment);
+      Alert.alert('Success', 'Comment added');
+      setShowCommentModal(false);
+      setNewComment('');
+      setIsInternalComment(false);
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to add comment');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const formatDateTime = (dateStr: string) => {
+    const date = new Date(dateStr);
+    return date.toLocaleDateString('en-US', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const getTimeAgo = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
+    
+    if (diff < 60) return 'Just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
+  };
+
+  if (authLoading || loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading ticket...'}</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!user || !ticket) {
+    return null;
+  }
+
+  const renderActionButtons = () => {
+    const buttons = [];
+    
+    // Approve/Reject buttons for directors when pending
+    if (ticket.status === 'pending_approval' && canApprove) {
+      buttons.push(
+        <TouchableOpacity
+          key="approve"
+          style={[styles.actionButton, styles.approveButton]}
+          onPress={handleApprove}
+          disabled={actionLoading}
+          data-testid="approve-ticket-btn"
+        >
+          <Ionicons name="checkmark-circle" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Approve</Text>
+        </TouchableOpacity>
+      );
+      buttons.push(
+        <TouchableOpacity
+          key="reject"
+          style={[styles.actionButton, styles.rejectButton]}
+          onPress={() => setShowRejectModal(true)}
+          disabled={actionLoading}
+          data-testid="reject-ticket-btn"
+        >
+          <Ionicons name="close-circle" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Reject</Text>
+        </TouchableOpacity>
+      );
+    }
+    
+    // Assign button for IT Manager when approved
+    if (ticket.status === 'approved' && canAssign) {
+      buttons.push(
+        <TouchableOpacity
+          key="assign"
+          style={[styles.actionButton, styles.assignButton]}
+          onPress={() => {
+            loadEngineers();
+            setShowAssignModal(true);
+          }}
+          disabled={actionLoading}
+          data-testid="assign-ticket-btn"
+        >
+          <Ionicons name="person-add" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Assign</Text>
+        </TouchableOpacity>
+      );
+    }
+    
+    // Start button for assigned engineer
+    if (ticket.status === 'assigned' && ticket.assigned_to === user.employee_id) {
+      buttons.push(
+        <TouchableOpacity
+          key="start"
+          style={[styles.actionButton, styles.startButton]}
+          onPress={handleStart}
+          disabled={actionLoading}
+          data-testid="start-ticket-btn"
+        >
+          <Ionicons name="play-circle" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Start Work</Text>
+        </TouchableOpacity>
+      );
+    }
+    
+    // Resolve button for engineer working on ticket
+    if (['in_progress', 'waiting_user', 'assigned'].includes(ticket.status) && canResolve) {
+      buttons.push(
+        <TouchableOpacity
+          key="resolve"
+          style={[styles.actionButton, styles.resolveButton]}
+          onPress={() => setShowResolveModal(true)}
+          disabled={actionLoading}
+          data-testid="resolve-ticket-btn"
+        >
+          <Ionicons name="checkmark-done" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Resolve</Text>
+        </TouchableOpacity>
+      );
+    }
+    
+    // Confirm button for creator when resolved
+    if (ticket.status === 'resolved' && canConfirm) {
+      buttons.push(
+        <TouchableOpacity
+          key="confirm"
+          style={[styles.actionButton, styles.confirmButton]}
+          onPress={() => setShowConfirmModal(true)}
+          disabled={actionLoading}
+          data-testid="confirm-ticket-btn"
+        >
+          <Ionicons name="thumbs-up" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Confirm Resolution</Text>
+        </TouchableOpacity>
+      );
+    }
+    
+    return buttons;
+  };
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-btn">
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle} numberOfLines={1}>{ticket.ticket_id}</Text>
+        <TouchableOpacity 
+          style={styles.commentButton} 
+          onPress={() => setShowCommentModal(true)}
+          data-testid="add-comment-btn"
+        >
+          <Ionicons name="chatbubble-outline" size={22} color={Colors.primary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Tabs */}
+      <View style={styles.tabBar}>
+        {(['details', 'comments', 'activity'] as const).map((tab) => (
+          <TouchableOpacity
+            key={tab}
+            style={[styles.tab, activeTab === tab && styles.tabActive]}
+            onPress={() => setActiveTab(tab)}
+            data-testid={`tab-${tab}`}
+          >
+            <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>
+              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              {tab === 'comments' && comments.length > 0 && ` (${comments.length})`}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <ScrollView 
+        style={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        contentContainerStyle={{ paddingBottom: 120 }}
+      >
+        {activeTab === 'details' && (
+          <View style={styles.detailsContent}>
+            {/* Status & Priority Header */}
+            <View style={styles.statusHeader}>
+              <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLORS[ticket.status]}20` }]}>
+                <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[ticket.status] }]} />
+                <Text style={[styles.statusText, { color: STATUS_COLORS[ticket.status] }]}>
+                  {STATUS_LABELS[ticket.status] || ticket.status}
+                </Text>
+              </View>
+              <View style={[styles.priorityBadge, { backgroundColor: PRIORITY_COLORS[ticket.priority] }]}>
+                <Text style={styles.priorityText}>{ticket.priority.toUpperCase()}</Text>
+              </View>
+            </View>
+
+            {/* Title & Description */}
+            <Text style={styles.ticketTitle}>{ticket.title}</Text>
+            <Text style={styles.ticketDescription}>{ticket.description}</Text>
+
+            {/* Info Cards */}
+            <View style={styles.infoGrid}>
+              <View style={styles.infoCard}>
+                <Ionicons name="storefront-outline" size={20} color={Colors.textSecondary} />
+                <Text style={styles.infoLabel}>Store</Text>
+                <Text style={styles.infoValue}>{ticket.store_name}</Text>
+              </View>
+              <View style={styles.infoCard}>
+                <Ionicons name="pricetag-outline" size={20} color={Colors.textSecondary} />
+                <Text style={styles.infoLabel}>Category</Text>
+                <Text style={styles.infoValue}>{ticket.type_name}</Text>
+              </View>
+              {ticket.device_name && (
+                <View style={styles.infoCard}>
+                  <Ionicons name="hardware-chip-outline" size={20} color={Colors.textSecondary} />
+                  <Text style={styles.infoLabel}>Device</Text>
+                  <Text style={styles.infoValue}>{ticket.device_name}</Text>
+                </View>
+              )}
+              <View style={styles.infoCard}>
+                <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
+                <Text style={styles.infoLabel}>Created</Text>
+                <Text style={styles.infoValue}>{formatDateTime(ticket.created_at)}</Text>
+              </View>
+            </View>
+
+            {/* People Section */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>People</Text>
+              <View style={styles.peopleList}>
+                <View style={styles.personRow}>
+                  <View style={styles.personAvatar}>
+                    <Text style={styles.personInitial}>{ticket.created_by_name?.charAt(0) || '?'}</Text>
+                  </View>
+                  <View style={styles.personInfo}>
+                    <Text style={styles.personName}>{ticket.created_by_name}</Text>
+                    <Text style={styles.personRole}>Created by</Text>
+                  </View>
+                </View>
+                {ticket.approved_by_name && (
+                  <View style={styles.personRow}>
+                    <View style={[styles.personAvatar, { backgroundColor: '#10B98120' }]}>
+                      <Text style={[styles.personInitial, { color: '#10B981' }]}>{ticket.approved_by_name?.charAt(0) || '?'}</Text>
+                    </View>
+                    <View style={styles.personInfo}>
+                      <Text style={styles.personName}>{ticket.approved_by_name}</Text>
+                      <Text style={styles.personRole}>
+                        {ticket.status === 'rejected' ? 'Rejected' : 'Approved'} {ticket.approved_at && getTimeAgo(ticket.approved_at)}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+                {ticket.assigned_to_name && (
+                  <View style={styles.personRow}>
+                    <View style={[styles.personAvatar, { backgroundColor: '#3B82F620' }]}>
+                      <Text style={[styles.personInitial, { color: '#3B82F6' }]}>{ticket.assigned_to_name?.charAt(0) || '?'}</Text>
+                    </View>
+                    <View style={styles.personInfo}>
+                      <Text style={styles.personName}>{ticket.assigned_to_name}</Text>
+                      <Text style={styles.personRole}>Assigned {ticket.assigned_at && getTimeAgo(ticket.assigned_at)}</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+            </View>
+
+            {/* Resolution Section (if resolved/closed) */}
+            {(ticket.status === 'resolved' || ticket.status === 'closed') && ticket.resolution_notes && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Resolution</Text>
+                <View style={styles.resolutionCard}>
+                  <Text style={styles.resolutionText}>{ticket.resolution_notes}</Text>
+                  {ticket.root_cause && (
+                    <View style={styles.rootCause}>
+                      <Text style={styles.rootCauseLabel}>Root Cause:</Text>
+                      <Text style={styles.rootCauseText}>{ticket.root_cause}</Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+            )}
+
+            {/* Feedback Section (if closed with feedback) */}
+            {ticket.status === 'closed' && ticket.store_feedback && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Store Feedback</Text>
+                <View style={styles.feedbackCard}>
+                  <View style={styles.ratingRow}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <Ionicons
+                        key={star}
+                        name={star <= (ticket.store_rating || 0) ? 'star' : 'star-outline'}
+                        size={20}
+                        color="#EAB308"
+                      />
+                    ))}
+                  </View>
+                  <Text style={styles.feedbackText}>{ticket.store_feedback}</Text>
+                </View>
+              </View>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'comments' && (
+          <View style={styles.commentsContent}>
+            {comments.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Ionicons name="chatbubbles-outline" size={48} color={Colors.textDisabled} />
+                <Text style={styles.emptyText}>No comments yet</Text>
+                <TouchableOpacity 
+                  style={styles.addCommentButton}
+                  onPress={() => setShowCommentModal(true)}
+                >
+                  <Ionicons name="add" size={20} color="#fff" />
+                  <Text style={styles.addCommentText}>Add Comment</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              comments.map((comment) => (
+                <View key={comment.comment_id} style={[styles.commentCard, comment.is_internal && styles.internalComment]}>
+                  {comment.is_internal && (
+                    <View style={styles.internalBadge}>
+                      <Ionicons name="lock-closed" size={12} color="#F97316" />
+                      <Text style={styles.internalBadgeText}>Internal</Text>
+                    </View>
+                  )}
+                  <View style={styles.commentHeader}>
+                    <View style={styles.commentAvatar}>
+                      <Text style={styles.commentInitial}>{comment.created_by_name?.charAt(0) || '?'}</Text>
+                    </View>
+                    <View style={styles.commentMeta}>
+                      <Text style={styles.commentAuthor}>{comment.created_by_name}</Text>
+                      <Text style={styles.commentTime}>{getTimeAgo(comment.created_at)}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.commentText}>{comment.comment}</Text>
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
+        {activeTab === 'activity' && (
+          <View style={styles.activityContent}>
+            {activity.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Ionicons name="time-outline" size={48} color={Colors.textDisabled} />
+                <Text style={styles.emptyText}>No activity yet</Text>
+              </View>
+            ) : (
+              activity.map((item, index) => (
+                <View key={item.log_id} style={styles.activityItem}>
+                  <View style={[styles.activityDot, index === 0 && styles.activityDotActive]} />
+                  {index < activity.length - 1 && <View style={styles.activityLine} />}
+                  <View style={styles.activityInfo}>
+                    <Text style={styles.activityAction}>{item.details}</Text>
+                    <Text style={styles.activityMeta}>
+                      {item.performed_by_name} • {getTimeAgo(item.created_at)}
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Action Buttons */}
+      {renderActionButtons().length > 0 && (
+        <View style={styles.actionBar}>
+          {renderActionButtons()}
+        </View>
+      )}
+
+      {/* Comment Modal */}
+      <Modal visible={showCommentModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add Comment</Text>
+              <TouchableOpacity onPress={() => setShowCommentModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              style={styles.modalTextArea}
+              value={newComment}
+              onChangeText={setNewComment}
+              placeholder="Type your comment..."
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={4}
+            />
+            {canAssign && (
+              <TouchableOpacity 
+                style={styles.internalToggle}
+                onPress={() => setIsInternalComment(!isInternalComment)}
+              >
+                <Ionicons 
+                  name={isInternalComment ? 'checkbox' : 'square-outline'} 
+                  size={22} 
+                  color={Colors.primary} 
+                />
+                <Text style={styles.internalToggleText}>Internal comment (not visible to store)</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity 
+              style={styles.modalButton}
+              onPress={handleAddComment}
+              disabled={actionLoading}
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Add Comment</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Assign Modal */}
+      <Modal visible={showAssignModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Assign Ticket</Text>
+              <TouchableOpacity onPress={() => setShowAssignModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalLabel}>Select IT Engineer</Text>
+            <ScrollView style={styles.engineerList}>
+              {engineers.map((engineer) => (
+                <TouchableOpacity
+                  key={engineer.employee_id}
+                  style={[
+                    styles.engineerItem,
+                    selectedEngineer === engineer.employee_id && styles.engineerItemSelected
+                  ]}
+                  onPress={() => setSelectedEngineer(engineer.employee_id)}
+                >
+                  <View style={styles.engineerAvatar}>
+                    <Text style={styles.engineerInitial}>{engineer.name?.charAt(0) || '?'}</Text>
+                  </View>
+                  <View style={styles.engineerInfo}>
+                    <Text style={styles.engineerName}>{engineer.name}</Text>
+                    <Text style={styles.engineerEmail}>{engineer.email}</Text>
+                  </View>
+                  {selectedEngineer === engineer.employee_id && (
+                    <Ionicons name="checkmark-circle" size={24} color={Colors.primary} />
+                  )}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <TouchableOpacity 
+              style={styles.modalButton}
+              onPress={handleAssign}
+              disabled={actionLoading || !selectedEngineer}
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Assign</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Resolve Modal */}
+      <Modal visible={showResolveModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Resolve Ticket</Text>
+              <TouchableOpacity onPress={() => setShowResolveModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalLabel}>Resolution Notes *</Text>
+            <TextInput
+              style={styles.modalTextArea}
+              value={resolution}
+              onChangeText={setResolution}
+              placeholder="Describe what was done to resolve the issue..."
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={4}
+            />
+            <Text style={styles.modalLabel}>Root Cause (optional)</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={rootCause}
+              onChangeText={setRootCause}
+              placeholder="What caused this issue?"
+              placeholderTextColor={Colors.textDisabled}
+            />
+            <TouchableOpacity 
+              style={styles.modalButton}
+              onPress={handleResolve}
+              disabled={actionLoading}
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Mark as Resolved</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Reject Modal */}
+      <Modal visible={showRejectModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Reject Ticket</Text>
+              <TouchableOpacity onPress={() => setShowRejectModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalLabel}>Reason for Rejection *</Text>
+            <TextInput
+              style={styles.modalTextArea}
+              value={rejectReason}
+              onChangeText={setRejectReason}
+              placeholder="Explain why this ticket is being rejected..."
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={4}
+            />
+            <TouchableOpacity 
+              style={[styles.modalButton, styles.rejectModalButton]}
+              onPress={handleReject}
+              disabled={actionLoading}
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Reject Ticket</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Confirm Resolution Modal */}
+      <Modal visible={showConfirmModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Confirm Resolution</Text>
+              <TouchableOpacity onPress={() => setShowConfirmModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalLabel}>Rate the resolution</Text>
+            <View style={styles.ratingContainer}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity key={star} onPress={() => setRating(star)}>
+                  <Ionicons
+                    name={star <= rating ? 'star' : 'star-outline'}
+                    size={36}
+                    color="#EAB308"
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+            <Text style={styles.modalLabel}>Feedback (optional)</Text>
+            <TextInput
+              style={styles.modalTextArea}
+              value={feedback}
+              onChangeText={setFeedback}
+              placeholder="Any feedback for the IT team?"
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={3}
+            />
+            <TouchableOpacity 
+              style={[styles.modalButton, styles.confirmModalButton]}
+              onPress={handleConfirm}
+              disabled={actionLoading}
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Confirm & Close</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+    marginHorizontal: 8,
+  },
+  commentButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    color: Colors.textSecondary,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  tabActive: {
+    borderBottomWidth: 2,
+    borderBottomColor: Colors.primary,
+  },
+  tabText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontWeight: '500',
+  },
+  tabTextActive: {
+    color: Colors.primary,
+    fontWeight: '600',
+  },
+  content: {
+    flex: 1,
+  },
+  detailsContent: {
+    padding: 16,
+  },
+  statusHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 16,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    gap: 6,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  priorityBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  priorityText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  ticketTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 10,
+    lineHeight: 26,
+  },
+  ticketDescription: {
+    fontSize: 15,
+    color: Colors.textSecondary,
+    lineHeight: 22,
+    marginBottom: 20,
+  },
+  infoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 20,
+  },
+  infoCard: {
+    width: '47%',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  infoLabel: {
+    fontSize: 12,
+    color: Colors.textDisabled,
+  },
+  infoValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  section: {
+    marginBottom: 20,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+  },
+  peopleList: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: 'hidden',
+  },
+  personRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  personAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: `${Colors.primary}20`,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  personInitial: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  personInfo: {
+    flex: 1,
+  },
+  personName: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+  },
+  personRole: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  resolutionCard: {
+    backgroundColor: `#22C55E10`,
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#22C55E40',
+  },
+  resolutionText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    lineHeight: 20,
+  },
+  rootCause: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#22C55E40',
+  },
+  rootCauseLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginBottom: 4,
+  },
+  rootCauseText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+  },
+  feedbackCard: {
+    backgroundColor: `#EAB30810`,
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#EAB30840',
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    gap: 4,
+    marginBottom: 10,
+  },
+  feedbackText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    lineHeight: 20,
+  },
+  commentsContent: {
+    padding: 16,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: Colors.textDisabled,
+    marginTop: 12,
+    marginBottom: 16,
+  },
+  addCommentButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 10,
+    gap: 8,
+  },
+  addCommentText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  commentCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  internalComment: {
+    backgroundColor: '#F9731610',
+    borderColor: '#F9731640',
+  },
+  internalBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 10,
+  },
+  internalBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#F97316',
+  },
+  commentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  commentAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: `${Colors.primary}20`,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  commentInitial: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  commentMeta: {
+    flex: 1,
+  },
+  commentAuthor: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+  },
+  commentTime: {
+    fontSize: 12,
+    color: Colors.textDisabled,
+  },
+  commentText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    lineHeight: 20,
+  },
+  activityContent: {
+    padding: 16,
+  },
+  activityItem: {
+    flexDirection: 'row',
+    paddingLeft: 8,
+    minHeight: 60,
+  },
+  activityDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: Colors.border,
+    marginTop: 4,
+  },
+  activityDotActive: {
+    backgroundColor: Colors.primary,
+  },
+  activityLine: {
+    position: 'absolute',
+    left: 13,
+    top: 20,
+    bottom: 0,
+    width: 2,
+    backgroundColor: Colors.border,
+  },
+  activityInfo: {
+    flex: 1,
+    marginLeft: 14,
+    paddingBottom: 16,
+  },
+  activityAction: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+    lineHeight: 20,
+  },
+  activityMeta: {
+    fontSize: 12,
+    color: Colors.textDisabled,
+    marginTop: 4,
+  },
+  actionBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    padding: 16,
+    gap: 10,
+    backgroundColor: Colors.cardBackground,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  actionButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 10,
+    gap: 8,
+  },
+  actionButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  approveButton: {
+    backgroundColor: '#10B981',
+  },
+  rejectButton: {
+    backgroundColor: '#EF4444',
+  },
+  assignButton: {
+    backgroundColor: '#3B82F6',
+  },
+  startButton: {
+    backgroundColor: '#8B5CF6',
+  },
+  resolveButton: {
+    backgroundColor: '#22C55E',
+  },
+  confirmButton: {
+    backgroundColor: Colors.primary,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: Colors.cardBackground,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    maxHeight: '80%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  modalLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 8,
+    marginTop: 12,
+  },
+  modalInput: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: Colors.textPrimary,
+  },
+  modalTextArea: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: Colors.textPrimary,
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  modalButton: {
+    backgroundColor: Colors.primary,
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 20,
+  },
+  rejectModalButton: {
+    backgroundColor: '#EF4444',
+  },
+  confirmModalButton: {
+    backgroundColor: '#22C55E',
+  },
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  internalToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  internalToggleText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  engineerList: {
+    maxHeight: 300,
+    marginTop: 8,
+  },
+  engineerItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: Colors.background,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  engineerItemSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: `${Colors.primary}10`,
+  },
+  engineerAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: `${Colors.primary}20`,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  engineerInitial: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  engineerInfo: {
+    flex: 1,
+  },
+  engineerName: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+  },
+  engineerEmail: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  ratingContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+  },
+});
