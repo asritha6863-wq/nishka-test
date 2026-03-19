@@ -1,7 +1,7 @@
 #!/bin/bash
 # Health monitor script - checks if frontend is responding and restarts if needed
 
-PREVIEW_URL="https://workflow-hub-339.preview.emergentagent.com"
+PREVIEW_URL="https://jewel-ops.preview.emergentagent.com"
 MAX_RETRIES=3
 RETRY_COUNT=0
 

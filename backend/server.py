@@ -6671,6 +6671,7 @@ async def generate_sop_from_pdf(
     """
     import pdfplumber
     import io
+    from openai import OpenAI
     
     # Validate file type
     if not file.filename.lower().endswith('.pdf'):
@@ -6693,35 +6694,24 @@ async def generate_sop_from_pdf(
             raise HTTPException(status_code=400, detail="Could not extract text from PDF. The file may be image-based or empty.")
         
         # Limit text length to avoid token limits
-        if len(text_content) > 15000:
-            text_content = text_content[:15000] + "\n\n[Content truncated due to length...]"
+        if len(text_content) > 12000:
+            text_content = text_content[:12000] + "\n\n[Content truncated due to length...]"
         
     except Exception as e:
         logging.error(f"PDF extraction error: {str(e)}")
         raise HTTPException(status_code=400, detail=f"Error reading PDF: {str(e)}")
     
-    # Check if AI is available
-    if not EMERGENT_AVAILABLE or LlmChat is None:
-        # Fallback: Return extracted text without AI processing
-        return {
-            "success": False,
-            "message": "AI processing not available. Returning extracted text.",
-            "extracted_text": text_content,
-            "sop_draft": None
-        }
-    
-    # Use AI to structure the content into SOP format
+    # Use Emergent AI integration or fallback
     try:
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"sop_gen_{uuid.uuid4()}",
-            system_message="""You are an expert at creating Standard Operating Procedures (SOPs) for a jewelry retail company.
-Your task is to analyze document content and structure it into a proper SOP format.
-
-IMPORTANT: Respond ONLY with valid JSON, no markdown, no explanation, just the JSON object."""
-        ).with_model("openai", "gpt-5.2")
-        
-        prompt = f"""Analyze the following document content and create a structured SOP.
+        # First try emergentintegrations (works in Emergent environment)
+        if EMERGENT_AVAILABLE and LlmChat is not None:
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=f"sop_gen_{uuid.uuid4()}",
+                system_message="You are an expert at creating Standard Operating Procedures (SOPs). Respond ONLY with valid JSON, no markdown, no explanation."
+            ).with_model("openai", "gpt-4o-mini")
+            
+            prompt = f"""Analyze the following document content and create a structured SOP.
 
 DOCUMENT CONTENT:
 {text_content}
@@ -6742,20 +6732,27 @@ Create a JSON response with this exact structure:
 Guidelines:
 - Create 3-10 clear, actionable steps
 - Each step should be specific and measurable
-- Use professional language appropriate for retail staff
-- Include safety and compliance considerations if relevant
+- Use professional language
 - Suggest appropriate roles (employee, manager, director, hr)
 
 Respond with ONLY the JSON object, nothing else."""
 
-        user_message = UserMessage(text=prompt)
-        response = await chat.send_message(user_message)
+            user_message = UserMessage(text=prompt)
+            ai_response = await chat.send_message(user_message)
+        else:
+            # Fallback: Return extracted text for manual SOP creation
+            return {
+                "success": False,
+                "message": "AI service not available in this environment. Text extracted for manual SOP creation.",
+                "extracted_text": text_content,
+                "sop_draft": None
+            }
         
         # Parse AI response
         import json
         
         # Clean the response - remove any markdown formatting
-        clean_response = response.strip()
+        clean_response = ai_response
         if clean_response.startswith("```json"):
             clean_response = clean_response[7:]
         if clean_response.startswith("```"):
@@ -6771,7 +6768,7 @@ Respond with ONLY the JSON object, nothing else."""
             return {
                 "success": False,
                 "message": "AI generated invalid format. Please try again.",
-                "extracted_text": text_content,
+                "extracted_text": text_content[:2000],
                 "ai_response": clean_response[:1000],
                 "sop_draft": None
             }
@@ -6820,7 +6817,7 @@ Respond with ONLY the JSON object, nothing else."""
         return {
             "success": False,
             "message": f"AI processing error: {str(e)}",
-            "extracted_text": text_content,
+            "extracted_text": text_content[:2000],
             "sop_draft": None
         }
 

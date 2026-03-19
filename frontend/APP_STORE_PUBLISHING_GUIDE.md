@@ -158,7 +158,7 @@ Save to `frontend/assets/images/`:
 
 Your production backend URL is already configured:
 ```
-EXPO_PUBLIC_BACKEND_URL=https://workflow-hub-339.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://jewel-ops.preview.emergentagent.com
 ```
 
 **Important**: Once you deploy the backend to production, update this URL in:

@@ -301,3 +301,23 @@ export const notificationsAPI = {
   deleteNotification: (notification_id: string) =>
     api.delete(`/notifications/${notification_id}`),
 };
+
+// SOP API
+export const sopAPI = {
+  generateFromPDF: async (file: any, category: string, department: string, created_by: string) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('category', category);
+    formData.append('department', department);
+    formData.append('created_by', created_by);
+    
+    return api.post('/sops/generate-from-pdf', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      timeout: 120000, // 2 minutes for AI processing
+    });
+  },
+  saveGeneratedSOP: (sopData: any) =>
+    api.post('/sops/save-generated', sopData),
+};

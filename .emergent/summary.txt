@@ -1,0 +1,538 @@
+<analysis>**original_problem_statement**: The user, Javeed (COO of Nishka Jewellery), requires a comprehensive business operations platform named Nishka One.
+
+**LATEST PRODUCT REQUIREMENTS:**
+1.  **Platform Vision**: An all-in-one platform with modules for **HRMS (Leave/Attendance), Task Management, Ticketing, Incentives, Sales Dashboards, Appraisals, and a Workflow Creator**.
+2.  **Branding & UI**: The app must strictly follow the Nishka Brand Book (logos, colors, typography).
+3.  **Dynamic Access Control**: A feature for HR/COO/SuperAdmin to dynamically control module visibility for each user role.
+4.  **SOP Module**: A comprehensive Standard Operating Procedure (SOP) module with role-based access, acknowledgment tracking, and versioning.
+    -   **(New)** SOPs must have a configurable approval workflow where HR submits a draft to an approver (COO, Chairman, Director) before it becomes 'active'.
+    -   **(New)** Ability to generate a draft SOP by uploading a PDF document, which an AI will parse and structure.
+5.  **Daily SOP Checklists**: SOPs can be configured to generate a daily checklist of tasks for employees. The system must track the completion of these tasks daily, with completion percentages visible on the dashboard.
+6.  **Task Management System**: A separate module for managers/HR to create and assign one-off or recurring tasks.
+7.  **Restructured Navigation**: The  tab is renamed to  for manual tasks. The daily SOP checklist is a sub-tab within the  tab.
+8.  **Password Management (New)**:
+    -   HR/Admins must be able to reset a user's password.
+    -   Users must be forced to change this temporary password on their next login.
+    -   New passwords must meet strong criteria (8+ chars, uppercase, number, special character).
+9.  **UI/UX Enhancements (New)**:
+    -   The user's  (e.g., Store Manager) should be displayed instead of the generic role Employee.
+    -   The on-screen watermark should be reduced to 2-3 subtle, scattered marks.
+10. **Scheme Incentives (New Requirements)**: The system must connect to the existing sales target module. It should provide a detailed performance view showing target vs. achieved schemes (count and amount), gross/net incentive earned, deductions, and payout status. Payouts should be processable on a flexible schedule (not fixed weekly).
+11. **Production Deployment (New)**: The entire application needs to be deployed to a stable production environment to overcome the unreliability of the preview environment.
+
+**User's preferred language**: English
+
+**what currently exists?**
+The project is a full-stack application with a React/Expo frontend and a FastAPI backend. In this session, the application was successfully deployed to a **production environment on Render (Frontend & Backend) and MongoDB Atlas (Database)**, resolving previous stability issues.
+
+Key features implemented include a complete Admin Password Reset flow, a configurable SOP Approval Workflow, and enhanced Scheme Incentive tracking APIs. The on-screen watermark was made more subtle as requested. The agent began implementing an AI-powered PDF to SOP generation feature, but the AI integration part is currently not working in the production environment. A production database seeder was created and run to populate the new database with initial user, branch, and SOP data.
+
+**Last working item**:
+-   **Last item agent was working**: Implementing an AI feature to generate SOPs from uploaded PDF files. The backend API () was created. It successfully extracts text from PDFs, but the AI processing step (to structure the text into an SOP draft) is failing. The agent attempted to use the  library, then the usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit library, but faced connection and environment-specific errors. The feature currently falls back to just returning the raw extracted text.
+-   **Status**: IN PROGRESS
+-   **Agent Testing Done**: Y (for text extraction), N (for AI processing)
+-   **Which testing method agent to use?**: Manual testing by . The agent needs to fix the AI integration in  and then test the  endpoint with a PDF file to verify it returns a structured JSON SOP draft.
+-   **User Testing Done**: N
+
+**All Pending/In progress Issue list**:
+-   **Issue 1: PDF to SOP AI Processing is Broken (P0)**
+    -   **Description**: The  endpoint correctly extracts text from PDFs but fails during the AI processing step. The  library, which works in the preview environment, is not available/working correctly in the Render production environment. A fallback to the usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit library also failed due to connection issues.
+    -   **Attempted fixes**:
+        1.  Used , which failed in production.
+        2.  Used usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit library directly, which resulted in a .
+    -   **Next debug checklist**:
+        1.  In , review the  function.
+        2.  Verify if the  is correctly passed to the AI library.
+        3.  The  suggested using . The next agent must figure out how to make this library work in a non-Emergent environment or correctly configure the usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit library as a production-safe alternative, ensuring the  is compatible.
+    -   **Why fix this issue and what will be achieved with the fix?**: This will complete the user-requested PDF to SOP feature, allowing for rapid SOP creation.
+    -   **Status**: IN PROGRESS
+    -   **Is recurring issue?**: N
+    -   **Should Test frontend/backend/both after fix?**: Backend
+    -   **Blocked on other issue**: None
+
+**In progress Task List**:
+-   None. The only in-progress item is the issue listed above.
+
+**Upcoming and Future Tasks**
+-   **Upcoming Tasks:**
+    -   **P0: Build Frontend for PDF-to-SOP**: Create a UI in the HR section for uploading a PDF and reviewing the AI-generated SOP draft.
+    -   **P1: Display User Designations**: Modify the frontend (e.g., user profiles, dashboards) to show the user's specific  (e.g., Store Manager) instead of the generic role Employee. A list of 16 designations is available via the  endpoint.
+    -   **P1: Enhance Scheme Incentives UI**: Build a frontend dashboard/view to display the data from the new  endpoint, showing target vs. achievement.
+    -   **P2: Outlook Email Integration**: Replace the mock email service with a real email integration (e.g., using Outlook/Resend) for password reset notifications.
+-   **Future Tasks:**
+    -   **SOP Training & Certification**: Link SOPs to training modules and track employee certification.
+    -   **Audit Checklist Automation**: Automatically generate audit checklists from SOP steps.
+    -   **Compliance Tracking Dashboard**: Map SOPs to compliance rules (e.g., UAE VAT) and build a dashboard.
+    -   **AI-Powered SOP Search**: Implement semantic search for finding SOPs.
+    -   **Pending Approvals Widget**: Add a widget to the COO/Chairman dashboard to show SOPs awaiting their approval.
+
+**Completed work in this session**
+-   **Production Deployment**: Successfully guided the user to deploy the entire application (FastAPI backend, React/Expo frontend) to **Render** and the database to **MongoDB Atlas**.
+-   **Production DB Seeder**: Created and executed a backend script to seed the production database with initial users, branches, departments, and SOPs.
+-   **Admin Password Reset & Security**: Implemented a full password management flow:
+    -   Backend endpoints for password validation, admin reset, and user-enforced change ().
+    -   Strong password validation (8+ chars, uppercase, number, special char).
+    -   Frontend modal on  to force password change.
+    -   Reset Password button and modal for HR on .
+-   **SOP Approval Workflow**:
+    -   Updated backend models () and added APIs (, , ) to manage the 'draft' -> 'pending_approval' -> 'active' lifecycle.
+    -   Updated the  page with a status banner, approver selection, and a Submit for Approval flow.
+-   **UI/UX Fixes**:
+    -   Reduced the on-screen watermark density in .
+    -   Completed the full UI restructure from the previous session (HR SOP Matrix and SOP-by-Role views).
+-   **Scheme Incentive Enhancements (Backend)**:
+    -   Added new models and comprehensive APIs for tracking scheme targets and performance (, , etc.).
+-   **Fix Production Connectivity**: Correctly configured the frontend to use the production backend URL by modifying .
+
+**Earlier issues found/mentioned but not fixed**
+-   **Issue 1: Flaky Screenshot Tool Login**
+    -   **Debug checklist**: The  sometimes fails during the login step in the preview environment. This appears to be a tool-specific issue.
+    -   **Why to solve this issue and what will be achieved with this?**: Would improve automated testing reliability in the preview environment.
+    -   **Should Test frontend/backend/both after fix**: N/A
+    -   **Is recurring issue?**: Y
+
+**Known issue recurrence from previous fork**
+-   **Issue recurrence in previous fork**: Unreliable Preview Environment.
+-   **Recurrence count**: High.
+-   **Status**: RESOLVED. The agent identified the root cause (ngrok tunnel instability) and resolved it permanently by guiding the user to deploy the application to a stable production environment on Render.
+
+**Code Architecture**
+
+
+**Key Technical Concepts**
+-   **Production Deployment**: Deployed a full-stack application to **Render** (Static Site for frontend, Web Service for backend) and used **MongoDB Atlas** for the database.
+-   **Environment Variable Management**: Handled different environments (preview vs. production) and configured variables (, ) correctly on Render.
+-   **Database Seeding**: Wrote and executed a script () to populate the empty production database.
+-   **Password Security Flow**: Implemented a complete password reset lifecycle, including hashing (bcrypt), temporary passwords, and forced changes.
+-   **AI Integration Challenges**: Encountered issues with environment-specific libraries () versus standard ones (usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit) and the compatibility of API keys ().
+-   **File Processing (PDF)**: Used  to extract text from an uploaded PDF file on the backend.
+
+**key DB schema**
+-   **USERS**: Added  (bool),  (datetime),  (str),  (datetime),  (str).
+-   **SOP_MASTER**: Added  (str),  (str),  (datetime),  (str),  (datetime),  (str),  (str).
+-   **EMAIL_QUEUE**: New collection for mocking email sends: .
+-   **SCHEME_TARGETS**: New collection: .
+
+**changes in tech stack**
+-   **Added**: , , usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit.
+-   **Deployment**: The application is now deployed on **Render** and **MongoDB Atlas**.
+
+**All files of reference**
+-   
+-   
+-   
+-   
+
+**Areas that need refactoring**:
+-   ** (CRITICAL)**: The file has grown to over 7000 lines. It is now extremely difficult to maintain and must be broken down into a modular structure (e.g., separate files for routes, models, services/logic for each feature like users, sops, tasks, etc.).
+
+**key api endpoints**
+-   **Password Management**:
+    -   : Admin resets a user's password.
+    -   : User changes their own password.
+    -   : Checks password strength.
+-   **SOP Approval**:
+    -   
+    -   
+    -   
+-   **Scheme Incentives**:
+    -   
+    -   
+    -   
+-   **AI SOP Generation**:
+    -   
+-   **Misc**:
+    -   
+    -   
+
+**Critical Info for New Agent**
+-   **WORK ON PRODUCTION**: The application is now live on Render. The preview environment should be considered secondary. All new features need to be production-safe.
+-   **DATABASE**: The production database is on MongoDB Atlas. Credentials are in the Render environment variables. It has been seeded with initial data.
+-   **PDF-to-SOP FIX**: Your immediate priority is to fix the AI processing for the PDF-to-SOP feature. The current implementation in  fails. You must make the AI part work in the Render environment, likely by correctly configuring the usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit library or finding a way to use  if possible.
+-   **MODULARIZE **: After fixing the PDF feature, strongly propose and begin refactoring the massive  file into a proper modular structure. This is a critical maintenance task.
+
+**documents and test reports created in this job**
+-   
+-   
+-   
+-    (updated with new features)
+
+**Last 10 User Messages and any pending HUMAN messages**
+1.  **User**: Confirms desire for AI-powered SOP creation from PDF upload. (In Progress)
+2.  **User**: Provides a sample PDF for testing the new feature. (Completed)
+3.  **User**: Asks to test the feature via the Admin Portal first before building the UI. (Pending - feature not fully working)
+4.  **User**: Confirms they saved the code to GitHub to deploy the fixes. (Completed)
+5.  **User**: Reports the production deployment is complete. (Completed)
+6.  **User**: Provides PDF for testing the SOP generation. (Completed)
+7.  **Agent**: Tests the API and discovers the AI part is not working in production. (Issue Identified)
+8.  **Agent**: Implements a new fix using the usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit library directly. (In Progress)
+9.  **Agent**: The local test fails again due to connection errors. (Issue Identified)
+10. **Agent**: Implements another fix to use  correctly, but the test shows the service is unavailable. (Blocked)
+
+**Project Health Check:**
+-   **Broken**:
+    -   The AI processing logic within the  endpoint is non-functional.
+-   **Mocked**:
+    -   Email notifications for password resets are mocked (saved to a  collection in the database).
+
+**3rd Party Integrations**
+-   **Render**: For hosting the production frontend (Static Site) and backend (Web Service).
+-   **MongoDB Atlas**: For hosting the production database.
+-   ****: For LLM access (currently failing in production).
+-   **usage: openai [-h] [-v] [-b API_BASE] [-k API_KEY] [-p PROXY [PROXY ...]]
+              [-o ORGANIZATION] [-t {openai,azure}]
+              [--api-version API_VERSION] [--azure-endpoint AZURE_ENDPOINT]
+              [--azure-ad-token AZURE_AD_TOKEN] [-V]
+              {api,tools,migrate,grit} ...
+
+positional arguments:
+  {api,tools,migrate,grit}
+    api                 Direct API calls
+    tools               Client side tools for convenience
+
+options:
+  -h, --help            show this help message and exit
+  -v, --verbose         Set verbosity.
+  -b API_BASE, --api-base API_BASE
+                        What API base url to use.
+  -k API_KEY, --api-key API_KEY
+                        What API key to use.
+  -p PROXY [PROXY ...], --proxy PROXY [PROXY ...]
+                        What proxy to use.
+  -o ORGANIZATION, --organization ORGANIZATION
+                        Which organization to run as (will use your default
+                        organization if not specified)
+  -t {openai,azure}, --api-type {openai,azure}
+                        The backend API to call, must be `openai` or `azure`
+  --api-version API_VERSION
+                        The Azure API version, e.g.
+                        'https://learn.microsoft.com/en-us/azure/ai-
+                        services/openai/reference#rest-api-versioning'
+  --azure-endpoint AZURE_ENDPOINT
+                        The Azure endpoint, e.g.
+                        'https://endpoint.openai.azure.com'
+  --azure-ad-token AZURE_AD_TOKEN
+                        A token from Azure Active Directory,
+                        https://www.microsoft.com/en-
+                        us/security/business/identity-access/microsoft-entra-
+                        id
+  -V, --version         show program's version number and exit**: Added as a fallback for LLM access (also failing).
+-   **, **: For reading text from PDF and DOCX files.
+-   
+-   
+-   
+
+**Testing status**
+-   **Testing agent used after significant changes**: YES, multiple times for UI restructure and password reset features.
+-   **Troubleshoot agent used after agent stuck in loop**: NO.
+-   **Test files created**: Yes, 3 new reports.
+-   **Known regressions**: None.
+
+**Credentials to test flow:**
+-   **Production Users (Password for all: )**:
+    -   
+    -   
+    -   
+    -   
+    -   
+    -   
+
+**What agent forgot to execute**
+-   The agent has not yet implemented the frontend UI changes to show the  field instead of the generic Employee role, despite having added the backend support for it.
+-   The agent has not built the frontend UI to consume the new, detailed scheme incentive performance APIs.</analysis>

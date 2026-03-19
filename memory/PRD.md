@@ -386,5 +386,5 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 - EMP001 / test123
 
 ## URLs
-- App: https://workflow-hub-339.preview.emergentagent.com
-- Web Portal: https://workflow-hub-339.preview.emergentagent.com/api/portal
+- App: https://jewel-ops.preview.emergentagent.com
+- Web Portal: https://jewel-ops.preview.emergentagent.com/api/portal
