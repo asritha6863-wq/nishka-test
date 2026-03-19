@@ -93,15 +93,45 @@ export default function Login() {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
 
-  // Check server status on mount
+  // Check server status on mount with retry
   useEffect(() => {
+    let isMounted = true;
+    let retryCount = 0;
+    const maxRetries = 3;
+    
     const checkServer = async () => {
+      if (!isMounted) return;
       setServerStatus('checking');
+      
       const isHealthy = await checkServerHealth();
-      setServerStatus(isHealthy ? 'online' : 'offline');
+      
+      if (!isMounted) return;
+      
+      if (isHealthy) {
+        setServerStatus('online');
+      } else if (retryCount < maxRetries) {
+        // Retry after 2 seconds
+        retryCount++;
+        console.log(`Health check failed, retrying (${retryCount}/${maxRetries})...`);
+        setTimeout(checkServer, 2000);
+      } else {
+        setServerStatus('offline');
+      }
     };
+    
     checkServer();
+    
+    return () => {
+      isMounted = false;
+    };
   }, []);
+
+  // Manual retry function
+  const handleRetryConnection = async () => {
+    setServerStatus('checking');
+    const isHealthy = await checkServerHealth();
+    setServerStatus(isHealthy ? 'online' : 'offline');
+  };
 
   const handleLogin = async () => {
     setErrorMessage('');

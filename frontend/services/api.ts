@@ -66,11 +66,29 @@ api.interceptors.request.use((config) => {
 // Health check function
 export const checkServerHealth = async (): Promise<boolean> => {
   try {
-    const response = await api.get('/health', { timeout: 5000 });
+    // Use a longer timeout for health checks
+    const response = await api.get('/health', { 
+      timeout: 10000,
+      headers: {
+        'Cache-Control': 'no-cache',
+      }
+    });
     return response.data?.status === 'healthy';
-  } catch (error) {
-    console.log('Health check failed:', error);
-    return false;
+  } catch (error: any) {
+    console.log('Health check failed:', error?.message || error);
+    // Try one more time with a direct fetch as fallback
+    try {
+      const baseUrl = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
+      const res = await fetch(`${baseUrl}/api/health`, { 
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      return data?.status === 'healthy';
+    } catch (e) {
+      console.log('Fallback health check also failed:', e);
+      return false;
+    }
   }
 };
 
