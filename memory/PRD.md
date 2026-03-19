@@ -11,6 +11,78 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### Support Ticketing System - Phase 1 MVP (NEW - March 19, 2026)
+A comprehensive IT Helpdesk system for store operations, enabling staff to raise IT support tickets.
+
+- [x] **6 Ticket Categories with 50+ Issue Types**:
+  - POS & Billing (10 types: POS not starting, Invoice errors, Payment terminal, etc.)
+  - Hardware (10 types: Printer, Scanner, CCTV, Biometric, Network devices, etc.)
+  - Software & ERP (10 types: ERP login, Stock mismatch, Data sync, etc.)
+  - Inventory (8 types: Stock correction, Tagging issues, Transfers, etc.)
+  - Finance & Compliance (8 types: VAT corrections, GST export, Tax errors, etc.)
+  - Store Operations (10 types: Internet, Security system, HVAC, Safe/Vault, etc.)
+
+- [x] **Priority-based SLA System**:
+  - Critical: 30min response, 2hr resolution (Red)
+  - High: 1hr response, 6hr resolution (Orange)
+  - Medium: 4hr response, 24hr resolution (Yellow)
+  - Low: 8hr response, 48hr resolution (Blue)
+
+- [x] **Role-Based Workflow**:
+  - Store Manager: Creates tickets → Status: pending_approval
+  - Store Director: Approves/Rejects tickets → Status: approved/rejected
+  - IT Manager: Assigns tickets to engineers → Status: assigned
+  - IT Engineer: Starts work → In Progress, Resolves → Status: resolved
+  - Store Manager: Confirms resolution → Status: closed (with rating & feedback)
+
+- [x] **Backend APIs** (`/api/tickets/*`):
+  - `GET /api/ticket-categories` - All categories with types
+  - `GET /api/ticket-types` - All 50+ ticket types
+  - `GET /api/ticket-priorities` - Priority definitions
+  - `POST /api/tickets` - Create ticket
+  - `GET /api/tickets` - List with filters (status, priority, category, store, assignee)
+  - `GET /api/tickets/{ticket_id}` - Get ticket with comments & activity
+  - `POST /api/tickets/{id}/approve` - Director approves
+  - `POST /api/tickets/{id}/reject` - Director rejects with reason
+  - `POST /api/tickets/{id}/assign` - IT Manager assigns engineer
+  - `POST /api/tickets/{id}/start` - Engineer starts work
+  - `POST /api/tickets/{id}/resolve` - Engineer resolves with notes
+  - `POST /api/tickets/{id}/confirm` - Store confirms with rating
+  - `POST /api/tickets/{id}/comments` - Add comment (internal/external)
+  - `GET /api/tickets/my-tickets/{employee_id}` - User's tickets
+  - `GET /api/tickets/dashboard/it` - IT team dashboard
+  - `GET /api/tickets/dashboard/store/{store_id}` - Store dashboard
+
+- [x] **Frontend: Tickets Hub** (`/app/modules/tickets-hub.tsx`):
+  - Role-based tabs: My Tickets, Pending Approval, IT Queue, All Tickets, Dashboard
+  - Ticket cards with: Priority badge, Status badge, Store name, Device, SLA timer
+  - IT Dashboard: Stats grid (Critical, High, Unassigned, SLA Breached), Status overview
+
+- [x] **Frontend: Create Ticket Wizard** (`/app/tickets/create.tsx`):
+  - Step 1: Category selection (6 categories with icons)
+  - Step 2: Issue type selection (with priority & SLA info)
+  - Step 3: Details form (Title, Description, Store, Device)
+  - Progress bar shows step progress
+
+- [x] **Frontend: Ticket Detail Page** (`/app/tickets/[ticket_id].tsx`):
+  - Tabs: Details, Comments, Activity
+  - Info cards: Store, Category, Device, Created date
+  - People section: Creator, Approver, Assignee with timestamps
+  - Resolution section (when resolved)
+  - Feedback section (when closed with rating)
+  - Role-based action buttons: Approve/Reject, Assign, Start, Resolve, Confirm
+  - Add comment modal with internal comment option
+
+- [x] **Data Models**:
+  - `tickets` collection - Main ticket documents
+  - `ticket_comments` collection - Comments on tickets
+  - `ticket_activity` collection - Activity log/audit trail
+
+### Auth State Persistence Fix (BUG FIX - March 19, 2026)
+- [x] **Fixed module hub pages** to properly check `isLoading` from authStore
+- [x] **Updated pages**: tickets-hub.tsx, sop-hub.tsx, hr-hub.tsx, forms-hub.tsx, create.tsx, [ticket_id].tsx
+- [x] **Pattern**: Pages now wait for auth hydration before fetching data, redirect to login if unauthenticated
+
 ### Enhanced SOP Assignment System (NEW - March 19, 2026)
 - [x] **Flexible SOP Assignment** - Assign SOPs by:
   - Role (employee, manager, director, hr, coo, hod, chairman)
