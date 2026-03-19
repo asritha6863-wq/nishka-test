@@ -11,6 +11,33 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### Enhanced SOP Assignment System (NEW - March 19, 2026)
+- [x] **Flexible SOP Assignment** - Assign SOPs by:
+  - Role (employee, manager, director, hr, coo, hod, chairman)
+  - Designation (24+ designations: Store Manager, Guest Relations Executive, etc.)
+  - Individual Employee (specific employee_ids)
+  - Seniority Level (all, senior, junior)
+
+- [x] **Backend APIs for Assignment**:
+  - `GET /api/sops/assignment-matrix` - Get all SOPs with designations and employees for matrix view
+  - `GET /api/sops/for-employee/{employee_id}` - Get SOPs applicable to a specific employee
+  - `PUT /api/sops/{sop_code}/assignments` - Update SOP assignments
+  - `POST /api/sops/bulk-assign` - Bulk assign SOPs to multiple designations/employees
+  - `GET /api/designations` - Get all designations (default + custom)
+  - `POST /api/designations` - Add custom designation
+  - `DELETE /api/designations/{name}` - Delete custom designation
+
+- [x] **Frontend: SOP Assignment Matrix** (`/app/hr/sop-designation-matrix.tsx`)
+  - List all SOPs with assignment summary badges (Roles, Designations, Individual)
+  - Category filter (Store Operations, Sales, Inventory, Security, Finance, HR, Customer Service)
+  - Search functionality
+  - Tap SOP to open assignment modal with:
+    - Seniority level selector (All, Senior, Junior)
+    - Designation multi-select chips (24+ options)
+    - Employee search and multi-select
+  - Add new designation button (+)
+  - Accessible from HR Control Panel > Quick Actions > SOP Assignment Matrix
+
 ### AI-Powered PDF to SOP Generation (NEW - March 19, 2026)
 - [x] **PDF to SOP API** (`POST /api/sops/generate-from-pdf`)
   - Upload PDF document containing procedure

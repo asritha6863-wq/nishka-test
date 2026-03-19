@@ -22,6 +22,7 @@ const actions = [
   { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees' },
   { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store' },
   { route: '/hr/sop-from-pdf', emoji: '🤖', color: '#8B5CF6', title: 'AI SOP Generator', sub: 'Generate SOP from PDF documents' },
+  { route: '/hr/sop-designation-matrix', emoji: '📊', color: '#6366F1', title: 'SOP Assignment Matrix', sub: 'Assign SOPs to designations & employees' },
   { route: '/hr/sop-roles-matrix', emoji: '📑', color: '#3F51B5', title: 'SOP Role Matrix', sub: 'Assign SOPs to roles in bulk' },
   { route: '/hr/sop-by-role', emoji: '👤', color: '#009688', title: 'SOPs by Role', sub: 'View SOPs assigned per role' },
   { route: '/hr/score-dashboard', emoji: '📊', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores' },

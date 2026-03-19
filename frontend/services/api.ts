@@ -320,4 +320,24 @@ export const sopAPI = {
   },
   saveGeneratedSOP: (sopData: any) =>
     api.post('/sops/save-generated', sopData),
+  getAll: () => api.get('/sops'),
+  getByCode: (sopCode: string) => api.get(`/sops/${sopCode}`),
+  create: (sopData: any) => api.post('/sops', sopData),
+  update: (sopCode: string, sopData: any) => api.put(`/sops/${sopCode}`, sopData),
+  delete: (sopCode: string) => api.delete(`/sops/${sopCode}`),
+  // Assignment APIs
+  getAssignmentMatrix: () => api.get('/sops/assignment-matrix'),
+  updateAssignments: (sopCode: string, assignments: any) => 
+    api.put(`/sops/${sopCode}/assignments`, assignments),
+  bulkAssign: (data: any) => api.post('/sops/bulk-assign', data),
+  getForEmployee: (employeeId: string) => api.get(`/sops/for-employee/${employeeId}`),
+};
+
+// Designation API
+export const designationAPI = {
+  getAll: () => api.get('/designations'),
+  create: (name: string, created_by: string) => 
+    api.post(`/designations?created_by=${created_by}`, { name }),
+  delete: (name: string, deleted_by: string) => 
+    api.delete(`/designations/${encodeURIComponent(name)}?deleted_by=${deleted_by}`),
 };

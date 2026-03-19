@@ -185,12 +185,88 @@ DESIGNATIONS = [
     "Zonal Head",
     "Regional Head",
     "National Head",
+    "Guest Relations Executive",
+    "Cashier",
+    "Inventory Controller",
+    "Security Officer",
+    "Visual Merchandiser",
+    "Customer Service Representative",
+    "Showroom Supervisor",
+    "Area Manager",
 ]
+
+# Pydantic models for Designation management
+class DesignationCreate(BaseModel):
+    name: str
+    
+class DesignationResponse(BaseModel):
+    designations: List[str]
+    custom_designations: List[dict]
 
 @api_router.get("/designations")
 async def get_designations():
-    """Get list of valid designations"""
-    return DESIGNATIONS
+    """Get list of all designations (default + custom)"""
+    # Get custom designations from database
+    custom_docs = await db.designations.find().to_list(100)
+    custom_names = [d["name"] for d in custom_docs if d.get("name")]
+    
+    # Combine default + custom, remove duplicates
+    all_designations = list(set(DESIGNATIONS + custom_names))
+    all_designations.sort()
+    
+    return {
+        "designations": all_designations,
+        "default_designations": DESIGNATIONS,
+        "custom_designations": custom_docs
+    }
+
+@api_router.post("/designations")
+async def create_designation(designation: DesignationCreate, created_by: str = "system"):
+    """Add a new custom designation"""
+    name = designation.name.strip()
+    
+    if not name:
+        raise HTTPException(status_code=400, detail="Designation name cannot be empty")
+    
+    # Check if already exists in default or custom
+    if name in DESIGNATIONS:
+        raise HTTPException(status_code=400, detail="This designation already exists in default list")
+    
+    existing = await db.designations.find_one({"name": name})
+    if existing:
+        raise HTTPException(status_code=400, detail="This custom designation already exists")
+    
+    doc = {
+        "designation_id": str(uuid.uuid4()),
+        "name": name,
+        "created_by": created_by,
+        "created_at": datetime.utcnow(),
+        "is_active": True
+    }
+    await db.designations.insert_one(doc)
+    doc.pop("_id", None)
+    
+    return {"message": f"Designation '{name}' created successfully", "designation": doc}
+
+@api_router.delete("/designations/{designation_name}")
+async def delete_designation(designation_name: str, deleted_by: str = "system"):
+    """Delete a custom designation (cannot delete default ones)"""
+    if designation_name in DESIGNATIONS:
+        raise HTTPException(status_code=400, detail="Cannot delete default designations")
+    
+    # Check if any SOP uses this designation
+    sop_using = await db.sops.find_one({"designations_applicable": designation_name})
+    if sop_using:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Cannot delete - designation is used by SOP: {sop_using.get('title', sop_using.get('sop_code'))}"
+        )
+    
+    result = await db.designations.delete_one({"name": designation_name})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Custom designation not found")
+    
+    return {"message": f"Designation '{designation_name}' deleted successfully"}
 
 # Form Models
 class Question(BaseModel):
@@ -678,6 +754,10 @@ class SOPCreate(BaseModel):
     status: str = "draft"  # draft, pending_approval, approved, rejected, active, archived
     version: str = "1.0"
     requires_daily_checklist: bool = False  # HR can enable this for daily task tracking
+    # Enhanced assignment fields
+    designations_applicable: List[str] = []  # e.g., ["Store Manager", "Guest Relations Executive"]
+    assigned_employees: List[str] = []  # Individual employee_ids for specific assignment
+    seniority_filter: str = "all"  # "all", "senior", "junior" - filters by designation prefix
     # Approval workflow fields
     approver_id: Optional[str] = None  # COO, Chairman, or Director employee_id
     created_by: Optional[str] = None  # HR employee_id who created
@@ -696,6 +776,11 @@ class SOPUpdate(BaseModel):
     status: Optional[str] = None
     version: Optional[str] = None
     requires_daily_checklist: Optional[bool] = None
+    # Enhanced assignment fields
+    designations_applicable: Optional[List[str]] = None
+    assigned_employees: Optional[List[str]] = None
+    seniority_filter: Optional[str] = None
+    # Approval workflow fields
     approver_id: Optional[str] = None
     approval_comments: Optional[str] = None
     rejection_reason: Optional[str] = None
@@ -6061,6 +6146,83 @@ async def get_sops_with_daily_checklist_route():
         {"_id": 0, "sop_code": 1, "title": 1, "category": 1, "roles_applicable": 1}
     ).to_list(100)
     return sops
+
+@api_router.get("/sops/assignment-matrix")
+async def get_sop_assignment_matrix():
+    """Get SOP assignment matrix data for HR admin view"""
+    # Get all SOPs
+    sops = await db.sops.find({}, {"_id": 0}).to_list(1000)
+    
+    # Get all designations
+    custom_designations = await db.designations.find().to_list(100)
+    custom_names = [d["name"] for d in custom_designations]
+    all_designations = list(set(DESIGNATIONS + custom_names))
+    all_designations.sort()
+    
+    # Get all employees for individual assignment dropdown
+    employees = await db.users.find(
+        {}, 
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "role": 1}
+    ).to_list(500)
+    
+    roles = ["employee", "manager", "director", "hr", "coo", "hod", "chairman"]
+    
+    return {
+        "sops": sops,
+        "designations": all_designations,
+        "employees": employees,
+        "roles": roles,
+        "seniority_options": ["all", "senior", "junior"]
+    }
+
+@api_router.get("/sops/for-employee/{employee_id}")
+async def get_sops_for_employee(employee_id: str):
+    """Get all SOPs applicable to a specific employee based on role, designation, or individual assignment"""
+    # Get employee info
+    employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    user_role = employee.get("role", "employee")
+    user_designation = employee.get("designation", "")
+    
+    # Check seniority (Senior, Junior, etc.)
+    is_senior = "senior" in user_designation.lower()
+    
+    # Build query: SOPs where user matches ANY of these criteria:
+    # 1. Role is in roles_applicable
+    # 2. Designation is in designations_applicable  
+    # 3. Employee ID is in assigned_employees (individual assignment)
+    query = {
+        "status": "active",
+        "$or": [
+            {"roles_applicable": {"$in": [user_role, "all"]}},
+            {"designations_applicable": user_designation},
+            {"assigned_employees": employee_id}
+        ]
+    }
+    
+    sops = await db.sops.find(query, {"_id": 0}).to_list(1000)
+    
+    # Filter by seniority if specified in SOP
+    filtered_sops = []
+    for sop in sops:
+        seniority_filter = sop.get("seniority_filter", "all")
+        if seniority_filter == "all":
+            filtered_sops.append(sop)
+        elif seniority_filter == "senior" and is_senior:
+            filtered_sops.append(sop)
+        elif seniority_filter == "junior" and not is_senior:
+            filtered_sops.append(sop)
+    
+    return {
+        "employee_id": employee_id,
+        "employee_name": employee.get("name", ""),
+        "role": user_role,
+        "designation": user_designation,
+        "total_sops": len(filtered_sops),
+        "sops": filtered_sops
+    }
 
 @api_router.get("/sops/{sop_code}")
 async def get_sop_by_code(sop_code: str):
