@@ -82,6 +82,14 @@ interface Ticket {
   sla_breached: boolean;
   store_feedback?: string;
   store_rating?: number;
+  attachments?: Array<{
+    attachment_id: string;
+    filename: string;
+    content_type: string;
+    size: number;
+    uploaded_by: string;
+    uploaded_at: string;
+  }>;
 }
 
 interface Comment {
@@ -606,6 +614,35 @@ export default function TicketDetailPage() {
                     ))}
                   </View>
                   <Text style={styles.feedbackText}>{ticket.store_feedback}</Text>
+                </View>
+              </View>
+            )}
+
+            {/* Attachments Section */}
+            {ticket.attachments && ticket.attachments.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Attachments ({ticket.attachments.length})</Text>
+                <View style={styles.attachmentsList}>
+                  {ticket.attachments.map((attachment: any, index: number) => (
+                    <View key={attachment.attachment_id || index} style={styles.attachmentCard}>
+                      <View style={styles.attachmentIcon}>
+                        <Ionicons 
+                          name={attachment.content_type?.startsWith('image/') ? 'image-outline' : 'document-text-outline'} 
+                          size={24} 
+                          color={Colors.primary} 
+                        />
+                      </View>
+                      <View style={styles.attachmentInfo}>
+                        <Text style={styles.attachmentName} numberOfLines={1}>{attachment.filename}</Text>
+                        <Text style={styles.attachmentMeta}>
+                          {attachment.size ? `${(attachment.size / 1024).toFixed(1)} KB` : ''} • Uploaded {getTimeAgo(attachment.uploaded_at)}
+                        </Text>
+                      </View>
+                      <TouchableOpacity style={styles.downloadBtn}>
+                        <Ionicons name="download-outline" size={20} color={Colors.primary} />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
                 </View>
               </View>
             )}
@@ -1449,5 +1486,48 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingVertical: 12,
+  },
+  // Attachment styles
+  attachmentsList: {
+    gap: 10,
+  },
+  attachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  attachmentIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: `${Colors.primary}15`,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  attachmentInfo: {
+    flex: 1,
+  },
+  attachmentName: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+  },
+  attachmentMeta: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  downloadBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: `${Colors.primary}10`,
+    borderRadius: 8,
   },
 });

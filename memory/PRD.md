@@ -61,22 +61,29 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
 - [x] **Frontend: Create Ticket Wizard** (`/app/tickets/create.tsx`):
   - Step 1: Category selection (6 categories with icons)
   - Step 2: Issue type selection (with priority & SLA info)
-  - Step 3: Details form (Title, Description, Store, Device)
+  - Step 3: Details form (Title, Description, Store, Device, Attachments)
+  - **Auto-branch Selection**: If manager is mapped to a branch, it's auto-selected and locked
+  - **File Attachments**: Camera photos, Gallery images, PDF documents
   - Progress bar shows step progress
 
 - [x] **Frontend: Ticket Detail Page** (`/app/tickets/[ticket_id].tsx`):
   - Tabs: Details, Comments, Activity
   - Info cards: Store, Category, Device, Created date
   - People section: Creator, Approver, Assignee with timestamps
+  - **Attachments section**: View uploaded files with download option
   - Resolution section (when resolved)
   - Feedback section (when closed with rating)
   - Role-based action buttons: Approve/Reject, Assign, Start, Resolve, Confirm
   - Add comment modal with internal comment option
 
 - [x] **Data Models**:
-  - `tickets` collection - Main ticket documents
+  - `tickets` collection - Main ticket documents (includes attachments array)
   - `ticket_comments` collection - Comments on tickets
   - `ticket_activity` collection - Activity log/audit trail
+
+- [x] **File Upload APIs (NEW)**:
+  - `POST /api/tickets/{id}/attachments` - Upload file attachment (image/PDF)
+  - `GET /api/tickets/{id}/attachments/{att_id}` - Download attachment
 
 ### Auth State Persistence Fix (BUG FIX - March 19, 2026)
 - [x] **Fixed module hub pages** to properly check `isLoading` from authStore

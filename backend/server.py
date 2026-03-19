@@ -8157,6 +8157,115 @@ async def get_it_engineers():
     
     return engineers
 
+# File upload directory
+UPLOAD_DIR = Path("/tmp/ticket_attachments")
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+@api_router.post("/tickets/{ticket_id}/attachments")
+async def upload_ticket_attachment(
+    ticket_id: str,
+    uploaded_by: str,
+    file: UploadFile = File(...)
+):
+    """Upload an attachment to a ticket"""
+    # Verify ticket exists
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Validate file type
+    allowed_types = [
+        "image/jpeg", "image/png", "image/gif", "image/webp",
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ]
+    
+    if file.content_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"File type {file.content_type} not allowed")
+    
+    # Generate unique filename
+    file_ext = file.filename.split('.')[-1] if '.' in file.filename else 'bin'
+    unique_filename = f"{ticket_id}_{uuid.uuid4().hex[:8]}.{file_ext}"
+    file_path = UPLOAD_DIR / unique_filename
+    
+    # Save file
+    try:
+        content = await file.read()
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
+    
+    # Create attachment record
+    attachment = {
+        "attachment_id": f"ATT-{uuid.uuid4().hex[:8].upper()}",
+        "filename": file.filename,
+        "file_path": str(file_path),
+        "content_type": file.content_type,
+        "size": len(content),
+        "uploaded_by": uploaded_by,
+        "uploaded_at": datetime.utcnow().isoformat()
+    }
+    
+    # Update ticket with new attachment
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$push": {"attachments": attachment}}
+    )
+    
+    # Add activity log
+    await db.ticket_activity.insert_one({
+        "log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}",
+        "ticket_id": ticket_id,
+        "action": "attachment_added",
+        "details": f"Attached file: {file.filename}",
+        "performed_by": uploaded_by,
+        "created_at": datetime.utcnow().isoformat()
+    })
+    
+    return {
+        "success": True,
+        "message": "Attachment uploaded successfully",
+        "attachment": {
+            "attachment_id": attachment["attachment_id"],
+            "filename": attachment["filename"],
+            "content_type": attachment["content_type"],
+            "size": attachment["size"]
+        }
+    }
+
+@api_router.get("/tickets/{ticket_id}/attachments/{attachment_id}")
+async def get_ticket_attachment(ticket_id: str, attachment_id: str):
+    """Download a ticket attachment"""
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Find the attachment
+    attachment = None
+    for att in (ticket.get("attachments") or []):
+        if att.get("attachment_id") == attachment_id:
+            attachment = att
+            break
+    
+    if not attachment:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    
+    file_path = Path(attachment["file_path"])
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Attachment file not found")
+    
+    def iter_file():
+        with open(file_path, "rb") as f:
+            yield from f
+    
+    return StreamingResponse(
+        iter_file(),
+        media_type=attachment["content_type"],
+        headers={"Content-Disposition": f'attachment; filename="{attachment["filename"]}"'}
+    )
+
 
 # Include the router
 app.include_router(api_router)

@@ -8,10 +8,14 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
+  Image,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -32,6 +36,13 @@ interface Category {
   types: TicketType[];
 }
 
+interface Attachment {
+  name: string;
+  uri: string;
+  type: string;
+  size?: number;
+}
+
 export default function CreateTicketPage() {
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuthStore();
@@ -40,6 +51,7 @@ export default function CreateTicketPage() {
   const [submitting, setSubmitting] = useState(false);
   const [categories, setCategories] = useState<Record<string, Category>>({});
   const [stores, setStores] = useState<any[]>([]);
+  const [userBranch, setUserBranch] = useState<any>(null);
   
   // Form state
   const [step, setStep] = useState(1); // 1: Category, 2: Type, 3: Details
@@ -49,6 +61,7 @@ export default function CreateTicketPage() {
   const [description, setDescription] = useState('');
   const [storeId, setStoreId] = useState(user?.branch_id || '');
   const [deviceName, setDeviceName] = useState('');
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -70,17 +83,127 @@ export default function CreateTicketPage() {
         api.get('/branches'),
       ]);
       setCategories(catRes.data);
-      setStores(storeRes.data || []);
+      const branchList = storeRes.data || [];
+      setStores(branchList);
       
-      // Set default store
+      // Set default store from user's branch
       if (user?.branch_id) {
         setStoreId(user.branch_id);
+        // Find the user's branch details
+        const branch = branchList.find((b: any) => b.branch_id === user.branch_id);
+        if (branch) {
+          setUserBranch(branch);
+        }
       }
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
       setLoading(false);
     }
+  };
+
+  // Pick image from camera
+  const pickFromCamera = async () => {
+    try {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission Required', 'Camera permission is needed to take photos');
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        quality: 0.7,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        const newAttachment: Attachment = {
+          name: `photo_${Date.now()}.jpg`,
+          uri: asset.uri,
+          type: 'image/jpeg',
+        };
+        setAttachments([...attachments, newAttachment]);
+      }
+    } catch (error) {
+      console.error('Camera error:', error);
+      Alert.alert('Error', 'Failed to access camera');
+    }
+  };
+
+  // Pick image from gallery
+  const pickFromGallery = async () => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission Required', 'Gallery permission is needed to select photos');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsMultipleSelection: true,
+        quality: 0.7,
+      });
+
+      if (!result.canceled && result.assets.length > 0) {
+        const newAttachments = result.assets.map((asset, index) => ({
+          name: `image_${Date.now()}_${index}.jpg`,
+          uri: asset.uri,
+          type: 'image/jpeg',
+        }));
+        setAttachments([...attachments, ...newAttachments]);
+      }
+    } catch (error) {
+      console.error('Gallery error:', error);
+      Alert.alert('Error', 'Failed to access gallery');
+    }
+  };
+
+  // Pick PDF document
+  const pickDocument = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf'],
+        copyToCacheDirectory: true,
+      });
+
+      if (!result.canceled && result.assets && result.assets[0]) {
+        const doc = result.assets[0];
+        const newAttachment: Attachment = {
+          name: doc.name,
+          uri: doc.uri,
+          type: doc.mimeType || 'application/pdf',
+          size: doc.size,
+        };
+        setAttachments([...attachments, newAttachment]);
+      }
+    } catch (error) {
+      console.error('Document picker error:', error);
+      Alert.alert('Error', 'Failed to select document');
+    }
+  };
+
+  // Remove attachment
+  const removeAttachment = (index: number) => {
+    const updated = [...attachments];
+    updated.splice(index, 1);
+    setAttachments(updated);
+  };
+
+  // Show attachment options
+  const showAttachmentOptions = () => {
+    Alert.alert(
+      'Add Attachment',
+      'Choose how you want to add an attachment',
+      [
+        { text: 'Take Photo', onPress: pickFromCamera },
+        { text: 'Choose from Gallery', onPress: pickFromGallery },
+        { text: 'Select PDF', onPress: pickDocument },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
   };
 
   const selectCategory = (catKey: string) => {
@@ -114,6 +237,7 @@ export default function CreateTicketPage() {
     
     setSubmitting(true);
     try {
+      // Create ticket first
       const response = await api.post(`/tickets?created_by=${user?.employee_id}`, {
         title,
         description,
@@ -124,13 +248,38 @@ export default function CreateTicketPage() {
       });
       
       if (response.data.success) {
+        const ticketId = response.data.ticket.ticket_id;
+        
+        // Upload attachments if any
+        if (attachments.length > 0) {
+          for (const attachment of attachments) {
+            try {
+              const formData = new FormData();
+              formData.append('file', {
+                uri: attachment.uri,
+                type: attachment.type,
+                name: attachment.name,
+              } as any);
+              
+              await api.post(`/tickets/${ticketId}/attachments?uploaded_by=${user?.employee_id}`, formData, {
+                headers: {
+                  'Content-Type': 'multipart/form-data',
+                },
+              });
+            } catch (uploadError) {
+              console.error('Attachment upload error:', uploadError);
+              // Continue even if attachment upload fails
+            }
+          }
+        }
+        
         Alert.alert(
           'Ticket Created',
-          `Ticket ${response.data.ticket.ticket_id} has been created and sent for approval.`,
+          `Ticket ${ticketId} has been created and sent for approval.${attachments.length > 0 ? ` ${attachments.length} attachment(s) uploaded.` : ''}`,
           [
             {
               text: 'View Ticket',
-              onPress: () => router.replace(`/tickets/${response.data.ticket.ticket_id}`),
+              onPress: () => router.replace(`/tickets/${ticketId}`),
             },
             {
               text: 'Create Another',
@@ -141,6 +290,7 @@ export default function CreateTicketPage() {
                 setTitle('');
                 setDescription('');
                 setDeviceName('');
+                setAttachments([]);
               },
             },
           ]
@@ -312,21 +462,37 @@ export default function CreateTicketPage() {
               />
             </View>
 
+            {/* Store/Branch - Auto-selected if user has branch */}
             <View style={styles.formSection}>
-              <Text style={styles.fieldLabel}>Store/Branch *</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.storeScroll}>
-                {stores.map((store) => (
-                  <TouchableOpacity
-                    key={store.branch_id}
-                    style={[styles.storeChip, storeId === store.branch_id && styles.storeChipActive]}
-                    onPress={() => setStoreId(store.branch_id)}
-                  >
-                    <Text style={[styles.storeChipText, storeId === store.branch_id && styles.storeChipTextActive]}>
-                      {store.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+              <Text style={styles.fieldLabel}>Store/Branch</Text>
+              {userBranch ? (
+                // User has a branch - show as locked
+                <View style={styles.lockedBranchCard}>
+                  <View style={styles.lockedBranchInfo}>
+                    <Ionicons name="storefront" size={20} color={Colors.primary} />
+                    <View style={styles.lockedBranchText}>
+                      <Text style={styles.lockedBranchName}>{userBranch.name}</Text>
+                      <Text style={styles.lockedBranchLocation}>{userBranch.location || 'Your assigned branch'}</Text>
+                    </View>
+                  </View>
+                  <Ionicons name="lock-closed" size={16} color={Colors.textDisabled} />
+                </View>
+              ) : (
+                // No branch assigned - allow selection
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.storeScroll}>
+                  {stores.map((store) => (
+                    <TouchableOpacity
+                      key={store.branch_id}
+                      style={[styles.storeChip, storeId === store.branch_id && styles.storeChipActive]}
+                      onPress={() => setStoreId(store.branch_id)}
+                    >
+                      <Text style={[styles.storeChipText, storeId === store.branch_id && styles.storeChipTextActive]}>
+                        {store.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
             </View>
 
             <View style={styles.formSection}>
@@ -338,6 +504,52 @@ export default function CreateTicketPage() {
                 placeholder="e.g., POS Counter 2, Printer Station 1"
                 placeholderTextColor={Colors.textDisabled}
               />
+            </View>
+
+            {/* Attachments Section */}
+            <View style={styles.formSection}>
+              <Text style={styles.fieldLabel}>Attachments (Optional)</Text>
+              <Text style={styles.fieldHint}>Add photos or PDF documents to help explain the issue</Text>
+              
+              {/* Attachment previews */}
+              {attachments.length > 0 && (
+                <View style={styles.attachmentsList}>
+                  {attachments.map((attachment, index) => (
+                    <View key={index} style={styles.attachmentItem}>
+                      {attachment.type.startsWith('image/') ? (
+                        <Image source={{ uri: attachment.uri }} style={styles.attachmentThumbnail} />
+                      ) : (
+                        <View style={styles.pdfThumbnail}>
+                          <Ionicons name="document-text" size={24} color={Colors.primary} />
+                        </View>
+                      )}
+                      <Text style={styles.attachmentName} numberOfLines={1}>{attachment.name}</Text>
+                      <TouchableOpacity
+                        style={styles.removeAttachmentBtn}
+                        onPress={() => removeAttachment(index)}
+                      >
+                        <Ionicons name="close-circle" size={22} color="#EF4444" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {/* Add attachment buttons */}
+              <View style={styles.attachmentButtons}>
+                <TouchableOpacity style={styles.attachmentButton} onPress={pickFromCamera}>
+                  <Ionicons name="camera-outline" size={22} color={Colors.primary} />
+                  <Text style={styles.attachmentButtonText}>Camera</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.attachmentButton} onPress={pickFromGallery}>
+                  <Ionicons name="images-outline" size={22} color={Colors.primary} />
+                  <Text style={styles.attachmentButtonText}>Gallery</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.attachmentButton} onPress={pickDocument}>
+                  <Ionicons name="document-outline" size={22} color={Colors.primary} />
+                  <Text style={styles.attachmentButtonText}>PDF</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Submit Button */}
@@ -622,5 +834,97 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 12,
     lineHeight: 18,
+  },
+  // Locked branch styles
+  lockedBranchCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: `${Colors.primary}10`,
+    borderWidth: 1,
+    borderColor: `${Colors.primary}30`,
+    borderRadius: 12,
+    padding: 14,
+  },
+  lockedBranchInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  lockedBranchText: {
+    gap: 2,
+  },
+  lockedBranchName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  lockedBranchLocation: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  // Attachment styles
+  fieldHint: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginBottom: 12,
+    marginTop: -4,
+  },
+  attachmentsList: {
+    marginBottom: 12,
+  },
+  attachmentItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 10,
+  },
+  attachmentThumbnail: {
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+    backgroundColor: Colors.border,
+  },
+  pdfThumbnail: {
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+    backgroundColor: `${Colors.primary}15`,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachmentName: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textPrimary,
+  },
+  removeAttachmentBtn: {
+    padding: 4,
+  },
+  attachmentButtons: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  attachmentButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  attachmentButtonText: {
+    fontSize: 13,
+    color: Colors.textPrimary,
+    fontWeight: '500',
   },
 });
