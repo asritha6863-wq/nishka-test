@@ -1,7 +1,25 @@
 import axios from 'axios';
 import Constants from 'expo-constants';
 
-const BACKEND_URL = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
+// Get backend URL from multiple sources for compatibility
+const getBackendUrl = () => {
+  // Try Expo config first
+  if (Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL) {
+    return Constants.expoConfig.extra.EXPO_PUBLIC_BACKEND_URL;
+  }
+  // Try process.env
+  if (process.env.EXPO_PUBLIC_BACKEND_URL) {
+    return process.env.EXPO_PUBLIC_BACKEND_URL;
+  }
+  if (process.env.REACT_APP_BACKEND_URL) {
+    return process.env.REACT_APP_BACKEND_URL;
+  }
+  // Fallback to the known preview URL
+  return 'https://nishka-one.preview.emergentagent.com';
+};
+
+const BACKEND_URL = getBackendUrl();
+console.log('API Backend URL:', BACKEND_URL);
 
 export const api = axios.create({
   baseURL: `${BACKEND_URL}/api`,
