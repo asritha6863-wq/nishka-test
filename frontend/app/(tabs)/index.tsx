@@ -24,28 +24,29 @@ const screenWidth = Dimensions.get('window').width;
 const isLargeScreen = screenWidth > 768;
 
 // Module definitions for the Nishka One platform dashboard
+// Reorganized: SOP Platform contains SOPs, HR & Team contains Forms/Attendance/Appraisals
 const PLATFORM_MODULES = [
   { 
     key: 'sop', 
     icon: 'document-text-outline', 
-    title: 'SOP Compliance', 
-    description: 'Standard operating procedures & checklists',
+    title: 'SOP Platform', 
+    description: 'SOPs, compliance tracking & checklists',
     color: '#3F51B5', 
     bgGradient: ['#3F51B5', '#7986CB'],
     route: '/modules/sop-hub', 
     roles: ['all'],
-    priority: 0.5
+    priority: 1
   },
   { 
     key: 'hrms', 
     icon: 'people-outline', 
     title: 'HR & Team', 
-    description: 'Manage employees, roles & hierarchy',
+    description: 'Forms, reviews, attendance & employees',
     color: '#C04365', 
     bgGradient: ['#C04365', '#D98CA0'],
     route: '/modules/hr-hub', 
-    roles: ['hr', 'superadmin', 'coo', 'chairman'],
-    priority: 1
+    roles: ['all'],
+    priority: 2
   },
   { 
     key: 'branches', 
@@ -56,18 +57,19 @@ const PLATFORM_MODULES = [
     bgGradient: ['#795548', '#A1887F'],
     route: '/hr/branches', 
     roles: ['hr', 'superadmin', 'coo'],
-    priority: 1.5
+    priority: 3
   },
   { 
-    key: 'forms', 
-    icon: 'document-text-outline', 
-    title: 'Forms & Reviews', 
-    description: 'Performance assessments & forms',
-    color: '#36121B', 
-    bgGradient: ['#36121B', '#967E84'],
-    route: '/modules/forms-hub', 
-    roles: ['hr', 'superadmin', 'coo', 'chairman', 'director', 'manager'],
-    priority: 2
+    key: 'tickets', 
+    icon: 'ticket-outline', 
+    title: 'IT Support', 
+    description: 'IT helpdesk & issue tracking',
+    color: '#9C27B0', 
+    bgGradient: ['#9C27B0', '#CE93D8'],
+    route: '/modules/tickets-hub', 
+    roles: ['all'], 
+    comingSoon: false,
+    priority: 4
   },
   { 
     key: 'sales', 
@@ -78,7 +80,7 @@ const PLATFORM_MODULES = [
     bgGradient: ['#4CAF50', '#81C784'],
     route: '/hr/score-dashboard', 
     roles: ['all'],
-    priority: 3
+    priority: 5
   },
   { 
     key: 'incentives', 
@@ -88,66 +90,8 @@ const PLATFORM_MODULES = [
     color: '#D4AF37', 
     bgGradient: ['#D4AF37', '#F5D78E'],
     route: '/hr/scheme-incentives', 
-    roles: ['hr', 'director', 'coo', 'chairman', 'superadmin'],
-    priority: 4
-  },
-  { 
-    key: 'attendance', 
-    icon: 'calendar-outline', 
-    title: 'Attendance', 
-    description: 'Time tracking & leave management',
-    color: '#2196F3', 
-    bgGradient: ['#2196F3', '#64B5F6'],
-    route: null, 
-    roles: ['all'], 
-    comingSoon: true,
-    priority: 5
-  },
-  { 
-    key: 'tasks', 
-    icon: 'checkbox-outline', 
-    title: 'Task Management', 
-    description: 'Assign & track daily tasks',
-    color: '#967E84', 
-    bgGradient: ['#967E84', '#C4B8BB'],
-    route: null, 
-    roles: ['all'], 
-    comingSoon: true,
+    roles: ['hr', 'director', 'coo', 'chairman', 'superadmin', 'manager'],
     priority: 6
-  },
-  { 
-    key: 'tickets', 
-    icon: 'ticket-outline', 
-    title: 'Support Tickets', 
-    description: 'IT helpdesk & issue tracking',
-    color: '#9C27B0', 
-    bgGradient: ['#9C27B0', '#CE93D8'],
-    route: '/modules/tickets-hub', 
-    roles: ['all'], 
-    comingSoon: false,
-    priority: 7
-  },
-  { 
-    key: 'appraisals', 
-    icon: 'ribbon-outline', 
-    title: 'Appraisals', 
-    description: 'Annual reviews & promotions',
-    color: '#D98CA0', 
-    bgGradient: ['#D98CA0', '#F3C3D0'],
-    route: '/hr/annual-summary', 
-    roles: ['hr', 'superadmin', 'coo', 'chairman'],
-    priority: 8
-  },
-  { 
-    key: 'quarterly', 
-    icon: 'stats-chart-outline', 
-    title: 'Quarterly Reviews', 
-    description: 'Qualitative performance reviews',
-    color: '#FF9800', 
-    bgGradient: ['#FF9800', '#FFCC80'],
-    route: '/hr/quarterly-reviews', 
-    roles: ['hr', 'superadmin', 'coo', 'chairman'],
-    priority: 9
   },
   { 
     key: 'workflows', 
@@ -159,7 +103,7 @@ const PLATFORM_MODULES = [
     route: null, 
     roles: ['hr', 'superadmin'], 
     comingSoon: true,
-    priority: 10
+    priority: 7
   },
   { 
     key: 'reports', 
@@ -171,7 +115,7 @@ const PLATFORM_MODULES = [
     route: null, 
     roles: ['hr', 'superadmin', 'coo', 'chairman'], 
     comingSoon: true,
-    priority: 11
+    priority: 8
   },
   { 
     key: 'incidents', 
@@ -183,7 +127,7 @@ const PLATFORM_MODULES = [
     route: null, 
     roles: ['all'], 
     comingSoon: true,
-    priority: 12
+    priority: 9
   },
 ];
 
@@ -752,81 +696,6 @@ export default function Home() {
                   <Text style={styles.dailyTasksTapHintText}>Tap to complete your tasks →</Text>
                 </View>
               )}
-            </View>
-          </TouchableOpacity>
-        )}
-
-        {/* SOP Compliance Tracker - For all users */}
-        {sopStatus && sopStatus.total_applicable > 0 && (
-          <TouchableOpacity 
-            style={styles.section}
-            onPress={() => router.push('/(tabs)/sops')}
-            activeOpacity={0.8}
-            testID="sop-tracker-widget"
-          >
-            <Text style={styles.sectionTitle}>📋 SOP Compliance</Text>
-            <View style={styles.sopTrackerWidget}>
-              {/* Progress Header */}
-              <View style={styles.sopTrackerHeader}>
-                <View style={styles.sopProgressCircle}>
-                  <Text style={styles.sopProgressPercent}>{sopStatus.completion_percentage}%</Text>
-                </View>
-                <View style={styles.sopTrackerStats}>
-                  <View style={styles.sopStatRow}>
-                    <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
-                    <Text style={styles.sopStatText}>
-                      {sopStatus.total_acknowledged} of {sopStatus.total_applicable} SOPs completed
-                    </Text>
-                  </View>
-                  {sopStatus.pending > 0 && (
-                    <View style={styles.sopStatRow}>
-                      <Ionicons name="time-outline" size={16} color={Colors.warning} />
-                      <Text style={styles.sopStatText}>{sopStatus.pending} pending</Text>
-                    </View>
-                  )}
-                  {sopStatus.is_complete && (
-                    <View style={styles.sopCompleteBadge}>
-                      <Ionicons name="ribbon" size={14} color="#FFFFFF" />
-                      <Text style={styles.sopCompleteBadgeText}>All Complete!</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-
-              {/* Progress Bar */}
-              <View style={styles.sopProgressBarContainer}>
-                <View style={styles.sopProgressBar}>
-                  <View 
-                    style={[
-                      styles.sopProgressFill, 
-                      { 
-                        width: `${sopStatus.completion_percentage}%`,
-                        backgroundColor: sopStatus.is_complete ? Colors.success : Colors.primary
-                      }
-                    ]} 
-                  />
-                </View>
-              </View>
-
-              {/* Pending SOPs List */}
-              {sopStatus.pending_sops && sopStatus.pending_sops.length > 0 && (
-                <View style={styles.sopPendingList}>
-                  <Text style={styles.sopPendingTitle}>Pending SOPs:</Text>
-                  {sopStatus.pending_sops.slice(0, 3).map((sop: any) => (
-                    <View key={sop.sop_code} style={styles.sopPendingItem}>
-                      <View style={styles.sopPendingDot} />
-                      <Text style={styles.sopPendingText} numberOfLines={1}>{sop.title}</Text>
-                    </View>
-                  ))}
-                  {sopStatus.pending > 3 && (
-                    <Text style={styles.sopPendingMore}>+{sopStatus.pending - 3} more</Text>
-                  )}
-                </View>
-              )}
-
-              <View style={styles.sopTrackerTapHint}>
-                <Text style={styles.sopTrackerTapHintText}>Tap to view all SOPs →</Text>
-              </View>
             </View>
           </TouchableOpacity>
         )}

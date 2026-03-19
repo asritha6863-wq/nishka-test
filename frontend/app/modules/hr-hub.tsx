@@ -15,13 +15,14 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-// Sub-tabs for HR Hub
+// Sub-tabs for HR Hub - Consolidated all HR functions
 const HR_TABS = [
   { key: 'overview', label: 'Overview', icon: 'grid-outline' },
   { key: 'employees', label: 'Employees', icon: 'people-outline' },
-  { key: 'departments', label: 'Departments', icon: 'business-outline' },
-  { key: 'designations', label: 'Designations', icon: 'briefcase-outline' },
-  { key: 'targets', label: 'Targets', icon: 'flag-outline' },
+  { key: 'forms', label: 'Forms', icon: 'document-text-outline' },
+  { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline' },
+  { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', comingSoon: true },
+  { key: 'departments', label: 'Depts', icon: 'business-outline' },
 ];
 
 interface DashboardData {
@@ -84,12 +85,14 @@ export default function HRHubPage() {
         return <OverviewContent data={dashboardData} router={router} />;
       case 'employees':
         return <EmployeesContent employees={employees} router={router} />;
+      case 'forms':
+        return <FormsContent router={router} />;
+      case 'appraisals':
+        return <AppraisalsContent router={router} />;
+      case 'attendance':
+        return <AttendanceContent />;
       case 'departments':
         return <DepartmentsContent departments={departments} router={router} />;
-      case 'designations':
-        return <DesignationsContent router={router} />;
-      case 'targets':
-        return <TargetsContent router={router} />;
       default:
         return null;
     }
@@ -410,6 +413,163 @@ const TargetsContent: React.FC<{ router: any }> = ({ router }) => {
           <Ionicons name="cash-outline" size={20} color="#fff" />
           <Text style={styles.featureButtonText}>View Incentives</Text>
         </TouchableOpacity>
+      </View>
+    </View>
+  );
+};
+
+// ==================== Forms Content ====================
+const FormsContent: React.FC<{ router: any }> = ({ router }) => {
+  const [forms, setForms] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadForms();
+  }, []);
+
+  const loadForms = async () => {
+    try {
+      const response = await api.get('/forms');
+      setForms(response.data || []);
+    } catch (error) {
+      console.error('Error loading forms:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.tabContent}>
+        <ActivityIndicator size="small" color={Colors.primary} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.tabContent}>
+      {/* Quick Actions */}
+      <View style={styles.quickActions}>
+        <TouchableOpacity
+          style={[styles.quickActionBtn, { backgroundColor: '#C04365' }]}
+          onPress={() => router.push('/hr/create-form')}
+        >
+          <Ionicons name="add-circle-outline" size={20} color="#fff" />
+          <Text style={styles.quickActionText}>Create Form</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.quickActionBtn, { backgroundColor: '#3B82F6' }]}
+          onPress={() => router.push('/modules/forms-hub')}
+        >
+          <Ionicons name="list-outline" size={20} color="#fff" />
+          <Text style={styles.quickActionText}>View All</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Forms List */}
+      <Text style={styles.sectionHeader}>Published Forms</Text>
+      {forms.filter(f => f.status === 'published').length === 0 ? (
+        <View style={styles.emptyState}>
+          <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
+          <Text style={styles.emptyText}>No published forms</Text>
+        </View>
+      ) : (
+        forms.filter(f => f.status === 'published').slice(0, 5).map((form: any) => (
+          <TouchableOpacity
+            key={form.form_id}
+            style={styles.listCard}
+            onPress={() => router.push(`/review-form?form_id=${form.form_id}`)}
+          >
+            <View style={styles.listCardIcon}>
+              <Ionicons name="document-text" size={20} color={Colors.primary} />
+            </View>
+            <View style={styles.listCardContent}>
+              <Text style={styles.listCardTitle}>{form.title}</Text>
+              <Text style={styles.listCardSubtitle}>{form.description}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textDisabled} />
+          </TouchableOpacity>
+        ))
+      )}
+    </View>
+  );
+};
+
+// ==================== Appraisals Content ====================
+const AppraisalsContent: React.FC<{ router: any }> = ({ router }) => {
+  return (
+    <View style={styles.tabContent}>
+      {/* Quick Actions */}
+      <View style={styles.quickActions}>
+        <TouchableOpacity
+          style={[styles.quickActionBtn, { backgroundColor: '#D98CA0' }]}
+          onPress={() => router.push('/hr/annual-summary')}
+        >
+          <Ionicons name="ribbon-outline" size={20} color="#fff" />
+          <Text style={styles.quickActionText}>Annual Reviews</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.quickActionBtn, { backgroundColor: '#FF9800' }]}
+          onPress={() => router.push('/hr/quarterly-reviews')}
+        >
+          <Ionicons name="stats-chart-outline" size={20} color="#fff" />
+          <Text style={styles.quickActionText}>Quarterly</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Info Cards */}
+      <View style={styles.featureCard}>
+        <View style={[styles.featureIcon, { backgroundColor: '#fce7f3' }]}>
+          <Ionicons name="ribbon" size={32} color="#D98CA0" />
+        </View>
+        <Text style={styles.featureTitle}>Annual Appraisals</Text>
+        <Text style={styles.featureDescription}>
+          Comprehensive annual performance reviews with promotions and increments.
+        </Text>
+        <TouchableOpacity
+          style={[styles.featureButton, { backgroundColor: '#D98CA0' }]}
+          onPress={() => router.push('/hr/annual-summary')}
+        >
+          <Ionicons name="arrow-forward" size={20} color="#fff" />
+          <Text style={styles.featureButtonText}>View Appraisals</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.featureCard}>
+        <View style={[styles.featureIcon, { backgroundColor: '#ffedd5' }]}>
+          <Ionicons name="stats-chart" size={32} color="#FF9800" />
+        </View>
+        <Text style={styles.featureTitle}>Quarterly Reviews</Text>
+        <Text style={styles.featureDescription}>
+          Regular quarterly performance check-ins and feedback sessions.
+        </Text>
+        <TouchableOpacity
+          style={[styles.featureButton, { backgroundColor: '#FF9800' }]}
+          onPress={() => router.push('/hr/quarterly-reviews')}
+        >
+          <Ionicons name="arrow-forward" size={20} color="#fff" />
+          <Text style={styles.featureButtonText}>View Reviews</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+};
+
+// ==================== Attendance Content (Coming Soon) ====================
+const AttendanceContent: React.FC = () => {
+  return (
+    <View style={styles.tabContent}>
+      <View style={styles.comingSoonCard}>
+        <View style={[styles.featureIcon, { backgroundColor: '#dbeafe' }]}>
+          <Ionicons name="calendar" size={48} color="#3B82F6" />
+        </View>
+        <Text style={styles.comingSoonTitle}>Attendance Module</Text>
+        <Text style={styles.comingSoonText}>
+          Time tracking, leave management, and attendance reporting will be available soon.
+        </Text>
+        <View style={styles.comingSoonBadge}>
+          <Text style={styles.comingSoonBadgeText}>COMING SOON</Text>
+        </View>
       </View>
     </View>
   );
@@ -756,6 +916,92 @@ const styles = StyleSheet.create({
   featureButtonText: {
     fontSize: 15,
     fontWeight: '600',
+    color: '#fff',
+  },
+  // Forms & Appraisals styles
+  quickActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 20,
+  },
+  quickActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 8,
+  },
+  quickActionText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  listCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  listCardIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: `${Colors.primary}15`,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  listCardContent: {
+    flex: 1,
+  },
+  listCardTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  listCardSubtitle: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  // Coming Soon styles
+  comingSoonCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 30,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  comingSoonTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  comingSoonText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  comingSoonBadge: {
+    backgroundColor: '#FF9800',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  comingSoonBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
     color: '#fff',
   },
 });
