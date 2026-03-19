@@ -17,6 +17,7 @@ import { api, sopAPI } from '../../services/api';
 
 // Sub-tabs for SOP Hub
 const SOP_TABS = [
+  { key: 'daily-tasks', label: 'Daily Tasks', icon: 'checkbox-outline' },
   { key: 'my-sops', label: 'My SOPs', icon: 'list-outline' },
   { key: 'library', label: 'Library', icon: 'library-outline' },
   { key: 'ai-generator', label: 'AI Generator', icon: 'sparkles-outline' },
@@ -39,12 +40,13 @@ interface SOP {
 export default function SOPHubPage() {
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuthStore();
-  const [activeTab, setActiveTab] = useState('my-sops');
+  const [activeTab, setActiveTab] = useState('daily-tasks');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [sops, setSOPs] = useState<SOP[]>([]);
   const [mySops, setMySops] = useState<SOP[]>([]);
   const [completionStatus, setCompletionStatus] = useState<any>(null);
+  const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
 
   const isHR = ['hr', 'superadmin', 'coo', 'chairman', 'director'].includes(user?.role || '');
   const visibleTabs = isHR ? SOP_TABS : SOP_TABS.filter(t => !HR_ONLY_TABS.includes(t.key));
@@ -69,12 +71,14 @@ export default function SOPHubPage() {
     }
     
     try {
-      const [allSopsRes, completionRes] = await Promise.all([
+      const [allSopsRes, completionRes, tasksRes] = await Promise.all([
         sopAPI.getAll(),
         api.get(`/sops/completion-status/${user.employee_id}`),
+        api.get(`/tasks/unified/${user.employee_id}`),
       ]);
       setSOPs(allSopsRes.data || []);
       setCompletionStatus(completionRes.data);
+      setDailyTaskStats(tasksRes.data?.stats || null);
       
       // Filter SOPs applicable to this user
       const userRole = user?.role || 'employee';
@@ -98,6 +102,8 @@ export default function SOPHubPage() {
 
   const renderTabContent = () => {
     switch (activeTab) {
+      case 'daily-tasks':
+        return <DailyTasksContent stats={dailyTaskStats} router={router} employeeId={user?.employee_id} />;
       case 'my-sops':
         return <MySOPsContent sops={mySops} completion={completionStatus} router={router} />;
       case 'library':
@@ -175,6 +181,151 @@ export default function SOPHubPage() {
     </SafeAreaView>
   );
 }
+
+// ==================== Daily Tasks Tab ====================
+const DailyTasksContent: React.FC<{ stats: any; router: any; employeeId?: string }> = ({ stats, router, employeeId }) => {
+  const [tasks, setTasks] = useState<any[]>([]);
+  const [loadingTasks, setLoadingTasks] = useState(true);
+
+  useEffect(() => {
+    if (employeeId) {
+      loadTasks();
+    }
+  }, [employeeId]);
+
+  const loadTasks = async () => {
+    try {
+      const response = await api.get(`/tasks/unified/${employeeId}`);
+      setTasks(response.data?.tasks || []);
+    } catch (error) {
+      console.error('Error loading tasks:', error);
+    } finally {
+      setLoadingTasks(false);
+    }
+  };
+
+  const completeTask = async (taskId: string, taskType: string) => {
+    try {
+      if (taskType === 'sop') {
+        await api.post('/sops/daily-task/complete', { task_id: taskId, employee_id: employeeId });
+      } else {
+        await api.post(`/tasks/${taskId}/complete`, { employee_id: employeeId });
+      }
+      loadTasks();
+    } catch (error) {
+      console.error('Error completing task:', error);
+    }
+  };
+
+  const percentage = stats?.percentage || 0;
+  const completed = stats?.completed || 0;
+  const pending = stats?.pending || 0;
+  const total = stats?.total || 0;
+
+  return (
+    <View style={styles.tabContent}>
+      {/* Progress Summary Card */}
+      <View style={styles.dailyTasksWidget}>
+        <View style={styles.dailyTasksHeader}>
+          <View style={[
+            styles.dailyTasksCircle,
+            percentage === 100 && styles.dailyTasksCircleComplete
+          ]}>
+            <Text style={[
+              styles.dailyTasksPercent,
+              percentage === 100 && styles.dailyTasksPercentComplete
+            ]}>
+              {percentage}%
+            </Text>
+          </View>
+          <View style={styles.dailyTasksStats}>
+            <View style={styles.dailyTasksStatRow}>
+              <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
+              <Text style={styles.dailyTasksStatValue}>{completed}</Text>
+              <Text style={styles.dailyTasksStatLabel}>done</Text>
+            </View>
+            <View style={styles.dailyTasksStatRow}>
+              <Ionicons name="time-outline" size={18} color={Colors.warning} />
+              <Text style={styles.dailyTasksStatValue}>{pending}</Text>
+              <Text style={styles.dailyTasksStatLabel}>pending</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Progress Bar */}
+        <View style={styles.dailyTasksProgressBar}>
+          <View 
+            style={[
+              styles.dailyTasksProgressFill, 
+              { 
+                width: `${percentage}%`,
+                backgroundColor: percentage === 100 ? Colors.success : Colors.primary
+              }
+            ]} 
+          />
+        </View>
+
+        {/* Complete Banner */}
+        {percentage === 100 && total > 0 && (
+          <View style={styles.dailyTasksCompleteBanner}>
+            <Ionicons name="trophy" size={16} color="#FFD700" />
+            <Text style={styles.dailyTasksCompleteText}>All tasks completed!</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Task List */}
+      <View style={styles.sectionHeader}>
+        <Ionicons name="list-outline" size={20} color={Colors.primary} />
+        <Text style={styles.sectionTitle}>Today's Checklist</Text>
+      </View>
+
+      {loadingTasks ? (
+        <ActivityIndicator size="small" color={Colors.primary} style={{ marginTop: 20 }} />
+      ) : tasks.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Ionicons name="checkbox-outline" size={48} color={Colors.textDisabled} />
+          <Text style={styles.emptyText}>No tasks for today</Text>
+        </View>
+      ) : (
+        tasks.map((task: any, index: number) => (
+          <TouchableOpacity
+            key={task.id || index}
+            style={[styles.taskCard, task.completed && styles.taskCardCompleted]}
+            onPress={() => !task.completed && completeTask(task.id, task.type)}
+            disabled={task.completed}
+          >
+            <View style={styles.taskCheckbox}>
+              {task.completed ? (
+                <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
+              ) : (
+                <Ionicons name="ellipse-outline" size={24} color={Colors.border} />
+              )}
+            </View>
+            <View style={styles.taskContent}>
+              <Text style={[styles.taskTitle, task.completed && styles.taskTitleCompleted]}>
+                {task.title}
+              </Text>
+              {task.sop_code && (
+                <Text style={styles.taskMeta}>SOP: {task.sop_code}</Text>
+              )}
+              {task.completed_at && (
+                <Text style={styles.taskCompletedTime}>
+                  Completed at {new Date(task.completed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+              )}
+            </View>
+            {task.type === 'manual' && (
+              <View style={styles.taskTypeBadge}>
+                <Text style={styles.taskTypeBadgeText}>Assigned</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        ))
+      )}
+    </View>
+  );
+};
 
 // ==================== My SOPs Tab ====================
 const MySOPsContent: React.FC<{ sops: SOP[]; completion: any; router: any }> = ({ sops, completion, router }) => {
@@ -701,5 +852,134 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: Colors.textPrimary,
+  },
+  // Daily Tasks Styles
+  dailyTasksWidget: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  dailyTasksHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  dailyTasksCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 4,
+    borderColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dailyTasksCircleComplete: {
+    borderColor: Colors.success,
+    backgroundColor: '#d1fae520',
+  },
+  dailyTasksPercent: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  dailyTasksPercentComplete: {
+    color: Colors.success,
+  },
+  dailyTasksStats: {
+    flex: 1,
+    gap: 8,
+  },
+  dailyTasksStatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dailyTasksStatValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  dailyTasksStatLabel: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  dailyTasksProgressBar: {
+    height: 8,
+    backgroundColor: Colors.border,
+    borderRadius: 4,
+    marginTop: 16,
+    overflow: 'hidden',
+  },
+  dailyTasksProgressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  dailyTasksCompleteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+    gap: 8,
+  },
+  dailyTasksCompleteText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.success,
+  },
+  // Task Card Styles
+  taskCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  taskCardCompleted: {
+    backgroundColor: '#f0fdf4',
+    borderColor: '#bbf7d0',
+  },
+  taskCheckbox: {
+    marginRight: 12,
+    marginTop: 2,
+  },
+  taskContent: {
+    flex: 1,
+  },
+  taskTitle: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+    lineHeight: 20,
+  },
+  taskTitleCompleted: {
+    textDecorationLine: 'line-through',
+    color: Colors.textSecondary,
+  },
+  taskMeta: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  taskCompletedTime: {
+    fontSize: 11,
+    color: Colors.success,
+    marginTop: 4,
+  },
+  taskTypeBadge: {
+    backgroundColor: '#e0e7ff',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  taskTypeBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#4f46e5',
   },
 });
