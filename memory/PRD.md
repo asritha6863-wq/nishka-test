@@ -11,6 +11,31 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### AI-Powered PDF to SOP Generation (NEW - March 19, 2026)
+- [x] **PDF to SOP API** (`POST /api/sops/generate-from-pdf`)
+  - Upload PDF document containing procedure
+  - AI extracts text using pdfplumber
+  - GPT-4o-mini structures content into SOP format
+  - Returns title, description, steps, suggested roles, key points
+  - Auto-generates SOP code with category prefix (STORE, SALES, INV, etc.)
+  - Uses emergentintegrations library v0.1.1 with EMERGENT_LLM_KEY
+
+- [x] **Save Generated SOP** (`POST /api/sops/save-generated`)
+  - Saves AI-generated SOP as draft
+  - Validates required fields (sop_code, title, category, department, description, steps)
+  - Handles duplicate SOP codes by appending UUID suffix
+
+- [x] **Frontend: AI SOP Generator Page** (`/app/hr/sop-from-pdf.tsx`)
+  - PDF file upload with drag-and-drop support
+  - Category selection chips (Store Operations, Sales, Inventory, Security, Finance, HR, Customer Service)
+  - Department selection chips (Retail, Sales, Inventory, Security, Finance, HR, Customer Service, Operations, Warehouse, Head Office)
+  - AI processing indicator with status messages
+  - Generated SOP preview with editable fields (title, description, steps)
+  - Add/remove steps functionality
+  - Key points display from AI analysis
+  - Save as Draft button
+  - Accessible from HR Control Panel > Quick Actions > AI SOP Generator
+
 ### SOP Approval Workflow (NEW - March 2026)
 - [x] **SOP Submission for Approval** (`POST /api/sops/submit-for-approval`)
   - HR creates SOP as Draft → Submits to COO/Chairman/Director for approval
