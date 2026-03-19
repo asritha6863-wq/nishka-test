@@ -26,13 +26,24 @@ const isLargeScreen = screenWidth > 768;
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
   { 
+    key: 'sop', 
+    icon: 'document-text-outline', 
+    title: 'SOP Compliance', 
+    description: 'Standard operating procedures & checklists',
+    color: '#3F51B5', 
+    bgGradient: ['#3F51B5', '#7986CB'],
+    route: '/modules/sop-hub', 
+    roles: ['all'],
+    priority: 0.5
+  },
+  { 
     key: 'hrms', 
     icon: 'people-outline', 
     title: 'HR & Team', 
     description: 'Manage employees, roles & hierarchy',
     color: '#C04365', 
     bgGradient: ['#C04365', '#D98CA0'],
-    route: '/hr/users', 
+    route: '/modules/hr-hub', 
     roles: ['hr', 'superadmin', 'coo', 'chairman'],
     priority: 1
   },
@@ -54,7 +65,7 @@ const PLATFORM_MODULES = [
     description: 'Performance assessments & forms',
     color: '#36121B', 
     bgGradient: ['#36121B', '#967E84'],
-    route: '/hr/forms', 
+    route: '/modules/forms-hub', 
     roles: ['hr', 'superadmin', 'coo', 'chairman', 'director', 'manager'],
     priority: 2
   },
