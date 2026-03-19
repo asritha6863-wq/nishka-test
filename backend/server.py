@@ -6656,6 +6656,209 @@ async def toggle_daily_checklist(sop_code: str, enable: bool = True):
     return {"message": f"Daily checklist {'enabled' if enable else 'disabled'} for {sop_code}"}
 
 
+# ==================== AI-POWERED PDF TO SOP ====================
+
+@api_router.post("/sops/generate-from-pdf")
+async def generate_sop_from_pdf(
+    file: UploadFile = File(...),
+    category: str = "store_operations",
+    department: str = "Operations",
+    created_by: str = "HR001"
+):
+    """
+    Upload a PDF document and generate an SOP using AI.
+    The AI will extract and structure the content into a proper SOP format.
+    """
+    import pdfplumber
+    import io
+    
+    # Validate file type
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
+    
+    # Read PDF content
+    try:
+        content = await file.read()
+        pdf_file = io.BytesIO(content)
+        
+        # Extract text from PDF
+        text_content = ""
+        with pdfplumber.open(pdf_file) as pdf:
+            for page in pdf.pages:
+                page_text = page.extract_text()
+                if page_text:
+                    text_content += page_text + "\n\n"
+        
+        if not text_content.strip():
+            raise HTTPException(status_code=400, detail="Could not extract text from PDF. The file may be image-based or empty.")
+        
+        # Limit text length to avoid token limits
+        if len(text_content) > 15000:
+            text_content = text_content[:15000] + "\n\n[Content truncated due to length...]"
+        
+    except Exception as e:
+        logging.error(f"PDF extraction error: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Error reading PDF: {str(e)}")
+    
+    # Check if AI is available
+    if not EMERGENT_AVAILABLE or LlmChat is None:
+        # Fallback: Return extracted text without AI processing
+        return {
+            "success": False,
+            "message": "AI processing not available. Returning extracted text.",
+            "extracted_text": text_content,
+            "sop_draft": None
+        }
+    
+    # Use AI to structure the content into SOP format
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"sop_gen_{uuid.uuid4()}",
+            system_message="""You are an expert at creating Standard Operating Procedures (SOPs) for a jewelry retail company.
+Your task is to analyze document content and structure it into a proper SOP format.
+
+IMPORTANT: Respond ONLY with valid JSON, no markdown, no explanation, just the JSON object."""
+        ).with_model("openai", "gpt-5.2")
+        
+        prompt = f"""Analyze the following document content and create a structured SOP.
+
+DOCUMENT CONTENT:
+{text_content}
+
+Create a JSON response with this exact structure:
+{{
+    "title": "Clear, concise title for the SOP",
+    "description": "Brief description of the procedure (2-3 sentences)",
+    "steps": [
+        {{"step_no": 1, "step_title": "Step title", "step_description": "Detailed description of this step"}},
+        {{"step_no": 2, "step_title": "Step title", "step_description": "Detailed description of this step"}}
+    ],
+    "suggested_roles": ["employee", "manager"],
+    "key_points": ["Important point 1", "Important point 2"],
+    "estimated_time": "15 minutes"
+}}
+
+Guidelines:
+- Create 3-10 clear, actionable steps
+- Each step should be specific and measurable
+- Use professional language appropriate for retail staff
+- Include safety and compliance considerations if relevant
+- Suggest appropriate roles (employee, manager, director, hr)
+
+Respond with ONLY the JSON object, nothing else."""
+
+        user_message = UserMessage(text=prompt)
+        response = await chat.send_message(user_message)
+        
+        # Parse AI response
+        import json
+        
+        # Clean the response - remove any markdown formatting
+        clean_response = response.strip()
+        if clean_response.startswith("```json"):
+            clean_response = clean_response[7:]
+        if clean_response.startswith("```"):
+            clean_response = clean_response[3:]
+        if clean_response.endswith("```"):
+            clean_response = clean_response[:-3]
+        clean_response = clean_response.strip()
+        
+        try:
+            sop_data = json.loads(clean_response)
+        except json.JSONDecodeError as e:
+            logging.error(f"JSON parse error: {str(e)}, Response: {clean_response[:500]}")
+            return {
+                "success": False,
+                "message": "AI generated invalid format. Please try again.",
+                "extracted_text": text_content,
+                "ai_response": clean_response[:1000],
+                "sop_draft": None
+            }
+        
+        # Generate SOP code
+        category_prefix = {
+            "store_operations": "STORE",
+            "sales": "SALES",
+            "inventory": "INV",
+            "security": "SEC",
+            "finance": "FIN",
+            "hr": "HR",
+            "customer_service": "CUST"
+        }.get(category, "GEN")
+        
+        sop_code = f"SOP-{category_prefix}-{uuid.uuid4().hex[:4].upper()}"
+        
+        # Create SOP draft
+        sop_draft = {
+            "sop_code": sop_code,
+            "title": sop_data.get("title", "Untitled SOP"),
+            "category": category,
+            "department": department,
+            "country_scope": "Global",
+            "description": sop_data.get("description", ""),
+            "steps": sop_data.get("steps", []),
+            "roles_applicable": sop_data.get("suggested_roles", ["employee", "manager"]),
+            "status": "draft",
+            "version": "1.0",
+            "requires_daily_checklist": False,
+            "created_by": created_by,
+            "generated_from_pdf": file.filename,
+            "key_points": sop_data.get("key_points", []),
+            "estimated_time": sop_data.get("estimated_time", "")
+        }
+        
+        return {
+            "success": True,
+            "message": "SOP generated successfully from PDF",
+            "sop_draft": sop_draft,
+            "extracted_text_preview": text_content[:500] + "..." if len(text_content) > 500 else text_content
+        }
+        
+    except Exception as e:
+        logging.error(f"AI processing error: {str(e)}")
+        return {
+            "success": False,
+            "message": f"AI processing error: {str(e)}",
+            "extracted_text": text_content,
+            "sop_draft": None
+        }
+
+@api_router.post("/sops/save-generated")
+async def save_generated_sop(sop_data: dict):
+    """Save an AI-generated SOP draft to the database"""
+    # Validate required fields
+    required_fields = ["sop_code", "title", "category", "department", "description", "steps"]
+    for field in required_fields:
+        if field not in sop_data:
+            raise HTTPException(status_code=400, detail=f"Missing required field: {field}")
+    
+    # Check if SOP code already exists
+    existing = await db.sops.find_one({"sop_code": sop_data["sop_code"]})
+    if existing:
+        # Generate new code
+        sop_data["sop_code"] = f"{sop_data['sop_code']}-{uuid.uuid4().hex[:4].upper()}"
+    
+    # Add metadata
+    sop_data["created_at"] = datetime.utcnow()
+    sop_data["updated_at"] = datetime.utcnow()
+    
+    # Remove extra fields not in SOP schema
+    sop_data.pop("key_points", None)
+    sop_data.pop("estimated_time", None)
+    sop_data.pop("generated_from_pdf", None)
+    
+    # Insert into database
+    await db.sops.insert_one(sop_data)
+    sop_data.pop("_id", None)
+    
+    return {
+        "success": True,
+        "message": "SOP saved successfully",
+        "sop": sop_data
+    }
+
+
 # ==================== MANUAL TASK MANAGEMENT ====================
 
 @api_router.post("/tasks")
