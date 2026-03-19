@@ -543,11 +543,13 @@ class ModulePermissionUpdate(BaseModel):
     modules: Dict[str, bool]  # {module_key: enabled}
 
 # Default module permissions per role
+# Note: hr_team, sop, tickets are set to True for all roles by default
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {
         "sales": True,
         "forms": True,
-        "hr_team": False,
+        "hr_team": True,  # HR Hub accessible to all
+        "sop": True,  # SOP Hub accessible to all
         "incentives": True,
         "attendance": True,
         "tasks": True,
@@ -561,7 +563,8 @@ DEFAULT_MODULE_PERMISSIONS = {
     "manager": {
         "sales": True,
         "forms": True,
-        "hr_team": False,
+        "hr_team": True,  # HR Hub accessible to all
+        "sop": True,  # SOP Hub accessible to all
         "incentives": True,
         "attendance": True,
         "tasks": True,
@@ -575,22 +578,24 @@ DEFAULT_MODULE_PERMISSIONS = {
     "director": {
         "sales": True,
         "forms": True,
-        "hr_team": False,
+        "hr_team": True,  # HR Hub accessible to all
+        "sop": True,  # SOP Hub accessible to all
         "incentives": True,
         "attendance": True,
         "tasks": True,
         "tickets": True,
-        "appraisals": False,
-        "quarterly": False,
+        "appraisals": True,
+        "quarterly": True,
         "workflows": False,
         "reports": True,
         "incidents": True,
     },
     "hr": {
-        "sales": False,
+        "sales": True,
         "forms": True,
         "hr_team": True,
-        "incentives": False,
+        "sop": True,
+        "incentives": True,
         "attendance": True,
         "tasks": True,
         "tickets": True,
@@ -603,7 +608,8 @@ DEFAULT_MODULE_PERMISSIONS = {
     "hod": {
         "sales": True,
         "forms": True,
-        "hr_team": False,
+        "hr_team": True,  # HR Hub accessible to all
+        "sop": True,  # SOP Hub accessible to all
         "incentives": True,
         "attendance": True,
         "tasks": True,
@@ -618,6 +624,7 @@ DEFAULT_MODULE_PERMISSIONS = {
         "sales": True,
         "forms": True,
         "hr_team": True,
+        "sop": True,
         "incentives": True,
         "attendance": True,
         "tasks": True,
@@ -632,10 +639,11 @@ DEFAULT_MODULE_PERMISSIONS = {
         "sales": True,
         "forms": True,
         "hr_team": True,
+        "sop": True,
         "incentives": True,
         "attendance": True,
         "tasks": True,
-        "tickets": False,
+        "tickets": True,
         "appraisals": True,
         "quarterly": True,
         "workflows": False,
@@ -646,6 +654,7 @@ DEFAULT_MODULE_PERMISSIONS = {
         "sales": True,
         "forms": True,
         "hr_team": True,
+        "sop": True,
         "incentives": True,
         "attendance": True,
         "tasks": True,
