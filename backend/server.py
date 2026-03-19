@@ -1402,11 +1402,11 @@ def calculate_scheme_incentive_status(record: dict) -> dict:
     conditions_met = installments_paid >= MIN_INSTALLMENTS_REQUIRED and days_elapsed >= MIN_DAYS_REQUIRED
     
     if scheme_status == "Closed" and not conditions_met:
-        # Customer closed early - negative incentive
+        # Customer closed early without meeting conditions - negative incentive
         status = "Negative"
         net_amount = -incentive_amount
-    elif scheme_status == "Completed" or (scheme_status == "Active" and conditions_met):
-        # Eligible for payout
+    elif scheme_status == "Completed" or conditions_met:
+        # Eligible for payout - either completed OR conditions met (regardless of Active/Closed status)
         status = "Eligible"
         net_amount = incentive_amount
     else:
