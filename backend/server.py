@@ -115,21 +115,145 @@ class AuditLog(BaseModel):
 
 # User Models
 class UserCreate(BaseModel):
+    """Basic user creation - for backward compatibility"""
     employee_id: str
     name: str
     email: str
     password: str
     role: str  # "superadmin", "hr", "chairman", "coo", "director", "manager", "hod", "employee"
-    designation: Optional[str] = None  # Job title like "Sales Executive", "Store Manager", etc.
+    designation: Optional[str] = None
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
-    hod_id: Optional[str] = None  # For Head Office hierarchy (COO -> HOD -> Manager -> Employee)
+    hod_id: Optional[str] = None
     department: Optional[str] = None
-    profile_picture: Optional[str] = None  # Base64 encoded image (< 500KB)
-    reviewer_1: Optional[str] = None  # First level approver employee_id
-    reviewer_2: Optional[str] = None  # Second level approver employee_id
-    reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
+    profile_picture: Optional[str] = None
+    reviewer_1: Optional[str] = None
+    reviewer_2: Optional[str] = None
+    reviewer_3: Optional[str] = None
+
+# Comprehensive Employee Model with all fields
+class EmployeeCreateFull(BaseModel):
+    """Full employee creation with all personal, employment, and salary details"""
+    # === BASIC INFO ===
+    employee_id: str
+    password: str
+    
+    # === PERSONAL INFORMATION ===
+    first_name: str
+    middle_name: Optional[str] = None
+    last_name: str
+    personal_email: Optional[str] = None
+    work_email: str
+    mobile_number: str
+    alternate_phone: Optional[str] = None
+    date_of_birth: Optional[str] = None  # ISO date string
+    gender: Optional[str] = None  # Male, Female, Other
+    nationality: Optional[str] = None
+    blood_group: Optional[str] = None
+    marital_status: Optional[str] = None  # Single, Married, Divorced, Widowed
+    religion: Optional[str] = None
+    profile_picture: Optional[str] = None  # Base64 or URL
+    
+    # === ADDRESS DETAILS ===
+    current_address: Optional[str] = None
+    city: Optional[str] = None
+    country: Optional[str] = None
+    postal_code: Optional[str] = None
+    permanent_address: Optional[str] = None
+    home_country_address: Optional[str] = None
+    
+    # === IDENTITY DOCUMENTS (UAE) ===
+    passport_number: Optional[str] = None
+    passport_expiry: Optional[str] = None
+    passport_issue_country: Optional[str] = None
+    emirates_id: Optional[str] = None
+    emirates_id_expiry: Optional[str] = None
+    visa_number: Optional[str] = None
+    visa_type: Optional[str] = None  # Employment, Visit, Residence
+    visa_expiry: Optional[str] = None
+    labour_card_number: Optional[str] = None
+    labour_card_expiry: Optional[str] = None
+    
+    # === EMPLOYMENT INFORMATION ===
+    branch_id: Optional[str] = None
+    department: Optional[str] = None
+    designation: Optional[str] = None
+    role: str  # System role for access
+    date_of_joining: Optional[str] = None
+    employment_type: Optional[str] = "full_time"  # full_time, part_time, contract, intern
+    probation_months: Optional[int] = None
+    probation_end_date: Optional[str] = None
+    confirmed_date: Optional[str] = None
+    manager_id: Optional[str] = None
+    director_id: Optional[str] = None
+    hod_id: Optional[str] = None
+    shift: Optional[str] = None
+    work_schedule: Optional[str] = None  # 5-day, 6-day, rotational
+    reviewer_1: Optional[str] = None
+    reviewer_2: Optional[str] = None
+    reviewer_3: Optional[str] = None
+    
+    # === SALARY & COMPENSATION ===
+    basic_salary: Optional[float] = None
+    housing_allowance: Optional[float] = None
+    transport_allowance: Optional[float] = None
+    food_allowance: Optional[float] = None
+    phone_allowance: Optional[float] = None
+    other_allowances: Optional[float] = None
+    payment_mode: Optional[str] = None  # bank_transfer, cash, wps
+    pay_frequency: Optional[str] = "monthly"  # monthly, weekly, bi-weekly
+    
+    # === BANK DETAILS ===
+    bank_name: Optional[str] = None
+    bank_account_number: Optional[str] = None
+    iban: Optional[str] = None
+    bank_branch: Optional[str] = None
+    swift_code: Optional[str] = None
+    wps_person_id: Optional[str] = None  # UAE WPS
+    
+    # === EMERGENCY CONTACT ===
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_relationship: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    emergency_contact_email: Optional[str] = None
+    emergency_contact_address: Optional[str] = None
+    
+    # === FAMILY DETAILS ===
+    spouse_name: Optional[str] = None
+    spouse_contact: Optional[str] = None
+    number_of_dependents: Optional[int] = None
+    children_details: Optional[List[dict]] = None  # [{name, dob, gender}]
+    
+    # === INSURANCE ===
+    medical_insurance_number: Optional[str] = None
+    insurance_provider: Optional[str] = None
+    insurance_card_expiry: Optional[str] = None
+    coverage_type: Optional[str] = None  # basic, enhanced, premium
+    dependents_covered: Optional[int] = None
+    
+    # === ASSETS ===
+    company_laptop: Optional[str] = None  # Serial number
+    company_phone: Optional[str] = None  # IMEI
+    company_vehicle: Optional[str] = None  # Plate number
+    locker_number: Optional[str] = None
+    uniform_size: Optional[str] = None
+    access_card_number: Optional[str] = None
+    biometric_id: Optional[str] = None
+    
+    # === DOCUMENTS (Base64 or URLs) ===
+    passport_copy: Optional[str] = None
+    emirates_id_copy: Optional[str] = None
+    visa_copy: Optional[str] = None
+    education_certificates: Optional[List[str]] = None
+    experience_letters: Optional[List[str]] = None
+    other_documents: Optional[List[dict]] = None  # [{name, url}]
+    
+    # === SKILLS & TRAINING ===
+    skills: Optional[List[str]] = None
+    languages: Optional[List[str]] = None
+    certifications: Optional[List[dict]] = None  # [{name, issuer, date, expiry}]
+    training_records: Optional[List[dict]] = None  # [{name, date, provider}]
 
 class User(BaseModel):
     id: Optional[str] = None
@@ -2631,6 +2755,211 @@ async def create_user(user_data: UserCreate):
     user_dict.pop("password")
 
     return User(**user_dict)
+
+@api_router.post("/employees/full")
+async def create_employee_full(employee_data: EmployeeCreateFull):
+    """Create an employee with full personal, employment, and salary details"""
+    existing_user = await db.users.find_one({"employee_id": employee_data.employee_id})
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Employee ID already exists")
+    
+    employee_dict = employee_data.dict()
+    
+    # Combine first, middle, last name into display name
+    name_parts = [employee_data.first_name]
+    if employee_data.middle_name:
+        name_parts.append(employee_data.middle_name)
+    name_parts.append(employee_data.last_name)
+    employee_dict["name"] = " ".join(name_parts)
+    employee_dict["email"] = employee_data.work_email
+    
+    # Calculate gross salary
+    basic = employee_data.basic_salary or 0
+    housing = employee_data.housing_allowance or 0
+    transport = employee_data.transport_allowance or 0
+    food = employee_data.food_allowance or 0
+    phone = employee_data.phone_allowance or 0
+    other = employee_data.other_allowances or 0
+    employee_dict["gross_salary"] = basic + housing + transport + food + phone + other
+    
+    # Hash password
+    employee_dict["password"] = hash_password(employee_data.password)
+    employee_dict["created_at"] = datetime.utcnow().isoformat()
+    employee_dict["updated_at"] = datetime.utcnow().isoformat()
+    employee_dict["status"] = "active"
+    
+    # Calculate document expiry alerts
+    expiry_alerts = []
+    today = datetime.utcnow().date()
+    
+    def check_expiry(date_str, doc_name):
+        if date_str:
+            try:
+                exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
+                days_until = (exp_date - today).days
+                if days_until <= 90:
+                    expiry_alerts.append({
+                        "document": doc_name,
+                        "expiry_date": date_str,
+                        "days_until_expiry": days_until,
+                        "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
+                    })
+            except:
+                pass
+    
+    check_expiry(employee_data.passport_expiry, "Passport")
+    check_expiry(employee_data.emirates_id_expiry, "Emirates ID")
+    check_expiry(employee_data.visa_expiry, "Visa")
+    check_expiry(employee_data.labour_card_expiry, "Labour Card")
+    check_expiry(employee_data.insurance_card_expiry, "Medical Insurance")
+    
+    employee_dict["document_expiry_alerts"] = expiry_alerts
+    
+    result = await db.users.insert_one(employee_dict)
+    
+    # Return response without sensitive data
+    employee_dict["id"] = str(result.inserted_id)
+    employee_dict.pop("_id", None)
+    employee_dict.pop("password", None)
+    
+    return {
+        "success": True,
+        "message": "Employee created successfully",
+        "employee_id": employee_data.employee_id,
+        "name": employee_dict["name"],
+        "document_alerts": expiry_alerts if expiry_alerts else None
+    }
+
+@api_router.get("/employees/{employee_id}/full")
+async def get_employee_full(employee_id: str):
+    """Get complete employee details"""
+    employee = await db.users.find_one({"employee_id": employee_id})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    employee["id"] = str(employee["_id"])
+    employee.pop("_id", None)
+    employee.pop("password", None)
+    
+    # Recalculate document expiry alerts
+    expiry_alerts = []
+    today = datetime.utcnow().date()
+    
+    def check_expiry(date_str, doc_name):
+        if date_str:
+            try:
+                exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
+                days_until = (exp_date - today).days
+                if days_until <= 90:
+                    expiry_alerts.append({
+                        "document": doc_name,
+                        "expiry_date": date_str,
+                        "days_until_expiry": days_until,
+                        "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
+                    })
+            except:
+                pass
+    
+    check_expiry(employee.get("passport_expiry"), "Passport")
+    check_expiry(employee.get("emirates_id_expiry"), "Emirates ID")
+    check_expiry(employee.get("visa_expiry"), "Visa")
+    check_expiry(employee.get("labour_card_expiry"), "Labour Card")
+    check_expiry(employee.get("insurance_card_expiry"), "Medical Insurance")
+    
+    employee["document_expiry_alerts"] = expiry_alerts
+    
+    return employee
+
+@api_router.put("/employees/{employee_id}/full")
+async def update_employee_full(employee_id: str, update_data: dict):
+    """Update employee with full details"""
+    existing = await db.users.find_one({"employee_id": employee_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    # Don't allow password update through this endpoint
+    update_data.pop("password", None)
+    update_data.pop("_id", None)
+    
+    # Recalculate name if name parts are updated
+    if any(k in update_data for k in ["first_name", "middle_name", "last_name"]):
+        first = update_data.get("first_name", existing.get("first_name", ""))
+        middle = update_data.get("middle_name", existing.get("middle_name", ""))
+        last = update_data.get("last_name", existing.get("last_name", ""))
+        name_parts = [first]
+        if middle:
+            name_parts.append(middle)
+        name_parts.append(last)
+        update_data["name"] = " ".join(name_parts)
+    
+    # Recalculate gross salary if any salary component changes
+    salary_fields = ["basic_salary", "housing_allowance", "transport_allowance", 
+                     "food_allowance", "phone_allowance", "other_allowances"]
+    if any(k in update_data for k in salary_fields):
+        basic = update_data.get("basic_salary", existing.get("basic_salary", 0)) or 0
+        housing = update_data.get("housing_allowance", existing.get("housing_allowance", 0)) or 0
+        transport = update_data.get("transport_allowance", existing.get("transport_allowance", 0)) or 0
+        food = update_data.get("food_allowance", existing.get("food_allowance", 0)) or 0
+        phone = update_data.get("phone_allowance", existing.get("phone_allowance", 0)) or 0
+        other = update_data.get("other_allowances", existing.get("other_allowances", 0)) or 0
+        update_data["gross_salary"] = basic + housing + transport + food + phone + other
+    
+    update_data["updated_at"] = datetime.utcnow().isoformat()
+    
+    await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": update_data}
+    )
+    
+    return {"success": True, "message": "Employee updated successfully"}
+
+@api_router.get("/employees/expiring-documents")
+async def get_expiring_documents(days: int = 90):
+    """Get list of employees with expiring documents"""
+    employees = await db.users.find({"status": {"$ne": "inactive"}}).to_list(1000)
+    
+    expiring = []
+    today = datetime.utcnow().date()
+    
+    for emp in employees:
+        alerts = []
+        
+        def check_expiry(date_str, doc_name):
+            if date_str:
+                try:
+                    exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
+                    days_until = (exp_date - today).days
+                    if days_until <= days:
+                        alerts.append({
+                            "document": doc_name,
+                            "expiry_date": date_str,
+                            "days_until_expiry": days_until,
+                            "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
+                        })
+                except:
+                    pass
+        
+        check_expiry(emp.get("passport_expiry"), "Passport")
+        check_expiry(emp.get("emirates_id_expiry"), "Emirates ID")
+        check_expiry(emp.get("visa_expiry"), "Visa")
+        check_expiry(emp.get("labour_card_expiry"), "Labour Card")
+        check_expiry(emp.get("insurance_card_expiry"), "Medical Insurance")
+        
+        if alerts:
+            expiring.append({
+                "employee_id": emp.get("employee_id"),
+                "name": emp.get("name"),
+                "branch_id": emp.get("branch_id"),
+                "alerts": alerts
+            })
+    
+    # Sort by most critical first
+    expiring.sort(key=lambda x: min(a["days_until_expiry"] for a in x["alerts"]))
+    
+    return {
+        "total_employees_with_expiring_docs": len(expiring),
+        "employees": expiring
+    }
 
 @api_router.get("/users", response_model=List[User])
 async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None):

@@ -192,7 +192,7 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
   ];
 
   const quickActions = [
-    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-user', color: '#10b981' },
+    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981' },
     { label: 'Manage Users', icon: 'people-outline', route: '/hr/users', color: '#C04365' },
     { label: 'Departments', icon: 'business-outline', route: '/hr/departments', color: '#795548' },
     { label: 'Create Form', icon: 'add-circle-outline', route: '/hr/create-form', color: '#3B82F6' },
