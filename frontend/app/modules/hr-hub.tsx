@@ -31,6 +31,10 @@ interface DashboardData {
   total_departments: number;
   active_forms: number;
   pending_appraisals: number;
+  pending_assessments?: number;
+  pending_reviews?: number;
+  total_forms?: number;
+  employees_by_role?: Record<string, number>;
 }
 
 export default function HRHubPage() {
@@ -63,7 +67,22 @@ export default function HRHubPage() {
         api.get('/users'),
         api.get('/departments'),
       ]);
-      setDashboardData(dashRes.data);
+      
+      // Map the API response to our DashboardData interface
+      const apiData = dashRes.data;
+      const mappedData: DashboardData = {
+        total_employees: apiData.employee_stats?.total || 0,
+        total_branches: apiData.organization?.branches || 0,
+        total_departments: apiData.organization?.departments || 0,
+        active_forms: apiData.assessment_stats?.published_forms || 0,
+        pending_appraisals: 0,
+        pending_assessments: apiData.assessment_stats?.pending_assessments || 0,
+        pending_reviews: apiData.assessment_stats?.pending_reviews || 0,
+        total_forms: apiData.assessment_stats?.total_forms || 0,
+        employees_by_role: apiData.employee_stats?.by_role || {},
+      };
+      
+      setDashboardData(mappedData);
       setEmployees(empRes.data || []);
       setDepartments(deptRes.data || []);
     } catch (error) {
@@ -175,13 +194,31 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
   const quickActions = [
     { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-user', color: '#10b981' },
     { label: 'Manage Users', icon: 'people-outline', route: '/hr/users', color: '#C04365' },
-    { label: 'Organization Chart', icon: 'git-network-outline', route: '/hr/org-chart', color: '#8B5CF6' },
-    { label: 'Bulk Import', icon: 'cloud-upload-outline', route: '/hr/import-users', color: '#3B82F6' },
+    { label: 'Departments', icon: 'business-outline', route: '/hr/departments', color: '#795548' },
+    { label: 'Create Form', icon: 'add-circle-outline', route: '/hr/create-form', color: '#3B82F6' },
+    { label: 'Add Metrics', icon: 'stats-chart-outline', route: '/hr/metrics', color: '#FF9800' },
+    { label: 'Publish Form', icon: 'send-outline', route: '/hr/publish-form', color: '#9C27B0' },
   ];
+
+  // Get role color helper
+  const getRoleColor = (role: string) => {
+    const colors: Record<string, string> = {
+      employee: '#6B7280',
+      manager: '#10B981',
+      director: '#3B82F6',
+      hr: '#C04365',
+      hod: '#8B5CF6',
+      coo: '#F59E0B',
+      chairman: '#EF4444',
+      superadmin: '#1F2937',
+    };
+    return colors[role.toLowerCase()] || '#6B7280';
+  };
 
   return (
     <View style={styles.tabContent}>
-      {/* Stats Grid */}
+      {/* Organization Overview Stats */}
+      <Text style={styles.sectionTitle}>Organization Overview</Text>
       <View style={styles.statsGrid}>
         {stats.map((stat, index) => (
           <View key={index} style={styles.statCard}>
@@ -191,6 +228,58 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
           </View>
         ))}
       </View>
+
+      {/* Assessment Status */}
+      {(data?.pending_assessments !== undefined || data?.pending_reviews !== undefined) && (
+        <>
+          <Text style={styles.sectionTitle}>Assessment Status</Text>
+          <View style={styles.assessmentStats}>
+            <View style={styles.assessmentItem}>
+              <View style={[styles.assessmentDot, { backgroundColor: '#F59E0B' }]} />
+              <Text style={styles.assessmentLabel}>Pending Assessments</Text>
+              <Text style={styles.assessmentValue}>{data?.pending_assessments || 0}</Text>
+            </View>
+            <View style={styles.assessmentItem}>
+              <View style={[styles.assessmentDot, { backgroundColor: '#EF4444' }]} />
+              <Text style={styles.assessmentLabel}>Awaiting Review</Text>
+              <Text style={styles.assessmentValue}>{data?.pending_reviews || 0}</Text>
+            </View>
+            <View style={styles.assessmentItem}>
+              <View style={[styles.assessmentDot, { backgroundColor: '#10B981' }]} />
+              <Text style={styles.assessmentLabel}>Total Forms</Text>
+              <Text style={styles.assessmentValue}>{data?.total_forms || 0}</Text>
+            </View>
+          </View>
+        </>
+      )}
+
+      {/* Employees by Role */}
+      {data?.employees_by_role && Object.keys(data.employees_by_role).length > 0 && (
+        <>
+          <Text style={styles.sectionTitle}>Employees by Role</Text>
+          <View style={styles.roleList}>
+            {Object.entries(data.employees_by_role).map(([role, count]) => (
+              <View key={role} style={styles.roleItem}>
+                <View style={[styles.roleBadge, { backgroundColor: getRoleColor(role) }]}>
+                  <Text style={styles.roleBadgeText}>{role.toUpperCase()}</Text>
+                </View>
+                <View style={styles.roleBar}>
+                  <View 
+                    style={[
+                      styles.roleBarFill, 
+                      { 
+                        width: `${Math.min((Number(count) / (data?.total_employees || 1)) * 100, 100)}%`,
+                        backgroundColor: getRoleColor(role)
+                      }
+                    ]} 
+                  />
+                </View>
+                <Text style={styles.roleCount}>{String(count)}</Text>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
 
       {/* Quick Actions */}
       <Text style={styles.sectionTitle}>Quick Actions</Text>
@@ -1003,5 +1092,82 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#fff',
+  },
+  // Assessment Status styles
+  assessmentStats: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 20,
+  },
+  assessmentItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  assessmentDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 12,
+  },
+  assessmentLabel: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textPrimary,
+  },
+  assessmentValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  // Employees by Role styles
+  roleList: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 20,
+  },
+  roleItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  roleBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    minWidth: 80,
+  },
+  roleBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#fff',
+    textAlign: 'center',
+  },
+  roleBar: {
+    flex: 1,
+    height: 8,
+    backgroundColor: Colors.border,
+    borderRadius: 4,
+    marginHorizontal: 10,
+    overflow: 'hidden',
+  },
+  roleBarFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  roleCount: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    minWidth: 30,
+    textAlign: 'right',
   },
 });
