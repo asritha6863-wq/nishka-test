@@ -67,7 +67,7 @@ export default function SchemeIncentives() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'records' | 'upload'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'records' | 'upload' | 'bulk-pay'>('dashboard');
   const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
   const [totals, setTotals] = useState<DashboardTotals | null>(null);
   const [records, setRecords] = useState<SchemeRecord[]>([]);
@@ -85,6 +85,14 @@ export default function SchemeIncentives() {
   const [showEmployeeReport, setShowEmployeeReport] = useState(false);
   const [employeeReport, setEmployeeReport] = useState<any>(null);
   const [loadingReport, setLoadingReport] = useState(false);
+  
+  // Bulk Payment States
+  const [pendingByBranch, setPendingByBranch] = useState<any>(null);
+  const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
+  const [selectedPayments, setSelectedPayments] = useState<{[key: string]: number}>({});
+  const [bulkPaymentRef, setBulkPaymentRef] = useState('');
+  const [bulkPaymentDate, setBulkPaymentDate] = useState(new Date().toISOString().split('T')[0]);
+  const [processingBulkPayment, setProcessingBulkPayment] = useState(false);
 
   const canAccess = ['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '');
 
@@ -128,6 +136,113 @@ export default function SchemeIncentives() {
       setLoadingReport(false);
     }
   }, []);
+
+  // Load pending payments by branch for bulk payment
+  const loadPendingByBranch = useCallback(async () => {
+    try {
+      setLoading(true);
+      const response = await api.get('/scheme-incentives/pending-by-branch');
+      setPendingByBranch(response.data);
+      
+      // Auto-select all employees with pending balance
+      const newSelected: {[key: string]: number} = {};
+      response.data.branches?.forEach((branch: any) => {
+        branch.employees?.forEach((emp: any) => {
+          newSelected[emp.employee_id] = emp.balance_to_pay;
+        });
+      });
+      setSelectedPayments(newSelected);
+    } catch (error) {
+      console.error('Error loading pending by branch:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const toggleEmployeeSelection = (employeeId: string, balance: number) => {
+    setSelectedPayments(prev => {
+      if (prev[employeeId]) {
+        const { [employeeId]: _, ...rest } = prev;
+        return rest;
+      } else {
+        return { ...prev, [employeeId]: balance };
+      }
+    });
+  };
+
+  const selectAllInBranch = (branch: any) => {
+    setSelectedPayments(prev => {
+      const newSelected = { ...prev };
+      branch.employees?.forEach((emp: any) => {
+        newSelected[emp.employee_id] = emp.balance_to_pay;
+      });
+      return newSelected;
+    });
+  };
+
+  const deselectAllInBranch = (branch: any) => {
+    setSelectedPayments(prev => {
+      const newSelected = { ...prev };
+      branch.employees?.forEach((emp: any) => {
+        delete newSelected[emp.employee_id];
+      });
+      return newSelected;
+    });
+  };
+
+  const processBulkPayment = async () => {
+    if (Object.keys(selectedPayments).length === 0) {
+      Alert.alert('Error', 'Please select at least one employee');
+      return;
+    }
+    if (!bulkPaymentRef.trim()) {
+      Alert.alert('Error', 'Please enter payment reference number');
+      return;
+    }
+
+    try {
+      setProcessingBulkPayment(true);
+      const payments = Object.entries(selectedPayments).map(([employee_id, amount]) => ({
+        employee_id,
+        amount
+      }));
+
+      const response = await api.post('/scheme-incentives/bulk-payment', {
+        payments,
+        payment_date: bulkPaymentDate,
+        reference_number: bulkPaymentRef,
+        payment_method: 'Bank Transfer',
+        notes: `Bulk payment for ${payments.length} employees`,
+        recorded_by: user?.employee_id || 'HR'
+      });
+
+      Alert.alert(
+        'Success',
+        `Processed ${response.data.payments_processed} payments\nTotal: ${response.data.total_amount_paid} AED`,
+        [{ text: 'OK', onPress: () => {
+          setBulkPaymentRef('');
+          setSelectedPayments({});
+          loadPendingByBranch();
+          loadDashboard();
+        }}]
+      );
+    } catch (error) {
+      console.error('Error processing bulk payment:', error);
+      Alert.alert('Error', 'Failed to process bulk payment');
+    } finally {
+      setProcessingBulkPayment(false);
+    }
+  };
+
+  const downloadPaymentTemplate = async () => {
+    try {
+      const branchParam = selectedBranch ? `?branch_id=${encodeURIComponent(selectedBranch)}` : '';
+      const url = `/scheme-incentives/payment-template${branchParam}`;
+      Alert.alert('Download', `Template URL: ${url}\n\nUse browser to download directly.`);
+    } catch (error) {
+      console.error('Error downloading template:', error);
+    }
+  };
 
   useEffect(() => {
     if (canAccess) {
@@ -259,17 +374,18 @@ export default function SchemeIncentives() {
 
       {/* Tabs */}
       <View style={styles.tabsContainer}>
-        {(['dashboard', 'records', 'upload'] as const).map((tab) => (
+        {(['dashboard', 'records', 'upload', 'bulk-pay'] as const).map((tab) => (
           <TouchableOpacity
             key={tab}
             style={[styles.tab, activeTab === tab && styles.tabActive]}
             onPress={() => {
               setActiveTab(tab);
               if (tab === 'records') loadRecords(selectedEmployee || undefined);
+              if (tab === 'bulk-pay') loadPendingByBranch();
             }}
           >
             <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>
-              {tab === 'dashboard' ? 'Dashboard' : tab === 'records' ? 'Records' : 'Upload'}
+              {tab === 'dashboard' ? 'Dashboard' : tab === 'records' ? 'Records' : tab === 'upload' ? 'Upload' : 'Bulk Pay'}
             </Text>
           </TouchableOpacity>
         ))}
@@ -594,6 +710,158 @@ export default function SchemeIncentives() {
                   <Text style={styles.ruleText}>Early closure = Negative incentive (deducted)</Text>
                 </View>
               </View>
+            </View>
+          )}
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      )}
+
+      {/* Bulk Payment Tab */}
+      {activeTab === 'bulk-pay' && (
+        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+          {/* Summary Card */}
+          {pendingByBranch?.summary && (
+            <View style={[styles.card, { backgroundColor: Colors.primary + '10', marginBottom: 16 }]}>
+              <View style={styles.bulkSummaryRow}>
+                <View style={styles.bulkSummaryStat}>
+                  <Text style={styles.bulkSummaryValue}>{pendingByBranch.summary.total_branches}</Text>
+                  <Text style={styles.bulkSummaryLabel}>Branches</Text>
+                </View>
+                <View style={styles.bulkSummaryStat}>
+                  <Text style={styles.bulkSummaryValue}>{pendingByBranch.summary.total_employees_with_balance}</Text>
+                  <Text style={styles.bulkSummaryLabel}>Employees</Text>
+                </View>
+                <View style={styles.bulkSummaryStat}>
+                  <Text style={[styles.bulkSummaryValue, { color: Colors.error }]}>
+                    {pendingByBranch.summary.grand_total_balance.toLocaleString()} AED
+                  </Text>
+                  <Text style={styles.bulkSummaryLabel}>Total Pending</Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Payment Info */}
+          <View style={[styles.card, { marginBottom: 16 }]}>
+            <Text style={styles.cardTitle}>Payment Details</Text>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inputLabel}>Payment Date</Text>
+                <TextInput
+                  style={styles.input}
+                  value={bulkPaymentDate}
+                  onChangeText={setBulkPaymentDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={Colors.textSecondary}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inputLabel}>Reference Number *</Text>
+                <TextInput
+                  style={styles.input}
+                  value={bulkPaymentRef}
+                  onChangeText={setBulkPaymentRef}
+                  placeholder="TXN-2026-001"
+                  placeholderTextColor={Colors.textSecondary}
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Selected Summary */}
+          {Object.keys(selectedPayments).length > 0 && (
+            <View style={[styles.card, { backgroundColor: Colors.success + '10', marginBottom: 16 }]}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <View>
+                  <Text style={styles.selectedCountText}>
+                    {Object.keys(selectedPayments).length} employees selected
+                  </Text>
+                  <Text style={styles.selectedAmountText}>
+                    Total: {Object.values(selectedPayments).reduce((a, b) => a + b, 0).toLocaleString()} AED
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={[styles.bulkPayBtn, processingBulkPayment && { opacity: 0.7 }]}
+                  onPress={processBulkPayment}
+                  disabled={processingBulkPayment}
+                >
+                  {processingBulkPayment ? (
+                    <ActivityIndicator size="small" color={Colors.white} />
+                  ) : (
+                    <>
+                      <Ionicons name="cash-outline" size={20} color={Colors.white} />
+                      <Text style={styles.bulkPayBtnText}>Process Payment</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {/* Branch List */}
+          {pendingByBranch?.branches?.map((branch: any) => (
+            <View key={branch.branch} style={[styles.card, { marginBottom: 12 }]}>
+              <View style={styles.branchHeader}>
+                <View>
+                  <Text style={styles.branchName}>{branch.branch}</Text>
+                  <Text style={styles.branchSubtext}>
+                    {branch.employee_count} employees • {branch.total_balance.toLocaleString()} AED
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity
+                    style={styles.selectAllBtn}
+                    onPress={() => selectAllInBranch(branch)}
+                  >
+                    <Ionicons name="checkbox-outline" size={16} color={Colors.primary} />
+                    <Text style={styles.selectAllBtnText}>All</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.deselectAllBtn}
+                    onPress={() => deselectAllInBranch(branch)}
+                  >
+                    <Ionicons name="square-outline" size={16} color={Colors.textSecondary} />
+                    <Text style={styles.deselectAllBtnText}>None</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Employee List */}
+              {branch.employees?.map((emp: any) => (
+                <TouchableOpacity
+                  key={emp.employee_id}
+                  style={[
+                    styles.bulkEmployeeRow,
+                    selectedPayments[emp.employee_id] && styles.bulkEmployeeRowSelected
+                  ]}
+                  onPress={() => toggleEmployeeSelection(emp.employee_id, emp.balance_to_pay)}
+                >
+                  <View style={styles.bulkCheckbox}>
+                    {selectedPayments[emp.employee_id] ? (
+                      <Ionicons name="checkbox" size={22} color={Colors.primary} />
+                    ) : (
+                      <Ionicons name="square-outline" size={22} color={Colors.border} />
+                    )}
+                  </View>
+                  <View style={styles.bulkEmployeeInfo}>
+                    <Text style={styles.bulkEmployeeName}>{emp.employee_name}</Text>
+                    <Text style={styles.bulkEmployeeId}>{emp.employee_id}</Text>
+                  </View>
+                  <View style={styles.bulkEmployeeAmount}>
+                    <Text style={styles.bulkAmountValue}>{emp.balance_to_pay.toLocaleString()} AED</Text>
+                    <Text style={styles.bulkAmountLabel}>Balance Due</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ))}
+
+          {(!pendingByBranch?.branches || pendingByBranch.branches.length === 0) && (
+            <View style={styles.emptyState}>
+              <Ionicons name="checkmark-circle" size={48} color={Colors.success} />
+              <Text style={styles.emptyStateText}>No pending payments!</Text>
+              <Text style={styles.emptyStateSubtext}>All eligible incentives have been paid.</Text>
             </View>
           )}
 
@@ -1570,5 +1838,153 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     fontSize: 14,
     fontWeight: '600',
+  },
+  // Bulk Payment Styles
+  bulkSummaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  bulkSummaryStat: {
+    alignItems: 'center',
+  },
+  bulkSummaryValue: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  bulkSummaryLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  selectedCountText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  selectedAmountText: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.success,
+    marginTop: 4,
+  },
+  bulkPayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.success,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  bulkPayBtnText: {
+    color: Colors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  branchHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 12,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  branchName: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  branchSubtext: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  selectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary + '15',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    gap: 4,
+  },
+  selectAllBtnText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.primary,
+  },
+  deselectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.backgroundLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    gap: 4,
+  },
+  deselectAllBtnText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.textSecondary,
+  },
+  bulkEmployeeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    marginBottom: 4,
+    borderRadius: 8,
+    backgroundColor: Colors.backgroundLight,
+  },
+  bulkEmployeeRowSelected: {
+    backgroundColor: Colors.primary + '10',
+    borderWidth: 1,
+    borderColor: Colors.primary + '30',
+  },
+  bulkCheckbox: {
+    marginRight: 12,
+  },
+  bulkEmployeeInfo: {
+    flex: 1,
+  },
+  bulkEmployeeName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  bulkEmployeeId: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  bulkEmployeeAmount: {
+    alignItems: 'flex-end',
+  },
+  bulkAmountValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.error,
+  },
+  bulkAmountLabel: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  emptyStateText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginTop: 16,
+  },
+  emptyStateSubtext: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginTop: 4,
   },
 });

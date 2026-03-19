@@ -1936,7 +1936,7 @@ async def process_scheme_payout(payout: SchemePayoutBatch):
         "payments": payments_created
     }
 async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: str = "system"):
-    """Upload scheme incentives from Excel file"""
+    """Upload scheme incentives from Excel file - also handles payment data if present"""
     import io
     from openpyxl import load_workbook
     
@@ -1954,6 +1954,7 @@ async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: st
         
         records_added = 0
         records_updated = 0
+        payments_recorded = 0
         errors = []
         
         for row_idx, row in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
@@ -2031,6 +2032,40 @@ async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: st
                     records_added += 1
                 else:
                     records_updated += 1
+                
+                # Check if payment data is present in this row
+                payment_amount = record_data.get("payment_amount") or record_data.get("paid_amount")
+                if payment_amount and float(payment_amount) > 0:
+                    payment_date = record_data.get("payment_date")
+                    if isinstance(payment_date, datetime):
+                        payment_date = payment_date.strftime("%Y-%m-%d")
+                    elif payment_date:
+                        payment_date = str(payment_date)[:10]
+                    else:
+                        payment_date = datetime.utcnow().strftime("%Y-%m-%d")
+                    
+                    payment_reference = record_data.get("payment_reference") or record_data.get("reference_number") or f"UPLOAD-{datetime.utcnow().strftime('%Y%m%d')}"
+                    
+                    payment_doc = {
+                        "employee_id": document["employee_id"],
+                        "amount": float(payment_amount),
+                        "payment_date": payment_date,
+                        "reference_number": str(payment_reference).strip(),
+                        "payment_method": str(record_data.get("payment_method", "Bank Transfer")).strip(),
+                        "notes": f"Payment via Excel upload - Invoice: {document['invoice_number']}",
+                        "recorded_by": uploaded_by,
+                        "created_at": datetime.utcnow()
+                    }
+                    
+                    # Check for duplicate payment (same employee, same reference)
+                    existing_payment = await db.scheme_incentive_payments.find_one({
+                        "employee_id": payment_doc["employee_id"],
+                        "reference_number": payment_doc["reference_number"]
+                    })
+                    
+                    if not existing_payment:
+                        await db.scheme_incentive_payments.insert_one(payment_doc)
+                        payments_recorded += 1
                     
             except Exception as e:
                 errors.append(f"Row {row_idx}: {str(e)}")
@@ -2039,6 +2074,7 @@ async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: st
             "success": True,
             "records_added": records_added,
             "records_updated": records_updated,
+            "payments_recorded": payments_recorded,
             "total_processed": records_added + records_updated,
             "errors": errors[:10] if errors else []  # Return first 10 errors
         }
@@ -2180,6 +2216,357 @@ async def download_scheme_template():
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=scheme_incentive_template.xlsx"}
     )
+
+# ===================== BULK PAYMENT APIS =====================
+
+class BulkPaymentItem(BaseModel):
+    employee_id: str
+    amount: float
+    
+class BulkPaymentRequest(BaseModel):
+    payments: List[BulkPaymentItem]
+    payment_date: str
+    reference_number: str
+    payment_method: str = "Bank Transfer"
+    notes: Optional[str] = None
+    recorded_by: str
+
+@api_router.get("/scheme-incentives/pending-by-branch")
+async def get_pending_payments_by_branch(branch_id: Optional[str] = None):
+    """Get all employees with pending scheme incentive balance, grouped by branch"""
+    # Get all scheme incentive records
+    records = await db.scheme_incentives.find({}).to_list(5000)
+    payments = await db.scheme_incentive_payments.find({}).to_list(5000)
+    
+    # Group payments by employee
+    payments_by_employee = {}
+    for p in payments:
+        emp_id = p.get("employee_id")
+        if emp_id not in payments_by_employee:
+            payments_by_employee[emp_id] = 0
+        payments_by_employee[emp_id] += p.get("amount", 0)
+    
+    # Calculate balance for each employee
+    employee_balances = {}
+    for record in records:
+        emp_id = record.get("employee_id")
+        branch = record.get("store_branch")
+        emp_name = record.get("employee_name")
+        
+        if emp_id not in employee_balances:
+            employee_balances[emp_id] = {
+                "employee_id": emp_id,
+                "employee_name": emp_name,
+                "branch": branch,
+                "gross_incentive": 0,
+                "eligible_amount": 0,
+                "pending_amount": 0,
+                "negative_amount": 0,
+                "scheme_count": 0
+            }
+        
+        incentive_calc = calculate_scheme_incentive_status(record)
+        first_installment = record.get("first_installment_amount", 0)
+        
+        if first_installment >= MIN_FIRST_INSTALLMENT:
+            employee_balances[emp_id]["gross_incentive"] += incentive_calc["incentive_amount"]
+        
+        employee_balances[emp_id]["scheme_count"] += 1
+        
+        if incentive_calc["status"] == "Eligible":
+            employee_balances[emp_id]["eligible_amount"] += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Pending":
+            employee_balances[emp_id]["pending_amount"] += incentive_calc["net_amount"]
+        elif incentive_calc["status"] == "Negative":
+            employee_balances[emp_id]["negative_amount"] += abs(incentive_calc["net_amount"])
+    
+    # Calculate balance to pay
+    result_by_branch = {}
+    for emp_id, data in employee_balances.items():
+        total_paid = payments_by_employee.get(emp_id, 0)
+        net_payable = data["eligible_amount"] - data["negative_amount"]
+        balance = max(0, net_payable - total_paid)
+        
+        if balance > 0:  # Only include employees with pending balance
+            branch = data["branch"] or "Unknown"
+            
+            # Filter by branch if specified
+            if branch_id and branch != branch_id:
+                continue
+            
+            if branch not in result_by_branch:
+                result_by_branch[branch] = {
+                    "branch": branch,
+                    "employees": [],
+                    "total_balance": 0
+                }
+            
+            employee_data = {
+                "employee_id": emp_id,
+                "employee_name": data["employee_name"],
+                "scheme_count": data["scheme_count"],
+                "gross_incentive": round(data["gross_incentive"], 2),
+                "eligible_amount": round(data["eligible_amount"], 2),
+                "total_paid": round(total_paid, 2),
+                "balance_to_pay": round(balance, 2)
+            }
+            
+            result_by_branch[branch]["employees"].append(employee_data)
+            result_by_branch[branch]["total_balance"] += balance
+    
+    # Sort employees within each branch by balance
+    for branch in result_by_branch.values():
+        branch["employees"].sort(key=lambda x: x["balance_to_pay"], reverse=True)
+        branch["total_balance"] = round(branch["total_balance"], 2)
+        branch["employee_count"] = len(branch["employees"])
+    
+    # Sort branches by total balance
+    branches = sorted(result_by_branch.values(), key=lambda x: x["total_balance"], reverse=True)
+    
+    # Calculate grand totals
+    grand_total = sum(b["total_balance"] for b in branches)
+    total_employees = sum(b["employee_count"] for b in branches)
+    
+    return {
+        "branches": branches,
+        "summary": {
+            "total_branches": len(branches),
+            "total_employees_with_balance": total_employees,
+            "grand_total_balance": round(grand_total, 2)
+        }
+    }
+
+@api_router.post("/scheme-incentives/bulk-payment")
+async def process_bulk_payment(request: BulkPaymentRequest):
+    """Process bulk payment for multiple employees at once"""
+    if not request.payments:
+        raise HTTPException(status_code=400, detail="No payments provided")
+    
+    successful = 0
+    failed = []
+    total_amount = 0
+    
+    for payment in request.payments:
+        try:
+            payment_doc = {
+                "employee_id": payment.employee_id,
+                "amount": payment.amount,
+                "payment_date": request.payment_date,
+                "reference_number": request.reference_number,
+                "payment_method": request.payment_method,
+                "notes": request.notes or f"Bulk payment - {len(request.payments)} employees",
+                "recorded_by": request.recorded_by,
+                "bulk_payment": True,
+                "created_at": datetime.utcnow()
+            }
+            
+            await db.scheme_incentive_payments.insert_one(payment_doc)
+            successful += 1
+            total_amount += payment.amount
+            
+        except Exception as e:
+            failed.append({
+                "employee_id": payment.employee_id,
+                "error": str(e)
+            })
+    
+    return {
+        "success": True,
+        "payments_processed": successful,
+        "payments_failed": len(failed),
+        "total_amount_paid": round(total_amount, 2),
+        "reference_number": request.reference_number,
+        "failed_payments": failed[:10] if failed else []
+    }
+
+@api_router.get("/scheme-incentives/payment-template")
+async def download_payment_template(branch_id: Optional[str] = None):
+    """Download Excel template with pending balances for bulk payment"""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    
+    # Get pending balances
+    pending_data = await get_pending_payments_by_branch(branch_id)
+    
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Pending Payments"
+    
+    # Headers
+    headers = ["Employee ID", "Employee Name", "Branch", "Eligible Amount", "Already Paid", 
+               "Balance Due", "Payment Amount", "Payment Reference", "Payment Method", "Notes"]
+    
+    header_fill = PatternFill(start_color="C04365", end_color="C04365", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+    thin_border = Border(
+        left=Side(style='thin'), right=Side(style='thin'),
+        top=Side(style='thin'), bottom=Side(style='thin')
+    )
+    
+    for col, header in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal='center')
+        cell.border = thin_border
+    
+    # Data rows
+    row_idx = 2
+    for branch in pending_data["branches"]:
+        for emp in branch["employees"]:
+            ws.cell(row=row_idx, column=1, value=emp["employee_id"]).border = thin_border
+            ws.cell(row=row_idx, column=2, value=emp["employee_name"]).border = thin_border
+            ws.cell(row=row_idx, column=3, value=branch["branch"]).border = thin_border
+            ws.cell(row=row_idx, column=4, value=emp["eligible_amount"]).border = thin_border
+            ws.cell(row=row_idx, column=5, value=emp["total_paid"]).border = thin_border
+            ws.cell(row=row_idx, column=6, value=emp["balance_to_pay"]).border = thin_border
+            # Payment amount - default to balance due
+            ws.cell(row=row_idx, column=7, value=emp["balance_to_pay"]).border = thin_border
+            ws.cell(row=row_idx, column=8, value="").border = thin_border  # Reference
+            ws.cell(row=row_idx, column=9, value="Bank Transfer").border = thin_border  # Method
+            ws.cell(row=row_idx, column=10, value="").border = thin_border  # Notes
+            row_idx += 1
+    
+    # Adjust column widths
+    widths = [12, 20, 15, 15, 12, 12, 15, 18, 15, 25]
+    for col, width in enumerate(widths, 1):
+        ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = width
+    
+    # Summary at bottom
+    row_idx += 1
+    ws.cell(row=row_idx, column=5, value="TOTAL:").font = Font(bold=True)
+    ws.cell(row=row_idx, column=6, value=pending_data["summary"]["grand_total_balance"]).font = Font(bold=True)
+    
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    
+    filename = f"payment_template_{branch_id or 'all_branches'}_{datetime.utcnow().strftime('%Y%m%d')}.xlsx"
+    
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+@api_router.post("/scheme-incentives/upload-payments")
+async def upload_bulk_payments(file: UploadFile = File(...), recorded_by: str = "system"):
+    """Upload bulk payments from Excel file"""
+    import io
+    from openpyxl import load_workbook
+    
+    if not file.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="Please upload an Excel file")
+    
+    try:
+        contents = await file.read()
+        workbook = load_workbook(io.BytesIO(contents))
+        sheet = workbook.active
+        
+        headers = [cell.value.lower().replace(" ", "_") if cell.value else f"col_{i}" 
+                   for i, cell in enumerate(sheet[1])]
+        
+        payments_recorded = 0
+        skipped = 0
+        errors = []
+        total_amount = 0
+        
+        for row_idx, row in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
+            try:
+                data = dict(zip(headers, row))
+                
+                employee_id = data.get("employee_id")
+                payment_amount = data.get("payment_amount") or data.get("amount")
+                
+                if not employee_id or not payment_amount or float(payment_amount) <= 0:
+                    skipped += 1
+                    continue
+                
+                payment_date = data.get("payment_date")
+                if isinstance(payment_date, datetime):
+                    payment_date = payment_date.strftime("%Y-%m-%d")
+                else:
+                    payment_date = datetime.utcnow().strftime("%Y-%m-%d")
+                
+                payment_doc = {
+                    "employee_id": str(employee_id).strip(),
+                    "amount": float(payment_amount),
+                    "payment_date": payment_date,
+                    "reference_number": str(data.get("payment_reference", "") or data.get("reference_number", "")).strip() or f"UPLOAD-{datetime.utcnow().strftime('%Y%m%d%H%M')}",
+                    "payment_method": str(data.get("payment_method", "Bank Transfer")).strip(),
+                    "notes": str(data.get("notes", "")).strip() or "Uploaded via Excel",
+                    "recorded_by": recorded_by,
+                    "uploaded": True,
+                    "created_at": datetime.utcnow()
+                }
+                
+                await db.scheme_incentive_payments.insert_one(payment_doc)
+                payments_recorded += 1
+                total_amount += payment_doc["amount"]
+                
+            except Exception as e:
+                errors.append(f"Row {row_idx}: {str(e)}")
+        
+        return {
+            "success": True,
+            "payments_recorded": payments_recorded,
+            "rows_skipped": skipped,
+            "total_amount": round(total_amount, 2),
+            "errors": errors[:10] if errors else []
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
+
+@api_router.get("/scheme-incentives/payment-history")
+async def get_payment_history(
+    branch_id: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 100
+):
+    """Get payment history with filters"""
+    query = {}
+    
+    if start_date:
+        query["payment_date"] = {"$gte": start_date}
+    if end_date:
+        if "payment_date" in query:
+            query["payment_date"]["$lte"] = end_date
+        else:
+            query["payment_date"] = {"$lte": end_date}
+    
+    payments = await db.scheme_incentive_payments.find(query).sort("created_at", -1).to_list(limit)
+    
+    # Get employee info for branch filtering
+    if branch_id:
+        # Get employees from this branch
+        branch_employees = await db.scheme_incentives.find(
+            {"store_branch": branch_id}
+        ).distinct("employee_id")
+        
+        payments = [p for p in payments if p.get("employee_id") in branch_employees]
+    
+    return {
+        "payments": [serialize_doc(p) for p in payments],
+        "total_count": len(payments),
+        "total_amount": round(sum(p.get("amount", 0) for p in payments), 2)
+    }
+
+@api_router.delete("/scheme-incentives/payment/{payment_id}")
+async def delete_payment(payment_id: str):
+    """Delete a payment record (for corrections)"""
+    from bson import ObjectId
+    try:
+        result = await db.scheme_incentive_payments.delete_one({"_id": ObjectId(payment_id)})
+        if result.deleted_count == 0:
+            raise HTTPException(status_code=404, detail="Payment not found")
+        return {"success": True, "message": "Payment deleted"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+# ===================== END BULK PAYMENT APIS =====================
 
 @api_router.delete("/scheme-incentives/{invoice_number}")
 async def delete_scheme_record(invoice_number: str):
