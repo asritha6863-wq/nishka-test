@@ -655,97 +655,6 @@ export default function Home() {
         {/* ============ EMPLOYEE DASHBOARD ============ */}
         {['employee', 'manager'].includes(user?.role || '') && salesData && (
           <>
-            {/* Achievement Overview */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>📊 Your Performance</Text>
-              <View style={styles.achievementCard}>
-                <View style={styles.achievementRow}>
-                  <View style={styles.achievementItem}>
-                    <Text style={styles.achievementLabel}>Total Sales</Text>
-                    <CurrencyValue value={salesData.total_sales || 0} size={28} />
-                  </View>
-                  <View style={styles.achievementItem}>
-                    <Text style={styles.achievementLabel}>Target</Text>
-                    <CurrencyValue value={salesData.total_target || 0} size={18} />
-                  </View>
-                </View>
-                
-                {/* Progress Bar */}
-                <View style={styles.progressContainer}>
-                  <View style={styles.progressBar}>
-                    <View 
-                      style={[
-                        styles.progressFill, 
-                        { width: `${Math.min(salesData.achievement_percentage || 0, 100)}%` }
-                      ]} 
-                    />
-                  </View>
-                  <Text style={styles.progressText}>{salesData.achievement_percentage || 0}% Achieved</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Earnings Card */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>💰 Your Earnings</Text>
-              <View style={styles.earningsCard}>
-                <Text style={{ fontSize: 28 }}>💰</Text>
-                <View style={styles.earningsInfo}>
-                  <Text style={styles.earningsLabel}>Incentive Earned This Month</Text>
-                  <CurrencyValue value={salesData.total_incentive || 0} size={28} />
-                </View>
-              </View>
-            </View>
-
-            {/* Category Breakdown */}
-            {categoryBreakdown && categoryBreakdown.breakdown?.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>💎 Sales by Category</Text>
-                <View style={styles.categoryContainer}>
-                  {categoryBreakdown.breakdown.map((cat: any, i: number) => (
-                    <View key={cat.category || i} style={styles.categoryItem}>
-                      <View style={[styles.categoryColor, { backgroundColor: cat.color || '#888' }]} />
-                      <View style={styles.categoryInfo}>
-                        <Text style={styles.categoryName}>{cat.display_name}</Text>
-                        <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
-                      </View>
-                      <CurrencyValue value={cat.sales || 0} size={14} />
-                    </View>
-                  ))}
-                </View>
-              </View>
-            )}
-
-            {/* Sales Chart */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>📈 Daily Sales (Last 7 Days)</Text>
-              <View style={styles.chartCard}>
-                {salesData.daily_breakdown?.length > 0 ? (
-                  <BarChart
-                    data={prepareSalesChartData()}
-                    barWidth={28}
-                    spacing={16}
-                    roundedTop
-                    hideRules
-                    xAxisThickness={0}
-                    yAxisThickness={0}
-                    yAxisTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
-                    xAxisLabelTextStyle={{ color: Colors.textSecondary, fontSize: 10 }}
-                    noOfSections={4}
-                    maxValue={Math.max(...prepareSalesChartData().map((d: any) => d.value)) * 1.2}
-                    isAnimated
-                  />
-                ) : (
-                  <Text style={styles.noDataText}>No sales data available</Text>
-                )}
-                <View style={styles.chartNoteContainer}>
-                  <Text style={styles.chartNoteText}>Values in </Text>
-                  <DirhamSymbol size={10} />
-                  <Text style={styles.chartNoteText}> thousands</Text>
-                </View>
-              </View>
-            </View>
-
             {/* Team Ranking - Employee sees only their rank, Manager sees team list */}
             {ranking && (
               <View style={styles.section}>
@@ -776,6 +685,107 @@ export default function Home() {
                       ))}
                     </View>
                   )}
+                </View>
+              </View>
+            )}
+
+            {/* Achievement Overview */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>📊 Your Performance</Text>
+              <View style={styles.achievementCard}>
+                <View style={styles.achievementRow}>
+                  <View style={styles.achievementItem}>
+                    <Text style={styles.achievementLabel}>Total Sales</Text>
+                    <CurrencyValue value={salesData.total_sales || 0} size={28} />
+                  </View>
+                  <View style={styles.achievementItem}>
+                    <Text style={styles.achievementLabel}>Target</Text>
+                    <CurrencyValue value={salesData.total_target || 0} size={18} />
+                  </View>
+                </View>
+                
+                {/* Progress Bar */}
+                <View style={styles.progressContainer}>
+                  <View style={styles.progressBar}>
+                    <View 
+                      style={[
+                        styles.progressFill, 
+                        { width: `${Math.min(salesData.achievement_percentage || 0, 100)}%` }
+                      ]} 
+                    />
+                  </View>
+                  <Text style={styles.progressText}>{salesData.achievement_percentage || 0}% Achieved</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Earnings Card - Split into categories */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>💰 Your Earnings</Text>
+              <View style={styles.earningsCardExpanded}>
+                {/* Sales Incentive */}
+                <View style={styles.earningsRow}>
+                  <View style={styles.earningsIconContainer}>
+                    <Text style={{ fontSize: 24 }}>📈</Text>
+                  </View>
+                  <View style={styles.earningsRowInfo}>
+                    <Text style={styles.earningsRowLabel}>Sales Incentive</Text>
+                    <Text style={styles.earningsRowDesc}>Commission from sales</Text>
+                  </View>
+                  <CurrencyValue value={salesData.total_incentive || 0} size={18} />
+                </View>
+
+                <View style={styles.earningsDivider} />
+
+                {/* Scheme Incentive */}
+                <View style={styles.earningsRow}>
+                  <View style={styles.earningsIconContainer}>
+                    <Text style={{ fontSize: 24 }}>💎</Text>
+                  </View>
+                  <View style={styles.earningsRowInfo}>
+                    <Text style={styles.earningsRowLabel}>Scheme Incentive</Text>
+                    <Text style={styles.earningsRowDesc}>Golden Bonanza & Future</Text>
+                  </View>
+                  <CurrencyValue value={myIncentives?.gross_incentive_earned || 0} size={18} />
+                </View>
+
+                <View style={styles.earningsDivider} />
+
+                {/* Other Incentive */}
+                <View style={styles.earningsRow}>
+                  <View style={styles.earningsIconContainer}>
+                    <Text style={{ fontSize: 24 }}>🎁</Text>
+                  </View>
+                  <View style={styles.earningsRowInfo}>
+                    <Text style={styles.earningsRowLabel}>Other Incentive</Text>
+                    <Text style={styles.earningsRowDesc}>Bonuses & rewards</Text>
+                  </View>
+                  <CurrencyValue value={0} size={18} />
+                </View>
+
+                {/* Total */}
+                <View style={styles.earningsTotalRow}>
+                  <Text style={styles.earningsTotalLabel}>Total Earnings</Text>
+                  <CurrencyValue value={(salesData.total_incentive || 0) + (myIncentives?.gross_incentive_earned || 0)} size={22} />
+                </View>
+              </View>
+            </View>
+
+            {/* Category Breakdown */}
+            {categoryBreakdown && categoryBreakdown.breakdown?.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>💎 Sales by Category</Text>
+                <View style={styles.categoryContainer}>
+                  {categoryBreakdown.breakdown.map((cat: any, i: number) => (
+                    <View key={cat.category || i} style={styles.categoryItem}>
+                      <View style={[styles.categoryColor, { backgroundColor: cat.color || '#888' }]} />
+                      <View style={styles.categoryInfo}>
+                        <Text style={styles.categoryName}>{cat.display_name}</Text>
+                        <Text style={styles.categoryPercentage}>{cat.percentage}%</Text>
+                      </View>
+                      <CurrencyValue value={cat.sales || 0} size={14} />
+                    </View>
+                  ))}
                 </View>
               </View>
             )}
@@ -1317,6 +1327,64 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 3,
+  },
+  earningsCardExpanded: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  earningsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    gap: 12,
+  },
+  earningsIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: Colors.backgroundLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  earningsRowInfo: {
+    flex: 1,
+  },
+  earningsRowLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  earningsRowDesc: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  earningsDivider: {
+    height: 1,
+    backgroundColor: Colors.border,
+    marginVertical: 4,
+  },
+  earningsTotalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 16,
+    marginTop: 8,
+    borderTopWidth: 2,
+    borderTopColor: Colors.primary,
+  },
+  earningsTotalLabel: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
   earningsInfo: {
     flex: 1,
