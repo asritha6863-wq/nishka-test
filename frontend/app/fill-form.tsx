@@ -57,8 +57,11 @@ export default function FillForm() {
   };
 
   useEffect(() => {
-    loadForm();
-  }, [formId]);
+    // Only load form when user is authenticated
+    if (user?.employee_id) {
+      loadForm();
+    }
+  }, [formId, user?.employee_id]);
 
   const loadForm = async () => {
     if (!formId) {
@@ -79,24 +82,32 @@ export default function FillForm() {
       setQuestions(questionsResponse.data || []);
 
       // Check if user has already submitted this form
-      try {
-        const myFormsRes = await api.get(`/responses/my-forms?employee_id=${user?.employee_id}&role=${user?.role}`);
-        const existingForm = (myFormsRes.data || []).find((f: any) => 
-          f.form?.form_id === formId && f.has_responded
-        );
-        
-        if (existingForm) {
-          console.log('[FillForm] User already submitted this form, status:', existingForm.response_status);
-          setAlreadySubmitted(true);
-          setExistingResponse({
-            status: existingForm.response_status,
-            submitted_at: existingForm.submitted_at,
-            response_id: existingForm.response_id
-          });
-          showMessage('warning', 'You have already submitted this form', false);
+      if (user?.employee_id) {
+        try {
+          console.log('[FillForm] Checking if user has submitted this form...', user.employee_id, user.role);
+          const myFormsRes = await api.get(`/responses/my-forms?employee_id=${user.employee_id}&role=${user.role}`);
+          console.log('[FillForm] My forms response:', myFormsRes.data?.length, 'forms');
+          const existingForm = (myFormsRes.data || []).find((f: any) => 
+            f.form?.form_id === formId && f.has_responded
+          );
+          
+          if (existingForm) {
+            console.log('[FillForm] User already submitted this form, status:', existingForm.response_status);
+            setAlreadySubmitted(true);
+            setExistingResponse({
+              status: existingForm.response_status,
+              submitted_at: existingForm.submitted_at,
+              response_id: existingForm.response_id
+            });
+            showMessage('warning', 'You have already submitted this form', false);
+          } else {
+            console.log('[FillForm] User has NOT submitted this form yet');
+          }
+        } catch (e) {
+          console.log('[FillForm] Could not check existing submissions:', e);
         }
-      } catch (e) {
-        console.log('[FillForm] Could not check existing submissions');
+      } else {
+        console.log('[FillForm] No user logged in, skipping submission check');
       }
 
       // Initialize answers
