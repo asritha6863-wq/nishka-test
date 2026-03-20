@@ -11,8 +11,36 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
-### Comprehensive Employee Creation System (NEW - March 19, 2026)
+### Comprehensive Employee Creation System (UPDATED - March 20, 2026)
 A complete multi-step employee onboarding form for HR to capture extensive personal, documentary, employment, and salary information for UAE-based operations.
+
+- [x] **Complete UI/UX Overhaul** - Addressed the "half white screen" layout issue with proper full-width design
+- [x] **Phone Number Fields with Country Code Validation**:
+  - Mobile Number, Alternate Phone, Emergency Contact all have country code dropdowns
+  - Pre-populated options: UAE (+971, 9 digits), India (+91, 10 digits), Pakistan (+92, 10 digits), Philippines (+63, 10 digits), etc.
+  - Validation hint shows required digit count based on selected country
+  - Flags displayed next to country codes for easy identification
+- [x] **DD-MM-YYYY Date Format** - All date fields (DOB, document issue/expiry dates) now use DD-MM-YYYY format with auto-formatting
+- [x] **Emirates ID Formatting**:
+  - Input enforces `xxx-xxxx-xxxxxxx-x` format (15 digits total)
+  - Only numeric characters accepted
+  - Auto-formatting as user types
+  - Clear format hint displayed below field
+- [x] **Passport Auto-Capitalize** - Passport number field automatically converts to uppercase for alphanumeric input
+- [x] **Document Issue Dates** - Added Issue Date fields for:
+  - Passport (with Issue Country dropdown)
+  - Emirates ID
+  - Visa
+- [x] **Religion Dropdown** - Pre-filled options: Islam, Hinduism, Christianity, Buddhism, Sikhism, Judaism, Other
+- [x] **Structured UAE Address**:
+  - House/Flat No., Building Name, Street, Area/District
+  - **Emirates Dropdown** (Abu Dhabi, Dubai, Sharjah, Ajman, Umm Al Quwain, Ras Al Khaimah, Fujairah)
+  - Landmark (Optional), P.O. Box / Postal Code
+- [x] **Structured Home Country Address**:
+  - House/Flat No., Building Name, Street, Area/Locality
+  - City, State/Province
+  - **Country Dropdown** (20+ countries)
+  - Landmark (Optional), Postal/ZIP Code
 
 - [x] **8-Section Multi-Step Form** (`/app/hr/create-employee.tsx`):
   - **Personal**: Employee ID (with generator), Password (with generator), Name, Email, Phone, DOB, Gender, Nationality, Blood Group, Marital Status, Religion
@@ -381,7 +409,10 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
 - [x] **Custom Approval Chain** - HR can assign Reviewer 1, 2, 3 per employee (Create & Edit User)
 - [x] **Approval Flow Preview** - Visual diagram showing Employee → Reviewer 1 → Reviewer 2 → Reviewer 3 → Completed
 
-### Form Builder (HR)
+### Form Builder (HR) (UPDATED - March 20, 2026)
+- [x] **Forms List Question Count Fix**: Backend `/api/forms` now returns correct question count by checking both form document and separate `questions` collection
+- [x] **Form Card Navigation**: Added "View Details →" link on each form card to navigate to form detail page
+- [x] **Form Detail Page** (`/app/hr/form-detail.tsx`): Displays form title, description, type, status, and all questions with their types
 - [x] Quantitative/Qualitative weightage split (e.g., 70/30)
 - [x] Auto-calculated marks from weightage %
 - [x] Remaining weightage tracking per category

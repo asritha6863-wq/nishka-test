@@ -232,6 +232,16 @@ export default function FormsList() {
                     <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                     <Text style={styles.statText}>{form.questions?.length || 0} Questions</Text>
                   </View>
+                  <TouchableOpacity 
+                    style={styles.viewDetailsLink}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      router.push(`/hr/form-detail?form_id=${form.form_id}`);
+                    }}
+                    data-testid={`view-details-btn-${form.form_id}`}
+                  >
+                    <Text style={styles.viewDetailsText}>View Details →</Text>
+                  </TouchableOpacity>
                 </View>
 
                 {/* Draft - Submit for Approval */}
@@ -509,11 +519,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 16,
     marginBottom: 12,
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   stat: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+  },
+  viewDetailsLink: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: Colors.primary + '15',
+  },
+  viewDetailsText: {
+    fontSize: 12,
+    color: Colors.primary,
+    fontWeight: '600',
   },
   statText: {
     fontSize: 13,
