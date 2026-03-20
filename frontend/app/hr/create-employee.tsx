@@ -275,16 +275,46 @@ export default function CreateEmployeePage() {
     return basic + housing + transport + food + phone + other;
   };
 
-  const generateEmployeeId = () => {
-    const prefix = formData.role === 'manager' ? 'MGR' : 
-                   formData.role === 'director' ? 'DIR' :
-                   formData.role === 'hr' ? 'HR' :
-                   formData.role === 'hod' ? 'HOD' : 'EMP';
-    const random = Math.floor(Math.random() * 900) + 100;
-    updateField('employee_id', `${prefix}${random}`);
+  const generateEmployeeId = async () => {
+    try {
+      const prefix = formData.role === 'manager' ? 'MGR' : 
+                     formData.role === 'director' ? 'DIR' :
+                     formData.role === 'hr' ? 'HR' :
+                     formData.role === 'hod' ? 'HOD' : 'EMP';
+      const response = await api.get(`/employees/next-id/${prefix}`);
+      updateField('employee_id', response.data.next_id);
+    } catch (error) {
+      // Fallback to random if API fails
+      const prefix = formData.role === 'manager' ? 'MGR' : 
+                     formData.role === 'director' ? 'DIR' :
+                     formData.role === 'hr' ? 'HR' :
+                     formData.role === 'hod' ? 'HOD' : 'EMP';
+      const random = Math.floor(Math.random() * 900) + 100;
+      updateField('employee_id', `${prefix}${random}`);
+    }
   };
 
-  const generatePassword = () => {
+  const generatePasswordFromDOB = () => {
+    // Generate password from DOB in MMDDYYYY format
+    if (!formData.date_of_birth) {
+      Alert.alert('Missing DOB', 'Please enter date of birth first to auto-generate password');
+      return;
+    }
+    try {
+      // Parse the date (expected format: YYYY-MM-DD)
+      const [year, month, day] = formData.date_of_birth.split('-');
+      if (year && month && day) {
+        const password = `${month}${day}${year}`;
+        updateField('password', password);
+      } else {
+        Alert.alert('Invalid Date', 'Please enter date in YYYY-MM-DD format');
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Could not generate password from DOB');
+    }
+  };
+
+  const generateRandomPassword = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$';
     let password = '';
     for (let i = 0; i < 10; i++) {
@@ -440,14 +470,23 @@ export default function CreateEmployeePage() {
           {renderInput('Password', 'password', { required: true, secureTextEntry: true })}
         </View>
         <TouchableOpacity 
+          style={[styles.generateBtn, { backgroundColor: Colors.success }]} 
+          onPress={generatePasswordFromDOB}
+          data-testid="generate-password-dob-btn"
+          accessibilityLabel="Password from DOB"
+        >
+          <Ionicons name="calendar" size={18} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity 
           style={styles.generateBtn} 
-          onPress={generatePassword}
+          onPress={generateRandomPassword}
           data-testid="generate-password-btn"
-          accessibilityLabel="Generate Password"
+          accessibilityLabel="Random Password"
         >
           <Ionicons name="key" size={18} color="#fff" />
         </TouchableOpacity>
       </View>
+      <Text style={styles.passwordHint}>Use calendar icon for DOB-based password (MMDDYYYY) or key icon for random</Text>
 
       <View style={styles.row}>
         <View style={styles.col}>{renderInput('First Name', 'first_name', { required: true })}</View>
@@ -891,5 +930,11 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: '#fff',
+  },
+  passwordHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 4,
+    marginBottom: 8,
   },
 });

@@ -331,7 +331,7 @@ class DesignationResponse(BaseModel):
 async def get_designations():
     """Get list of all designations (default + custom)"""
     # Get custom designations from database
-    custom_docs = await db.designations.find().to_list(100)
+    custom_docs = await db.designations.find({}, {"_id": 0}).to_list(100)
     custom_names = [d["name"] for d in custom_docs if d.get("name")]
     
     # Combine default + custom, remove duplicates
@@ -3175,30 +3175,32 @@ async def create_employee_full(employee_data: EmployeeCreateFull):
     employee_dict["updated_at"] = datetime.utcnow().isoformat()
     employee_dict["status"] = "active"
     
-    # Calculate document expiry alerts
+    # Calculate document expiry alerts with configurable days
     expiry_alerts = []
     today = datetime.utcnow().date()
     
-    def check_expiry(date_str, doc_name):
+    def check_expiry(date_str, doc_name, alert_days):
         if date_str:
             try:
                 exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
                 days_until = (exp_date - today).days
-                if days_until <= 90:
+                if days_until <= alert_days:
                     expiry_alerts.append({
                         "document": doc_name,
                         "expiry_date": date_str,
                         "days_until_expiry": days_until,
+                        "alert_threshold_days": alert_days,
                         "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
                     })
             except:
                 pass
     
-    check_expiry(employee_data.passport_expiry, "Passport")
-    check_expiry(employee_data.emirates_id_expiry, "Emirates ID")
-    check_expiry(employee_data.visa_expiry, "Visa")
-    check_expiry(employee_data.labour_card_expiry, "Labour Card")
-    check_expiry(employee_data.insurance_card_expiry, "Medical Insurance")
+    # Different alert thresholds: Passport=120 days, Emirates ID=60, Visa=60, Labour Card=60, Insurance=60
+    check_expiry(employee_data.passport_expiry, "Passport", 120)
+    check_expiry(employee_data.emirates_id_expiry, "Emirates ID", 60)
+    check_expiry(employee_data.visa_expiry, "Visa", 60)
+    check_expiry(employee_data.labour_card_expiry, "Labour Card", 60)
+    check_expiry(employee_data.insurance_card_expiry, "Medical Insurance", 60)
     
     employee_dict["document_expiry_alerts"] = expiry_alerts
     
@@ -3215,6 +3217,220 @@ async def create_employee_full(employee_data: EmployeeCreateFull):
         "employee_id": employee_data.employee_id,
         "name": employee_dict["name"],
         "document_alerts": expiry_alerts if expiry_alerts else None
+    }
+
+@api_router.get("/employees/next-id/{prefix}")
+async def get_next_employee_id(prefix: str = "EMP"):
+    """Get next sequential employee ID based on prefix (EMP, MGR, DIR, HR, HOD)"""
+    # Find highest existing ID with this prefix
+    pattern = f"^{prefix}\\d+"
+    existing = await db.users.find(
+        {"employee_id": {"$regex": pattern}},
+        {"employee_id": 1}
+    ).sort("employee_id", -1).limit(10).to_list(10)
+    
+    max_num = 0
+    for emp in existing:
+        try:
+            emp_id = emp.get("employee_id", "")
+            num_part = emp_id[len(prefix):]
+            num = int(num_part)
+            if num > max_num:
+                max_num = num
+        except:
+            continue
+    
+    next_num = max_num + 1
+    next_id = f"{prefix}{str(next_num).zfill(3)}"  # Zero-padded to 3 digits
+    
+    return {
+        "prefix": prefix,
+        "next_number": next_num,
+        "next_id": next_id
+    }
+
+@api_router.get("/employees/generate-password-from-dob")
+async def generate_password_from_dob(dob: str):
+    """Generate password from date of birth in MMDDYYYY format"""
+    try:
+        # Parse date - supports formats: YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY
+        date_obj = None
+        for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y"]:
+            try:
+                date_obj = datetime.strptime(dob, fmt)
+                break
+            except:
+                continue
+        
+        if not date_obj:
+            raise ValueError("Could not parse date")
+        
+        # Format as MMDDYYYY
+        password = date_obj.strftime("%m%d%Y")
+        return {"password": password, "format": "MMDDYYYY"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid date format: {str(e)}")
+
+@api_router.get("/celebrations/today")
+async def get_today_celebrations():
+    """Get today's birthdays, wedding anniversaries, and work anniversaries"""
+    today = datetime.utcnow()
+    today_month = today.month
+    today_day = today.day
+    
+    celebrations = {
+        "birthdays": [],
+        "wedding_anniversaries": [],
+        "work_anniversaries": []
+    }
+    
+    # Get all active employees
+    employees = await db.users.find(
+        {"status": {"$ne": "inactive"}},
+        {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1,
+         "date_of_birth": 1, "wedding_anniversary": 1, "date_of_joining": 1,
+         "branch_id": 1, "department": 1, "designation": 1}
+    ).to_list(1000)
+    
+    for emp in employees:
+        emp_name = emp.get("name") or f"{emp.get('first_name', '')} {emp.get('last_name', '')}".strip()
+        
+        # Check birthday
+        dob = emp.get("date_of_birth")
+        if dob:
+            try:
+                dob_date = datetime.fromisoformat(dob.replace('Z', ''))
+                if dob_date.month == today_month and dob_date.day == today_day:
+                    age = today.year - dob_date.year
+                    celebrations["birthdays"].append({
+                        "employee_id": emp.get("employee_id"),
+                        "name": emp_name,
+                        "department": emp.get("department"),
+                        "designation": emp.get("designation"),
+                        "type": "birthday",
+                        "years": age,
+                        "message": f"Happy {age}th Birthday!"
+                    })
+            except:
+                pass
+        
+        # Check wedding anniversary
+        wedding_date = emp.get("wedding_anniversary")
+        if wedding_date:
+            try:
+                wed_date = datetime.fromisoformat(wedding_date.replace('Z', ''))
+                if wed_date.month == today_month and wed_date.day == today_day:
+                    years = today.year - wed_date.year
+                    celebrations["wedding_anniversaries"].append({
+                        "employee_id": emp.get("employee_id"),
+                        "name": emp_name,
+                        "department": emp.get("department"),
+                        "designation": emp.get("designation"),
+                        "type": "wedding_anniversary",
+                        "years": years,
+                        "message": f"Happy {years} Year Wedding Anniversary!"
+                    })
+            except:
+                pass
+        
+        # Check work anniversary
+        joining_date = emp.get("date_of_joining")
+        if joining_date:
+            try:
+                join_date = datetime.fromisoformat(joining_date.replace('Z', ''))
+                if join_date.month == today_month and join_date.day == today_day and join_date.year != today.year:
+                    years = today.year - join_date.year
+                    celebrations["work_anniversaries"].append({
+                        "employee_id": emp.get("employee_id"),
+                        "name": emp_name,
+                        "department": emp.get("department"),
+                        "designation": emp.get("designation"),
+                        "type": "work_anniversary",
+                        "years": years,
+                        "message": f"Congratulations on completing {years} years with us!"
+                    })
+            except:
+                pass
+    
+    # Count totals
+    celebrations["total_celebrations"] = (
+        len(celebrations["birthdays"]) +
+        len(celebrations["wedding_anniversaries"]) +
+        len(celebrations["work_anniversaries"])
+    )
+    celebrations["date"] = today.strftime("%Y-%m-%d")
+    
+    return celebrations
+
+@api_router.get("/documents/expiring")
+async def get_expiring_documents():
+    """Get all documents expiring soon across all employees"""
+    today = datetime.utcnow().date()
+    
+    # Threshold days for each document type
+    thresholds = {
+        "passport_expiry": {"name": "Passport", "days": 120},
+        "emirates_id_expiry": {"name": "Emirates ID", "days": 60},
+        "visa_expiry": {"name": "Visa", "days": 60},
+        "labour_card_expiry": {"name": "Labour Card", "days": 60},
+        "insurance_card_expiry": {"name": "Medical Insurance", "days": 60}
+    }
+    
+    employees = await db.users.find(
+        {"status": {"$ne": "inactive"}},
+        {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1,
+         "branch_id": 1, "department": 1,
+         "passport_expiry": 1, "emirates_id_expiry": 1, "visa_expiry": 1,
+         "labour_card_expiry": 1, "insurance_card_expiry": 1}
+    ).to_list(1000)
+    
+    expiring_docs = []
+    
+    for emp in employees:
+        emp_name = emp.get("name") or f"{emp.get('first_name', '')} {emp.get('last_name', '')}".strip()
+        
+        for field, info in thresholds.items():
+            date_str = emp.get(field)
+            if date_str:
+                try:
+                    exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
+                    days_until = (exp_date - today).days
+                    if days_until <= info["days"]:
+                        expiring_docs.append({
+                            "employee_id": emp.get("employee_id"),
+                            "employee_name": emp_name,
+                            "branch": emp.get("branch_id"),
+                            "department": emp.get("department"),
+                            "document_type": info["name"],
+                            "expiry_date": date_str,
+                            "days_until_expiry": days_until,
+                            "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning",
+                            "threshold_days": info["days"]
+                        })
+                except:
+                    pass
+    
+    # Sort by days until expiry
+    expiring_docs.sort(key=lambda x: x["days_until_expiry"])
+    
+    # Group by status
+    expired = [d for d in expiring_docs if d["status"] == "expired"]
+    critical = [d for d in expiring_docs if d["status"] == "critical"]
+    warning = [d for d in expiring_docs if d["status"] == "warning"]
+    
+    return {
+        "summary": {
+            "total_expiring": len(expiring_docs),
+            "expired": len(expired),
+            "critical": len(critical),
+            "warning": len(warning)
+        },
+        "documents": expiring_docs,
+        "by_status": {
+            "expired": expired,
+            "critical": critical,
+            "warning": warning
+        }
     }
 
 @api_router.get("/employees/{employee_id}/full")
