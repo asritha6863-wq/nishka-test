@@ -139,6 +139,7 @@ export default function RootLayout() {
         <Stack.Screen name="hr/comparison-preview" />
         <Stack.Screen name="hr/store-targets" />
         <Stack.Screen name="hr/score-dashboard" />
+        <Stack.Screen name="hr/user-detail" />
         <Stack.Screen name="director/distribute-targets" />
         <Stack.Screen name="modules/tickets-hub" />
         <Stack.Screen name="modules/sop-hub" />

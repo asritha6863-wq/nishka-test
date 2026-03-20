@@ -67,7 +67,7 @@ export default function SOPByRolePage() {
 
   // Filter SOPs for selected role
   const filteredSOPs = sops.filter(sop => 
-    sop.roles_applicable.includes(selectedRole) || sop.roles_applicable.includes('all')
+    (sop.roles_applicable || []).includes(selectedRole) || (sop.roles_applicable || []).includes('all')
   );
 
   // Group by category
