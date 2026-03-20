@@ -148,15 +148,6 @@ export default function RootLayout() {
         <Stack.Screen name="tickets/[ticket_id]" />
       </Stack>
       
-      {/* Company Logo Watermark */}
-      <View style={styles.watermarkContainer} pointerEvents="none">
-        <Image 
-          source={{ uri: LOGO_URL }}
-          style={styles.watermarkImage}
-          resizeMode="contain"
-        />
-      </View>
-
       {/* Employee ID + Timestamp Watermark (Web only) - Subtle scattered marks */}
       {Platform.OS === 'web' && user && (
         <View style={styles.userWatermarkContainer} pointerEvents="none">

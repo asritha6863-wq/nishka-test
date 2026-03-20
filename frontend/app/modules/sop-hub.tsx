@@ -365,7 +365,7 @@ const MySOPsContent: React.FC<{ sops: SOP[]; completion: any; router: any }> = (
           <TouchableOpacity
             key={sop.sop_code}
             style={styles.sopCard}
-            onPress={() => router.push(`/sop-detail?sop_code=${sop.sop_code}`)}
+            onPress={() => router.push(`/sop/${sop.sop_code}`)}
           >
             <View style={styles.sopCardHeader}>
               <Text style={styles.sopCode}>{String(sop.sop_code || '')}</Text>
@@ -421,7 +421,7 @@ const SOPLibraryContent: React.FC<{ sops: SOP[]; router: any }> = ({ sops, route
         <TouchableOpacity
           key={sop.sop_code}
           style={styles.sopCard}
-          onPress={() => router.push(`/sop-detail?sop_code=${sop.sop_code}`)}
+          onPress={() => router.push(`/sop/${sop.sop_code}`)}
         >
           <View style={styles.sopCardHeader}>
             <Text style={styles.sopCode}>{String(sop.sop_code || '')}</Text>

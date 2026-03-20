@@ -7288,14 +7288,29 @@ async def get_sop_dashboard_stats():
 
 @api_router.get("/sops/daily-tasks/{employee_id}")
 async def get_daily_tasks(employee_id: str):
-    """Get today's daily tasks for an employee based on acknowledged SOPs with daily checklist enabled"""
+    """Get today's daily tasks for an employee based on acknowledged SOPs with daily checklist enabled.
+    Tasks reset daily at 2 AM UAE time (UTC+4).
+    """
     # Get employee info
     employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "branch_id": 1})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     
     user_role = employee.get("role", "employee")
-    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    # Calculate UAE "business day" start (2 AM UAE = 10 PM UTC previous day)
+    # UAE is UTC+4, so 2 AM UAE = 22:00 UTC previous day
+    now_utc = datetime.utcnow()
+    uae_hour = (now_utc.hour + 4) % 24  # Approximate UAE hour
+    
+    # If it's before 2 AM UAE (before 22:00 UTC if same day, or anytime after midnight UTC)
+    # we consider it still "yesterday's" business day
+    if now_utc.hour < 22:  # Before 10 PM UTC (2 AM UAE next day)
+        # Same calendar day, reset at 10 PM UTC previous day
+        today_reset = now_utc.replace(hour=22, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    else:
+        # After 10 PM UTC, new business day
+        today_reset = now_utc.replace(hour=22, minute=0, second=0, microsecond=0)
     
     # Get SOPs that:
     # 1. Have daily checklist enabled
@@ -7318,11 +7333,11 @@ async def get_daily_tasks(employee_id: str):
         {"_id": 0}
     ).to_list(100)
     
-    # Get today's completions for this employee
+    # Get today's completions for this employee (since 2 AM UAE reset)
     completions = await db.sop_daily_completions.find(
         {
             "employee_id": employee_id,
-            "completed_date": {"$gte": today}
+            "completed_date": {"$gte": today_reset}
         },
         {"_id": 0}
     ).to_list(1000)
@@ -7348,7 +7363,8 @@ async def get_daily_tasks(employee_id: str):
             })
     
     return {
-        "date": today.isoformat(),
+        "date": today_reset.isoformat(),
+        "reset_time": "2:00 AM UAE",
         "employee_id": employee_id,
         "tasks": tasks,
         "total_tasks": len(tasks),
@@ -8045,7 +8061,8 @@ TICKET_CATEGORIES = {
             {"code": "POS007", "name": "POS slowdown", "priority": "medium", "sla_hours": 24},
             {"code": "POS008", "name": "Payment terminal error", "priority": "critical", "sla_hours": 2},
             {"code": "POS009", "name": "Card payment failure", "priority": "critical", "sla_hours": 2},
-            {"code": "POS010", "name": "Receipt not printing", "priority": "high", "sla_hours": 6}
+            {"code": "POS010", "name": "Receipt not printing", "priority": "high", "sla_hours": 6},
+            {"code": "POS999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "hardware": {
@@ -8062,7 +8079,8 @@ TICKET_CATEGORIES = {
             {"code": "HW007", "name": "Router/Network device issue", "priority": "critical", "sla_hours": 2},
             {"code": "HW008", "name": "UPS/Power backup failure", "priority": "high", "sla_hours": 6},
             {"code": "HW009", "name": "Monitor display issue", "priority": "medium", "sla_hours": 24},
-            {"code": "HW010", "name": "Keyboard/Mouse not working", "priority": "low", "sla_hours": 48}
+            {"code": "HW010", "name": "Keyboard/Mouse not working", "priority": "low", "sla_hours": 48},
+            {"code": "HW999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "software": {
@@ -8079,7 +8097,8 @@ TICKET_CATEGORIES = {
             {"code": "SW007", "name": "User account locked", "priority": "high", "sla_hours": 6},
             {"code": "SW008", "name": "Permission/Access issue", "priority": "medium", "sla_hours": 24},
             {"code": "SW009", "name": "Data sync failure", "priority": "high", "sla_hours": 6},
-            {"code": "SW010", "name": "Software update required", "priority": "low", "sla_hours": 48}
+            {"code": "SW010", "name": "Software update required", "priority": "low", "sla_hours": 48},
+            {"code": "SW999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "inventory": {
@@ -8094,7 +8113,8 @@ TICKET_CATEGORIES = {
             {"code": "INV005", "name": "Physical stock discrepancy", "priority": "high", "sla_hours": 6},
             {"code": "INV006", "name": "Item not found in system", "priority": "medium", "sla_hours": 24},
             {"code": "INV007", "name": "Duplicate item entry", "priority": "medium", "sla_hours": 24},
-            {"code": "INV008", "name": "Category mapping error", "priority": "low", "sla_hours": 48}
+            {"code": "INV008", "name": "Category mapping error", "priority": "low", "sla_hours": 48},
+            {"code": "INV999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "finance": {
@@ -8109,7 +8129,8 @@ TICKET_CATEGORIES = {
             {"code": "FIN005", "name": "Payment gateway issue", "priority": "critical", "sla_hours": 2},
             {"code": "FIN006", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
             {"code": "FIN007", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
-            {"code": "FIN008", "name": "Financial report discrepancy", "priority": "medium", "sla_hours": 24}
+            {"code": "FIN008", "name": "Financial report discrepancy", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "operations": {
@@ -8126,7 +8147,68 @@ TICKET_CATEGORIES = {
             {"code": "OPS007", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
             {"code": "OPS008", "name": "Telephone/Intercom issue", "priority": "low", "sla_hours": 48},
             {"code": "OPS009", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS010", "name": "Fire alarm system issue", "priority": "critical", "sla_hours": 2}
+            {"code": "OPS010", "name": "Fire alarm system issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "it_support": {
+        "name": "IT Support",
+        "icon": "desktop-classic",
+        "color": "#00BCD4",
+        "types": [
+            {"code": "IT001", "name": "Email issue", "priority": "medium", "sla_hours": 24},
+            {"code": "IT002", "name": "Password reset", "priority": "high", "sla_hours": 6},
+            {"code": "IT003", "name": "New user account setup", "priority": "medium", "sla_hours": 24},
+            {"code": "IT004", "name": "Software installation", "priority": "low", "sla_hours": 48},
+            {"code": "IT005", "name": "VPN/Remote access issue", "priority": "high", "sla_hours": 6},
+            {"code": "IT006", "name": "Laptop/Desktop issue", "priority": "medium", "sla_hours": 24},
+            {"code": "IT007", "name": "Data backup/recovery", "priority": "high", "sla_hours": 6},
+            {"code": "IT008", "name": "WhatsApp/Communication app", "priority": "medium", "sla_hours": 24},
+            {"code": "IT999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "hr": {
+        "name": "HR & Admin",
+        "icon": "account-group-outline",
+        "color": "#E91E63",
+        "types": [
+            {"code": "HR001", "name": "Leave application issue", "priority": "medium", "sla_hours": 24},
+            {"code": "HR002", "name": "Salary/Payslip query", "priority": "high", "sla_hours": 6},
+            {"code": "HR003", "name": "Document request (letter/NOC)", "priority": "medium", "sla_hours": 24},
+            {"code": "HR004", "name": "ID card/Access card issue", "priority": "medium", "sla_hours": 24},
+            {"code": "HR005", "name": "Insurance/Medical claim", "priority": "medium", "sla_hours": 24},
+            {"code": "HR006", "name": "Visa/Labor card query", "priority": "high", "sla_hours": 6},
+            {"code": "HR007", "name": "Training request", "priority": "low", "sla_hours": 48},
+            {"code": "HR008", "name": "Grievance/Complaint", "priority": "high", "sla_hours": 6},
+            {"code": "HR999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "marketing": {
+        "name": "Marketing",
+        "icon": "bullhorn-outline",
+        "color": "#FF5722",
+        "types": [
+            {"code": "MKT001", "name": "Social media content request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT002", "name": "Promotion/Offer setup", "priority": "high", "sla_hours": 6},
+            {"code": "MKT003", "name": "Signage/Banner request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT004", "name": "Customer feedback/Review", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT005", "name": "Website update request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT006", "name": "Catalogue/Brochure request", "priority": "low", "sla_hours": 48},
+            {"code": "MKT007", "name": "Event/Campaign support", "priority": "high", "sla_hours": 6},
+            {"code": "MKT999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "general": {
+        "name": "General",
+        "icon": "help-circle-outline",
+        "color": "#607D8B",
+        "types": [
+            {"code": "GEN001", "name": "General inquiry", "priority": "low", "sla_hours": 48},
+            {"code": "GEN002", "name": "Suggestion/Feedback", "priority": "low", "sla_hours": 48},
+            {"code": "GEN003", "name": "Inter-department request", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN004", "name": "Facility/Maintenance", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN005", "name": "Stationery/Supplies request", "priority": "low", "sla_hours": 48},
+            {"code": "GEN999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
         ]
     }
 }
