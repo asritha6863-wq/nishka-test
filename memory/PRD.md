@@ -11,6 +11,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
+### CRITICAL BUG FIX: Employee Form Filling (March 20, 2026)
+- **Issue**: Employees clicking "Fill Form" saw "Form not found" error
+- **Root Cause**: `/app/frontend/app/fill-form.tsx` expected `formId` param but navigation passed `form_id`
+- **Fix**: Line 43 now accepts both: `const formId = (params.formId || params.form_id) as string;`
+- **Verified**: End-to-end flow tested - EMP001 can login, see 5 forms, fill and submit successfully
+
 ### Form Module Workflow (VERIFIED WORKING - March 20, 2026)
 
 ### Complete Flow:
