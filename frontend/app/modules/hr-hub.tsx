@@ -535,8 +535,57 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
     );
   }
 
+  // Categorize forms by status
+  const draftForms = forms.filter(f => f.status === 'draft');
+  const pendingApprovalForms = forms.filter(f => f.status === 'pending_approval');
+  const publishedForms = forms.filter(f => f.status === 'published');
+  const rejectedForms = forms.filter(f => f.status === 'rejected');
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'draft': return '#6B7280';
+      case 'pending_approval': return '#F59E0B';
+      case 'published': return '#10B981';
+      case 'rejected': return '#EF4444';
+      default: return Colors.textSecondary;
+    }
+  };
+
+  const renderFormCard = (form: any, showPublishBtn = false) => (
+    <TouchableOpacity
+      key={form.form_id}
+      style={styles.listCard}
+      onPress={() => router.push(`/hr/form-detail?form_id=${form.form_id}`)}
+    >
+      <View style={styles.listCardIcon}>
+        <Ionicons name="document-text" size={20} color={Colors.primary} />
+      </View>
+      <View style={styles.listCardContent}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={styles.listCardTitle}>{form.title}</Text>
+          <View style={{ backgroundColor: getStatusColor(form.status) + '20', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4 }}>
+            <Text style={{ color: getStatusColor(form.status), fontSize: 10, fontWeight: '600', textTransform: 'uppercase' }}>
+              {form.status?.replace('_', ' ')}
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.listCardSubtitle}>{form.questions?.length || 0} questions • {form.form_type}</Text>
+      </View>
+      {showPublishBtn && form.status === 'draft' ? (
+        <TouchableOpacity 
+          style={{ backgroundColor: '#10B981', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 }}
+          onPress={(e) => { e.stopPropagation(); router.push(`/hr/publish-form?form_id=${form.form_id}`); }}
+        >
+          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Publish</Text>
+        </TouchableOpacity>
+      ) : (
+        <Ionicons name="chevron-forward" size={20} color={Colors.textDisabled} />
+      )}
+    </TouchableOpacity>
+  );
+
   return (
-    <View style={styles.tabContent}>
+    <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false}>
       {/* Quick Actions */}
       <View style={styles.quickActions}>
         <TouchableOpacity
@@ -548,39 +597,92 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.quickActionBtn, { backgroundColor: '#3B82F6' }]}
-          onPress={() => router.push('/modules/forms-hub')}
+          onPress={() => router.push('/hr/forms')}
         >
           <Ionicons name="list-outline" size={20} color="#fff" />
-          <Text style={styles.quickActionText}>View All</Text>
+          <Text style={styles.quickActionText}>All Forms</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Forms List */}
-      <Text style={styles.sectionHeader}>Published Forms</Text>
-      {forms.filter(f => f.status === 'published').length === 0 ? (
+      {/* Summary Stats */}
+      <View style={{ flexDirection: 'row', marginBottom: 16, gap: 8 }}>
+        <View style={{ flex: 1, backgroundColor: '#F3F4F6', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: '#6B7280' }}>{draftForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Drafts</Text>
+        </View>
+        <View style={{ flex: 1, backgroundColor: '#FEF3C7', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: '#F59E0B' }}>{pendingApprovalForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Pending</Text>
+        </View>
+        <View style={{ flex: 1, backgroundColor: '#D1FAE5', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: '#10B981' }}>{publishedForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Published</Text>
+        </View>
+      </View>
+
+      {/* Draft Forms - Need to Publish */}
+      {draftForms.length > 0 && (
+        <>
+          <Text style={styles.sectionHeader}>Draft Forms (Ready to Publish)</Text>
+          {draftForms.slice(0, 5).map((form: any) => renderFormCard(form, true))}
+          {draftForms.length > 5 && (
+            <TouchableOpacity onPress={() => router.push('/hr/forms?status=draft')} style={{ paddingVertical: 8, alignItems: 'center' }}>
+              <Text style={{ color: Colors.primary, fontSize: 13 }}>View all {draftForms.length} drafts →</Text>
+            </TouchableOpacity>
+          )}
+        </>
+      )}
+
+      {/* Pending Approval Forms */}
+      {pendingApprovalForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Awaiting Approval</Text>
+          {pendingApprovalForms.slice(0, 5).map((form: any) => renderFormCard(form))}
+        </>
+      )}
+
+      {/* Rejected Forms - Need Resubmission */}
+      {rejectedForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16, color: '#EF4444' }]}>Rejected (Review & Resubmit)</Text>
+          {rejectedForms.slice(0, 3).map((form: any) => renderFormCard(form))}
+        </>
+      )}
+
+      {/* Published Forms - Active */}
+      <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Published Forms ({publishedForms.length})</Text>
+      {publishedForms.length === 0 ? (
         <View style={styles.emptyState}>
           <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
-          <Text style={styles.emptyText}>No published forms</Text>
+          <Text style={styles.emptyText}>No published forms yet</Text>
+          <Text style={{ color: Colors.textSecondary, fontSize: 12, marginTop: 4 }}>Create a form and publish it to get started</Text>
         </View>
       ) : (
-        forms.filter(f => f.status === 'published').slice(0, 5).map((form: any) => (
+        publishedForms.slice(0, 5).map((form: any) => (
           <TouchableOpacity
             key={form.form_id}
             style={styles.listCard}
             onPress={() => router.push(`/review-form?form_id=${form.form_id}`)}
           >
             <View style={styles.listCardIcon}>
-              <Ionicons name="document-text" size={20} color={Colors.primary} />
+              <Ionicons name="checkmark-circle" size={20} color="#10B981" />
             </View>
             <View style={styles.listCardContent}>
               <Text style={styles.listCardTitle}>{form.title}</Text>
               <Text style={styles.listCardSubtitle}>{form.description}</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={Colors.textDisabled} />
+            <TouchableOpacity 
+              style={{ backgroundColor: '#3B82F6', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}
+              onPress={(e) => { e.stopPropagation(); router.push(`/hr/form-responses?form_id=${form.form_id}`); }}
+            >
+              <Text style={{ color: '#fff', fontSize: 11, fontWeight: '600' }}>Responses</Text>
+            </TouchableOpacity>
           </TouchableOpacity>
         ))
       )}
-    </View>
+      
+      <View style={{ height: 40 }} />
+    </ScrollView>
   );
 };
 

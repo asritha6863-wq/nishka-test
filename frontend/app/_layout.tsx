@@ -141,6 +141,7 @@ export default function RootLayout() {
         <Stack.Screen name="hr/score-dashboard" />
         <Stack.Screen name="hr/user-detail" />
         <Stack.Screen name="hr/form-detail" />
+        <Stack.Screen name="hr/form-responses" />
         <Stack.Screen name="director/distribute-targets" />
         <Stack.Screen name="modules/tickets-hub" />
         <Stack.Screen name="modules/sop-hub" />

@@ -1,0 +1,430 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { useAuthStore } from '../../store/authStore';
+import { api, formAPI } from '../../services/api';
+
+interface ResponseData {
+  employee_id: string;
+  employee_name: string;
+  status: string;
+  submitted_at: string;
+  score: number;
+  max_score: number;
+}
+
+export default function FormResponsesPage() {
+  const router = useRouter();
+  const params = useLocalSearchParams();
+  const { form_id } = params;
+  const { user, isLoading: authLoading } = useAuthStore();
+
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState<any>(null);
+  const [responses, setResponses] = useState<ResponseData[]>([]);
+  const [stats, setStats] = useState({
+    total_assigned: 0,
+    submitted: 0,
+    pending: 0,
+    approved: 0,
+  });
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/login');
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!authLoading && user && form_id) {
+      loadData();
+    }
+  }, [authLoading, user, form_id]);
+
+  const loadData = async () => {
+    try {
+      // Load form details
+      const formRes = await formAPI.getForm(form_id as string);
+      setForm(formRes.data);
+
+      // Load submissions/responses for this form
+      const responsesRes = await api.get(`/responses/form/${form_id}`);
+      const submissionsData = responsesRes.data || [];
+      
+      // Calculate stats
+      const submitted = submissionsData.filter((r: any) => r.status === 'submitted' || r.status === 'completed').length;
+      const pending = submissionsData.filter((r: any) => r.status === 'pending' || r.status === 'draft').length;
+      const approved = submissionsData.filter((r: any) => r.status === 'approved').length;
+      
+      setStats({
+        total_assigned: submissionsData.length,
+        submitted,
+        pending,
+        approved,
+      });
+
+      setResponses(submissionsData);
+    } catch (error) {
+      console.error('Error loading form responses:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDownloadExcel = async () => {
+    try {
+      const baseUrl = process.env.REACT_APP_BACKEND_URL || '';
+      const downloadUrl = `${baseUrl}/api/forms/${form_id}/download-responses`;
+      
+      if (Platform.OS === 'web') {
+        window.open(downloadUrl, '_blank');
+      } else {
+        await Linking.openURL(downloadUrl);
+      }
+      
+      Alert.alert('Success', 'Excel report will be downloaded');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to download Excel report');
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'submitted':
+      case 'completed':
+        return '#10B981';
+      case 'pending':
+      case 'draft':
+        return '#F59E0B';
+      case 'approved':
+        return '#3B82F6';
+      case 'rejected':
+        return '#EF4444';
+      default:
+        return Colors.textSecondary;
+    }
+  };
+
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'submitted':
+      case 'completed':
+        return 'checkmark-circle';
+      case 'pending':
+      case 'draft':
+        return 'time';
+      case 'approved':
+        return 'ribbon';
+      case 'rejected':
+        return 'close-circle';
+      default:
+        return 'ellipse';
+    }
+  };
+
+  if (authLoading || loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>Loading responses...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!user) return null;
+
+  return (
+    <SafeAreaView style={styles.container} data-testid="form-responses-page">
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Form Responses</Text>
+        <TouchableOpacity onPress={handleDownloadExcel} style={styles.downloadButton}>
+          <Ionicons name="download-outline" size={22} color={Colors.primary} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        {/* Form Info */}
+        {form && (
+          <View style={styles.formInfoCard}>
+            <Text style={styles.formTitle}>{form.title}</Text>
+            <Text style={styles.formDescription}>{form.description}</Text>
+            <View style={styles.formMeta}>
+              <View style={styles.metaItem}>
+                <Ionicons name="document-text-outline" size={16} color={Colors.textSecondary} />
+                <Text style={styles.metaText}>{form.form_type}</Text>
+              </View>
+              <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
+                  {form.status?.toUpperCase()}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Stats Grid */}
+        <View style={styles.statsGrid}>
+          <View style={[styles.statCard, { backgroundColor: '#E0E7FF' }]}>
+            <Text style={[styles.statValue, { color: '#4F46E5' }]}>{stats.total_assigned}</Text>
+            <Text style={styles.statLabel}>Total Assigned</Text>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: '#FEF3C7' }]}>
+            <Text style={[styles.statValue, { color: '#F59E0B' }]}>{stats.pending}</Text>
+            <Text style={styles.statLabel}>Pending</Text>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: '#D1FAE5' }]}>
+            <Text style={[styles.statValue, { color: '#10B981' }]}>{stats.submitted}</Text>
+            <Text style={styles.statLabel}>Submitted</Text>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: '#DBEAFE' }]}>
+            <Text style={[styles.statValue, { color: '#3B82F6' }]}>{stats.approved}</Text>
+            <Text style={styles.statLabel}>Approved</Text>
+          </View>
+        </View>
+
+        {/* Download Excel Button */}
+        <TouchableOpacity style={styles.downloadBtn} onPress={handleDownloadExcel}>
+          <Ionicons name="document-outline" size={20} color="#fff" />
+          <Text style={styles.downloadBtnText}>Download Excel Report</Text>
+        </TouchableOpacity>
+
+        {/* Responses List */}
+        <Text style={styles.sectionTitle}>Individual Responses ({responses.length})</Text>
+        
+        {responses.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
+            <Text style={styles.emptyText}>No responses yet</Text>
+            <Text style={styles.emptySubtext}>Responses will appear here once employees submit the form</Text>
+          </View>
+        ) : (
+          responses.map((response: any, index) => (
+            <TouchableOpacity
+              key={response.response_id || index}
+              style={styles.responseCard}
+              onPress={() => router.push(`/review-form?form_id=${form_id}&employee_id=${response.employee_id}`)}
+            >
+              <View style={styles.responseIcon}>
+                <Ionicons name={getStatusIcon(response.status)} size={20} color={getStatusColor(response.status)} />
+              </View>
+              <View style={styles.responseContent}>
+                <Text style={styles.responseName}>{response.employee_name || response.employee_id}</Text>
+                <Text style={styles.responseSubtext}>
+                  {response.submitted_at ? `Submitted: ${new Date(response.submitted_at).toLocaleDateString()}` : 'Not submitted'}
+                </Text>
+              </View>
+              <View style={[styles.statusBadge, { backgroundColor: getStatusColor(response.status) + '20' }]}>
+                <Text style={[styles.statusText, { color: getStatusColor(response.status), fontSize: 10 }]}>
+                  {response.status?.toUpperCase()}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={Colors.textDisabled} />
+            </TouchableOpacity>
+          ))
+        )}
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Colors.cardBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  downloadButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    color: Colors.textSecondary,
+  },
+  content: {
+    flex: 1,
+    padding: 16,
+  },
+  formInfoCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  formTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 4,
+  },
+  formDescription: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 12,
+  },
+  formMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metaText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    textTransform: 'capitalize',
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 16,
+  },
+  statCard: {
+    flex: 1,
+    minWidth: '45%',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  statValue: {
+    fontSize: 28,
+    fontWeight: '700',
+  },
+  statLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  downloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#10B981',
+    paddingVertical: 14,
+    borderRadius: 10,
+    marginBottom: 20,
+    gap: 8,
+  },
+  downloadBtnText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  emptyText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  emptySubtext: {
+    fontSize: 13,
+    color: Colors.textDisabled,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  responseCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    padding: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  responseIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  responseContent: {
+    flex: 1,
+  },
+  responseName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  responseSubtext: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+});
