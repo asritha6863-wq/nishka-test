@@ -57,6 +57,12 @@ export default function FillForm() {
   }, [formId]);
 
   const loadForm = async () => {
+    if (!formId) {
+      console.error('[FillForm] No formId provided');
+      setLoading(false);
+      return;
+    }
+    
     try {
       console.log('[FillForm] Loading form:', formId);
       // Get form details

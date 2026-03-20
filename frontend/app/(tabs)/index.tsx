@@ -262,6 +262,17 @@ export default function Home() {
   const [myIncentives, setMyIncentives] = useState<any>(null);
   const [sopStatus, setSopStatus] = useState<any>(null);
   const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
+  const [celebrations, setCelebrations] = useState<any>(null);
+
+  // Load celebrations (birthdays, anniversaries)
+  const loadCelebrations = useCallback(async () => {
+    try {
+      const response = await api.get('/celebrations/today');
+      setCelebrations(response.data);
+    } catch (error) {
+      console.error('Failed to load celebrations:', error);
+    }
+  }, []);
 
   // Load daily task stats (unified - includes both SOP and manual tasks)
   const loadDailyTaskStats = useCallback(async () => {
@@ -325,7 +336,8 @@ export default function Home() {
     loadMyIncentives();
     loadSopStatus();
     loadDailyTaskStats();
-  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats]);
+    loadCelebrations();
+  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats, loadCelebrations]);
 
   // Filter modules based on permissions
   const getFilteredModules = () => {
@@ -587,6 +599,42 @@ export default function Home() {
             </View>
           </View>
         </View>
+
+        {/* Celebrations Banner - Birthdays, Anniversaries */}
+        {celebrations && celebrations.total_celebrations > 0 && (
+          <View style={styles.celebrationsBanner}>
+            <LinearGradient
+              colors={['#FFD54F', '#FFA726']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.celebrationsGradient}
+            >
+              <View style={styles.celebrationsContent}>
+                <Text style={styles.celebrationsIcon}>🎉</Text>
+                <View style={styles.celebrationsText}>
+                  <Text style={styles.celebrationsTitle}>Today's Celebrations!</Text>
+                  <View style={styles.celebrationsList}>
+                    {celebrations.birthdays?.map((b: any, i: number) => (
+                      <Text key={`bday-${i}`} style={styles.celebrationItem}>
+                        🎂 {b.name} - {b.message}
+                      </Text>
+                    ))}
+                    {celebrations.work_anniversaries?.map((w: any, i: number) => (
+                      <Text key={`work-${i}`} style={styles.celebrationItem}>
+                        🏆 {w.name} - {w.message}
+                      </Text>
+                    ))}
+                    {celebrations.wedding_anniversaries?.map((w: any, i: number) => (
+                      <Text key={`wedding-${i}`} style={styles.celebrationItem}>
+                        💒 {w.name} - {w.message}
+                      </Text>
+                    ))}
+                  </View>
+                </View>
+              </View>
+            </LinearGradient>
+          </View>
+        )}
 
         {/* Quick Stats Row - Only for HR/SuperAdmin */}
         {['hr', 'superadmin'].includes(user?.role || '') && hrDashboard && (
@@ -2542,6 +2590,46 @@ const styles = StyleSheet.create({
   dailyTasksTapHintText: {
     fontSize: 11,
     color: Colors.primary,
+    fontWeight: '500',
+  },
+  // Celebrations Banner Styles
+  celebrationsBanner: {
+    marginHorizontal: 16,
+    marginBottom: 16,
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  celebrationsGradient: {
+    padding: 16,
+  },
+  celebrationsContent: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  celebrationsIcon: {
+    fontSize: 32,
+  },
+  celebrationsText: {
+    flex: 1,
+  },
+  celebrationsTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#5D4037',
+    marginBottom: 8,
+  },
+  celebrationsList: {
+    gap: 4,
+  },
+  celebrationItem: {
+    fontSize: 13,
+    color: '#5D4037',
     fontWeight: '500',
   },
 });
