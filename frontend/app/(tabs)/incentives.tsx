@@ -181,43 +181,38 @@ export default function IncentivesTab() {
               </View>
             )}
 
-            {/* Recent Schemes */}
-            <Text style={styles.sectionTitle}>Recent Schemes</Text>
+            {/* Recent Schemes - Summary Only, No Customer Details */}
+            <Text style={styles.sectionTitle}>My Scheme Summary</Text>
             {schemes.length === 0 ? (
               <View style={styles.emptyState}>
                 <Ionicons name="folder-open-outline" size={40} color={Colors.textDisabled} />
                 <Text style={styles.emptyText}>No scheme records found</Text>
               </View>
             ) : (
-              schemes.slice(0, 10).map((scheme) => (
-                <View key={scheme.id || scheme.invoice_number} style={styles.schemeCard}>
-                  <View style={styles.schemeHeader}>
-                    <Text style={styles.schemeCustomer}>{scheme.customer_name}</Text>
-                    <View style={[styles.schemeBadge, { backgroundColor: getStatusColor(scheme.status) + '20' }]}>
-                      <Text style={[styles.schemeBadgeText, { color: getStatusColor(scheme.status) }]}>
-                        {scheme.status}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.schemeType}>{scheme.scheme_type}</Text>
-                  <View style={styles.schemeDetails}>
-                    <View style={styles.schemeDetailItem}>
-                      <Text style={styles.schemeDetailLabel}>Invoice</Text>
-                      <Text style={styles.schemeDetailValue}>{scheme.invoice_number}</Text>
-                    </View>
-                    <View style={styles.schemeDetailItem}>
-                      <Text style={styles.schemeDetailLabel}>1st Installment</Text>
-                      <Text style={styles.schemeDetailValue}>AED {scheme.first_installment_amount?.toLocaleString()}</Text>
-                    </View>
-                    <View style={styles.schemeDetailItem}>
-                      <Text style={styles.schemeDetailLabel}>Incentive</Text>
-                      <Text style={[styles.schemeDetailValue, { color: '#10B981', fontWeight: '600' }]}>
-                        AED {scheme.incentive_amount?.toLocaleString() || '0'}
-                      </Text>
-                    </View>
-                  </View>
+              <View style={styles.schemesSummaryCard}>
+                <View style={styles.schemeSummaryRow}>
+                  <Text style={styles.schemeSummaryLabel}>Total Records</Text>
+                  <Text style={styles.schemeSummaryValue}>{schemes.length}</Text>
                 </View>
-              ))
+                <View style={styles.schemeSummaryRow}>
+                  <Text style={styles.schemeSummaryLabel}>Eligible Schemes</Text>
+                  <Text style={[styles.schemeSummaryValue, { color: '#10B981' }]}>
+                    {schemes.filter(s => s.status === 'eligible' || s.status === 'Eligible').length}
+                  </Text>
+                </View>
+                <View style={styles.schemeSummaryRow}>
+                  <Text style={styles.schemeSummaryLabel}>Active Schemes</Text>
+                  <Text style={[styles.schemeSummaryValue, { color: '#3B82F6' }]}>
+                    {schemes.filter(s => s.status === 'active' || s.status === 'Active').length}
+                  </Text>
+                </View>
+                <View style={styles.schemeSummaryRow}>
+                  <Text style={styles.schemeSummaryLabel}>Completed Schemes</Text>
+                  <Text style={[styles.schemeSummaryValue, { color: '#8B5CF6' }]}>
+                    {schemes.filter(s => s.status === 'completed' || s.status === 'Completed').length}
+                  </Text>
+                </View>
+              </View>
             )}
           </>
         ) : (
@@ -430,5 +425,30 @@ const styles = StyleSheet.create({
     color: Colors.textDisabled,
     marginTop: 8,
     textAlign: 'center',
+  },
+  schemesSummaryCard: {
+    marginHorizontal: 16,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  schemeSummaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  schemeSummaryLabel: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  schemeSummaryValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
 });

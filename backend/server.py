@@ -4034,9 +4034,11 @@ async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assi
         raise HTTPException(status_code=404, detail="Form not found")
     
     # Check if form is approved by COO (only approved forms can be published)
-    if form.get("status") not in ["approved", "draft"]:  # Allow draft for backward compatibility
-        if form.get("status") == "pending_approval":
-            raise HTTPException(status_code=400, detail="Form is pending COO approval")
+    if form.get("status") != "approved":
+        if form.get("status") == "draft":
+            raise HTTPException(status_code=400, detail="Form must be approved by COO before publishing. Please submit for approval first.")
+        elif form.get("status") == "pending_approval":
+            raise HTTPException(status_code=400, detail="Form is pending COO approval. Please wait for approval.")
         elif form.get("status") == "rejected":
             raise HTTPException(status_code=400, detail="Form was rejected by COO. Please edit and resubmit.")
         elif form.get("status") == "recalled":

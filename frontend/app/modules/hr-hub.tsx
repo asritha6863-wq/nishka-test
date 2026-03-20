@@ -715,6 +715,7 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    console.log('MyFormsContent: useEffect triggered, userId:', userId, 'userRole:', userRole);
     loadMyForms();
   }, [userId, userRole]);
 
@@ -722,7 +723,26 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
     if (!userId || !userRole) return;
     try {
       const response = await api.get(`/responses/my-forms?employee_id=${userId}&role=${userRole}`);
-      setForms(response.data || []);
+      // Transform the data to flatten form details
+      const transformedForms = (response.data || []).map((item: any) => {
+        // Determine status based on has_responded and response_status
+        let status = 'pending';
+        if (item.has_responded) {
+          status = item.response_status || 'submitted';
+        }
+        
+        return {
+          form_id: item.form?.form_id || item.assignment?.form_id,
+          response_id: item.response_id,
+          title: item.form?.title || 'Untitled Form',
+          form_type: item.form?.form_type || 'assessment',
+          status: status,
+          end_date: item.assignment?.end_date,
+          submitted_at: item.submitted_at,
+          current_reviewer: item.current_reviewer,
+        };
+      });
+      setForms(transformedForms);
     } catch (error) {
       console.error('Error loading my forms:', error);
     } finally {
@@ -741,6 +761,13 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
   const pendingForms = forms.filter(f => f.status === 'pending' || f.status === 'assigned');
   const submittedForms = forms.filter(f => f.status === 'submitted' || f.status === 'completed');
   const reviewForms = forms.filter(f => f.status === 'pending_review');
+  
+  // Debug log
+  console.log('MyForms loaded:', forms.length, 'total');
+  console.log('Pending:', pendingForms.length, 'Submitted:', submittedForms.length, 'Review:', reviewForms.length);
+  if (forms.length > 0) {
+    console.log('First form:', JSON.stringify(forms[0]));
+  }
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -775,86 +802,37 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
         </View>
       </View>
 
-      {/* Pending Forms - Need Action */}
-      {pendingForms.length > 0 && (
+      {/* ALL Forms - Debug View */}
+      {forms.length > 0 ? (
         <>
-          <Text style={[styles.sectionHeader, { color: '#F59E0B' }]}>Action Required ({pendingForms.length})</Text>
-          {pendingForms.map((form: any) => (
+          <Text style={styles.sectionHeader}>Your Assessment Forms ({forms.length})</Text>
+          {forms.map((form: any, index: number) => (
             <TouchableOpacity
-              key={form.form_id || form.response_id}
+              key={form.form_id || index}
               style={styles.listCard}
               onPress={() => router.push(`/fill-form?form_id=${form.form_id}&response_id=${form.response_id}`)}
             >
-              <View style={[styles.listCardIcon, { backgroundColor: '#FEF3C7' }]}>
-                <Ionicons name="document-text" size={20} color="#F59E0B" />
+              <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                <Ionicons name="document-text" size={20} color={getStatusColor(form.status)} />
               </View>
               <View style={styles.listCardContent}>
                 <Text style={styles.listCardTitle}>{form.title}</Text>
                 <Text style={styles.listCardSubtitle}>
-                  {form.form_type?.toUpperCase()} • Due: {form.end_date ? new Date(form.end_date).toLocaleDateString() : 'N/A'}
+                  {form.form_type?.toUpperCase()} • Status: {form.status}
                 </Text>
               </View>
               <TouchableOpacity 
-                style={{ backgroundColor: '#F59E0B', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
-                onPress={() => router.push(`/fill-form?form_id=${form.form_id}&response_id=${form.response_id}`)}
+                style={{ backgroundColor: getStatusColor(form.status), paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
               >
-                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Fill Form</Text>
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>
+                  {form.status === 'pending' ? 'Fill Form' : 'View'}
+                </Text>
               </TouchableOpacity>
             </TouchableOpacity>
           ))}
         </>
-      )}
-
-      {/* In Review Forms */}
-      {reviewForms.length > 0 && (
-        <>
-          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>In Review ({reviewForms.length})</Text>
-          {reviewForms.map((form: any) => (
-            <View key={form.form_id || form.response_id} style={styles.listCard}>
-              <View style={[styles.listCardIcon, { backgroundColor: '#DBEAFE' }]}>
-                <Ionicons name="time" size={20} color="#3B82F6" />
-              </View>
-              <View style={styles.listCardContent}>
-                <Text style={styles.listCardTitle}>{form.title}</Text>
-                <Text style={styles.listCardSubtitle}>
-                  Awaiting {form.current_reviewer || 'Manager'} review
-                </Text>
-              </View>
-              <View style={{ backgroundColor: '#DBEAFE', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
-                <Text style={{ color: '#3B82F6', fontSize: 11, fontWeight: '600' }}>In Review</Text>
-              </View>
-            </View>
-          ))}
-        </>
-      )}
-
-      {/* Completed Forms */}
-      {submittedForms.length > 0 && (
-        <>
-          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Completed ({submittedForms.length})</Text>
-          {submittedForms.map((form: any) => (
-            <TouchableOpacity
-              key={form.form_id || form.response_id}
-              style={styles.listCard}
-              onPress={() => router.push(`/view-response?form_id=${form.form_id}&response_id=${form.response_id}`)}
-            >
-              <View style={[styles.listCardIcon, { backgroundColor: '#D1FAE5' }]}>
-                <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-              </View>
-              <View style={styles.listCardContent}>
-                <Text style={styles.listCardTitle}>{form.title}</Text>
-                <Text style={styles.listCardSubtitle}>
-                  Submitted: {form.submitted_at ? new Date(form.submitted_at).toLocaleDateString() : 'N/A'}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={Colors.textDisabled} />
-            </TouchableOpacity>
-          ))}
-        </>
-      )}
-
-      {/* Empty State */}
-      {forms.length === 0 && (
+      ) : (
         <View style={styles.emptyState}>
           <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
           <Text style={styles.emptyText}>No forms assigned</Text>
