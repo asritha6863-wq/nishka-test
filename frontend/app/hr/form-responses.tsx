@@ -87,7 +87,7 @@ export default function FormResponsesPage() {
   const handleDownloadExcel = async () => {
     try {
       const baseUrl = process.env.REACT_APP_BACKEND_URL || '';
-      const downloadUrl = `${baseUrl}/api/forms/${form_id}/download-responses`;
+      const downloadUrl = `${baseUrl}/api/reports/download-submissions/${form_id}`;
       
       if (Platform.OS === 'web') {
         window.open(downloadUrl, '_blank');

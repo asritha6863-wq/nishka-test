@@ -11,7 +11,36 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). C
 
 ## What's Been Implemented
 
-### Comprehensive Employee Creation System (UPDATED - March 20, 2026)
+### Form Module Workflow (VERIFIED WORKING - March 20, 2026)
+
+### Complete Flow:
+1. **Create Form** → `/hr/forms` → "+" button → Status: DRAFT
+2. **Edit Draft** → `/hr/forms` → "Edit" button → Make changes before submission
+3. **Submit for Approval** → `/hr/forms` → "Submit for Approval" button → Status: PENDING_APPROVAL
+4. **COO Reviews** → `/coo/form-approvals` → View form details, questions, Edit if needed
+5. **COO Approves/Rejects** → Status: APPROVED or REJECTED
+6. **HR Publishes** → `/hr/publish-form?form_id=xxx` → Select departments/employees → Status: PUBLISHED
+7. **View Responses** → `/hr/forms` → "Download" button on published forms → Excel report
+
+### API Endpoints:
+- `GET /api/forms` - List all forms
+- `GET /api/forms/pending-approval?coo_id=xxx` - COO pending forms
+- `POST /api/forms/{form_id}/submit-for-approval?submitted_by=xxx` - Submit for COO
+- `POST /api/forms/{form_id}/approval?coo_id=xxx` - Approve/reject
+- `POST /api/forms/{form_id}/publish?assigned_by=xxx` - Publish to employees
+- `GET /api/reports/download-submissions/{form_id}` - Download Excel
+
+### Pages:
+- `/hr/forms` - All Forms list with Edit/Submit/Download buttons
+- `/hr/create-form` - Create new form
+- `/hr/edit-form?form_id=xxx` - Edit existing form
+- `/hr/publish-form?form_id=xxx` - Publish to employees (select department)
+- `/coo/form-approvals` - COO approval dashboard
+- `/hr/form-responses?form_id=xxx` - View individual responses
+
+---
+
+## Comprehensive Employee Creation System (UPDATED - March 20, 2026)
 A complete multi-step employee onboarding form for HR to capture extensive personal, documentary, employment, and salary information for UAE-based operations.
 
 - [x] **Complete UI/UX Overhaul** - Addressed the "half white screen" layout issue with proper full-width design
