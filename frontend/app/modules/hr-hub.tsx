@@ -15,15 +15,20 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-// Sub-tabs for HR Hub - Consolidated all HR functions
-const HR_TABS = [
-  { key: 'overview', label: 'Overview', icon: 'grid-outline' },
-  { key: 'employees', label: 'Employees', icon: 'people-outline' },
-  { key: 'forms', label: 'Forms', icon: 'document-text-outline' },
-  { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline' },
-  { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', comingSoon: true },
-  { key: 'departments', label: 'Depts', icon: 'business-outline' },
-];
+// Sub-tabs for HR Hub - Role-based access
+const getHRTabs = (userRole: string) => {
+  const allTabs = [
+    { key: 'overview', label: 'Overview', icon: 'grid-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director'] },
+    { key: 'employees', label: 'Employees', icon: 'people-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director', 'manager'] },
+    { key: 'forms', label: 'Forms', icon: 'document-text-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director', 'manager'] },
+    { key: 'my-forms', label: 'My Forms', icon: 'document-outline', roles: ['employee', 'manager', 'director'] },
+    { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+    { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
+    { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+  ];
+  
+  return allTabs.filter(tab => tab.roles.includes(userRole));
+};
 
 interface DashboardData {
   total_employees: number;
@@ -40,6 +45,11 @@ interface DashboardData {
 export default function HRHubPage() {
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuthStore();
+  // Set initial tab based on user role
+  const getInitialTab = (role: string) => {
+    if (['employee'].includes(role)) return 'my-forms';
+    return 'overview';
+  };
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -53,6 +63,13 @@ export default function HRHubPage() {
       router.replace('/login');
     }
   }, [authLoading, user]);
+
+  // Set initial tab when user loads
+  useEffect(() => {
+    if (user?.role) {
+      setActiveTab(getInitialTab(user.role));
+    }
+  }, [user?.role]);
 
   useEffect(() => {
     if (!authLoading && user) {
@@ -106,6 +123,8 @@ export default function HRHubPage() {
         return <EmployeesContent employees={employees} router={router} />;
       case 'forms':
         return <FormsContent router={router} />;
+      case 'my-forms':
+        return <MyFormsContent router={router} userId={user?.employee_id} userRole={user?.role} />;
       case 'appraisals':
         return <AppraisalsContent router={router} />;
       case 'attendance':
@@ -142,15 +161,19 @@ export default function HRHubPage() {
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>HR & Team</Text>
-        <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
-          <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
-        </TouchableOpacity>
+        {['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '') ? (
+          <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
+            <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 40 }} />
+        )}
       </View>
 
       {/* Sub-tabs */}
       <View style={styles.tabContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
-          {HR_TABS.map((tab) => (
+          {getHRTabs(user?.role || 'employee').map((tab) => (
             <TouchableOpacity
               key={tab.key}
               style={[styles.tab, activeTab === tab.key && styles.tabActive]}
@@ -681,6 +704,166 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
         ))
       )}
       
+      <View style={{ height: 40 }} />
+    </ScrollView>
+  );
+};
+
+// ==================== My Forms Content (for employees/managers/directors) ====================
+const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string }> = ({ router, userId, userRole }) => {
+  const [forms, setForms] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadMyForms();
+  }, [userId, userRole]);
+
+  const loadMyForms = async () => {
+    if (!userId || !userRole) return;
+    try {
+      const response = await api.get(`/responses/my-forms?employee_id=${userId}&role=${userRole}`);
+      setForms(response.data || []);
+    } catch (error) {
+      console.error('Error loading my forms:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.tabContent}>
+        <ActivityIndicator size="small" color={Colors.primary} />
+      </View>
+    );
+  }
+
+  const pendingForms = forms.filter(f => f.status === 'pending' || f.status === 'assigned');
+  const submittedForms = forms.filter(f => f.status === 'submitted' || f.status === 'completed');
+  const reviewForms = forms.filter(f => f.status === 'pending_review');
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'pending':
+      case 'assigned':
+        return '#F59E0B';
+      case 'submitted':
+      case 'completed':
+        return '#10B981';
+      case 'pending_review':
+        return '#3B82F6';
+      default:
+        return Colors.textSecondary;
+    }
+  };
+
+  return (
+    <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false}>
+      {/* Summary Stats */}
+      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
+        <View style={{ flex: 1, backgroundColor: '#FEF3C7', padding: 14, borderRadius: 10, alignItems: 'center' }}>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: '#F59E0B' }}>{pendingForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Pending</Text>
+        </View>
+        <View style={{ flex: 1, backgroundColor: '#DBEAFE', padding: 14, borderRadius: 10, alignItems: 'center' }}>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: '#3B82F6' }}>{reviewForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>In Review</Text>
+        </View>
+        <View style={{ flex: 1, backgroundColor: '#D1FAE5', padding: 14, borderRadius: 10, alignItems: 'center' }}>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: '#10B981' }}>{submittedForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Completed</Text>
+        </View>
+      </View>
+
+      {/* Pending Forms - Need Action */}
+      {pendingForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { color: '#F59E0B' }]}>Action Required ({pendingForms.length})</Text>
+          {pendingForms.map((form: any) => (
+            <TouchableOpacity
+              key={form.form_id || form.response_id}
+              style={styles.listCard}
+              onPress={() => router.push(`/fill-form?form_id=${form.form_id}&response_id=${form.response_id}`)}
+            >
+              <View style={[styles.listCardIcon, { backgroundColor: '#FEF3C7' }]}>
+                <Ionicons name="document-text" size={20} color="#F59E0B" />
+              </View>
+              <View style={styles.listCardContent}>
+                <Text style={styles.listCardTitle}>{form.title}</Text>
+                <Text style={styles.listCardSubtitle}>
+                  {form.form_type?.toUpperCase()} • Due: {form.end_date ? new Date(form.end_date).toLocaleDateString() : 'N/A'}
+                </Text>
+              </View>
+              <TouchableOpacity 
+                style={{ backgroundColor: '#F59E0B', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                onPress={() => router.push(`/fill-form?form_id=${form.form_id}&response_id=${form.response_id}`)}
+              >
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Fill Form</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          ))}
+        </>
+      )}
+
+      {/* In Review Forms */}
+      {reviewForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>In Review ({reviewForms.length})</Text>
+          {reviewForms.map((form: any) => (
+            <View key={form.form_id || form.response_id} style={styles.listCard}>
+              <View style={[styles.listCardIcon, { backgroundColor: '#DBEAFE' }]}>
+                <Ionicons name="time" size={20} color="#3B82F6" />
+              </View>
+              <View style={styles.listCardContent}>
+                <Text style={styles.listCardTitle}>{form.title}</Text>
+                <Text style={styles.listCardSubtitle}>
+                  Awaiting {form.current_reviewer || 'Manager'} review
+                </Text>
+              </View>
+              <View style={{ backgroundColor: '#DBEAFE', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
+                <Text style={{ color: '#3B82F6', fontSize: 11, fontWeight: '600' }}>In Review</Text>
+              </View>
+            </View>
+          ))}
+        </>
+      )}
+
+      {/* Completed Forms */}
+      {submittedForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Completed ({submittedForms.length})</Text>
+          {submittedForms.map((form: any) => (
+            <TouchableOpacity
+              key={form.form_id || form.response_id}
+              style={styles.listCard}
+              onPress={() => router.push(`/view-response?form_id=${form.form_id}&response_id=${form.response_id}`)}
+            >
+              <View style={[styles.listCardIcon, { backgroundColor: '#D1FAE5' }]}>
+                <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+              </View>
+              <View style={styles.listCardContent}>
+                <Text style={styles.listCardTitle}>{form.title}</Text>
+                <Text style={styles.listCardSubtitle}>
+                  Submitted: {form.submitted_at ? new Date(form.submitted_at).toLocaleDateString() : 'N/A'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={Colors.textDisabled} />
+            </TouchableOpacity>
+          ))}
+        </>
+      )}
+
+      {/* Empty State */}
+      {forms.length === 0 && (
+        <View style={styles.emptyState}>
+          <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
+          <Text style={styles.emptyText}>No forms assigned</Text>
+          <Text style={{ color: Colors.textSecondary, fontSize: 12, marginTop: 4, textAlign: 'center' }}>
+            Forms assigned to you will appear here
+          </Text>
+        </View>
+      )}
+
       <View style={{ height: 40 }} />
     </ScrollView>
   );

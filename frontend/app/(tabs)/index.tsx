@@ -89,8 +89,8 @@ const PLATFORM_MODULES = [
     description: 'Scheme incentives & bonuses',
     color: '#D4AF37', 
     bgGradient: ['#D4AF37', '#F5D78E'],
-    route: '/hr/scheme-incentives', 
-    roles: ['hr', 'director', 'coo', 'chairman', 'superadmin', 'manager'],
+    route: '/incentives', 
+    roles: ['all'],
     priority: 6
   },
   { 
@@ -842,7 +842,7 @@ export default function Home() {
             {myIncentives && myIncentives.total_schemes_enrolled > 0 && (
               <TouchableOpacity 
                 style={styles.section}
-                onPress={() => router.push('/hr/scheme-incentives')}
+                onPress={() => router.push('/incentives')}
                 activeOpacity={0.8}
               >
                 <Text style={styles.sectionTitle}>💎 My Scheme Incentives</Text>
