@@ -110,7 +110,8 @@ export default function ReviewForm() {
         if (question?.question_type === 'text') {
           initialAnswers[a.question_id] = ''; // Empty for reviewer to enter rating
         } else {
-          initialAnswers[a.question_id] = a.value;
+          // Handle both .value and .answer formats
+          initialAnswers[a.question_id] = a.value !== undefined ? a.value : a.answer;
         }
       });
       setReviewerAnswers(initialAnswers);
@@ -168,7 +169,9 @@ export default function ReviewForm() {
   const getEmployeeAnswer = (questionId: string) => {
     const answer = responseData?.answers?.find((a: any) => a.question_id === questionId);
     // The answer could be stored as .value or .answer depending on submission format
-    return answer?.value ?? answer?.answer ?? '-';
+    // Check both and return the first valid one
+    const val = answer?.value !== undefined ? answer?.value : answer?.answer;
+    return val !== undefined && val !== null ? val : '-';
   };
 
   const getNextStatus = () => {
