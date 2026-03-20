@@ -142,7 +142,7 @@ export default function HRHubPage() {
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>HR & Team</Text>
-        <TouchableOpacity onPress={() => router.push('/hr/create-user')} style={styles.addButton}>
+        <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
           <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
         </TouchableOpacity>
       </View>

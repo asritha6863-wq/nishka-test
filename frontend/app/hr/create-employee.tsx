@@ -9,11 +9,14 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -83,13 +86,17 @@ interface FormData {
   passport_number: string;
   passport_expiry: string;
   passport_issue_country: string;
+  passport_attachment: string;
   emirates_id: string;
   emirates_id_expiry: string;
+  emirates_id_attachment: string;
   visa_number: string;
   visa_type: string;
   visa_expiry: string;
+  visa_attachment: string;
   labour_card_number: string;
   labour_card_expiry: string;
+  labour_card_attachment: string;
   
   // Employment
   branch_id: string;
@@ -165,13 +172,17 @@ const initialFormData: FormData = {
   passport_number: '',
   passport_expiry: '',
   passport_issue_country: '',
+  passport_attachment: '',
   emirates_id: '',
   emirates_id_expiry: '',
+  emirates_id_attachment: '',
   visa_number: '',
   visa_type: '',
   visa_expiry: '',
+  visa_attachment: '',
   labour_card_number: '',
   labour_card_expiry: '',
+  labour_card_attachment: '',
   branch_id: '',
   department: '',
   designation: '',
@@ -321,6 +332,103 @@ export default function CreateEmployeePage() {
       password += chars.charAt(Math.floor(Math.random() * chars.length));
     }
     updateField('password', password);
+  };
+
+  // Document upload functions
+  const pickDocument = async (fieldName: string) => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        copyToCacheDirectory: true,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const asset = result.assets[0];
+        // Store the URI or upload to server
+        updateField(fieldName, asset.uri);
+        Alert.alert('Success', `Document attached: ${asset.name}`);
+      }
+    } catch (error) {
+      console.error('Document picker error:', error);
+      Alert.alert('Error', 'Failed to pick document');
+    }
+  };
+
+  const pickImage = async (fieldName: string, useCamera: boolean = false) => {
+    try {
+      let result;
+      if (useCamera) {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (permission.status !== 'granted') {
+          Alert.alert('Permission Required', 'Camera permission is needed to take photos');
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          quality: 0.7,
+        });
+      } else {
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          quality: 0.7,
+        });
+      }
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        updateField(fieldName, result.assets[0].uri);
+        Alert.alert('Success', 'Image attached successfully');
+      }
+    } catch (error) {
+      console.error('Image picker error:', error);
+      Alert.alert('Error', 'Failed to pick image');
+    }
+  };
+
+  const showAttachmentOptions = (fieldName: string, docName: string) => {
+    Alert.alert(
+      `Attach ${docName}`,
+      'Choose how to add document',
+      [
+        { text: 'Camera', onPress: () => pickImage(fieldName, true) },
+        { text: 'Photo Library', onPress: () => pickImage(fieldName, false) },
+        { text: 'PDF Document', onPress: () => pickDocument(fieldName) },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
+  };
+
+  const renderDocumentUpload = (label: string, fieldName: string) => {
+    const value = formData[fieldName as keyof EmployeeFormData] as string;
+    const hasFile = value && value.length > 0;
+    
+    return (
+      <View style={styles.uploadContainer}>
+        <Text style={styles.uploadLabel}>{label}</Text>
+        <TouchableOpacity
+          style={[styles.uploadButton, hasFile && styles.uploadButtonSuccess]}
+          onPress={() => showAttachmentOptions(fieldName, label)}
+        >
+          <Ionicons 
+            name={hasFile ? "checkmark-circle" : "cloud-upload-outline"} 
+            size={20} 
+            color={hasFile ? Colors.success : Colors.primary} 
+          />
+          <Text style={[styles.uploadButtonText, hasFile && styles.uploadButtonTextSuccess]}>
+            {hasFile ? 'File Attached' : 'Upload'}
+          </Text>
+        </TouchableOpacity>
+        {hasFile && (
+          <TouchableOpacity 
+            style={styles.removeFileBtn}
+            onPress={() => updateField(fieldName, '')}
+          >
+            <Ionicons name="close-circle" size={18} color={Colors.error} />
+          </TouchableOpacity>
+        )}
+      </View>
+    );
   };
 
   const validateForm = (): string | null => {
@@ -532,13 +640,17 @@ export default function CreateEmployeePage() {
         <Text style={styles.subSectionTitle}>Passport Details</Text>
         {renderInput('Passport Number', 'passport_number')}
         {renderDateInput('Passport Expiry', 'passport_expiry')}
+        <Text style={styles.expiryNote}>⚠️ Alert 120 days before expiry</Text>
         {renderPicker('Issue Country', 'passport_issue_country', COUNTRIES)}
+        {renderDocumentUpload('Passport Scan', 'passport_attachment')}
       </View>
 
       <View style={styles.subSection}>
         <Text style={styles.subSectionTitle}>Emirates ID</Text>
         {renderInput('Emirates ID Number', 'emirates_id', { placeholder: '784-XXXX-XXXXXXX-X' })}
         {renderDateInput('Emirates ID Expiry', 'emirates_id_expiry')}
+        <Text style={styles.expiryNote}>⚠️ Alert 60 days before expiry</Text>
+        {renderDocumentUpload('Emirates ID Scan (Front & Back)', 'emirates_id_attachment')}
       </View>
 
       <View style={styles.subSection}>
@@ -546,12 +658,15 @@ export default function CreateEmployeePage() {
         {renderInput('Visa Number', 'visa_number')}
         {renderPicker('Visa Type', 'visa_type', VISA_TYPES)}
         {renderDateInput('Visa Expiry', 'visa_expiry')}
+        <Text style={styles.expiryNote}>⚠️ Alert 60 days before expiry</Text>
+        {renderDocumentUpload('Visa Page Scan', 'visa_attachment')}
       </View>
 
       <View style={styles.subSection}>
         <Text style={styles.subSectionTitle}>Labour Card</Text>
         {renderInput('Labour Card Number', 'labour_card_number')}
         {renderDateInput('Labour Card Expiry', 'labour_card_expiry')}
+        {renderDocumentUpload('Labour Card Scan', 'labour_card_attachment')}
       </View>
     </View>
   );
@@ -936,5 +1051,51 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     marginTop: 4,
     marginBottom: 8,
+  },
+  // Document Upload Styles
+  uploadContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    marginBottom: 12,
+    gap: 8,
+  },
+  uploadLabel: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  uploadButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary + '15',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: Colors.primary + '30',
+  },
+  uploadButtonSuccess: {
+    backgroundColor: Colors.success + '15',
+    borderColor: Colors.success + '30',
+  },
+  uploadButtonText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: Colors.primary,
+  },
+  uploadButtonTextSuccess: {
+    color: Colors.success,
+  },
+  removeFileBtn: {
+    padding: 4,
+  },
+  expiryNote: {
+    fontSize: 11,
+    color: Colors.warning,
+    marginTop: -4,
+    marginBottom: 8,
+    marginLeft: 4,
   },
 });

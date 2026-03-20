@@ -3819,10 +3819,18 @@ async def get_forms(status: Optional[str] = None):
         query["status"] = status
     
     forms = await db.forms.find(query).sort("created_at", -1).to_list(1000)
+    result = []
     for form in forms:
         form["id"] = str(form["_id"])
         form.pop("_id")
-    return [Form(**form) for form in forms]
+        # Ensure required fields have defaults
+        form.setdefault("questions", [])
+        form.setdefault("description", "")
+        form.setdefault("form_type", "assessment")
+        form.setdefault("created_by", "system")
+        form.setdefault("status", "draft")
+        result.append(Form(**form))
+    return result
 
 # Get forms pending COO approval (MUST be before /forms/{form_id})
 @api_router.get("/forms/pending-approval")
