@@ -201,9 +201,7 @@ export default function SOPDesignationMatrixPage() {
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>SOP Assignment Matrix</Text>
-        <TouchableOpacity onPress={() => setShowAddDesignationModal(true)} style={styles.addButton}>
-          <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
-        </TouchableOpacity>
+        <View style={{ width: 40 }} />
       </View>
 
       {/* Info Banner */}
@@ -330,9 +328,25 @@ export default function SOPDesignationMatrixPage() {
 
                 {/* Designations */}
                 <View style={styles.section}>
-                  <Text style={styles.sectionTitle}>
-                    Designations ({selectedDesignations.length} selected)
-                  </Text>
+                  <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>
+                      Designations ({selectedDesignations.length} selected)
+                    </Text>
+                    <View style={styles.selectAllButtons}>
+                      <TouchableOpacity 
+                        style={styles.selectAllBtn}
+                        onPress={() => setSelectedDesignations([...designations])}
+                      >
+                        <Text style={styles.selectAllBtnText}>Select All</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity 
+                        style={styles.clearAllBtn}
+                        onPress={() => setSelectedDesignations([])}
+                      >
+                        <Text style={styles.clearAllBtnText}>Clear</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
                   <View style={styles.chipContainer}>
                     {designations.map(designation => (
                       <TouchableOpacity
@@ -353,9 +367,25 @@ export default function SOPDesignationMatrixPage() {
 
                 {/* Individual Employees */}
                 <View style={styles.section}>
-                  <Text style={styles.sectionTitle}>
-                    Individual Employees ({selectedEmployees.length} selected)
-                  </Text>
+                  <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>
+                      Individual Employees ({selectedEmployees.length} selected)
+                    </Text>
+                    <View style={styles.selectAllButtons}>
+                      <TouchableOpacity 
+                        style={styles.selectAllBtn}
+                        onPress={() => setSelectedEmployees(filteredEmployees.map(e => e.employee_id))}
+                      >
+                        <Text style={styles.selectAllBtnText}>Select All</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity 
+                        style={styles.clearAllBtn}
+                        onPress={() => setSelectedEmployees([])}
+                      >
+                        <Text style={styles.clearAllBtnText}>Clear</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
                   <View style={styles.employeeSearchBox}>
                     <Ionicons name="search" size={18} color={Colors.textSecondary} />
                     <TextInput
@@ -820,5 +850,37 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
     marginVertical: 16,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  selectAllButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  selectAllBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    backgroundColor: Colors.primary + '15',
+    borderRadius: 6,
+  },
+  selectAllBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  clearAllBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    backgroundColor: Colors.backgroundLight,
+    borderRadius: 6,
+  },
+  clearAllBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
   },
 });

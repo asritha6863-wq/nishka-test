@@ -6900,6 +6900,50 @@ async def get_sop_assignment_matrix():
         "seniority_options": ["all", "senior", "junior"]
     }
 
+class SOPAssignmentUpdate(BaseModel):
+    designations_applicable: Optional[List[str]] = None
+    assigned_employees: Optional[List[str]] = None
+    roles_applicable: Optional[List[str]] = None
+    seniority_filter: Optional[str] = None
+
+@api_router.put("/sops/{sop_code}/assignments")
+async def update_sop_assignments(sop_code: str, assignments: SOPAssignmentUpdate):
+    """Update SOP assignments (designations, individual employees, roles)"""
+    # Find the SOP
+    existing = await db.sops.find_one({"sop_code": sop_code})
+    if not existing:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    
+    # Build update dict with only provided fields
+    update_data = {"updated_at": datetime.utcnow()}
+    
+    if assignments.designations_applicable is not None:
+        update_data["designations_applicable"] = assignments.designations_applicable
+    
+    if assignments.assigned_employees is not None:
+        update_data["assigned_employees"] = assignments.assigned_employees
+    
+    if assignments.roles_applicable is not None:
+        update_data["roles_applicable"] = assignments.roles_applicable
+    
+    if assignments.seniority_filter is not None:
+        update_data["seniority_filter"] = assignments.seniority_filter
+    
+    # Update the SOP
+    await db.sops.update_one(
+        {"sop_code": sop_code},
+        {"$set": update_data}
+    )
+    
+    # Get updated SOP
+    updated_sop = await db.sops.find_one({"sop_code": sop_code}, {"_id": 0})
+    
+    return {
+        "success": True,
+        "message": "SOP assignments updated successfully",
+        "sop": updated_sop
+    }
+
 @api_router.get("/sops/for-employee/{employee_id}")
 async def get_sops_for_employee(employee_id: str):
     """Get all SOPs applicable to a specific employee based on role, designation, or individual assignment"""

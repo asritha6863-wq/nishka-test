@@ -154,16 +154,30 @@ export default function SOPFromPDFPage() {
   const saveSOP = async () => {
     if (!editedSOP) return;
     
+    // Ensure all required fields are present
+    const sopToSave = {
+      ...editedSOP,
+      sop_code: editedSOP.sop_code || `SOP-${Date.now()}`,
+      title: editedSOP.title || 'Untitled SOP',
+      category: editedSOP.category || category,
+      department: editedSOP.department || department,
+      description: editedSOP.description || '',
+      steps: editedSOP.steps || [],
+      status: 'draft',
+      roles_applicable: editedSOP.roles_applicable || ['all'],
+      created_by: user?.employee_id || 'HR001',
+    };
+    
     setSaving(true);
     try {
-      await sopAPI.saveGeneratedSOP(editedSOP);
+      const response = await sopAPI.saveGeneratedSOP(sopToSave);
       Alert.alert(
         'Success',
         'SOP saved successfully! You can now edit it further or submit for approval.',
         [
           {
             text: 'View SOP',
-            onPress: () => router.push(`/hr/sop-edit?sop_code=${editedSOP.sop_code}`),
+            onPress: () => router.push(`/hr/sop-edit?sop_code=${response.data.sop?.sop_code || sopToSave.sop_code}`),
           },
           {
             text: 'Create Another',
@@ -179,7 +193,7 @@ export default function SOPFromPDFPage() {
       );
     } catch (err: any) {
       console.error('Save error:', err);
-      Alert.alert('Error', err.response?.data?.detail || 'Failed to save SOP');
+      Alert.alert('Error', err.response?.data?.detail || 'Failed to save SOP. Please try again.');
     } finally {
       setSaving(false);
     }
