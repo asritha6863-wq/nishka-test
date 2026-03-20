@@ -7077,6 +7077,15 @@ async def get_all_sops():
             await db.sops.insert_one(sop_data)
         sops = await db.sops.find({}, {"_id": 0}).to_list(1000)
     
+    # Ensure defaults for all SOPs
+    for sop in sops:
+        if "roles_applicable" not in sop or sop["roles_applicable"] is None:
+            sop["roles_applicable"] = ["all"]
+        if "designations_applicable" not in sop or sop["designations_applicable"] is None:
+            sop["designations_applicable"] = []
+        if "requires_daily_checklist" not in sop:
+            sop["requires_daily_checklist"] = False
+    
     return sops
 
 @api_router.get("/sops/with-daily-checklist")

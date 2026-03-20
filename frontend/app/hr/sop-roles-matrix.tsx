@@ -61,10 +61,11 @@ export default function SOPRolesMatrixPage() {
     const key = `${sop.sop_code}_${role}`;
     setUpdating(key);
     
-    const hasRole = sop.roles_applicable.includes(role);
+    const currentRoles = sop.roles_applicable || [];
+    const hasRole = currentRoles.includes(role);
     const newRoles = hasRole
-      ? sop.roles_applicable.filter(r => r !== role)
-      : [...sop.roles_applicable, role];
+      ? currentRoles.filter(r => r !== role)
+      : [...currentRoles, role];
     
     try {
       await api.put(`/sops/${sop.sop_code}`, {
@@ -242,7 +243,7 @@ export default function SOPRolesMatrixPage() {
                 {/* Role Checkboxes */}
                 {ROLES.map(role => {
                   const key = `${sop.sop_code}_${role}`;
-                  const hasRole = sop.roles_applicable.includes(role);
+                  const hasRole = (sop.roles_applicable || []).includes(role);
                   const isUpdating = updating === key;
                   
                   return (
