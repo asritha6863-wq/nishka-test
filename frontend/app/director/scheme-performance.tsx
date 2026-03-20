@@ -90,9 +90,9 @@ export default function DirectorSchemePerformancePage() {
       // Sort employees
       if (response.data?.employees) {
         const sorted = [...response.data.employees].sort((a, b) => {
-          if (sortBy === 'incentive') return b.total_incentive - a.total_incentive;
-          if (sortBy === 'schemes') return b.total_schemes - a.total_schemes;
-          return a.employee_name.localeCompare(b.employee_name);
+          if (sortBy === 'incentive') return (b.gross_incentive || 0) - (a.gross_incentive || 0);
+          if (sortBy === 'schemes') return (b.total_schemes || 0) - (a.total_schemes || 0);
+          return (a.employee_name || '').localeCompare(b.employee_name || '');
         });
         setEmployees(sorted);
       }
@@ -190,35 +190,38 @@ export default function DirectorSchemePerformancePage() {
         </View>
 
         {/* Branch Summary */}
-        {branchData && (
+        {branchData?.totals && (
           <View style={styles.summaryGrid}>
             <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5' }]}>
-              <Text style={styles.summaryLabel}>Total Incentives</Text>
+              <Text style={styles.summaryLabel}>Gross Incentives</Text>
               <View style={styles.amountRow}>
                 <DirhamSymbol size={14} color="#10B981" />
                 <Text style={[styles.summaryValue, { color: '#10B981' }]}>
-                  {(branchData.total_incentive || 0).toLocaleString()}
+                  {(branchData.totals.gross_incentive || 0).toLocaleString()}
                 </Text>
               </View>
             </View>
             <View style={[styles.summaryCard, { backgroundColor: '#DBEAFE' }]}>
               <Text style={styles.summaryLabel}>Total Schemes</Text>
               <Text style={[styles.summaryValue, { color: '#3B82F6' }]}>
-                {branchData.total_schemes || 0}
+                {branchData.totals.total_schemes || 0}
               </Text>
             </View>
             <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
               <Text style={styles.summaryLabel}>Eligible</Text>
-              <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>
-                {branchData.eligible_count || 0}
-              </Text>
+              <View style={styles.amountRow}>
+                <DirhamSymbol size={14} color="#F59E0B" />
+                <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>
+                  {(branchData.totals.eligible || 0).toLocaleString()}
+                </Text>
+              </View>
             </View>
             <View style={[styles.summaryCard, { backgroundColor: '#E0E7FF' }]}>
-              <Text style={styles.summaryLabel}>Paid Out</Text>
+              <Text style={styles.summaryLabel}>Net Earned</Text>
               <View style={styles.amountRow}>
                 <DirhamSymbol size={14} color="#6366F1" />
                 <Text style={[styles.summaryValue, { color: '#6366F1' }]}>
-                  {(branchData.total_paid || 0).toLocaleString()}
+                  {(branchData.totals.net_earned || 0).toLocaleString()}
                 </Text>
               </View>
             </View>
@@ -268,28 +271,51 @@ export default function DirectorSchemePerformancePage() {
               </View>
               <View style={styles.employeeStats}>
                 <View style={styles.statItem}>
-                  <Text style={styles.statValue}>{emp.total_schemes}</Text>
+                  <Text style={styles.statValue}>{emp.total_schemes || 0}</Text>
                   <Text style={styles.statLabel}>Schemes</Text>
                 </View>
                 <View style={styles.statItem}>
                   <View style={styles.amountRow}>
                     <DirhamSymbol size={12} color="#10B981" />
                     <Text style={[styles.statValue, { color: '#10B981' }]}>
-                      {emp.total_incentive?.toLocaleString() || '0'}
+                      {(emp.gross_incentive || 0).toLocaleString()}
                     </Text>
                   </View>
-                  <Text style={styles.statLabel}>Incentive</Text>
+                  <Text style={styles.statLabel}>Gross</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <View style={styles.amountRow}>
+                    <DirhamSymbol size={12} color="#3B82F6" />
+                    <Text style={[styles.statValue, { color: '#3B82F6' }]}>
+                      {(emp.net_earned || 0).toLocaleString()}
+                    </Text>
+                  </View>
+                  <Text style={styles.statLabel}>Net</Text>
                 </View>
               </View>
               {/* Status breakdown */}
               <View style={styles.statusBreakdown}>
-                {emp.status_breakdown && Object.entries(emp.status_breakdown).map(([status, count]: [string, any]) => (
-                  <View key={status} style={[styles.statusPill, { backgroundColor: getStatusColor(status) + '20' }]}>
-                    <Text style={[styles.statusPillText, { color: getStatusColor(status) }]}>
-                      {status}: {count}
+                {emp.eligible > 0 && (
+                  <View style={[styles.statusPill, { backgroundColor: getStatusColor('eligible') + '20' }]}>
+                    <Text style={[styles.statusPillText, { color: getStatusColor('eligible') }]}>
+                      Eligible: {emp.eligible.toLocaleString()} AED
                     </Text>
                   </View>
-                ))}
+                )}
+                {emp.pending > 0 && (
+                  <View style={[styles.statusPill, { backgroundColor: getStatusColor('pending') + '20' }]}>
+                    <Text style={[styles.statusPillText, { color: getStatusColor('pending') }]}>
+                      Pending: {emp.pending.toLocaleString()} AED
+                    </Text>
+                  </View>
+                )}
+                {emp.deducted > 0 && (
+                  <View style={[styles.statusPill, { backgroundColor: '#EF444420' }]}>
+                    <Text style={[styles.statusPillText, { color: '#EF4444' }]}>
+                      Deducted: {emp.deducted.toLocaleString()} AED
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
           ))

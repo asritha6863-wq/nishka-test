@@ -94,6 +94,17 @@ const PLATFORM_MODULES = [
     priority: 6
   },
   { 
+    key: 'branch-performance', 
+    icon: 'analytics-outline', 
+    title: 'Branch Performance', 
+    description: 'Your branch scheme performance',
+    color: '#00897B', 
+    bgGradient: ['#00897B', '#4DB6AC'],
+    route: '/director/scheme-performance', 
+    roles: ['director'],
+    priority: 6.5
+  },
+  { 
     key: 'workflows', 
     icon: 'git-network-outline', 
     title: 'Workflow Builder', 
@@ -360,6 +371,7 @@ export default function Home() {
       'workflows': 'workflows',
       'reports': 'reports',
       'incidents': 'incidents',
+      'branch-performance': 'branch-performance', // Explicit mapping for director module
     };
     
     return PLATFORM_MODULES.filter(m => {

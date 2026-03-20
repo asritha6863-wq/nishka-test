@@ -55,15 +55,18 @@ export default function AdminDashboard() {
   };
 
   const deleteForm = async (formId: string, title: string) => {
+    console.log('[Admin] deleteForm called:', { formId, title });
+    
     // Platform-specific confirmation dialog
-    const confirmDelete = () => {
-      return new Promise<boolean>((resolve) => {
-        if (Platform.OS === 'web') {
-          // Use window.confirm for web (works on both desktop and mobile browsers)
-          const confirmed = window.confirm(`Are you sure you want to delete "${title}" and all its responses?`);
-          resolve(confirmed);
-        } else {
-          // Use Alert.alert for native mobile
+    let confirmed = false;
+    try {
+      if (Platform.OS === 'web') {
+        // Use window.confirm for web (works on both desktop and mobile browsers)
+        confirmed = window.confirm(`Are you sure you want to delete "${title}" and all its responses?`);
+        console.log('[Admin] window.confirm result:', confirmed);
+      } else {
+        // Use Alert.alert for native mobile
+        confirmed = await new Promise<boolean>((resolve) => {
           Alert.alert(
             'Delete Form',
             `Are you sure you want to delete "${title}" and all its responses?`,
@@ -73,16 +76,24 @@ export default function AdminDashboard() {
             ],
             { cancelable: false }
           );
-        }
-      });
-    };
+        });
+      }
+    } catch (err) {
+      console.error('[Admin] Confirmation dialog error:', err);
+      return;
+    }
 
-    const confirmed = await confirmDelete();
-    if (!confirmed) return;
+    if (!confirmed) {
+      console.log('[Admin] Delete cancelled by user');
+      return;
+    }
 
     setDeleting(formId);
+    console.log('[Admin] Attempting to delete form:', formId);
+    
     try {
       await api.delete(`/forms/${formId}`);
+      console.log('[Admin] Delete successful, updating state');
       setForms(prev => prev.filter(f => f.form_id !== formId));
       loadStats();
       if (Platform.OS === 'web') {
@@ -90,12 +101,13 @@ export default function AdminDashboard() {
       } else {
         Alert.alert('Success', 'Form deleted successfully!');
       }
-    } catch (error) {
-      console.error('Delete error:', error);
+    } catch (error: any) {
+      console.error('[Admin] Delete error:', error);
+      const errorMsg = error.response?.data?.detail || error.message || 'Failed to delete form';
       if (Platform.OS === 'web') {
-        window.alert('Failed to delete form');
+        window.alert(`Error: ${errorMsg}`);
       } else {
-        Alert.alert('Error', 'Failed to delete form');
+        Alert.alert('Error', errorMsg);
       }
     } finally {
       setDeleting(null);
@@ -358,8 +370,12 @@ export default function AdminDashboard() {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.formDeleteBtn}
-                  onPress={() => deleteForm(form.form_id, form.title)}
+                  onPress={() => {
+                    console.log('[Admin] Delete button clicked for form:', form.form_id, form.title);
+                    deleteForm(form.form_id, form.title);
+                  }}
                   disabled={deleting === form.form_id}
+                  data-testid={`delete-form-${form.form_id}`}
                 >
                   {deleting === form.form_id ? (
                     <ActivityIndicator size="small" color={Colors.white} />
