@@ -904,9 +904,10 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
         <>
           <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Under Review ({inProgressForms.length})</Text>
           {inProgressForms.map((form: any, index: number) => (
-            <View
+            <TouchableOpacity
               key={form.form_id || index}
               style={styles.listCard}
+              onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
               data-testid={`inprogress-form-${form.form_id}`}
             >
               <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
@@ -925,9 +926,9 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
                 </View>
               </View>
               <View style={{ backgroundColor: getStatusColor(form.status) + '20', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
-                <Text style={{ color: getStatusColor(form.status), fontSize: 11, fontWeight: '600' }}>Submitted</Text>
+                <Text style={{ color: getStatusColor(form.status), fontSize: 11, fontWeight: '600' }}>View Progress</Text>
               </View>
-            </View>
+            </TouchableOpacity>
           ))}
         </>
       )}
@@ -937,9 +938,10 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
         <>
           <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Completed ({completedForms.length})</Text>
           {completedForms.map((form: any, index: number) => (
-            <View
+            <TouchableOpacity
               key={form.form_id || index}
               style={styles.listCard}
+              onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
               data-testid={`completed-form-${form.form_id}`}
             >
               <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
@@ -952,9 +954,9 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
                 </Text>
               </View>
               <View style={{ backgroundColor: '#D1FAE5', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
-                <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '600' }}>✓ Done</Text>
+                <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '600' }}>View Result</Text>
               </View>
-            </View>
+            </TouchableOpacity>
           ))}
         </>
       )}
