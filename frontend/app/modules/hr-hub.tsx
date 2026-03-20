@@ -903,33 +903,63 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
       {inProgressForms.length > 0 && (
         <>
           <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Under Review ({inProgressForms.length})</Text>
-          {inProgressForms.map((form: any, index: number) => (
-            <TouchableOpacity
-              key={form.form_id || index}
-              style={styles.listCard}
-              onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
-              data-testid={`inprogress-form-${form.form_id}`}
-            >
-              <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
-                <Ionicons name="time" size={20} color={getStatusColor(form.status)} />
-              </View>
-              <View style={styles.listCardContent}>
-                <Text style={styles.listCardTitle}>{form.title}</Text>
-                <Text style={styles.listCardSubtitle}>
-                  {form.form_type?.toUpperCase()} • {getStatusLabel(form.status)}
-                </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: getStatusColor(form.status), marginRight: 6 }} />
-                  <Text style={{ fontSize: 11, color: getStatusColor(form.status), fontWeight: '600' }}>
-                    {getStatusLabel(form.status)}
-                  </Text>
+          {inProgressForms.map((form: any, index: number) => {
+            // Determine progress step based on status
+            const getProgressStep = (status: string) => {
+              switch(status) {
+                case 'pending_manager_review': return 1;
+                case 'pending_director_review': return 2;
+                case 'pending_coo_review': return 3;
+                default: return 0;
+              }
+            };
+            const progressStep = getProgressStep(form.status);
+            
+            return (
+              <TouchableOpacity
+                key={form.form_id || index}
+                style={styles.listCard}
+                onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
+                data-testid={`inprogress-form-${form.form_id}`}
+              >
+                <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                  <Ionicons name="time" size={20} color={getStatusColor(form.status)} />
                 </View>
-              </View>
-              <View style={{ backgroundColor: getStatusColor(form.status) + '20', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
-                <Text style={{ color: getStatusColor(form.status), fontSize: 11, fontWeight: '600' }}>View Progress</Text>
-              </View>
-            </TouchableOpacity>
-          ))}
+                <View style={styles.listCardContent}>
+                  <Text style={styles.listCardTitle}>{form.title}</Text>
+                  <Text style={styles.listCardSubtitle}>
+                    {form.form_type?.toUpperCase()}
+                  </Text>
+                  {/* Progress Indicator: Self → Manager → Director */}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 4 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
+                        <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                      </View>
+                      <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Self</Text>
+                    </View>
+                    <View style={{ width: 12, height: 2, backgroundColor: progressStep >= 1 ? '#10B981' : '#E5E7EB' }} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: progressStep >= 2 ? '#10B981' : (progressStep === 1 ? '#F59E0B' : '#E5E7EB'), justifyContent: 'center', alignItems: 'center' }}>
+                        <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>{progressStep >= 2 ? '✓' : (progressStep === 1 ? '⏳' : '○')}</Text>
+                      </View>
+                      <Text style={{ fontSize: 10, color: progressStep >= 2 ? '#10B981' : (progressStep === 1 ? '#F59E0B' : '#9CA3AF'), fontWeight: '600', marginLeft: 2 }}>Manager</Text>
+                    </View>
+                    <View style={{ width: 12, height: 2, backgroundColor: progressStep >= 2 ? '#10B981' : '#E5E7EB' }} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: progressStep >= 3 ? '#10B981' : (progressStep === 2 ? '#8B5CF6' : '#E5E7EB'), justifyContent: 'center', alignItems: 'center' }}>
+                        <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>{progressStep >= 3 ? '✓' : (progressStep === 2 ? '⏳' : '○')}</Text>
+                      </View>
+                      <Text style={{ fontSize: 10, color: progressStep >= 3 ? '#10B981' : (progressStep === 2 ? '#8B5CF6' : '#9CA3AF'), fontWeight: '600', marginLeft: 2 }}>Director</Text>
+                    </View>
+                  </View>
+                </View>
+                <View style={{ backgroundColor: getStatusColor(form.status) + '20', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
+                  <Text style={{ color: getStatusColor(form.status), fontSize: 11, fontWeight: '600' }}>View</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
         </>
       )}
 
@@ -944,17 +974,40 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
               onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
               data-testid={`completed-form-${form.form_id}`}
             >
-              <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
-                <Ionicons name="checkmark-circle" size={20} color={getStatusColor(form.status)} />
+              <View style={[styles.listCardIcon, { backgroundColor: '#D1FAE5' }]}>
+                <Ionicons name="checkmark-circle" size={20} color="#10B981" />
               </View>
               <View style={styles.listCardContent}>
                 <Text style={styles.listCardTitle}>{form.title}</Text>
                 <Text style={styles.listCardSubtitle}>
-                  {form.form_type?.toUpperCase()} • {getStatusLabel(form.status)}
+                  {form.form_type?.toUpperCase()}
                 </Text>
+                {/* Progress Indicator: All Complete */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 4 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
+                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                    </View>
+                    <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Self</Text>
+                  </View>
+                  <View style={{ width: 12, height: 2, backgroundColor: '#10B981' }} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
+                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                    </View>
+                    <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Manager</Text>
+                  </View>
+                  <View style={{ width: 12, height: 2, backgroundColor: '#10B981' }} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
+                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                    </View>
+                    <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Director</Text>
+                  </View>
+                </View>
               </View>
               <View style={{ backgroundColor: '#D1FAE5', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
-                <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '600' }}>View Result</Text>
+                <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '600' }}>✓ Done</Text>
               </View>
             </TouchableOpacity>
           ))}
