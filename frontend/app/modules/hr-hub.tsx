@@ -22,6 +22,7 @@ const getHRTabs = (userRole: string) => {
     { key: 'employees', label: 'Employees', icon: 'people-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director', 'manager'] },
     { key: 'forms', label: 'Forms', icon: 'document-text-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director', 'manager'] },
     { key: 'my-forms', label: 'My Forms', icon: 'document-outline', roles: ['employee', 'manager', 'director'] },
+    { key: 'team-reviews', label: 'Team Reviews', icon: 'checkmark-done-outline', roles: ['manager', 'director', 'coo', 'chairman'] },
     { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
     { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
     { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
@@ -48,6 +49,7 @@ export default function HRHubPage() {
   // Set initial tab based on user role
   const getInitialTab = (role: string) => {
     if (['employee'].includes(role)) return 'my-forms';
+    if (['manager'].includes(role)) return 'team-reviews';  // Managers should see Team Reviews first
     return 'overview';
   };
   const [activeTab, setActiveTab] = useState('overview');
@@ -125,6 +127,8 @@ export default function HRHubPage() {
         return <FormsContent router={router} />;
       case 'my-forms':
         return <MyFormsContent router={router} userId={user?.employee_id} userRole={user?.role} />;
+      case 'team-reviews':
+        return <TeamReviewsContent router={router} userId={user?.employee_id} userRole={user?.role} />;
       case 'appraisals':
         return <AppraisalsContent router={router} />;
       case 'attendance':
@@ -854,6 +858,114 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
           <Text style={styles.emptyText}>No forms assigned</Text>
           <Text style={{ color: Colors.textSecondary, fontSize: 12, marginTop: 4, textAlign: 'center' }}>
             Forms assigned to you will appear here
+          </Text>
+        </View>
+      )}
+
+      <View style={{ height: 40 }} />
+    </ScrollView>
+  );
+};
+
+// ==================== Team Reviews Content (for managers/directors to review their team's submissions) ====================
+const TeamReviewsContent: React.FC<{ router: any; userId?: string; userRole?: string }> = ({ router, userId, userRole }) => {
+  const [pendingReviews, setPendingReviews] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const loadPendingReviews = async () => {
+      if (!userId) {
+        setLoading(false);
+        return;
+      }
+      
+      setLoading(true);
+      setError(null);
+      console.log(`[TeamReviews] Loading pending reviews for ${userId} (${userRole})`);
+      
+      try {
+        const response = await api.get(`/responses/pending/${userId}`);
+        console.log(`[TeamReviews] API returned ${response.data?.length || 0} pending reviews`);
+        setPendingReviews(response.data || []);
+      } catch (err: any) {
+        console.error('[TeamReviews] Error loading pending reviews:', err);
+        setError(err.message || 'Failed to load pending reviews');
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    loadPendingReviews();
+  }, [userId, userRole]);
+
+  const getStatusColor = (status: string) => {
+    switch (status?.toLowerCase()) {
+      case 'pending_manager_review': return '#F59E0B';
+      case 'pending_director_review': return '#3B82F6';
+      case 'pending_coo_review': return '#8B5CF6';
+      case 'approved': return '#10B981';
+      default: return '#6B7280';
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={styles.loadingText}>Loading pending reviews...</Text>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false}>
+      {/* Summary Cards */}
+      <View style={styles.summaryCards}>
+        <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
+          <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>{pendingReviews.length}</Text>
+          <Text style={styles.summaryLabel}>Pending Reviews</Text>
+        </View>
+      </View>
+
+      {/* Pending Reviews List */}
+      {pendingReviews.length > 0 ? (
+        <>
+          <Text style={styles.sectionHeader}>Team Members Pending Your Review ({pendingReviews.length})</Text>
+          {pendingReviews.map((item: any, index: number) => (
+            <TouchableOpacity
+              key={item.response_id || index}
+              style={styles.listCard}
+              onPress={() => router.push(`/review-form?response_id=${item.response_id}&form_id=${item.form?.form_id}`)}
+              data-testid={`review-item-${item.response_id}`}
+            >
+              <View style={[styles.listCardIcon, { backgroundColor: getStatusColor('pending_manager_review') + '20' }]}>
+                <Ionicons name="person-circle-outline" size={24} color={getStatusColor('pending_manager_review')} />
+              </View>
+              <View style={styles.listCardContent}>
+                <Text style={styles.listCardTitle}>{item.employee?.name || 'Unknown Employee'}</Text>
+                <Text style={styles.listCardSubtitle}>
+                  {item.form?.title || 'Assessment Form'}
+                </Text>
+                <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 2 }}>
+                  Score: {item.employee_response?.total_score || 0} • Submitted: {item.employee_response?.submitted_at ? new Date(item.employee_response.submitted_at).toLocaleDateString() : 'N/A'}
+                </Text>
+              </View>
+              <TouchableOpacity 
+                style={{ backgroundColor: '#D98CA0', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                onPress={() => router.push(`/review-form?response_id=${item.response_id}&form_id=${item.form?.form_id}`)}
+              >
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Review</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          ))}
+        </>
+      ) : (
+        <View style={styles.emptyState}>
+          <Ionicons name="checkmark-done-circle-outline" size={48} color={Colors.textDisabled} />
+          <Text style={styles.emptyText}>No pending reviews</Text>
+          <Text style={{ color: Colors.textSecondary, fontSize: 12, marginTop: 4, textAlign: 'center' }}>
+            All team submissions have been reviewed
           </Text>
         </View>
       )}
