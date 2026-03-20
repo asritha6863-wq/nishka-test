@@ -8,7 +8,7 @@ import requests
 import os
 import time
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://team-management-44.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://business-ops-23.preview.emergentagent.com').rstrip('/')
 
 
 class TestEmployeeCreationAPI:

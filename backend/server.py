@@ -3823,8 +3823,22 @@ async def get_forms(status: Optional[str] = None):
     for form in forms:
         form["id"] = str(form["_id"])
         form.pop("_id")
-        # Ensure required fields have defaults
-        form.setdefault("questions", [])
+        form_id = form.get("form_id", "")
+        
+        # Check for questions in the form document first
+        questions_in_form = form.get("questions", [])
+        
+        # If no questions in form doc, check the separate questions collection
+        if not questions_in_form and form_id:
+            questions_from_collection = await db.questions.find({"form_id": form_id}).to_list(100)
+            if questions_from_collection:
+                # Clean up and add questions from collection
+                for q in questions_from_collection:
+                    if "_id" in q:
+                        q.pop("_id")
+                questions_in_form = questions_from_collection
+        
+        form["questions"] = questions_in_form
         form.setdefault("description", "")
         form.setdefault("form_type", "assessment")
         form.setdefault("created_by", "system")

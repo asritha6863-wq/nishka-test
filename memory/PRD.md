@@ -555,5 +555,5 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
 - EMP001 / test123
 
 ## URLs
-- App: https://team-management-44.preview.emergentagent.com
-- Web Portal: https://team-management-44.preview.emergentagent.com/api/portal
+- App: https://business-ops-23.preview.emergentagent.com
+- Web Portal: https://business-ops-23.preview.emergentagent.com/api/portal

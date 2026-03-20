@@ -1,0 +1,417 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { useAuthStore } from '../../store/authStore';
+import { api, formAPI } from '../../services/api';
+
+interface Question {
+  id: string;
+  question_text: string;
+  question_type: string;
+  options?: string[];
+  required?: boolean;
+  category?: string;
+}
+
+interface FormData {
+  form_id: string;
+  title: string;
+  description: string;
+  form_type: string;
+  status: string;
+  questions: Question[];
+  created_by: string;
+  created_at: string;
+}
+
+export default function FormDetailPage() {
+  const router = useRouter();
+  const params = useLocalSearchParams();
+  const formId = params.form_id as string;
+  const { user } = useAuthStore();
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState<FormData | null>(null);
+
+  useEffect(() => {
+    if (formId) {
+      loadForm();
+    } else {
+      setLoading(false);
+    }
+  }, [formId]);
+
+  const loadForm = async () => {
+    try {
+      const response = await api.get(`/forms/${formId}`);
+      setForm(response.data);
+    } catch (error) {
+      console.error('Failed to load form:', error);
+      Alert.alert('Error', 'Failed to load form details');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const canEdit = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '');
+
+  const getQuestionTypeIcon = (type: string) => {
+    switch (type) {
+      case 'multiple_choice': return 'radio-button-on-outline';
+      case 'checkbox': return 'checkbox-outline';
+      case 'text': return 'text-outline';
+      case 'rating': return 'star-outline';
+      case 'scale': return 'options-outline';
+      default: return 'help-circle-outline';
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 50 }} />
+      </SafeAreaView>
+    );
+  }
+
+  if (!form) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Form Not Found</Text>
+          <View style={{ width: 40 }} />
+        </View>
+        <View style={styles.emptyState}>
+          <Ionicons name="document-outline" size={64} color={Colors.textDisabled} />
+          <Text style={styles.emptyText}>Form not found or has been deleted</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Form Details</Text>
+        {canEdit && (
+          <TouchableOpacity 
+            onPress={() => router.push(`/hr/edit-form?form_id=${formId}`)}
+            style={styles.editButton}
+          >
+            <Ionicons name="create-outline" size={24} color={Colors.primary} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        {/* Form Info Card */}
+        <View style={styles.formCard}>
+          <View style={styles.formHeader}>
+            <Text style={styles.formTitle}>{form.title}</Text>
+            <View style={[styles.statusBadge, {
+              backgroundColor: form.status === 'published' ? Colors.success + '20' : 
+                             form.status === 'draft' ? Colors.warning + '20' : Colors.info + '20'
+            }]}>
+              <Text style={[styles.statusText, {
+                color: form.status === 'published' ? Colors.success : 
+                       form.status === 'draft' ? Colors.warning : Colors.info
+              }]}>
+                {form.status.toUpperCase()}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.formDescription}>{form.description || 'No description'}</Text>
+          <View style={styles.formMeta}>
+            <View style={styles.metaItem}>
+              <Ionicons name="list-outline" size={16} color={Colors.textSecondary} />
+              <Text style={styles.metaText}>{form.form_type}</Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
+              <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Questions List */}
+        <View style={styles.questionsSection}>
+          <Text style={styles.sectionTitle}>Questions</Text>
+          
+          {(!form.questions || form.questions.length === 0) ? (
+            <View style={styles.noQuestions}>
+              <Ionicons name="help-circle-outline" size={40} color={Colors.textDisabled} />
+              <Text style={styles.noQuestionsText}>No questions added yet</Text>
+              {canEdit && (
+                <TouchableOpacity 
+                  style={styles.addQuestionsBtn}
+                  onPress={() => router.push(`/hr/edit-form?form_id=${formId}`)}
+                >
+                  <Text style={styles.addQuestionsBtnText}>Add Questions</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : (
+            form.questions.map((question, index) => (
+              <View key={question.id || index} style={styles.questionCard}>
+                <View style={styles.questionHeader}>
+                  <View style={styles.questionNumber}>
+                    <Text style={styles.questionNumberText}>{index + 1}</Text>
+                  </View>
+                  <View style={styles.questionType}>
+                    <Ionicons 
+                      name={getQuestionTypeIcon(question.question_type) as any} 
+                      size={16} 
+                      color={Colors.primary} 
+                    />
+                    <Text style={styles.questionTypeText}>
+                      {question.question_type.replace('_', ' ')}
+                    </Text>
+                  </View>
+                  {question.required && (
+                    <Text style={styles.requiredBadge}>Required</Text>
+                  )}
+                </View>
+                <Text style={styles.questionText}>{question.question_text}</Text>
+                {question.options && question.options.length > 0 && (
+                  <View style={styles.optionsList}>
+                    {question.options.map((opt, optIndex) => (
+                      <View key={optIndex} style={styles.optionItem}>
+                        <Ionicons 
+                          name={question.question_type === 'checkbox' ? 'square-outline' : 'ellipse-outline'} 
+                          size={14} 
+                          color={Colors.textSecondary} 
+                        />
+                        <Text style={styles.optionText}>{opt}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+                {question.category && (
+                  <Text style={styles.categoryTag}>Category: {question.category}</Text>
+                )}
+              </View>
+            ))
+          )}
+        </View>
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    backgroundColor: Colors.cardBackground,
+  },
+  backButton: {
+    padding: 8,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  editButton: {
+    padding: 8,
+  },
+  content: {
+    flex: 1,
+    padding: 16,
+  },
+  formCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  formHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  formTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    flex: 1,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginLeft: 8,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  formDescription: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginBottom: 12,
+  },
+  formMeta: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  metaText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    textTransform: 'capitalize',
+  },
+  questionsSection: {
+    flex: 1,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 12,
+  },
+  noQuestions: {
+    alignItems: 'center',
+    paddingVertical: 40,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  noQuestionsText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginTop: 12,
+  },
+  addQuestionsBtn: {
+    marginTop: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    backgroundColor: Colors.primary,
+    borderRadius: 8,
+  },
+  addQuestionsBtnText: {
+    color: '#fff',
+    fontWeight: '600',
+  },
+  questionCard: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  questionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    gap: 8,
+  },
+  questionNumber: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  questionNumberText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  questionType: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.primary + '15',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  questionTypeText: {
+    fontSize: 11,
+    color: Colors.primary,
+    fontWeight: '500',
+    textTransform: 'capitalize',
+  },
+  requiredBadge: {
+    fontSize: 10,
+    color: Colors.error,
+    fontWeight: '600',
+    marginLeft: 'auto',
+  },
+  questionText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    fontWeight: '500',
+    lineHeight: 20,
+  },
+  optionsList: {
+    marginTop: 10,
+    gap: 6,
+  },
+  optionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  optionText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  categoryTag: {
+    fontSize: 11,
+    color: Colors.textDisabled,
+    marginTop: 10,
+    fontStyle: 'italic',
+  },
+  emptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 40,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: Colors.textSecondary,
+    marginTop: 16,
+    textAlign: 'center',
+  },
+});

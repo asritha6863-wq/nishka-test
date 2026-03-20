@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
-  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -45,6 +44,8 @@ const WORK_SCHEDULES = ['5-day', '6-day', 'rotational', 'flexible'];
 const RELATIONSHIPS = ['Spouse', 'Parent', 'Sibling', 'Child', 'Friend', 'Other'];
 const ROLES = ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'chairman'];
 
+const RELIGIONS = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Sikhism', 'Judaism', 'Other'];
+
 const NATIONALITIES = [
   'UAE', 'India', 'Pakistan', 'Philippines', 'Bangladesh', 'Sri Lanka', 
   'Nepal', 'Egypt', 'Jordan', 'Lebanon', 'Syria', 'Yemen', 'Sudan',
@@ -53,7 +54,29 @@ const NATIONALITIES = [
 
 const COUNTRIES = [
   'United Arab Emirates', 'India', 'Pakistan', 'Philippines', 'Bangladesh',
-  'Sri Lanka', 'Nepal', 'Egypt', 'Jordan', 'Lebanon', 'UK', 'USA', 'Other'
+  'Sri Lanka', 'Nepal', 'Egypt', 'Jordan', 'Lebanon', 'UK', 'USA', 
+  'Canada', 'Australia', 'Saudi Arabia', 'Qatar', 'Kuwait', 'Bahrain', 'Oman', 'Other'
+];
+
+// UAE Emirates
+const UAE_EMIRATES = [
+  'Abu Dhabi', 'Dubai', 'Sharjah', 'Ajman', 'Umm Al Quwain', 'Ras Al Khaimah', 'Fujairah'
+];
+
+// Country codes for phone validation
+const COUNTRY_CODES = [
+  { code: '+971', country: 'UAE', digits: 9, flag: '🇦🇪' },
+  { code: '+91', country: 'India', digits: 10, flag: '🇮🇳' },
+  { code: '+92', country: 'Pakistan', digits: 10, flag: '🇵🇰' },
+  { code: '+63', country: 'Philippines', digits: 10, flag: '🇵🇭' },
+  { code: '+880', country: 'Bangladesh', digits: 10, flag: '🇧🇩' },
+  { code: '+94', country: 'Sri Lanka', digits: 9, flag: '🇱🇰' },
+  { code: '+977', country: 'Nepal', digits: 10, flag: '🇳🇵' },
+  { code: '+20', country: 'Egypt', digits: 10, flag: '🇪🇬' },
+  { code: '+962', country: 'Jordan', digits: 9, flag: '🇯🇴' },
+  { code: '+961', country: 'Lebanon', digits: 8, flag: '🇱🇧' },
+  { code: '+44', country: 'UK', digits: 10, flag: '🇬🇧' },
+  { code: '+1', country: 'USA/Canada', digits: 10, flag: '🇺🇸' },
 ];
 
 interface FormData {
@@ -65,7 +88,9 @@ interface FormData {
   last_name: string;
   personal_email: string;
   work_email: string;
+  mobile_country_code: string;
   mobile_number: string;
+  alternate_country_code: string;
   alternate_phone: string;
   date_of_birth: string;
   gender: string;
@@ -74,24 +99,39 @@ interface FormData {
   marital_status: string;
   religion: string;
   
-  // Address
-  current_address: string;
-  city: string;
-  country: string;
-  postal_code: string;
-  permanent_address: string;
-  home_country_address: string;
+  // UAE Address
+  uae_house_no: string;
+  uae_building_name: string;
+  uae_street: string;
+  uae_area: string;
+  uae_emirate: string;
+  uae_landmark: string;
+  uae_postal_code: string;
+  
+  // Home Country Address
+  home_house_no: string;
+  home_building_name: string;
+  home_street: string;
+  home_area: string;
+  home_city: string;
+  home_state: string;
+  home_country: string;
+  home_postal_code: string;
+  home_landmark: string;
   
   // Documents
   passport_number: string;
+  passport_issue_date: string;
   passport_expiry: string;
   passport_issue_country: string;
   passport_attachment: string;
   emirates_id: string;
+  emirates_id_issue_date: string;
   emirates_id_expiry: string;
   emirates_id_attachment: string;
   visa_number: string;
   visa_type: string;
+  visa_issue_date: string;
   visa_expiry: string;
   visa_attachment: string;
   labour_card_number: string;
@@ -132,6 +172,7 @@ interface FormData {
   // Emergency
   emergency_contact_name: string;
   emergency_contact_relationship: string;
+  emergency_country_code: string;
   emergency_contact_phone: string;
   emergency_contact_email: string;
   emergency_contact_address: string;
@@ -155,7 +196,9 @@ const initialFormData: FormData = {
   last_name: '',
   personal_email: '',
   work_email: '',
+  mobile_country_code: '+971',
   mobile_number: '',
+  alternate_country_code: '+971',
   alternate_phone: '',
   date_of_birth: '',
   gender: '',
@@ -163,26 +206,43 @@ const initialFormData: FormData = {
   blood_group: '',
   marital_status: '',
   religion: '',
-  current_address: '',
-  city: '',
-  country: 'United Arab Emirates',
-  postal_code: '',
-  permanent_address: '',
-  home_country_address: '',
+  // UAE Address
+  uae_house_no: '',
+  uae_building_name: '',
+  uae_street: '',
+  uae_area: '',
+  uae_emirate: 'Dubai',
+  uae_landmark: '',
+  uae_postal_code: '',
+  // Home Country Address
+  home_house_no: '',
+  home_building_name: '',
+  home_street: '',
+  home_area: '',
+  home_city: '',
+  home_state: '',
+  home_country: '',
+  home_postal_code: '',
+  home_landmark: '',
+  // Documents
   passport_number: '',
+  passport_issue_date: '',
   passport_expiry: '',
   passport_issue_country: '',
   passport_attachment: '',
   emirates_id: '',
+  emirates_id_issue_date: '',
   emirates_id_expiry: '',
   emirates_id_attachment: '',
   visa_number: '',
   visa_type: '',
+  visa_issue_date: '',
   visa_expiry: '',
   visa_attachment: '',
   labour_card_number: '',
   labour_card_expiry: '',
   labour_card_attachment: '',
+  // Employment
   branch_id: '',
   department: '',
   designation: '',
@@ -194,6 +254,7 @@ const initialFormData: FormData = {
   director_id: '',
   shift: '',
   work_schedule: '6-day',
+  // Salary
   basic_salary: '',
   housing_allowance: '',
   transport_allowance: '',
@@ -202,17 +263,21 @@ const initialFormData: FormData = {
   other_allowances: '',
   payment_mode: 'bank_transfer',
   pay_frequency: 'monthly',
+  // Bank
   bank_name: '',
   bank_account_number: '',
   iban: '',
   bank_branch: '',
   swift_code: '',
   wps_person_id: '',
+  // Emergency
   emergency_contact_name: '',
   emergency_contact_relationship: '',
+  emergency_country_code: '+971',
   emergency_contact_phone: '',
   emergency_contact_email: '',
   emergency_contact_address: '',
+  // Other
   medical_insurance_number: '',
   insurance_provider: '',
   insurance_card_expiry: '',
@@ -221,6 +286,58 @@ const initialFormData: FormData = {
   locker_number: '',
   uniform_size: '',
   access_card_number: '',
+};
+
+// Helper function to convert DD-MM-YYYY to YYYY-MM-DD for storage
+const convertToStorageFormat = (dateStr: string): string => {
+  if (!dateStr) return '';
+  const parts = dateStr.split('-');
+  if (parts.length === 3 && parts[0].length === 2) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return dateStr;
+};
+
+// Helper function to convert YYYY-MM-DD to DD-MM-YYYY for display
+const convertToDisplayFormat = (dateStr: string): string => {
+  if (!dateStr) return '';
+  const parts = dateStr.split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return dateStr;
+};
+
+// Format Emirates ID: xxx-xxxx-xxxxxxx-x (15 digits)
+const formatEmiratesId = (value: string): string => {
+  // Remove all non-digits
+  const digits = value.replace(/\D/g, '');
+  // Limit to 15 digits
+  const limited = digits.slice(0, 15);
+  // Format: xxx-xxxx-xxxxxxx-x
+  let formatted = '';
+  for (let i = 0; i < limited.length; i++) {
+    if (i === 3 || i === 7 || i === 14) {
+      formatted += '-';
+    }
+    formatted += limited[i];
+  }
+  return formatted;
+};
+
+// Validate date format DD-MM-YYYY
+const isValidDateFormat = (dateStr: string): boolean => {
+  if (!dateStr) return true;
+  const regex = /^(\d{2})-(\d{2})-(\d{4})$/;
+  if (!regex.test(dateStr)) return false;
+  const [, day, month, year] = dateStr.match(regex) || [];
+  const d = parseInt(day, 10);
+  const m = parseInt(month, 10);
+  const y = parseInt(year, 10);
+  if (m < 1 || m > 12) return false;
+  if (d < 1 || d > 31) return false;
+  if (y < 1900 || y > 2100) return false;
+  return true;
 };
 
 export default function CreateEmployeePage() {
@@ -262,7 +379,9 @@ export default function CreateEmployeePage() {
       ]);
       setBranches(branchRes.data || []);
       setDepartments(deptRes.data || []);
-      setDesignations((desigRes.data || []).map((d: any) => d.name));
+      // API returns {designations: [], ...} so extract designations array
+      const desigData = desigRes.data?.designations || desigRes.data || [];
+      setDesignations(Array.isArray(desigData) ? desigData : []);
       setManagers(mgrRes.data || []);
       setDirectors(dirRes.data || []);
     } catch (error) {
@@ -295,7 +414,6 @@ export default function CreateEmployeePage() {
       const response = await api.get(`/employees/next-id/${prefix}`);
       updateField('employee_id', response.data.next_id);
     } catch (error) {
-      // Fallback to random if API fails
       const prefix = formData.role === 'manager' ? 'MGR' : 
                      formData.role === 'director' ? 'DIR' :
                      formData.role === 'hr' ? 'HR' :
@@ -306,19 +424,18 @@ export default function CreateEmployeePage() {
   };
 
   const generatePasswordFromDOB = () => {
-    // Generate password from DOB in MMDDYYYY format
     if (!formData.date_of_birth) {
       Alert.alert('Missing DOB', 'Please enter date of birth first to auto-generate password');
       return;
     }
     try {
-      // Parse the date (expected format: YYYY-MM-DD)
-      const [year, month, day] = formData.date_of_birth.split('-');
+      // Parse the date (expected format: DD-MM-YYYY)
+      const [day, month, year] = formData.date_of_birth.split('-');
       if (year && month && day) {
         const password = `${month}${day}${year}`;
         updateField('password', password);
       } else {
-        Alert.alert('Invalid Date', 'Please enter date in YYYY-MM-DD format');
+        Alert.alert('Invalid Date', 'Please enter date in DD-MM-YYYY format');
       }
     } catch (error) {
       Alert.alert('Error', 'Could not generate password from DOB');
@@ -344,8 +461,7 @@ export default function CreateEmployeePage() {
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
-        // Store the URI or upload to server
-        updateField(fieldName, asset.uri);
+        updateField(fieldName as keyof FormData, asset.uri);
         Alert.alert('Success', `Document attached: ${asset.name}`);
       }
     } catch (error) {
@@ -377,7 +493,7 @@ export default function CreateEmployeePage() {
       }
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        updateField(fieldName, result.assets[0].uri);
+        updateField(fieldName as keyof FormData, result.assets[0].uri);
         Alert.alert('Success', 'Image attached successfully');
       }
     } catch (error) {
@@ -400,7 +516,7 @@ export default function CreateEmployeePage() {
   };
 
   const renderDocumentUpload = (label: string, fieldName: string) => {
-    const value = formData[fieldName as keyof EmployeeFormData] as string;
+    const value = formData[fieldName as keyof FormData] as string;
     const hasFile = value && value.length > 0;
     
     return (
@@ -409,6 +525,7 @@ export default function CreateEmployeePage() {
         <TouchableOpacity
           style={[styles.uploadButton, hasFile && styles.uploadButtonSuccess]}
           onPress={() => showAttachmentOptions(fieldName, label)}
+          data-testid={`upload-${fieldName}-btn`}
         >
           <Ionicons 
             name={hasFile ? "checkmark-circle" : "cloud-upload-outline"} 
@@ -422,13 +539,25 @@ export default function CreateEmployeePage() {
         {hasFile && (
           <TouchableOpacity 
             style={styles.removeFileBtn}
-            onPress={() => updateField(fieldName, '')}
+            onPress={() => updateField(fieldName as keyof FormData, '')}
           >
             <Ionicons name="close-circle" size={18} color={Colors.error} />
           </TouchableOpacity>
         )}
       </View>
     );
+  };
+
+  const validatePhoneNumber = (number: string, countryCode: string): boolean => {
+    const country = COUNTRY_CODES.find(c => c.code === countryCode);
+    if (!country) return true;
+    const digits = number.replace(/\D/g, '');
+    return digits.length === country.digits;
+  };
+
+  const getPhoneValidationHint = (countryCode: string): string => {
+    const country = COUNTRY_CODES.find(c => c.code === countryCode);
+    return country ? `${country.digits} digits required` : '';
   };
 
   const validateForm = (): string | null => {
@@ -438,7 +567,20 @@ export default function CreateEmployeePage() {
     if (!formData.last_name) return 'Last name is required';
     if (!formData.work_email) return 'Work email is required';
     if (!formData.mobile_number) return 'Mobile number is required';
+    if (!validatePhoneNumber(formData.mobile_number, formData.mobile_country_code)) {
+      return `Mobile number must be ${getPhoneValidationHint(formData.mobile_country_code)}`;
+    }
+    if (formData.alternate_phone && !validatePhoneNumber(formData.alternate_phone, formData.alternate_country_code)) {
+      return `Alternate phone must be ${getPhoneValidationHint(formData.alternate_country_code)}`;
+    }
+    if (formData.emergency_contact_phone && !validatePhoneNumber(formData.emergency_contact_phone, formData.emergency_country_code)) {
+      return `Emergency contact phone must be ${getPhoneValidationHint(formData.emergency_country_code)}`;
+    }
     if (!formData.role) return 'Role is required';
+    if (formData.emirates_id) {
+      const digits = formData.emirates_id.replace(/\D/g, '');
+      if (digits.length !== 15) return 'Emirates ID must have 15 digits';
+    }
     return null;
   };
 
@@ -451,16 +593,142 @@ export default function CreateEmployeePage() {
 
     setSubmitting(true);
     try {
+      // Combine phone numbers with country codes
+      const fullMobile = `${formData.mobile_country_code}${formData.mobile_number}`;
+      const fullAlternate = formData.alternate_phone ? `${formData.alternate_country_code}${formData.alternate_phone}` : '';
+      const fullEmergency = formData.emergency_contact_phone ? `${formData.emergency_country_code}${formData.emergency_contact_phone}` : '';
+      
+      // Build UAE address string
+      const uaeAddress = [
+        formData.uae_house_no,
+        formData.uae_building_name,
+        formData.uae_street,
+        formData.uae_area,
+        formData.uae_emirate,
+        formData.uae_landmark ? `Near ${formData.uae_landmark}` : '',
+        formData.uae_postal_code ? `P.O. Box ${formData.uae_postal_code}` : '',
+      ].filter(Boolean).join(', ');
+      
+      // Build Home address string
+      const homeAddress = [
+        formData.home_house_no,
+        formData.home_building_name,
+        formData.home_street,
+        formData.home_area,
+        formData.home_city,
+        formData.home_state,
+        formData.home_country,
+        formData.home_landmark ? `Near ${formData.home_landmark}` : '',
+        formData.home_postal_code,
+      ].filter(Boolean).join(', ');
+
       // Prepare data for API
       const payload = {
-        ...formData,
+        employee_id: formData.employee_id,
+        password: formData.password,
+        first_name: formData.first_name,
+        middle_name: formData.middle_name,
+        last_name: formData.last_name,
+        personal_email: formData.personal_email,
+        work_email: formData.work_email,
+        mobile_number: fullMobile,
+        alternate_phone: fullAlternate,
+        date_of_birth: convertToStorageFormat(formData.date_of_birth),
+        gender: formData.gender,
+        nationality: formData.nationality,
+        blood_group: formData.blood_group,
+        marital_status: formData.marital_status,
+        religion: formData.religion,
+        // Address (combined)
+        current_address: uaeAddress,
+        city: formData.uae_emirate,
+        country: 'United Arab Emirates',
+        postal_code: formData.uae_postal_code,
+        permanent_address: homeAddress,
+        home_country_address: homeAddress,
+        // Structured UAE address
+        uae_address: {
+          house_no: formData.uae_house_no,
+          building_name: formData.uae_building_name,
+          street: formData.uae_street,
+          area: formData.uae_area,
+          emirate: formData.uae_emirate,
+          landmark: formData.uae_landmark,
+          postal_code: formData.uae_postal_code,
+        },
+        // Structured home address
+        home_address: {
+          house_no: formData.home_house_no,
+          building_name: formData.home_building_name,
+          street: formData.home_street,
+          area: formData.home_area,
+          city: formData.home_city,
+          state: formData.home_state,
+          country: formData.home_country,
+          postal_code: formData.home_postal_code,
+          landmark: formData.home_landmark,
+        },
+        // Documents
+        passport_number: formData.passport_number.toUpperCase(),
+        passport_issue_date: convertToStorageFormat(formData.passport_issue_date),
+        passport_expiry: convertToStorageFormat(formData.passport_expiry),
+        passport_issue_country: formData.passport_issue_country,
+        passport_attachment: formData.passport_attachment,
+        emirates_id: formData.emirates_id,
+        emirates_id_issue_date: convertToStorageFormat(formData.emirates_id_issue_date),
+        emirates_id_expiry: convertToStorageFormat(formData.emirates_id_expiry),
+        emirates_id_attachment: formData.emirates_id_attachment,
+        visa_number: formData.visa_number,
+        visa_type: formData.visa_type,
+        visa_issue_date: convertToStorageFormat(formData.visa_issue_date),
+        visa_expiry: convertToStorageFormat(formData.visa_expiry),
+        visa_attachment: formData.visa_attachment,
+        labour_card_number: formData.labour_card_number,
+        labour_card_expiry: convertToStorageFormat(formData.labour_card_expiry),
+        labour_card_attachment: formData.labour_card_attachment,
+        // Employment
+        branch_id: formData.branch_id,
+        department: formData.department,
+        designation: formData.designation,
+        role: formData.role,
+        date_of_joining: convertToStorageFormat(formData.date_of_joining),
+        employment_type: formData.employment_type,
+        probation_months: formData.probation_months ? parseInt(formData.probation_months) : null,
+        manager_id: formData.manager_id,
+        director_id: formData.director_id,
+        shift: formData.shift,
+        work_schedule: formData.work_schedule,
+        // Salary
         basic_salary: formData.basic_salary ? parseFloat(formData.basic_salary) : null,
         housing_allowance: formData.housing_allowance ? parseFloat(formData.housing_allowance) : null,
         transport_allowance: formData.transport_allowance ? parseFloat(formData.transport_allowance) : null,
         food_allowance: formData.food_allowance ? parseFloat(formData.food_allowance) : null,
         phone_allowance: formData.phone_allowance ? parseFloat(formData.phone_allowance) : null,
         other_allowances: formData.other_allowances ? parseFloat(formData.other_allowances) : null,
-        probation_months: formData.probation_months ? parseInt(formData.probation_months) : null,
+        payment_mode: formData.payment_mode,
+        pay_frequency: formData.pay_frequency,
+        // Bank
+        bank_name: formData.bank_name,
+        bank_account_number: formData.bank_account_number,
+        iban: formData.iban,
+        bank_branch: formData.bank_branch,
+        swift_code: formData.swift_code,
+        wps_person_id: formData.wps_person_id,
+        // Emergency
+        emergency_contact_name: formData.emergency_contact_name,
+        emergency_contact_relationship: formData.emergency_contact_relationship,
+        emergency_contact_phone: fullEmergency,
+        emergency_contact_email: formData.emergency_contact_email,
+        emergency_contact_address: formData.emergency_contact_address,
+        // Other
+        medical_insurance_number: formData.medical_insurance_number,
+        insurance_provider: formData.insurance_provider,
+        insurance_card_expiry: convertToStorageFormat(formData.insurance_card_expiry),
+        company_laptop: formData.company_laptop,
+        company_phone: formData.company_phone,
+        locker_number: formData.locker_number,
+        uniform_size: formData.uniform_size,
+        access_card_number: formData.access_card_number,
       };
 
       const response = await api.post('/employees/full', payload);
@@ -492,6 +760,7 @@ export default function CreateEmployeePage() {
       required?: boolean;
       multiline?: boolean;
       secureTextEntry?: boolean;
+      autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
     }
   ) => (
     <View style={styles.inputGroup}>
@@ -501,13 +770,120 @@ export default function CreateEmployeePage() {
       <TextInput
         style={[styles.input, options?.multiline && styles.inputMultiline]}
         value={formData[field]}
-        onChangeText={(value) => updateField(field, value)}
+        onChangeText={(value) => {
+          // Auto-capitalize passport number
+          if (field === 'passport_number') {
+            updateField(field, value.toUpperCase());
+          } else {
+            updateField(field, value);
+          }
+        }}
         placeholder={options?.placeholder || `Enter ${label.toLowerCase()}`}
         placeholderTextColor={Colors.textDisabled}
         keyboardType={options?.keyboardType || 'default'}
         multiline={options?.multiline}
         numberOfLines={options?.multiline ? 3 : 1}
         secureTextEntry={options?.secureTextEntry}
+        autoCapitalize={options?.autoCapitalize || 'sentences'}
+        data-testid={`input-${field}`}
+      />
+    </View>
+  );
+
+  const renderPhoneInput = (
+    label: string,
+    codeField: keyof FormData,
+    numberField: keyof FormData,
+    required?: boolean
+  ) => {
+    const selectedCode = formData[codeField];
+    const country = COUNTRY_CODES.find(c => c.code === selectedCode);
+    
+    return (
+      <View style={styles.inputGroup}>
+        <Text style={styles.inputLabel}>
+          {label} {required && <Text style={styles.required}>*</Text>}
+        </Text>
+        <View style={styles.phoneInputRow}>
+          <View style={styles.countryCodePicker}>
+            <Picker
+              selectedValue={selectedCode}
+              onValueChange={(value) => updateField(codeField, value)}
+              style={styles.codePicker}
+              data-testid={`picker-${codeField}`}
+            >
+              {COUNTRY_CODES.map((c) => (
+                <Picker.Item 
+                  key={c.code} 
+                  label={`${c.flag} ${c.code}`} 
+                  value={c.code} 
+                />
+              ))}
+            </Picker>
+          </View>
+          <TextInput
+            style={styles.phoneNumberInput}
+            value={formData[numberField]}
+            onChangeText={(value) => updateField(numberField, value.replace(/\D/g, ''))}
+            placeholder={country ? `${country.digits} digits` : 'Phone number'}
+            placeholderTextColor={Colors.textDisabled}
+            keyboardType="phone-pad"
+            maxLength={country?.digits || 15}
+            data-testid={`input-${numberField}`}
+          />
+        </View>
+        {country && (
+          <Text style={styles.phoneHint}>
+            {country.country}: {country.digits} digits required
+          </Text>
+        )}
+      </View>
+    );
+  };
+
+  const renderEmiratesIdInput = () => (
+    <View style={styles.inputGroup}>
+      <Text style={styles.inputLabel}>Emirates ID Number</Text>
+      <TextInput
+        style={styles.input}
+        value={formData.emirates_id}
+        onChangeText={(value) => updateField('emirates_id', formatEmiratesId(value))}
+        placeholder="xxx-xxxx-xxxxxxx-x"
+        placeholderTextColor={Colors.textDisabled}
+        keyboardType="numeric"
+        maxLength={18}
+        data-testid="input-emirates-id"
+      />
+      <Text style={styles.phoneHint}>Format: 784-XXXX-XXXXXXX-X (15 digits)</Text>
+    </View>
+  );
+
+  const renderDateInput = (label: string, field: keyof FormData, required?: boolean) => (
+    <View style={styles.inputGroup}>
+      <Text style={styles.inputLabel}>
+        {label} {required && <Text style={styles.required}>*</Text>}
+      </Text>
+      <TextInput
+        style={styles.input}
+        value={formData[field]}
+        onChangeText={(value) => {
+          // Auto-format as user types
+          let formatted = value.replace(/[^\d-]/g, '');
+          // Auto-add dashes
+          if (formatted.length === 2 && !formatted.includes('-')) {
+            formatted += '-';
+          } else if (formatted.length === 5 && formatted.split('-').length === 2) {
+            formatted += '-';
+          }
+          if (formatted.length <= 10) {
+            updateField(field, formatted);
+          }
+        }}
+        placeholder="DD-MM-YYYY"
+        placeholderTextColor={Colors.textDisabled}
+        keyboardType="numeric"
+        maxLength={10}
+        data-testid={`input-${field}`}
       />
     </View>
   );
@@ -527,30 +903,16 @@ export default function CreateEmployeePage() {
           selectedValue={formData[field]}
           onValueChange={(value) => updateField(field, value)}
           style={styles.picker}
+          data-testid={`picker-${field}`}
         >
           <Picker.Item label={`Select ${label}`} value="" />
           {options.map((opt, i) => {
-            const label = typeof opt === 'string' ? opt : opt.label;
+            const labelText = typeof opt === 'string' ? opt : opt.label;
             const value = typeof opt === 'string' ? opt : opt.value;
-            return <Picker.Item key={i} label={label} value={value} />;
+            return <Picker.Item key={i} label={labelText} value={value} />;
           })}
         </Picker>
       </View>
-    </View>
-  );
-
-  const renderDateInput = (label: string, field: keyof FormData, required?: boolean) => (
-    <View style={styles.inputGroup}>
-      <Text style={styles.inputLabel}>
-        {label} {required && <Text style={styles.required}>*</Text>}
-      </Text>
-      <TextInput
-        style={styles.input}
-        value={formData[field]}
-        onChangeText={(value) => updateField(field, value)}
-        placeholder="YYYY-MM-DD"
-        placeholderTextColor={Colors.textDisabled}
-      />
     </View>
   );
 
@@ -567,7 +929,6 @@ export default function CreateEmployeePage() {
           style={styles.generateBtn} 
           onPress={generateEmployeeId}
           data-testid="generate-employee-id-btn"
-          accessibilityLabel="Generate Employee ID"
         >
           <Ionicons name="refresh" size={18} color="#fff" />
         </TouchableOpacity>
@@ -581,7 +942,6 @@ export default function CreateEmployeePage() {
           style={[styles.generateBtn, { backgroundColor: Colors.success }]} 
           onPress={generatePasswordFromDOB}
           data-testid="generate-password-dob-btn"
-          accessibilityLabel="Password from DOB"
         >
           <Ionicons name="calendar" size={18} color="#fff" />
         </TouchableOpacity>
@@ -589,7 +949,6 @@ export default function CreateEmployeePage() {
           style={styles.generateBtn} 
           onPress={generateRandomPassword}
           data-testid="generate-password-btn"
-          accessibilityLabel="Random Password"
         >
           <Ionicons name="key" size={18} color="#fff" />
         </TouchableOpacity>
@@ -604,31 +963,60 @@ export default function CreateEmployeePage() {
       {renderInput('Last Name', 'last_name', { required: true })}
       {renderInput('Work Email', 'work_email', { required: true, keyboardType: 'email-address' })}
       {renderInput('Personal Email', 'personal_email', { keyboardType: 'email-address' })}
-      {renderInput('Mobile Number', 'mobile_number', { required: true, keyboardType: 'phone-pad' })}
-      {renderInput('Alternate Phone', 'alternate_phone', { keyboardType: 'phone-pad' })}
+      
+      {renderPhoneInput('Mobile Number', 'mobile_country_code', 'mobile_number', true)}
+      {renderPhoneInput('Alternate Phone', 'alternate_country_code', 'alternate_phone')}
+      
       {renderDateInput('Date of Birth', 'date_of_birth')}
       {renderPicker('Gender', 'gender', GENDER_OPTIONS)}
       {renderPicker('Nationality', 'nationality', NATIONALITIES)}
       {renderPicker('Blood Group', 'blood_group', BLOOD_GROUPS)}
       {renderPicker('Marital Status', 'marital_status', MARITAL_STATUS)}
-      {renderInput('Religion', 'religion')}
+      {renderPicker('Religion', 'religion', RELIGIONS)}
     </View>
   );
 
   const renderAddressSection = () => (
     <View style={styles.sectionContent}>
-      <Text style={styles.sectionDescription}>Current and permanent address details</Text>
+      <Text style={styles.sectionDescription}>UAE and Home Country address details</Text>
       
-      {renderInput('Current Address', 'current_address', { multiline: true })}
-      
-      <View style={styles.row}>
-        <View style={styles.col}>{renderInput('City', 'city')}</View>
-        <View style={styles.col}>{renderInput('Postal Code', 'postal_code')}</View>
+      {/* UAE Address */}
+      <View style={styles.subSection}>
+        <Text style={styles.subSectionTitle}>UAE Address</Text>
+        
+        <View style={styles.row}>
+          <View style={styles.col}>{renderInput('House/Flat No.', 'uae_house_no')}</View>
+          <View style={styles.col}>{renderInput('Building Name', 'uae_building_name')}</View>
+        </View>
+        
+        {renderInput('Street', 'uae_street')}
+        {renderInput('Area/District', 'uae_area')}
+        {renderPicker('Emirate', 'uae_emirate', UAE_EMIRATES)}
+        {renderInput('Landmark (Optional)', 'uae_landmark', { placeholder: 'Near...' })}
+        {renderInput('P.O. Box / Postal Code', 'uae_postal_code')}
       </View>
-      
-      {renderPicker('Country', 'country', COUNTRIES)}
-      {renderInput('Permanent Address', 'permanent_address', { multiline: true })}
-      {renderInput('Home Country Address', 'home_country_address', { multiline: true })}
+
+      {/* Home Country Address */}
+      <View style={styles.subSection}>
+        <Text style={styles.subSectionTitle}>Home Country Address</Text>
+        
+        <View style={styles.row}>
+          <View style={styles.col}>{renderInput('House/Flat No.', 'home_house_no')}</View>
+          <View style={styles.col}>{renderInput('Building Name', 'home_building_name')}</View>
+        </View>
+        
+        {renderInput('Street', 'home_street')}
+        {renderInput('Area/Locality', 'home_area')}
+        
+        <View style={styles.row}>
+          <View style={styles.col}>{renderInput('City', 'home_city')}</View>
+          <View style={styles.col}>{renderInput('State/Province', 'home_state')}</View>
+        </View>
+        
+        {renderPicker('Country', 'home_country', COUNTRIES)}
+        {renderInput('Landmark (Optional)', 'home_landmark', { placeholder: 'Near...' })}
+        {renderInput('Postal/ZIP Code', 'home_postal_code')}
+      </View>
     </View>
   );
 
@@ -638,18 +1026,23 @@ export default function CreateEmployeePage() {
       
       <View style={styles.subSection}>
         <Text style={styles.subSectionTitle}>Passport Details</Text>
-        {renderInput('Passport Number', 'passport_number')}
-        {renderDateInput('Passport Expiry', 'passport_expiry')}
-        <Text style={styles.expiryNote}>⚠️ Alert 120 days before expiry</Text>
+        {renderInput('Passport Number', 'passport_number', { 
+          autoCapitalize: 'characters',
+          placeholder: 'Alphanumeric (auto-capitalized)'
+        })}
         {renderPicker('Issue Country', 'passport_issue_country', COUNTRIES)}
+        {renderDateInput('Issue Date', 'passport_issue_date')}
+        {renderDateInput('Expiry Date', 'passport_expiry')}
+        <Text style={styles.expiryNote}>Alert 120 days before expiry</Text>
         {renderDocumentUpload('Passport Scan', 'passport_attachment')}
       </View>
 
       <View style={styles.subSection}>
         <Text style={styles.subSectionTitle}>Emirates ID</Text>
-        {renderInput('Emirates ID Number', 'emirates_id', { placeholder: '784-XXXX-XXXXXXX-X' })}
-        {renderDateInput('Emirates ID Expiry', 'emirates_id_expiry')}
-        <Text style={styles.expiryNote}>⚠️ Alert 60 days before expiry</Text>
+        {renderEmiratesIdInput()}
+        {renderDateInput('Issue Date', 'emirates_id_issue_date')}
+        {renderDateInput('Expiry Date', 'emirates_id_expiry')}
+        <Text style={styles.expiryNote}>Alert 60 days before expiry</Text>
         {renderDocumentUpload('Emirates ID Scan (Front & Back)', 'emirates_id_attachment')}
       </View>
 
@@ -657,15 +1050,16 @@ export default function CreateEmployeePage() {
         <Text style={styles.subSectionTitle}>Visa Details</Text>
         {renderInput('Visa Number', 'visa_number')}
         {renderPicker('Visa Type', 'visa_type', VISA_TYPES)}
-        {renderDateInput('Visa Expiry', 'visa_expiry')}
-        <Text style={styles.expiryNote}>⚠️ Alert 60 days before expiry</Text>
+        {renderDateInput('Issue Date', 'visa_issue_date')}
+        {renderDateInput('Expiry Date', 'visa_expiry')}
+        <Text style={styles.expiryNote}>Alert 60 days before expiry</Text>
         {renderDocumentUpload('Visa Page Scan', 'visa_attachment')}
       </View>
 
       <View style={styles.subSection}>
         <Text style={styles.subSectionTitle}>Labour Card</Text>
         {renderInput('Labour Card Number', 'labour_card_number')}
-        {renderDateInput('Labour Card Expiry', 'labour_card_expiry')}
+        {renderDateInput('Expiry Date', 'labour_card_expiry')}
         {renderDocumentUpload('Labour Card Scan', 'labour_card_attachment')}
       </View>
     </View>
@@ -747,7 +1141,7 @@ export default function CreateEmployeePage() {
       
       {renderInput('Contact Name', 'emergency_contact_name')}
       {renderPicker('Relationship', 'emergency_contact_relationship', RELATIONSHIPS)}
-      {renderInput('Phone Number', 'emergency_contact_phone', { keyboardType: 'phone-pad' })}
+      {renderPhoneInput('Phone Number', 'emergency_country_code', 'emergency_contact_phone')}
       {renderInput('Email', 'emergency_contact_email', { keyboardType: 'email-address' })}
       {renderInput('Address', 'emergency_contact_address', { multiline: true })}
     </View>
@@ -799,10 +1193,10 @@ export default function CreateEmployeePage() {
   if (!user) return null;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} data-testid="create-employee-page">
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-btn">
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Add New Employee</Text>
@@ -816,6 +1210,7 @@ export default function CreateEmployeePage() {
             key={section.key}
             style={[styles.tabItem, activeSection === section.key && styles.tabItemActive]}
             onPress={() => setActiveSection(section.key)}
+            data-testid={`tab-${section.key}`}
           >
             <Ionicons 
               name={section.icon as any} 
@@ -830,7 +1225,7 @@ export default function CreateEmployeePage() {
       </ScrollView>
 
       {/* Form Content */}
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 100 }}>
+      <ScrollView style={styles.content} contentContainerStyle={styles.contentContainer}>
         {renderSectionContent()}
       </ScrollView>
 
@@ -896,6 +1291,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
     paddingHorizontal: 8,
+    maxHeight: 60,
   },
   tabItem: {
     flexDirection: 'row',
@@ -921,7 +1317,10 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+  },
+  contentContainer: {
     padding: 16,
+    paddingBottom: 120,
   },
   sectionContent: {
     gap: 12,
@@ -932,7 +1331,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   subSection: {
-    marginTop: 16,
+    marginTop: 20,
     paddingTop: 16,
     borderTopWidth: 1,
     borderTopColor: Colors.border,
@@ -945,7 +1344,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   inputGroup: {
-    marginBottom: 4,
+    marginBottom: 12,
   },
   inputLabel: {
     fontSize: 13,
@@ -996,7 +1395,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+    marginBottom: 12,
   },
   grossSalaryCard: {
     backgroundColor: `${Colors.primary}15`,
@@ -1049,8 +1448,41 @@ const styles = StyleSheet.create({
   passwordHint: {
     fontSize: 11,
     color: Colors.textSecondary,
-    marginTop: 4,
+    marginTop: -8,
     marginBottom: 8,
+  },
+  phoneHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  // Phone Input Styles
+  phoneInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  countryCodePicker: {
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    overflow: 'hidden',
+    width: 120,
+  },
+  codePicker: {
+    height: 50,
+    color: Colors.textPrimary,
+  },
+  phoneNumberInput: {
+    flex: 1,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: Colors.textPrimary,
   },
   // Document Upload Styles
   uploadContainer: {
@@ -1094,7 +1526,7 @@ const styles = StyleSheet.create({
   expiryNote: {
     fontSize: 11,
     color: Colors.warning,
-    marginTop: -4,
+    marginTop: -8,
     marginBottom: 8,
     marginLeft: 4,
   },

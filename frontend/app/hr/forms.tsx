@@ -192,7 +192,13 @@ export default function FormsList() {
         ) : (
           <View style={styles.formsContainer}>
             {forms.map((form) => (
-              <View key={form.form_id || form.id} style={styles.formCard} data-testid={`form-card-${form.form_id}`}>
+              <TouchableOpacity 
+                key={form.form_id || form.id} 
+                style={styles.formCard} 
+                data-testid={`form-card-${form.form_id}`}
+                onPress={() => router.push(`/hr/form-detail?form_id=${form.form_id}`)}
+                activeOpacity={0.7}
+              >
                 <View style={styles.formHeader}>
                   <View style={styles.formTitleRow}>
                     <Text style={styles.formTitle}>{form.title}</Text>
@@ -351,7 +357,7 @@ export default function FormsList() {
                     <Text style={styles.downloadStandaloneText}>Download Report</Text>
                   </TouchableOpacity>
                 )}
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
         )}
