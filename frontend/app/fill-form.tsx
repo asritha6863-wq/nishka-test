@@ -40,8 +40,9 @@ export default function FillForm() {
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [nextApprover, setNextApprover] = useState<any>(null);
 
-  const formId = params.formId as string;
-  const assignmentId = params.assignmentId as string;
+  const formId = (params.formId || params.form_id) as string;
+  const assignmentId = (params.assignmentId || params.assignment_id) as string;
+  const responseId = (params.responseId || params.response_id) as string;
 
   // Platform-safe alert helper that doesn't block
   const showMessage = (type: 'success' | 'error' | 'warning', text: string, autoHide: boolean = true) => {
