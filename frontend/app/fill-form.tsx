@@ -43,6 +43,9 @@ export default function FillForm() {
   const formId = (params.formId || params.form_id) as string;
   const assignmentId = (params.assignmentId || params.assignment_id) as string;
   const responseId = (params.responseId || params.response_id) as string;
+  
+  const [existingResponse, setExistingResponse] = useState<any>(null);
+  const [alreadySubmitted, setAlreadySubmitted] = useState(false);
 
   // Platform-safe alert helper that doesn't block
   const showMessage = (type: 'success' | 'error' | 'warning', text: string, autoHide: boolean = true) => {
@@ -74,6 +77,27 @@ export default function FillForm() {
       const questionsResponse = await api.get(`/forms/${formId}/questions`);
       console.log('[FillForm] Questions loaded:', questionsResponse.data?.length || 0);
       setQuestions(questionsResponse.data || []);
+
+      // Check if user has already submitted this form
+      try {
+        const myFormsRes = await api.get(`/responses/my-forms?employee_id=${user?.employee_id}&role=${user?.role}`);
+        const existingForm = (myFormsRes.data || []).find((f: any) => 
+          f.form?.form_id === formId && f.has_responded
+        );
+        
+        if (existingForm) {
+          console.log('[FillForm] User already submitted this form, status:', existingForm.response_status);
+          setAlreadySubmitted(true);
+          setExistingResponse({
+            status: existingForm.response_status,
+            submitted_at: existingForm.submitted_at,
+            response_id: existingForm.response_id
+          });
+          showMessage('warning', 'You have already submitted this form', false);
+        }
+      } catch (e) {
+        console.log('[FillForm] Could not check existing submissions');
+      }
 
       // Initialize answers
       const initialAnswers: Record<string, any> = {};
@@ -241,6 +265,89 @@ export default function FillForm() {
             <Text style={styles.backBtnText}>Go Back</Text>
           </TouchableOpacity>
         </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Show progress view for already submitted forms
+  if (alreadySubmitted && existingResponse) {
+    const getProgressSteps = () => {
+      const status = existingResponse.status;
+      const steps = [
+        { label: 'Submitted', completed: true, icon: '✓' },
+        { label: 'Manager Review', completed: status !== 'pending_manager_review' && status !== 'pending', icon: status === 'pending_manager_review' ? '⏳' : '✓' },
+        { label: 'Director Review', completed: status === 'pending_coo_review' || status === 'approved', icon: status === 'pending_director_review' ? '⏳' : (status === 'pending_coo_review' || status === 'approved' ? '✓' : '○') },
+        { label: 'Final Approval', completed: status === 'approved', icon: status === 'approved' ? '✓' : (status === 'pending_coo_review' ? '⏳' : '○') },
+      ];
+      return steps;
+    };
+
+    const getStatusMessage = () => {
+      switch (existingResponse.status) {
+        case 'pending_manager_review': return 'Your assessment is being reviewed by your Manager';
+        case 'pending_director_review': return 'Your assessment is being reviewed by the Director';
+        case 'pending_coo_review': return 'Your assessment is awaiting final COO approval';
+        case 'approved': return 'Your assessment has been approved!';
+        default: return 'Your assessment is in progress';
+      }
+    };
+
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={handleBack} style={styles.backButton}>
+            <Text style={{ fontSize: 24, color: Colors.primary }}>←</Text>
+          </TouchableOpacity>
+          <View style={styles.headerInfo}>
+            <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
+            <Text style={styles.headerSubtitle}>Assessment Progress</Text>
+          </View>
+        </View>
+
+        <ScrollView style={{ flex: 1, padding: 16 }}>
+          {/* Status Card */}
+          <View style={{ backgroundColor: existingResponse.status === 'approved' ? '#D1FAE5' : '#FEF3C7', padding: 20, borderRadius: 12, marginBottom: 24 }}>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: existingResponse.status === 'approved' ? '#10B981' : '#F59E0B', marginBottom: 8 }}>
+              {existingResponse.status === 'approved' ? '✓ Assessment Completed' : '⏳ Assessment In Progress'}
+            </Text>
+            <Text style={{ fontSize: 14, color: '#666', lineHeight: 20 }}>
+              {getStatusMessage()}
+            </Text>
+          </View>
+
+          {/* Progress Steps */}
+          <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 16, color: Colors.text }}>Progress Timeline</Text>
+          <View style={{ backgroundColor: Colors.white, borderRadius: 12, padding: 16 }}>
+            {getProgressSteps().map((step, index) => (
+              <View key={index} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: index < 3 ? 20 : 0 }}>
+                <View style={{ 
+                  width: 32, height: 32, borderRadius: 16, 
+                  backgroundColor: step.completed ? '#10B981' : (step.icon === '⏳' ? '#F59E0B' : '#E5E7EB'),
+                  justifyContent: 'center', alignItems: 'center', marginRight: 12
+                }}>
+                  <Text style={{ color: Colors.white, fontWeight: '700' }}>{step.icon}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '600', color: step.completed ? '#10B981' : (step.icon === '⏳' ? '#F59E0B' : '#9CA3AF') }}>
+                    {step.label}
+                  </Text>
+                </View>
+                {index < 3 && (
+                  <View style={{ position: 'absolute', left: 15, top: 32, width: 2, height: 20, backgroundColor: step.completed ? '#10B981' : '#E5E7EB' }} />
+                )}
+              </View>
+            ))}
+          </View>
+
+          {/* Info */}
+          <View style={{ marginTop: 24, padding: 16, backgroundColor: '#F3F4F6', borderRadius: 8 }}>
+            <Text style={{ fontSize: 12, color: '#6B7280', textAlign: 'center' }}>
+              You have already submitted this form. You cannot submit again.
+            </Text>
+          </View>
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -907,9 +1014,6 @@ const styles = StyleSheet.create({
   },
   successText: {
     color: Colors.success,
-  },
-  errorText: {
-    color: Colors.error,
   },
   warningText: {
     color: '#F57C00',

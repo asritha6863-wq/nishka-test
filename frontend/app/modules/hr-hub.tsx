@@ -778,30 +778,76 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
     );
   }
 
-  const pendingForms = forms.filter(f => f.status === 'pending' || f.status === 'assigned');
-  const submittedForms = forms.filter(f => f.status === 'submitted' || f.status === 'completed');
-  const reviewForms = forms.filter(f => f.status === 'pending_review');
+  const pendingForms = forms.filter(f => !f.status || f.status === 'pending' || f.status === 'assigned');
+  const inProgressForms = forms.filter(f => f.status?.startsWith('pending_') && f.status !== 'pending');
+  const completedForms = forms.filter(f => f.status === 'approved' || f.status === 'completed' || f.status === 'submitted');
   
   // Debug log
   console.log('MyForms loaded:', forms.length, 'total');
-  console.log('Pending:', pendingForms.length, 'Submitted:', submittedForms.length, 'Review:', reviewForms.length);
-  if (forms.length > 0) {
-    console.log('First form:', JSON.stringify(forms[0]));
-  }
+  console.log('Pending:', pendingForms.length, 'In Progress:', inProgressForms.length, 'Completed:', completedForms.length);
 
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'pending':
       case 'assigned':
-        return '#F59E0B';
-      case 'submitted':
+        return '#F59E0B'; // Orange - needs action
+      case 'pending_manager_review':
+        return '#3B82F6'; // Blue - with manager
+      case 'pending_director_review':
+        return '#8B5CF6'; // Purple - with director
+      case 'pending_coo_review':
+        return '#EC4899'; // Pink - with COO
+      case 'approved':
       case 'completed':
-        return '#10B981';
-      case 'pending_review':
-        return '#3B82F6';
+        return '#10B981'; // Green - done
+      case 'submitted':
+        return '#06B6D4'; // Cyan - submitted
       default:
         return Colors.textSecondary;
     }
+  };
+
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case 'pending':
+      case 'assigned':
+        return 'Pending';
+      case 'pending_manager_review':
+        return 'With Manager';
+      case 'pending_director_review':
+        return 'With Director';
+      case 'pending_coo_review':
+        return 'With COO';
+      case 'approved':
+        return 'Approved';
+      case 'completed':
+        return 'Completed';
+      case 'submitted':
+        return 'Submitted';
+      default:
+        return status || 'Pending';
+    }
+  };
+
+  const getButtonLabel = (status: string) => {
+    switch (status) {
+      case 'pending':
+      case 'assigned':
+        return 'Fill Form';
+      case 'pending_manager_review':
+      case 'pending_director_review':
+      case 'pending_coo_review':
+        return 'View Progress';
+      case 'approved':
+      case 'completed':
+        return 'View Result';
+      default:
+        return 'View';
+    }
+  };
+
+  const canFillForm = (status: string) => {
+    return status === 'pending' || status === 'assigned' || !status;
   };
 
   return (
@@ -810,27 +856,28 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
       <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
         <View style={{ flex: 1, backgroundColor: '#FEF3C7', padding: 14, borderRadius: 10, alignItems: 'center' }}>
           <Text style={{ fontSize: 22, fontWeight: '700', color: '#F59E0B' }}>{pendingForms.length}</Text>
-          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Pending</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>To Fill</Text>
         </View>
-        <View style={{ flex: 1, backgroundColor: '#DBEAFE', padding: 14, borderRadius: 10, alignItems: 'center' }}>
-          <Text style={{ fontSize: 22, fontWeight: '700', color: '#3B82F6' }}>{reviewForms.length}</Text>
+        <View style={{ flex: 1, backgroundColor: '#EDE9FE', padding: 14, borderRadius: 10, alignItems: 'center' }}>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: '#8B5CF6' }}>{inProgressForms.length}</Text>
           <Text style={{ fontSize: 11, color: Colors.textSecondary }}>In Review</Text>
         </View>
         <View style={{ flex: 1, backgroundColor: '#D1FAE5', padding: 14, borderRadius: 10, alignItems: 'center' }}>
-          <Text style={{ fontSize: 22, fontWeight: '700', color: '#10B981' }}>{submittedForms.length}</Text>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: '#10B981' }}>{completedForms.length}</Text>
           <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Completed</Text>
         </View>
       </View>
 
-      {/* ALL Forms - Debug View */}
-      {forms.length > 0 ? (
+      {/* Pending Forms - Need to Fill */}
+      {pendingForms.length > 0 && (
         <>
-          <Text style={styles.sectionHeader}>Your Assessment Forms ({forms.length})</Text>
-          {forms.map((form: any, index: number) => (
+          <Text style={styles.sectionHeader}>Forms to Fill ({pendingForms.length})</Text>
+          {pendingForms.map((form: any, index: number) => (
             <TouchableOpacity
               key={form.form_id || index}
               style={styles.listCard}
-              onPress={() => router.push(`/fill-form?form_id=${form.form_id}&response_id=${form.response_id}`)}
+              onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
+              data-testid={`pending-form-${form.form_id}`}
             >
               <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
                 <Ionicons name="document-text" size={20} color={getStatusColor(form.status)} />
@@ -838,21 +885,82 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
               <View style={styles.listCardContent}>
                 <Text style={styles.listCardTitle}>{form.title}</Text>
                 <Text style={styles.listCardSubtitle}>
-                  {form.form_type?.toUpperCase()} • Status: {form.status}
+                  {form.form_type?.toUpperCase()} • {getStatusLabel(form.status)}
                 </Text>
               </View>
               <TouchableOpacity 
                 style={{ backgroundColor: getStatusColor(form.status), paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
                 onPress={() => router.push(`/fill-form?form_id=${form.form_id}`)}
               >
-                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>
-                  {form.status === 'pending' ? 'Fill Form' : 'View'}
-                </Text>
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Fill Form</Text>
               </TouchableOpacity>
             </TouchableOpacity>
           ))}
         </>
-      ) : (
+      )}
+
+      {/* In Progress Forms - Submitted, Under Review */}
+      {inProgressForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Under Review ({inProgressForms.length})</Text>
+          {inProgressForms.map((form: any, index: number) => (
+            <View
+              key={form.form_id || index}
+              style={styles.listCard}
+              data-testid={`inprogress-form-${form.form_id}`}
+            >
+              <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                <Ionicons name="time" size={20} color={getStatusColor(form.status)} />
+              </View>
+              <View style={styles.listCardContent}>
+                <Text style={styles.listCardTitle}>{form.title}</Text>
+                <Text style={styles.listCardSubtitle}>
+                  {form.form_type?.toUpperCase()} • {getStatusLabel(form.status)}
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: getStatusColor(form.status), marginRight: 6 }} />
+                  <Text style={{ fontSize: 11, color: getStatusColor(form.status), fontWeight: '600' }}>
+                    {getStatusLabel(form.status)}
+                  </Text>
+                </View>
+              </View>
+              <View style={{ backgroundColor: getStatusColor(form.status) + '20', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
+                <Text style={{ color: getStatusColor(form.status), fontSize: 11, fontWeight: '600' }}>Submitted</Text>
+              </View>
+            </View>
+          ))}
+        </>
+      )}
+
+      {/* Completed Forms */}
+      {completedForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Completed ({completedForms.length})</Text>
+          {completedForms.map((form: any, index: number) => (
+            <View
+              key={form.form_id || index}
+              style={styles.listCard}
+              data-testid={`completed-form-${form.form_id}`}
+            >
+              <View style={[styles.listCardIcon, { backgroundColor: getStatusColor(form.status) + '20' }]}>
+                <Ionicons name="checkmark-circle" size={20} color={getStatusColor(form.status)} />
+              </View>
+              <View style={styles.listCardContent}>
+                <Text style={styles.listCardTitle}>{form.title}</Text>
+                <Text style={styles.listCardSubtitle}>
+                  {form.form_type?.toUpperCase()} • {getStatusLabel(form.status)}
+                </Text>
+              </View>
+              <View style={{ backgroundColor: '#D1FAE5', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
+                <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '600' }}>✓ Done</Text>
+              </View>
+            </View>
+          ))}
+        </>
+      )}
+
+      {/* Empty State */}
+      {forms.length === 0 && (
         <View style={styles.emptyState}>
           <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
           <Text style={styles.emptyText}>No forms assigned</Text>
