@@ -6,7 +6,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', os.environ.get('REACT_APP_BACKEND_URL', 'https://business-ops-23.preview.emergentagent.com'))
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', os.environ.get('REACT_APP_BACKEND_URL', 'https://employee-assess-1.preview.emergentagent.com'))
 if BASE_URL:
     BASE_URL = BASE_URL.rstrip('/')
 

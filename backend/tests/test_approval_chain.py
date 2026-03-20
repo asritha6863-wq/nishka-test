@@ -8,7 +8,7 @@ import os
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 if not BASE_URL:
-    BASE_URL = "https://business-ops-23.preview.emergentagent.com"
+    BASE_URL = "https://employee-assess-1.preview.emergentagent.com"
 
 class TestApprovalChainAPI:
     """Test Approval Chain feature in User API"""

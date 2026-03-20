@@ -713,42 +713,58 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
 const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string }> = ({ router, userId, userRole }) => {
   const [forms, setForms] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    console.log('MyFormsContent: useEffect triggered, userId:', userId, 'userRole:', userRole);
-    loadMyForms();
-  }, [userId, userRole]);
-
-  const loadMyForms = async () => {
-    if (!userId || !userRole) return;
-    try {
-      const response = await api.get(`/responses/my-forms?employee_id=${userId}&role=${userRole}`);
-      // Transform the data to flatten form details
-      const transformedForms = (response.data || []).map((item: any) => {
-        // Determine status based on has_responded and response_status
-        let status = 'pending';
-        if (item.has_responded) {
-          status = item.response_status || 'submitted';
-        }
+    const loadMyForms = async () => {
+      if (!userId || !userRole) {
+        setLoading(false);
+        return;
+      }
+      
+      setLoading(true);
+      setError(null);
+      console.log(`[MyForms] Loading forms for userId=${userId}, role=${userRole}`);
+      try {
+        const response = await api.get(`/responses/my-forms?employee_id=${userId}&role=${userRole}`);
+        console.log(`[MyForms] API returned ${response.data?.length || 0} items`);
         
-        return {
-          form_id: item.form?.form_id || item.assignment?.form_id,
-          response_id: item.response_id,
-          title: item.form?.title || 'Untitled Form',
-          form_type: item.form?.form_type || 'assessment',
-          status: status,
-          end_date: item.assignment?.end_date,
-          submitted_at: item.submitted_at,
-          current_reviewer: item.current_reviewer,
-        };
-      });
-      setForms(transformedForms);
-    } catch (error) {
-      console.error('Error loading my forms:', error);
-    } finally {
+        // Transform the data to flatten form details
+        const transformedForms = (response.data || []).map((item: any) => {
+          // Determine status based on has_responded and response_status
+          let status = 'pending';
+          if (item.has_responded) {
+            status = item.response_status || 'submitted';
+          }
+          
+          return {
+            form_id: item.form?.form_id || item.assignment?.form_id,
+            response_id: item.response_id,
+            title: item.form?.title || 'Untitled Form',
+            form_type: item.form?.form_type || 'assessment',
+            status: status,
+            end_date: item.assignment?.end_date,
+            submitted_at: item.submitted_at,
+            current_reviewer: item.current_reviewer,
+          };
+        });
+        console.log(`[MyForms] Transformed forms:`, transformedForms.length, 'items');
+        setForms(transformedForms);
+      } catch (err: any) {
+        console.error('[MyForms] Error loading my forms:', err);
+        setError(err.message || 'Failed to load forms');
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    if (userId && userRole) {
+      loadMyForms();
+    } else {
+      console.log(`[MyForms] No userId (${userId}) or userRole (${userRole}), skipping load`);
       setLoading(false);
     }
-  };
+  }, [userId, userRole]);
 
   if (loading) {
     return (
