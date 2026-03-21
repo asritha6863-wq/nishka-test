@@ -241,10 +241,19 @@ export default function FillForm() {
       const result = await api.post('/responses', responseData);
       console.log('[FillForm] Submission successful:', result.data);
       
-      // Show success message and navigate back after a brief delay
+      // Update local state to show submitted status immediately
+      setAlreadySubmitted(true);
+      setExistingResponse({
+        status: nextStatus,
+        submitted_at: new Date().toISOString(),
+        response_id: result.data?.response_id
+      });
+      
+      // Show success message and navigate back with refresh
       showMessage('success', 'Assessment submitted successfully!', false);
       setTimeout(() => {
-        router.back();
+        // Navigate to HR Hub with refresh param to force data reload
+        router.replace('/modules/hr-hub?refresh=' + Date.now());
       }, 1500);
     } catch (error: any) {
       console.error('[FillForm] Error submitting form:', error);

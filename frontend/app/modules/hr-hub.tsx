@@ -9,7 +9,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
@@ -45,6 +45,7 @@ interface DashboardData {
 
 export default function HRHubPage() {
   const router = useRouter();
+  const params = useLocalSearchParams();
   const { user, isLoading: authLoading } = useAuthStore();
   // Set initial tab based on user role
   const getInitialTab = (role: string) => {
@@ -58,6 +59,7 @@ export default function HRHubPage() {
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [employees, setEmployees] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -69,9 +71,23 @@ export default function HRHubPage() {
   // Set initial tab when user loads
   useEffect(() => {
     if (user?.role) {
-      setActiveTab(getInitialTab(user.role));
+      // If coming from form submission, go to my-forms tab
+      if (params.refresh) {
+        setActiveTab('my-forms');
+      } else {
+        setActiveTab(getInitialTab(user.role));
+      }
     }
-  }, [user?.role]);
+  }, [user?.role, params.refresh]);
+
+  // Listen for refresh parameter to reload data
+  useEffect(() => {
+    if (params.refresh && user) {
+      console.log('[HRHub] Refresh triggered, reloading data...');
+      setRefreshKey(prev => prev + 1);
+      loadData();
+    }
+  }, [params.refresh]);
 
   useEffect(() => {
     if (!authLoading && user) {
@@ -126,7 +142,7 @@ export default function HRHubPage() {
       case 'forms':
         return <FormsContent router={router} />;
       case 'my-forms':
-        return <MyFormsContent router={router} userId={user?.employee_id} userRole={user?.role} />;
+        return <MyFormsContent router={router} userId={user?.employee_id} userRole={user?.role} refreshKey={refreshKey} />;
       case 'team-reviews':
         return <TeamReviewsContent router={router} userId={user?.employee_id} userRole={user?.role} />;
       case 'appraisals':
@@ -714,7 +730,7 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
 };
 
 // ==================== My Forms Content (for employees/managers/directors) ====================
-const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string }> = ({ router, userId, userRole }) => {
+const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string; refreshKey?: number }> = ({ router, userId, userRole, refreshKey }) => {
   const [forms, setForms] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -728,7 +744,7 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
       
       setLoading(true);
       setError(null);
-      console.log(`[MyForms] Loading forms for userId=${userId}, role=${userRole}`);
+      console.log(`[MyForms] Loading forms for userId=${userId}, role=${userRole}, refreshKey=${refreshKey}`);
       try {
         const response = await api.get(`/responses/my-forms?employee_id=${userId}&role=${userRole}`);
         console.log(`[MyForms] API returned ${response.data?.length || 0} items`);
@@ -768,7 +784,7 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
       console.log(`[MyForms] No userId (${userId}) or userRole (${userRole}), skipping load`);
       setLoading(false);
     }
-  }, [userId, userRole]);
+  }, [userId, userRole, refreshKey]);
 
   if (loading) {
     return (
