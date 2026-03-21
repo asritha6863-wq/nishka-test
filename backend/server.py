@@ -4056,15 +4056,35 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     return User(**updated)
 
 @api_router.delete("/users/{employee_id}")
-async def delete_user(employee_id: str, requested_by: Optional[str] = None):
+async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
+    """Deactivate a user (soft delete - sets is_active to false)"""
     # Enforce RBAC permission if requested_by is provided
     if requested_by:
-        await verify_permission(requested_by, "employees", "delete")
+        await verify_permission(requested_by, "employees", "update")  # Changed from delete to update
     
-    result = await db.users.delete_one({"employee_id": employee_id})
-    if result.deleted_count == 0:
+    # Soft delete - set is_active to false instead of deleting
+    result = await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"is_active": False, "deactivated_at": datetime.utcnow().isoformat()}}
+    )
+    if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"message": "User deleted successfully"}
+    return {"message": "User deactivated successfully"}
+
+@api_router.post("/users/{employee_id}/reactivate")
+async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):
+    """Reactivate a previously deactivated user"""
+    # Enforce RBAC permission if requested_by is provided
+    if requested_by:
+        await verify_permission(requested_by, "employees", "update")
+    
+    result = await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"is_active": True}, "$unset": {"deactivated_at": ""}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": "User reactivated successfully"}
 
 # ============ Password Management APIs ============
 

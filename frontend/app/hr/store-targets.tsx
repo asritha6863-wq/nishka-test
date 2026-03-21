@@ -158,7 +158,7 @@ export default function StoreTargets() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
           <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Store Targets</Text>
+        <Text style={styles.headerTitle}>Branch Performance Targets</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -171,8 +171,15 @@ export default function StoreTargets() {
       )}
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        {/* Explanation */}
+        <View style={styles.infoBox}>
+          <Text style={styles.infoText}>
+            Set monthly sales/performance targets for each branch. Select a published assessment form first, then enter target values for each branch.
+          </Text>
+        </View>
+
         {/* Form Selector */}
-        <Text style={styles.sectionTitle}>Select Published Form</Text>
+        <Text style={styles.sectionTitle}>Select Assessment Form</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.formPicker}>
           {forms.map((f) => (
             <TouchableOpacity
@@ -417,4 +424,13 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: 12 },
   emptySubtitle: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, maxWidth: 280 },
   emptyText: { fontSize: 13, color: Colors.textSecondary, paddingVertical: 8 },
+  infoBox: {
+    backgroundColor: Colors.primary + '10',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 16,
+    borderLeftWidth: 3,
+    borderLeftColor: Colors.primary,
+  },
+  infoText: { fontSize: 13, color: Colors.textSecondary, lineHeight: 18 },
 });

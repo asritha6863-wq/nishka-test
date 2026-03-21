@@ -577,8 +577,9 @@ export default function ManageUsers() {
               <TouchableOpacity
                 style={[styles.actionBtn, styles.actionBtnDanger]}
                 onPress={() => handleDeactivateUser(user)}
+                data-testid={`deactivate-btn-${user.employee_id}`}
               >
-                <Text style={{ fontSize: 18 }}>🗑️</Text>
+                <Ionicons name="person-remove-outline" size={18} color="#ef4444" />
               </TouchableOpacity>
             </View>
           </TouchableOpacity>
