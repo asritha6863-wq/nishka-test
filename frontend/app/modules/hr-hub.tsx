@@ -18,13 +18,21 @@ import { api } from '../../services/api';
 // Sub-tabs for HR Hub - Role-based access
 const getHRTabs = (userRole: string) => {
   const allTabs = [
-    { key: 'overview', label: 'Overview', icon: 'grid-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director'] },
-    { key: 'employees', label: 'Employees', icon: 'people-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director', 'manager'] },
-    { key: 'forms', label: 'Forms', icon: 'document-text-outline', roles: ['hr', 'coo', 'superadmin', 'chairman', 'director', 'manager'] },
+    // Overview - HR, COO, Superadmin only
+    { key: 'overview', label: 'Overview', icon: 'grid-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+    // Employees - HR, COO, Superadmin only (not managers/directors)
+    { key: 'employees', label: 'Employees', icon: 'people-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+    // Forms - HR, COO, Superadmin can manage; Directors/Managers can only view
+    { key: 'forms', label: 'Forms', icon: 'document-text-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+    // My Forms - Everyone except HR/COO/Superadmin fills their own assessments
     { key: 'my-forms', label: 'My Forms', icon: 'document-outline', roles: ['employee', 'manager', 'director'] },
+    // Team Reviews - Managers/Directors review their team's submissions
     { key: 'team-reviews', label: 'Team Reviews', icon: 'checkmark-done-outline', roles: ['manager', 'director', 'coo', 'chairman'] },
+    // Appraisals - HR management only
     { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+    // Attendance - HR management only
     { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
+    // Departments - HR management only
     { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
   ];
   
