@@ -1735,6 +1735,66 @@ async def check_permission(employee_id: str, module: str, action: str):
         "allowed_actions": module_perms
     }
 
+# ============ Permission Enforcement Helper ============
+
+async def verify_permission(employee_id: str, module: str, action: str) -> bool:
+    """
+    Verify if an employee has permission to perform an action on a module.
+    Returns True if permitted, raises HTTPException if not.
+    Used as a helper function in endpoints that need permission enforcement.
+    """
+    # Get user's role
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    
+    role = user.get("role", "employee")
+    
+    # SuperAdmin always has full access
+    if role == "superadmin":
+        return True
+    
+    # Get role's permissions
+    saved = await db.rbac_permissions.find_one({"role": role})
+    
+    if saved and saved.get("permissions"):
+        perms = saved.get("permissions")
+    else:
+        perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    
+    module_perms = perms.get(module, [])
+    has_permission = action in module_perms
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=403, 
+            detail=f"Permission denied: {role} cannot {action} {module}"
+        )
+    
+    return True
+
+async def get_user_permissions(employee_id: str, module: str) -> list:
+    """Get list of allowed actions for a user on a specific module"""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        return []
+    
+    role = user.get("role", "employee")
+    
+    # SuperAdmin has all permissions
+    if role == "superadmin":
+        return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+    
+    # Get role's permissions
+    saved = await db.rbac_permissions.find_one({"role": role})
+    
+    if saved and saved.get("permissions"):
+        perms = saved.get("permissions")
+    else:
+        perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    
+    return perms.get(module, [])
+
 # ============ Scheme Incentive Routes ============
 
 def calculate_scheme_incentive_status(record: dict) -> dict:
@@ -3234,10 +3294,9 @@ async def list_departments(include_inactive: bool = False):
 
 @api_router.post("/departments", response_model=Department)
 async def create_department(data: DepartmentCreate, created_by: str):
-    # Only HR can manage departments (controlled by HR)
-    hr_user = await db.users.find_one({"employee_id": created_by})
-    if not hr_user or hr_user.get("role") != "hr":
-        raise HTTPException(status_code=403, detail="Only HR can manage departments")
+    # Use RBAC permission system
+    await verify_permission(created_by, "departments", "add")
+    
     name = data.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Department name is required")
@@ -3483,7 +3542,11 @@ async def _validate_user_hierarchy(user_dict: Dict[str, Any]):
 
 # User Routes
 @api_router.post("/users", response_model=User)
-async def create_user(user_data: UserCreate):
+async def create_user(user_data: UserCreate, requested_by: Optional[str] = None):
+    # Enforce RBAC permission if requested_by is provided
+    if requested_by:
+        await verify_permission(requested_by, "employees", "add")
+    
     existing_user = await db.users.find_one({"employee_id": user_data.employee_id})
     if existing_user:
         raise HTTPException(status_code=400, detail="Employee ID already exists")
@@ -3504,8 +3567,12 @@ async def create_user(user_data: UserCreate):
     return User(**user_dict)
 
 @api_router.post("/employees/full")
-async def create_employee_full(employee_data: EmployeeCreateFull):
+async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: Optional[str] = None):
     """Create an employee with full personal, employment, and salary details"""
+    # Enforce RBAC permission if requested_by is provided
+    if requested_by:
+        await verify_permission(requested_by, "employees", "add")
+    
     existing_user = await db.users.find_one({"employee_id": employee_data.employee_id})
     if existing_user:
         raise HTTPException(status_code=400, detail="Employee ID already exists")
@@ -3951,7 +4018,11 @@ async def get_user(employee_id: str):
     return User(**user)
 
 @api_router.put("/users/{employee_id}")
-async def update_user(employee_id: str, update_data: UserUpdate):
+async def update_user(employee_id: str, update_data: UserUpdate, requested_by: Optional[str] = None):
+    # Enforce RBAC permission if requested_by is provided
+    if requested_by:
+        await verify_permission(requested_by, "employees", "update")
+    
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
 
     existing = await db.users.find_one({"employee_id": employee_id})
@@ -3985,7 +4056,11 @@ async def update_user(employee_id: str, update_data: UserUpdate):
     return User(**updated)
 
 @api_router.delete("/users/{employee_id}")
-async def delete_user(employee_id: str):
+async def delete_user(employee_id: str, requested_by: Optional[str] = None):
+    # Enforce RBAC permission if requested_by is provided
+    if requested_by:
+        await verify_permission(requested_by, "employees", "delete")
+    
     result = await db.users.delete_one({"employee_id": employee_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
@@ -4160,6 +4235,9 @@ async def get_director_team(director_id: str):
 # Form Routes
 @api_router.post("/forms", response_model=Form)
 async def create_form(form_data: FormCreate, created_by: str):
+    # Enforce RBAC permission
+    await verify_permission(created_by, "forms", "add")
+    
     form_dict = form_data.dict()
     form_dict["form_id"] = str(uuid.uuid4())
     form_dict["created_by"] = created_by
@@ -4232,7 +4310,11 @@ async def get_form(form_id: str):
     return Form(**form)
 
 @api_router.put("/forms/{form_id}")
-async def update_form(form_id: str, update_data: FormUpdate):
+async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optional[str] = None):
+    # Enforce RBAC permission if updated_by is provided
+    if updated_by:
+        await verify_permission(updated_by, "forms", "update")
+    
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     
     result = await db.forms.update_one(
@@ -4249,7 +4331,11 @@ async def update_form(form_id: str, update_data: FormUpdate):
     return Form(**updated)
 
 @api_router.delete("/forms/{form_id}")
-async def delete_form(form_id: str):
+async def delete_form(form_id: str, deleted_by: Optional[str] = None):
+    # Enforce RBAC permission if deleted_by is provided
+    if deleted_by:
+        await verify_permission(deleted_by, "forms", "delete")
+    
     # Delete the form
     result = await db.forms.delete_one({"form_id": form_id})
     if result.deleted_count == 0:

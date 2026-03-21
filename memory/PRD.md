@@ -561,6 +561,20 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
   - `custom_roles` collection: Custom role definitions
   - `rbac_permissions` collection: Persisted permission overrides
 
+- [x] **Real-Time Permission Enforcement** (NEW - March 21, 2026):
+  - `verify_permission(employee_id, module, action)` helper function in backend
+  - Enforced on critical endpoints:
+    - `POST /api/users` - requires `employees.add` permission
+    - `POST /api/employees/full` - requires `employees.add` permission
+    - `PUT /api/users/{id}` - requires `employees.update` permission
+    - `DELETE /api/users/{id}` - requires `employees.delete` permission
+    - `POST /api/forms` - requires `forms.add` permission
+    - `PUT /api/forms/{id}` - requires `forms.update` permission
+    - `DELETE /api/forms/{id}` - requires `forms.delete` permission
+    - `POST /api/departments` - requires `departments.add` permission
+  - Unauthorized requests return: `403 Permission denied: {role} cannot {action} {module}`
+  - SuperAdmin always has full access (bypasses all checks)
+
 ## Dashboard Features (Already Implemented)
 - ✅ **Bar Charts** - Sales bar charts for Employee, Manager, Director, COO dashboards
 - ✅ **Store Ranking** - "All Stores Ranking" comparison for Directors and COO/Chairman
