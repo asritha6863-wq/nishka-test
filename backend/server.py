@@ -4283,35 +4283,16 @@ async def get_my_forms(employee_id: str, role: str):
     """Get forms assigned to user based on their role"""
     current_time = datetime.utcnow()
     
-    if role == "employee":
-        # Get forms assigned to this employee
-        assignments = await db.form_assignments.find({
-            "assigned_to": employee_id,
-            "status": "active",
-            "start_date": {"$lte": current_time},
-            "end_date": {"$gte": current_time}
-        }).to_list(1000)
-    elif role == "manager":
-        # Get forms for employees under this manager
-        team = await db.users.find({"manager_id": employee_id}).to_list(1000)
-        employee_ids = [u["employee_id"] for u in team]
-        
-        assignments = await db.form_assignments.find({
-            "assigned_to": {"$in": employee_ids},
-            "status": "active"
-        }).to_list(1000)
-    elif role == "director":
-        # Get forms for employees in director's branch
-        director = await db.users.find_one({"employee_id": employee_id})
-        team = await db.users.find({"branch_id": director["branch_id"], "role": "employee"}).to_list(1000)
-        employee_ids = [u["employee_id"] for u in team]
-        
-        assignments = await db.form_assignments.find({
-            "assigned_to": {"$in": employee_ids},
-            "status": "active"
-        }).to_list(1000)
-    else:
-        assignments = []
+    # For ALL roles, get forms directly assigned to this employee
+    assignments = await db.form_assignments.find({
+        "assigned_to": employee_id,
+        "status": "active",
+        "$or": [
+            {"start_date": {"$lte": current_time}, "end_date": {"$gte": current_time}},
+            {"start_date": None},
+            {"end_date": None}
+        ]
+    }).to_list(1000)
     
     # Get form details and response status - BATCH FETCH to avoid N+1
     result = []
@@ -4332,22 +4313,19 @@ async def get_my_forms(employee_id: str, role: str):
                 form["id"] = str(form["_id"])
                 form.pop("_id")
                 
-                # Check if user has already responded
-                if role == "employee":
-                    response = await db.responses.find_one({
-                        "form_id": assignment["form_id"],
-                        "assignment_id": assignment["assignment_id"],
-                        "employee_id": employee_id,
-                        "responder_role": "employee"
-                    })
-                else:
-                    response = None
+                # Check if user has already responded for their role
+                response = await db.responses.find_one({
+                    "form_id": assignment["form_id"],
+                    "employee_id": employee_id
+                })
                 
                 result.append({
                     "form": form,
                     "assignment": assignment,
-                    "has_responded": response is not None if role == "employee" else False,
-                    "response_status": response.get("status") if response else None
+                    "has_responded": response is not None,
+                    "response_status": response.get("status") if response else None,
+                    "response_id": response.get("response_id") if response else None,
+                    "submitted_at": str(response.get("submitted_at")) if response and response.get("submitted_at") else None
                 })
     
     return result
