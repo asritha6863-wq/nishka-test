@@ -633,5 +633,5 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
 - EMP001 / test123
 
 ## URLs
-- App: https://employee-assess-1.preview.emergentagent.com
-- Web Portal: https://employee-assess-1.preview.emergentagent.com/api/portal
+- App: https://emp-assessment-hub.preview.emergentagent.com
+- Web Portal: https://emp-assessment-hub.preview.emergentagent.com/api/portal

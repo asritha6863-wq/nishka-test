@@ -350,6 +350,7 @@ export default function Login() {
               ]}
               onPress={handleLogin}
               disabled={loading || serverStatus === 'checking'}
+              data-testid="login-button"
             >
               {loading ? (
                 <ActivityIndicator color={Colors.white} />

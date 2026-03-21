@@ -15,7 +15,7 @@ const getBackendUrl = () => {
     return process.env.REACT_APP_BACKEND_URL;
   }
   // Fallback to the known preview URL
-  return 'https://employee-assess-1.preview.emergentagent.com';
+  return 'https://emp-assessment-hub.preview.emergentagent.com';
 };
 
 const BACKEND_URL = getBackendUrl();

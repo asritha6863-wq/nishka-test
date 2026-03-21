@@ -1375,6 +1375,366 @@ async def reset_role_module_permissions(role: str, reset_by: str = "system"):
         "modules": DEFAULT_MODULE_PERMISSIONS[role]
     }
 
+# ============ RBAC Roles & Permissions (Module-Level CRUD) ============
+
+# System roles that cannot be deleted
+SYSTEM_ROLES = ['superadmin', 'hr', 'coo', 'director', 'manager', 'employee', 'chairman', 'hod']
+
+# Default CRUD permissions per role for each module
+DEFAULT_RBAC_PERMISSIONS = {
+    "superadmin": {
+        "user_management": ["view", "add", "update", "delete"],
+        "roles_permissions": ["view", "add", "update", "delete"],
+        "employees": ["view", "add", "update", "delete"],
+        "departments": ["view", "add", "update", "delete"],
+        "branches": ["view", "add", "update", "delete"],
+        "attendance": ["view", "add", "update"],
+        "forms": ["view", "add", "update", "delete", "publish"],
+        "form_assignments": ["view", "add", "update", "delete"],
+        "responses": ["view", "export"],
+        "appraisals": ["view", "add", "update", "approve"],
+        "scheme_incentives": ["view", "add", "update", "approve"],
+        "incentive_reports": ["view", "export"],
+        "helpdesk": ["view", "add", "update", "assign"],
+        "sop": ["view", "add", "update", "delete"],
+        "sales_dashboard": ["view"],
+        "sales_reports": ["view", "export"],
+    },
+    "hr": {
+        "user_management": ["view", "add", "update"],
+        "roles_permissions": ["view"],
+        "employees": ["view", "add", "update", "delete"],
+        "departments": ["view", "add", "update"],
+        "branches": ["view"],
+        "attendance": ["view", "add", "update"],
+        "forms": ["view", "add", "update", "delete"],
+        "form_assignments": ["view", "add", "update", "delete"],
+        "responses": ["view", "export"],
+        "appraisals": ["view", "add", "update"],
+        "scheme_incentives": ["view", "add", "update"],
+        "incentive_reports": ["view", "export"],
+        "helpdesk": ["view", "add", "update"],
+        "sop": ["view"],
+        "sales_dashboard": [],
+        "sales_reports": [],
+    },
+    "coo": {
+        "user_management": ["view"],
+        "roles_permissions": ["view"],
+        "employees": ["view"],
+        "departments": ["view"],
+        "branches": ["view"],
+        "attendance": ["view"],
+        "forms": ["view", "approve"],
+        "form_assignments": ["view"],
+        "responses": ["view", "export"],
+        "appraisals": ["view", "approve"],
+        "scheme_incentives": ["view", "approve"],
+        "incentive_reports": ["view", "export"],
+        "helpdesk": ["view"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+        "sales_reports": ["view", "export"],
+    },
+    "chairman": {
+        "user_management": ["view"],
+        "roles_permissions": ["view"],
+        "employees": ["view"],
+        "departments": ["view"],
+        "branches": ["view"],
+        "attendance": ["view"],
+        "forms": ["view", "approve"],
+        "form_assignments": ["view"],
+        "responses": ["view", "export"],
+        "appraisals": ["view", "approve"],
+        "scheme_incentives": ["view", "approve"],
+        "incentive_reports": ["view", "export"],
+        "helpdesk": ["view"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+        "sales_reports": ["view", "export"],
+    },
+    "hod": {
+        "user_management": ["view"],
+        "employees": ["view"],
+        "departments": ["view"],
+        "branches": ["view"],
+        "attendance": ["view"],
+        "forms": ["view"],
+        "form_assignments": ["view"],
+        "responses": ["view"],
+        "appraisals": ["view"],
+        "scheme_incentives": ["view"],
+        "incentive_reports": ["view"],
+        "helpdesk": ["view", "add"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+        "sales_reports": ["view"],
+    },
+    "director": {
+        "employees": ["view"],
+        "forms": ["view"],
+        "responses": ["view"],
+        "appraisals": ["view"],
+        "scheme_incentives": ["view"],
+        "incentive_reports": ["view"],
+        "helpdesk": ["view", "add"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+        "sales_reports": ["view"],
+    },
+    "manager": {
+        "employees": ["view"],
+        "forms": ["view"],
+        "responses": ["view"],
+        "helpdesk": ["view", "add"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+    },
+    "employee": {
+        "helpdesk": ["view", "add"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+    },
+}
+
+class RoleCreate(BaseModel):
+    role_id: str
+    name: str
+    description: Optional[str] = None
+
+class RoleUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class PermissionsUpdate(BaseModel):
+    permissions: Dict[str, Dict[str, List[str]]]  # {role: {module: [permissions]}}
+
+@api_router.get("/roles")
+async def get_all_roles():
+    """Get all roles including system and custom roles"""
+    # Get saved custom roles from DB
+    saved_roles = await db.custom_roles.find({}).to_list(100)
+    saved_roles_clean = [{k: v for k, v in role.items() if k != "_id"} for role in saved_roles]
+    
+    # Build list with system roles first
+    all_roles = []
+    for role_id in SYSTEM_ROLES:
+        # Check if there's saved metadata for this system role
+        saved = next((r for r in saved_roles_clean if r.get("role_id") == role_id), None)
+        all_roles.append({
+            "role_id": role_id,
+            "name": saved.get("name") if saved else role_id.replace("_", " ").title(),
+            "description": saved.get("description") if saved else f"System role: {role_id}",
+            "is_system": True,
+            "is_active": saved.get("is_active", True) if saved else True
+        })
+    
+    # Add any custom roles
+    for role in saved_roles_clean:
+        if role.get("role_id") not in SYSTEM_ROLES:
+            all_roles.append({
+                "role_id": role.get("role_id"),
+                "name": role.get("name", role.get("role_id", "").replace("_", " ").title()),
+                "description": role.get("description", ""),
+                "is_system": False,
+                "is_active": role.get("is_active", True)
+            })
+    
+    return all_roles
+
+@api_router.post("/roles")
+async def create_custom_role(role: RoleCreate):
+    """Create a new custom role"""
+    # Check if role already exists
+    existing = await db.custom_roles.find_one({"role_id": role.role_id})
+    if existing or role.role_id in SYSTEM_ROLES:
+        raise HTTPException(status_code=400, detail="Role ID already exists")
+    
+    role_doc = {
+        "role_id": role.role_id,
+        "name": role.name,
+        "description": role.description or "",
+        "is_system": False,
+        "is_active": True,
+        "created_at": datetime.utcnow().isoformat()
+    }
+    
+    await db.custom_roles.insert_one(role_doc)
+    
+    # Initialize empty permissions for this role
+    await db.rbac_permissions.update_one(
+        {"role": role.role_id},
+        {"$set": {"role": role.role_id, "permissions": {}, "updated_at": datetime.utcnow().isoformat()}},
+        upsert=True
+    )
+    
+    return {k: v for k, v in role_doc.items() if k != "_id"}
+
+@api_router.put("/roles/{role_id}")
+async def update_role(role_id: str, update: RoleUpdate):
+    """Update role metadata (name, description, active status)"""
+    update_data = {k: v for k, v in update.dict().items() if v is not None}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No update data provided")
+    
+    update_data["updated_at"] = datetime.utcnow().isoformat()
+    
+    result = await db.custom_roles.update_one(
+        {"role_id": role_id},
+        {"$set": update_data},
+        upsert=True  # Create entry if doesn't exist (for system roles)
+    )
+    
+    return {"message": "Role updated successfully", "role_id": role_id}
+
+@api_router.delete("/roles/{role_id}")
+async def delete_role(role_id: str):
+    """Delete a custom role (system roles cannot be deleted)"""
+    if role_id in SYSTEM_ROLES:
+        raise HTTPException(status_code=403, detail="System roles cannot be deleted")
+    
+    # Delete role
+    result = await db.custom_roles.delete_one({"role_id": role_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Role not found")
+    
+    # Delete associated permissions
+    await db.rbac_permissions.delete_one({"role": role_id})
+    
+    return {"message": "Role deleted successfully", "role_id": role_id}
+
+@api_router.get("/permissions")
+async def get_all_permissions():
+    """Get all RBAC permissions for all roles"""
+    # Get saved permissions from DB
+    saved_perms = await db.rbac_permissions.find({}).to_list(100)
+    
+    # Build result with defaults for any missing roles
+    result = {}
+    all_role_ids = list(SYSTEM_ROLES)
+    
+    # Add custom roles
+    custom_roles = await db.custom_roles.find({"role_id": {"$nin": SYSTEM_ROLES}}).to_list(100)
+    all_role_ids.extend([r.get("role_id") for r in custom_roles if r.get("role_id")])
+    
+    for role_id in all_role_ids:
+        saved = next((p for p in saved_perms if p.get("role") == role_id), None)
+        if saved and saved.get("permissions"):
+            result[role_id] = saved.get("permissions")
+        else:
+            # Use default if available, otherwise empty
+            result[role_id] = DEFAULT_RBAC_PERMISSIONS.get(role_id, {})
+    
+    return result
+
+@api_router.get("/permissions/{role}")
+async def get_role_permissions(role: str):
+    """Get RBAC permissions for a specific role"""
+    # Check if role exists
+    if role not in SYSTEM_ROLES:
+        custom = await db.custom_roles.find_one({"role_id": role})
+        if not custom:
+            raise HTTPException(status_code=404, detail=f"Role not found: {role}")
+    
+    # Get saved permissions
+    saved = await db.rbac_permissions.find_one({"role": role})
+    
+    if saved and saved.get("permissions"):
+        return {"role": role, "permissions": saved.get("permissions")}
+    else:
+        # Return default permissions
+        return {"role": role, "permissions": DEFAULT_RBAC_PERMISSIONS.get(role, {})}
+
+@api_router.post("/permissions")
+async def save_all_permissions(data: PermissionsUpdate):
+    """Save RBAC permissions for all roles at once"""
+    saved_count = 0
+    
+    for role, perms in data.permissions.items():
+        await db.rbac_permissions.update_one(
+            {"role": role},
+            {"$set": {
+                "role": role,
+                "permissions": perms,
+                "updated_at": datetime.utcnow().isoformat()
+            }},
+            upsert=True
+        )
+        saved_count += 1
+    
+    return {"message": f"Permissions saved for {saved_count} roles", "saved_count": saved_count}
+
+@api_router.put("/permissions/{role}")
+async def update_role_permissions(role: str, permissions: Dict[str, List[str]]):
+    """Update RBAC permissions for a specific role"""
+    # SuperAdmin permissions cannot be modified (they always have full access)
+    if role == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be modified")
+    
+    await db.rbac_permissions.update_one(
+        {"role": role},
+        {"$set": {
+            "role": role,
+            "permissions": permissions,
+            "updated_at": datetime.utcnow().isoformat()
+        }},
+        upsert=True
+    )
+    
+    return {"message": f"Permissions updated for role: {role}", "role": role, "permissions": permissions}
+
+@api_router.post("/permissions/reset/{role}")
+async def reset_role_permissions(role: str):
+    """Reset a role's RBAC permissions to defaults"""
+    if role == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be reset")
+    
+    # Delete saved permissions (will fall back to defaults)
+    await db.rbac_permissions.delete_one({"role": role})
+    
+    default_perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    
+    return {
+        "message": f"Permissions reset to defaults for role: {role}",
+        "role": role,
+        "permissions": default_perms
+    }
+
+@api_router.get("/check-permission/{employee_id}/{module}/{action}")
+async def check_permission(employee_id: str, module: str, action: str):
+    """Check if an employee has a specific permission on a module"""
+    # Get user's role
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    role = user.get("role", "employee")
+    
+    # SuperAdmin always has full access
+    if role == "superadmin":
+        return {"has_permission": True, "role": role, "module": module, "action": action}
+    
+    # Get role's permissions
+    saved = await db.rbac_permissions.find_one({"role": role})
+    
+    if saved and saved.get("permissions"):
+        perms = saved.get("permissions")
+    else:
+        perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    
+    module_perms = perms.get(module, [])
+    has_permission = action in module_perms
+    
+    return {
+        "has_permission": has_permission,
+        "role": role,
+        "module": module,
+        "action": action,
+        "allowed_actions": module_perms
+    }
+
 # ============ Scheme Incentive Routes ============
 
 def calculate_scheme_incentive_status(record: dict) -> dict:

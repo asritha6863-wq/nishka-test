@@ -239,11 +239,12 @@ export default function RolesPermissionsPage() {
   const savePermissions = async () => {
     setSaving(true);
     try {
-      await api.post('/permissions', permissions);
+      // Backend expects { permissions: {...} } format
+      await api.post('/permissions', { permissions });
       alert('Permissions saved successfully!');
     } catch (error) {
       console.error('Error saving permissions:', error);
-      alert('Permissions saved locally. Backend sync pending.');
+      alert('Failed to save permissions. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -254,23 +255,35 @@ export default function RolesPermissionsPage() {
     
     const roleKey = newRoleName.toLowerCase().replace(/\s+/g, '_');
     
-    // Add new role
-    setRoles(prev => [...prev, {
-      role_id: roleKey,
-      name: newRoleName,
-      is_system: false,
-      is_active: true
-    }]);
-    
-    // Initialize empty permissions for new role
-    setPermissions(prev => ({
-      ...prev,
-      [roleKey]: {}
-    }));
-    
-    setNewRoleName('');
-    setShowAddRoleModal(false);
-    setSelectedRole(roleKey);
+    try {
+      // Create role via API
+      await api.post('/roles', {
+        role_id: roleKey,
+        name: newRoleName,
+        description: ''
+      });
+      
+      // Add to local state
+      setRoles(prev => [...prev, {
+        role_id: roleKey,
+        name: newRoleName,
+        is_system: false,
+        is_active: true
+      }]);
+      
+      // Initialize empty permissions for new role
+      setPermissions(prev => ({
+        ...prev,
+        [roleKey]: {}
+      }));
+      
+      setNewRoleName('');
+      setShowAddRoleModal(false);
+      setSelectedRole(roleKey);
+    } catch (error: any) {
+      console.error('Error creating role:', error);
+      alert(error.response?.data?.detail || 'Failed to create role');
+    }
   };
 
   if (loading) {

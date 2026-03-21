@@ -10,7 +10,7 @@ import sys
 from typing import Dict, List
 
 # Get backend URL from frontend .env
-BACKEND_URL = "https://employee-assess-1.preview.emergentagent.com/api"
+BACKEND_URL = "https://emp-assessment-hub.preview.emergentagent.com/api"
 
 class PendingResponsesTester:
     def __init__(self):
