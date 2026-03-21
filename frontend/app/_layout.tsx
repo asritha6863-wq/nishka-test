@@ -144,6 +144,9 @@ export default function RootLayout() {
         <Stack.Screen name="hr/form-responses" />
         <Stack.Screen name="coo/form-approvals" />
         <Stack.Screen name="director/distribute-targets" />
+        <Stack.Screen name="director/scheme-performance" />
+        <Stack.Screen name="admin/index" />
+        <Stack.Screen name="admin/roles-permissions" />
         <Stack.Screen name="modules/tickets-hub" />
         <Stack.Screen name="modules/sop-hub" />
         <Stack.Screen name="modules/hr-hub" />

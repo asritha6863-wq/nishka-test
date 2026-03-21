@@ -199,6 +199,15 @@ export default function AdminDashboard() {
       stat: null,
       statLabel: 'Import',
     },
+    {
+      title: 'Roles & Permissions',
+      description: 'Manage user roles and access permissions',
+      icon: 'shield-checkmark',
+      route: '/admin/roles-permissions',
+      color: '#607D8B',
+      stat: null,
+      statLabel: 'Access Control',
+    },
   ];
 
   return (
