@@ -527,6 +527,40 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
 1. Form weightage validation - Already comprehensive (validates Quant+Qual=100%, each category's questions sum to 100%)
 2. Score calculation at all levels needs end-to-end verification
 
+## Completed P0 Features (March 21, 2026 Session)
+
+### RBAC Roles & Permissions System (NEW - March 21, 2026)
+- [x] **Backend RBAC APIs** (14 pytest tests - all passing):
+  - `GET /api/roles` - Returns all system roles (superadmin, hr, coo, director, manager, employee, chairman, hod) + custom roles
+  - `POST /api/roles` - Create custom roles
+  - `PUT /api/roles/{role_id}` - Update role metadata
+  - `DELETE /api/roles/{role_id}` - Delete custom roles (system roles protected)
+  - `GET /api/permissions` - Get module-level CRUD permissions for all roles
+  - `GET /api/permissions/{role}` - Get permissions for specific role
+  - `POST /api/permissions` - Save permissions for multiple roles
+  - `PUT /api/permissions/{role}` - Update specific role permissions
+  - `POST /api/permissions/reset/{role}` - Reset to defaults
+  - `GET /api/check-permission/{employee_id}/{module}/{action}` - Check if user has permission
+
+- [x] **Frontend Roles & Permissions Page** (`/admin/roles-permissions.tsx`):
+  - Two-tab interface: Roles list | Permissions matrix
+  - Role selector pills (Superadmin, HR, COO, Director, Manager, Employee, Chairman, HOD)
+  - 6 module categories: Administration, HR Management, Assessment & Forms, Incentives, Support, Sales
+  - 16 modules with granular CRUD toggles (View, Add, Update, Delete, Export, Approve, Publish, Assign)
+  - "Add New Role" modal for custom role creation
+  - Save button persists changes to MongoDB
+
+- [x] **Permission Defaults by Role**:
+  - SuperAdmin: Full access to all modules (cannot be modified)
+  - HR: Full CRUD on employees, forms, appraisals; View-only on roles & permissions
+  - COO/Chairman: View + Approve on forms, appraisals, incentives
+  - Director/Manager: Limited view access to assigned modules
+  - Employee: View + Add on helpdesk and SOPs only
+
+- [x] **Data Storage**:
+  - `custom_roles` collection: Custom role definitions
+  - `rbac_permissions` collection: Persisted permission overrides
+
 ## Dashboard Features (Already Implemented)
 - ✅ **Bar Charts** - Sales bar charts for Employee, Manager, Director, COO dashboards
 - ✅ **Store Ranking** - "All Stores Ranking" comparison for Directors and COO/Chairman
