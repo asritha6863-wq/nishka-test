@@ -74,13 +74,13 @@ const PLATFORM_MODULES = [
   },
   { 
     key: 'sales', 
-    icon: 'trending-up-outline', 
-    title: 'Sales Dashboard', 
-    description: 'Track sales & performance metrics',
+    icon: 'bar-chart-outline', 
+    title: 'Form Scores', 
+    description: 'View employee form scores by branch',
     color: '#4CAF50', 
     bgGradient: ['#4CAF50', '#81C784'],
     route: '/hr/score-dashboard', 
-    roles: ['all'],
+    roles: ['hr', 'superadmin', 'coo', 'chairman', 'director'],
     priority: 5
   },
   { 

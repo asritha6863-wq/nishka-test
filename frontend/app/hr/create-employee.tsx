@@ -148,6 +148,10 @@ interface FormData {
   probation_months: string;
   manager_id: string;
   director_id: string;
+  hod_id: string;
+  reviewer_1: string;
+  reviewer_2: string;
+  reviewer_3: string;
   shift: string;
   work_schedule: string;
   
@@ -252,6 +256,10 @@ const initialFormData: FormData = {
   probation_months: '3',
   manager_id: '',
   director_id: '',
+  hod_id: '',
+  reviewer_1: '',
+  reviewer_2: '',
+  reviewer_3: '',
   shift: '',
   work_schedule: '6-day',
   // Salary
@@ -355,6 +363,8 @@ export default function CreateEmployeePage() {
   const [designations, setDesignations] = useState<string[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
   const [directors, setDirectors] = useState<any[]>([]);
+  const [hods, setHods] = useState<any[]>([]);
+  const [allUsers, setAllUsers] = useState<any[]>([]);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -370,12 +380,14 @@ export default function CreateEmployeePage() {
 
   const loadDropdownData = async () => {
     try {
-      const [branchRes, deptRes, desigRes, mgrRes, dirRes] = await Promise.all([
+      const [branchRes, deptRes, desigRes, mgrRes, dirRes, hodRes, allUsersRes] = await Promise.all([
         api.get('/branches'),
         api.get('/departments'),
         api.get('/designations'),
         api.get('/users?role=manager'),
         api.get('/users?role=director'),
+        api.get('/users?role=hod'),
+        api.get('/users'),
       ]);
       setBranches(branchRes.data || []);
       setDepartments(deptRes.data || []);
@@ -384,11 +396,63 @@ export default function CreateEmployeePage() {
       setDesignations(Array.isArray(desigData) ? desigData : []);
       setManagers(mgrRes.data || []);
       setDirectors(dirRes.data || []);
+      setHods(hodRes.data || []);
+      setAllUsers(allUsersRes.data || []);
     } catch (error) {
       console.error('Error loading dropdown data:', error);
     } finally {
       setLoading(false);
     }
+  };
+
+  // Auto-fill approval chain based on branch selection
+  const autoFillApprovalChain = () => {
+    if (!formData.branch_id) {
+      Alert.alert('No Branch', 'Please select a branch first to auto-fill the approval chain.');
+      return;
+    }
+    
+    const branch = branches.find(b => b.branch_id === formData.branch_id);
+    
+    // Find manager and director for this branch
+    let branchManager = allUsers.find(u => u.branch_id === formData.branch_id && u.role === 'manager');
+    let branchDirector = allUsers.find(u => u.branch_id === formData.branch_id && u.role === 'director');
+    
+    // If branch has explicit manager/director assigned, use those
+    if (branch?.manager_id) {
+      branchManager = allUsers.find(u => u.employee_id === branch.manager_id);
+    }
+    if (branch?.director_id) {
+      branchDirector = allUsers.find(u => u.employee_id === branch.director_id);
+    }
+    
+    // Find COO for reviewer 3
+    const coo = allUsers.find(u => u.role === 'coo');
+    
+    // Set reviewers based on employee role
+    const newReviewer1 = branchManager?.employee_id || '';
+    const newReviewer2 = branchDirector?.employee_id || '';
+    const newReviewer3 = coo?.employee_id || '';
+    
+    setFormData(prev => ({
+      ...prev,
+      manager_id: branchManager?.employee_id || '',
+      director_id: branchDirector?.employee_id || '',
+      reviewer_1: newReviewer1,
+      reviewer_2: newReviewer2,
+      reviewer_3: newReviewer3,
+    }));
+    
+    // Show confirmation
+    let message = 'Approval chain set:\n';
+    if (newReviewer1) message += `• Reviewer 1: ${branchManager?.name} (Manager)\n`;
+    if (newReviewer2) message += `• Reviewer 2: ${branchDirector?.name} (Director)\n`;
+    if (newReviewer3) message += `• Reviewer 3: ${coo?.name} (COO)`;
+    if (!newReviewer1 && !newReviewer2) {
+      message = 'Could not auto-fill: No suitable approvers found for this branch.';
+    }
+    
+    Alert.alert('Auto-Fill Complete', message);
   };
 
   const updateField = (field: keyof FormData, value: string) => {
@@ -696,6 +760,10 @@ export default function CreateEmployeePage() {
         probation_months: formData.probation_months ? parseInt(formData.probation_months) : null,
         manager_id: formData.manager_id,
         director_id: formData.director_id,
+        hod_id: formData.hod_id,
+        reviewer_1: formData.reviewer_1,
+        reviewer_2: formData.reviewer_2,
+        reviewer_3: formData.reviewer_3,
         shift: formData.shift,
         work_schedule: formData.work_schedule,
         // Salary
@@ -1082,8 +1150,19 @@ export default function CreateEmployeePage() {
       ])}
       {renderInput('Probation Period (months)', 'probation_months', { keyboardType: 'numeric' })}
       {renderPicker('Work Schedule', 'work_schedule', WORK_SCHEDULES)}
-      {renderPicker('Reporting Manager', 'manager_id', managers.map(m => ({ label: m.name, value: m.employee_id })))}
-      {renderPicker('Director', 'director_id', directors.map(d => ({ label: d.name, value: d.employee_id })))}
+      
+      <Text style={styles.subSectionTitle}>Reporting Hierarchy</Text>
+      {renderPicker('Reporting Manager', 'manager_id', managers.map(m => ({ label: `${m.name} (${m.employee_id})`, value: m.employee_id })))}
+      {renderPicker('Director', 'director_id', directors.map(d => ({ label: `${d.name} (${d.employee_id})`, value: d.employee_id })))}
+      {renderPicker('HOD (Head Office)', 'hod_id', hods.map(h => ({ label: `${h.name} (${h.employee_id})`, value: h.employee_id })))}
+      
+      <Text style={styles.subSectionTitle}>Approval Chain (Form Reviews)</Text>
+      <TouchableOpacity style={styles.autoFillButton} onPress={autoFillApprovalChain}>
+        <Text style={styles.autoFillButtonText}>⚡ Auto-Fill Based on Branch</Text>
+      </TouchableOpacity>
+      {renderPicker('Reviewer 1 (Manager Level)', 'reviewer_1', allUsers.filter(u => ['manager', 'hod'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
+      {renderPicker('Reviewer 2 (Director Level)', 'reviewer_2', allUsers.filter(u => ['director', 'coo'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
+      {renderPicker('Reviewer 3 (Executive Level)', 'reviewer_3', allUsers.filter(u => ['coo', 'chairman'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
     </View>
   );
 
@@ -1417,6 +1496,19 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
     color: Colors.primary,
+  },
+  autoFillButton: {
+    backgroundColor: '#10b981',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginBottom: 16,
+    alignItems: 'center',
+  },
+  autoFillButtonText: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 14,
   },
   footer: {
     position: 'absolute',

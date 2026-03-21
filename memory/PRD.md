@@ -575,6 +575,23 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
   - Unauthorized requests return: `403 Permission denied: {role} cannot {action} {module}`
   - SuperAdmin always has full access (bypasses all checks)
 
+### Employee Management Consolidation (March 21, 2026)
+- [x] **Unified Add Employee Page** (`/hr/create-employee`):
+  - Added HOD picker, 3-level Reviewer pickers (Reviewer 1/2/3)
+  - Added "Auto-Fill Based on Branch" button for approval chain
+  - All navigation routes now point to `/hr/create-employee`
+  - Form includes: Personal, Address, Documents, Employment, Salary, Bank, Emergency, Other sections
+
+### UI Fixes (March 21, 2026)
+- [x] **Renamed misleading module**: "Sales Dashboard" → "Form Scores" (accurate description)
+
+### Helpdesk Department Routing (March 21, 2026)
+- [x] **Automatic ticket routing based on category**:
+  - IT-related (POS, Hardware, Software) → IT Department
+  - Finance → Finance Department, HR → HR Department, etc.
+- [x] **New `routed_to_department` field** on tickets
+- [x] **Filter tickets by department**: `GET /api/tickets?routed_to_department=IT%20Department`
+
 ## Dashboard Features (Already Implemented)
 - ✅ **Bar Charts** - Sales bar charts for Employee, Manager, Director, COO dashboards
 - ✅ **Store Ranking** - "All Stores Ranking" comparison for Directors and COO/Chairman

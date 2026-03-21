@@ -457,7 +457,7 @@ export default function ManageUsers() {
           <Text style={{ fontSize: 24 }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Manage Users</Text>
-        <TouchableOpacity onPress={() => router.push('/hr/create-user')} style={styles.addButton}>
+        <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
           <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
         </TouchableOpacity>
       </View>

@@ -8938,6 +8938,20 @@ TICKET_PRIORITIES = {
     "low": {"label": "Low", "color": "#3B82F6", "response_hours": 8, "resolution_hours": 48}
 }
 
+# Department routing based on ticket category
+TICKET_DEPARTMENT_ROUTING = {
+    "pos_billing": "IT Department",
+    "hardware": "IT Department",
+    "software": "IT Department",
+    "it_support": "IT Department",
+    "inventory": "Inventory Department",
+    "finance": "Finance Department",
+    "operations": "Operations Department",
+    "hr": "HR Department",
+    "marketing": "Marketing Department",
+    "general": "General Support",
+}
+
 # Status configuration
 TICKET_STATUSES = {
     "open": {"label": "Open", "color": "#6B7280"},
@@ -9048,6 +9062,9 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     ticket_number = await generate_ticket_number()
     now = datetime.utcnow()
     
+    # Get department routing based on category
+    routed_department = TICKET_DEPARTMENT_ROUTING.get(ticket.category, "General Support")
+    
     ticket_doc = {
         "ticket_id": ticket_number,
         "ticket_number": ticket_number,
@@ -9058,6 +9075,9 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "type_name": type_info["name"],
         "priority": priority,
         "status": "pending_approval",  # Needs director approval
+        
+        # Department Routing
+        "routed_to_department": routed_department,
         
         # Location
         "store_id": ticket.store_id,
@@ -9132,6 +9152,7 @@ async def get_tickets(
     store_id: Optional[str] = None,
     assigned_to: Optional[str] = None,
     created_by: Optional[str] = None,
+    routed_to_department: Optional[str] = None,
     limit: int = 50,
     skip: int = 0
 ):
@@ -9150,6 +9171,8 @@ async def get_tickets(
         query["assigned_to"] = assigned_to
     if created_by:
         query["created_by"] = created_by
+    if routed_to_department:
+        query["routed_to_department"] = routed_to_department
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
