@@ -124,28 +124,19 @@ export default function AdminUsers() {
   };
 
   const handleCreate = () => {
-    setEditingUser(null);
-    setFormData({
-      employee_id: '',
-      name: '',
-      email: '',
-      role: 'employee',
-      department: '',
-      branch_id: '',
-      manager_id: '',
-      director_id: '',
-      password: 'test123',
-    });
-    setShowModal(true);
+    // Redirect to comprehensive employee creation form - NO duplicate entry
+    router.push('/hr/create-employee');
   };
 
   const handleSave = async () => {
     setSaving(true);
     try {
       if (editingUser) {
-        await api.put(`/users/${editingUser.employee_id}`, formData);
-      } else {
-        await api.post('/users', formData);
+        // Only allow editing - employee_id cannot be changed
+        const updateData = { ...formData };
+        delete (updateData as any).employee_id; // Remove employee_id from update
+        delete (updateData as any).password; // Don't update password here
+        await api.put(`/users/${editingUser.employee_id}`, updateData);
       }
       setShowModal(false);
       loadData();
@@ -156,17 +147,18 @@ export default function AdminUsers() {
     }
   };
 
-  const handleDelete = async (userId: string) => {
+  const handleDeactivate = async (userId: string, userName: string) => {
     if (Platform.OS === 'web') {
-      if (!window.confirm(`Are you sure you want to delete user ${userId}?`)) {
+      if (!window.confirm(`Are you sure you want to deactivate ${userName} (${userId})?\n\nThe employee record will be kept but marked as inactive.`)) {
         return;
       }
     }
     try {
-      await api.delete(`/users/${userId}`);
+      await api.delete(`/users/${userId}`); // Backend now does soft delete
+      alert('User deactivated successfully');
       loadData();
     } catch (error: any) {
-      alert(error.response?.data?.detail || 'Error deleting user');
+      alert(error.response?.data?.detail || 'Error deactivating user');
     }
   };
 
@@ -279,37 +271,31 @@ export default function AdminUsers() {
               <TouchableOpacity style={styles.editButton} onPress={() => handleEdit(user)}>
                 <Text style={{ fontSize: 18 }}>✏️</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.deleteButton} onPress={() => handleDelete(user.employee_id)}>
-                <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
+              <TouchableOpacity style={styles.deactivateButton} onPress={() => handleDeactivate(user.employee_id, user.name)}>
+                <Text style={{ fontSize: 18, color: '#f59e0b' }}>⏸️</Text>
               </TouchableOpacity>
             </View>
           </View>
         ))}
       </ScrollView>
 
-      {/* Create/Edit Modal */}
+      {/* Edit Modal - Only for editing existing users */}
       <Modal visible={showModal} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {editingUser ? 'Edit User' : 'Create User'}
-              </Text>
+              <Text style={styles.modalTitle}>Edit User</Text>
               <TouchableOpacity onPress={() => setShowModal(false)}>
                 <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.modalForm}>
-              <Text style={styles.inputLabel}>Employee ID *</Text>
-              <TextInput
-                style={[styles.input, editingUser && styles.inputDisabled]}
-                value={formData.employee_id}
-                onChangeText={(v) => setFormData({ ...formData, employee_id: v })}
-                placeholder="EMP001"
-                editable={!editingUser}
-                placeholderTextColor={Colors.textSecondary}
-              />
+              {/* Employee ID - Read Only */}
+              <Text style={styles.inputLabel}>Employee ID (Cannot be changed)</Text>
+              <View style={[styles.input, styles.inputDisabled]}>
+                <Text style={{ color: Colors.textSecondary }}>{formData.employee_id}</Text>
+              </View>
 
               <Text style={styles.inputLabel}>Name *</Text>
               <TextInput
@@ -658,6 +644,11 @@ const styles = StyleSheet.create({
   deleteButton: {
     padding: 8,
     backgroundColor: '#FFEBEE',
+    borderRadius: 8,
+  },
+  deactivateButton: {
+    padding: 8,
+    backgroundColor: '#FEF3C7',
     borderRadius: 8,
   },
   modalOverlay: {

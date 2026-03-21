@@ -9924,6 +9924,77 @@ async def get_ticket_attachment(ticket_id: str, attachment_id: str):
     )
 
 
+# ============ Sales Targets API ============
+
+class SalesTargetItem(BaseModel):
+    branch_id: str
+    branch_name: str
+    category: str  # gold, diamond, silver, scheme, new_customers, repairs
+    target: float
+    month: int
+    year: int
+
+class SalesTargetsCreate(BaseModel):
+    month: int
+    year: int
+    targets: List[SalesTargetItem]
+
+@api_router.get("/sales-targets")
+async def get_sales_targets(month: int, year: int):
+    """Get sales targets for a specific month/year"""
+    targets = await db.sales_targets.find(
+        {"month": month, "year": year},
+        {"_id": 0}
+    ).to_list(500)
+    
+    return {"month": month, "year": year, "targets": targets}
+
+@api_router.post("/sales-targets")
+async def save_sales_targets(data: SalesTargetsCreate):
+    """Save sales targets for a month/year (overwrites existing)"""
+    # Delete existing targets for this month/year
+    await db.sales_targets.delete_many({"month": data.month, "year": data.year})
+    
+    # Insert new targets
+    if data.targets:
+        targets_docs = []
+        for t in data.targets:
+            targets_docs.append({
+                "branch_id": t.branch_id,
+                "branch_name": t.branch_name,
+                "category": t.category,
+                "target": t.target,
+                "month": data.month,
+                "year": data.year,
+                "created_at": datetime.utcnow().isoformat()
+            })
+        await db.sales_targets.insert_many(targets_docs)
+    
+    return {"message": f"Saved {len(data.targets)} targets for {data.month}/{data.year}"}
+
+@api_router.get("/sales-targets/summary")
+async def get_sales_targets_summary(branch_id: Optional[str] = None, year: Optional[int] = None):
+    """Get summary of sales targets vs achieved"""
+    current_year = year or datetime.utcnow().year
+    
+    query = {"year": current_year}
+    if branch_id:
+        query["branch_id"] = branch_id
+    
+    targets = await db.sales_targets.find(query, {"_id": 0}).to_list(500)
+    
+    # Group by category
+    summary = {}
+    for t in targets:
+        cat = t.get("category")
+        if cat not in summary:
+            summary[cat] = {"target": 0, "achieved": 0}
+        summary[cat]["target"] += t.get("target", 0)
+        summary[cat]["achieved"] += t.get("achieved", 0)
+    
+    return {"year": current_year, "branch_id": branch_id, "summary": summary}
+
+
 # Include the router
 app.include_router(api_router)
 
