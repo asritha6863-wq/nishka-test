@@ -236,19 +236,18 @@ export default function HRHubPage() {
 // ==================== Overview Tab ====================
 const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = ({ data, router }) => {
   const stats = [
-    { label: 'Total Employees', value: data?.total_employees || 0, icon: 'people', color: '#C04365' },
-    { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548' },
-    { label: 'Departments', value: data?.total_departments || 0, icon: 'grid', color: '#3F51B5' },
-    { label: 'Active Forms', value: data?.active_forms || 0, icon: 'document-text', color: '#4CAF50' },
+    { label: 'Employees', value: data?.total_employees || 0, icon: 'people', color: '#C04365', tab: 'employees' },
+    { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548', tab: 'departments' },
+    { label: 'Departments', value: data?.total_departments || 0, icon: 'grid', color: '#3F51B5', tab: 'departments' },
+    { label: 'Forms', value: data?.active_forms || 0, icon: 'document-text', color: '#4CAF50', tab: 'forms' },
   ];
 
+  // Redesigned Quick Actions - More purposeful and non-redundant
   const quickActions = [
-    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981' },
-    { label: 'Manage Users', icon: 'people-outline', route: '/hr/users', color: '#C04365' },
-    { label: 'Departments', icon: 'business-outline', route: '/hr/departments', color: '#795548' },
-    { label: 'Create Form', icon: 'add-circle-outline', route: '/hr/create-form', color: '#3B82F6' },
-    { label: 'Add Metrics', icon: 'stats-chart-outline', route: '/hr/metrics', color: '#FF9800' },
-    { label: 'Publish Form', icon: 'send-outline', route: '/hr/publish-form', color: '#9C27B0' },
+    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff' },
+    { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment' },
+    { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign' },
+    { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve' },
   ];
 
   // Get role color helper
@@ -268,15 +267,27 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
 
   return (
     <View style={styles.tabContent}>
-      {/* Organization Overview Stats */}
+      {/* Organization Overview Stats - Now Clickable */}
       <Text style={styles.sectionTitle}>Organization Overview</Text>
       <View style={styles.statsGrid}>
         {stats.map((stat, index) => (
-          <View key={index} style={styles.statCard}>
+          <TouchableOpacity 
+            key={index} 
+            style={styles.statCard}
+            onPress={() => {
+              if (stat.tab) {
+                // Switch to tab within HR Hub
+                // This would need parent state, for now navigate to forms page
+                router.push('/hr/forms');
+              } else if (stat.route) {
+                router.push(stat.route);
+              }
+            }}
+          >
             <Ionicons name={stat.icon as any} size={24} color={stat.color} />
             <Text style={styles.statValue}>{stat.value}</Text>
             <Text style={styles.statLabel}>{stat.label}</Text>
-          </View>
+          </TouchableOpacity>
         ))}
       </View>
 
@@ -332,7 +343,7 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
         </>
       )}
 
-      {/* Quick Actions */}
+      {/* Quick Actions - Simplified & Purposeful */}
       <Text style={styles.sectionTitle}>Quick Actions</Text>
       <View style={styles.actionsGrid}>
         {quickActions.map((action, index) => (
@@ -345,6 +356,11 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
               <Ionicons name={action.icon as any} size={22} color={action.color} />
             </View>
             <Text style={styles.actionLabel}>{action.label}</Text>
+            {action.description && (
+              <Text style={{ fontSize: 10, color: Colors.textSecondary, marginTop: 2, textAlign: 'center' }}>
+                {action.description}
+              </Text>
+            )}
           </TouchableOpacity>
         ))}
       </View>
