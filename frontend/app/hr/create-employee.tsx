@@ -296,22 +296,22 @@ const initialFormData: FormData = {
   access_card_number: '',
 };
 
-// Helper function to convert DD-MM-YYYY to YYYY-MM-DD for storage
+// Helper function to convert DD/MM/YYYY to YYYY-MM-DD for storage
 const convertToStorageFormat = (dateStr: string): string => {
   if (!dateStr) return '';
-  const parts = dateStr.split('-');
+  const parts = dateStr.split('/');
   if (parts.length === 3 && parts[0].length === 2) {
     return `${parts[2]}-${parts[1]}-${parts[0]}`;
   }
   return dateStr;
 };
 
-// Helper function to convert YYYY-MM-DD to DD-MM-YYYY for display
+// Helper function to convert YYYY-MM-DD to DD/MM/YYYY for display
 const convertToDisplayFormat = (dateStr: string): string => {
   if (!dateStr) return '';
   const parts = dateStr.split('-');
   if (parts.length === 3 && parts[0].length === 4) {
-    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
   return dateStr;
 };
@@ -333,10 +333,10 @@ const formatEmiratesId = (value: string): string => {
   return formatted;
 };
 
-// Validate date format DD-MM-YYYY
+// Validate date format DD/MM/YYYY
 const isValidDateFormat = (dateStr: string): boolean => {
   if (!dateStr) return true;
-  const regex = /^(\d{2})-(\d{2})-(\d{4})$/;
+  const regex = /^(\d{2})\/(\d{2})\/(\d{4})$/;
   if (!regex.test(dateStr)) return false;
   const [, day, month, year] = dateStr.match(regex) || [];
   const d = parseInt(day, 10);
@@ -493,13 +493,13 @@ export default function CreateEmployeePage() {
       return;
     }
     try {
-      // Parse the date (expected format: DD-MM-YYYY)
-      const [day, month, year] = formData.date_of_birth.split('-');
+      // Parse the date (expected format: DD/MM/YYYY)
+      const [day, month, year] = formData.date_of_birth.split('/');
       if (year && month && day) {
         const password = `${month}${day}${year}`;
         updateField('password', password);
       } else {
-        Alert.alert('Invalid Date', 'Please enter date in DD-MM-YYYY format');
+        Alert.alert('Invalid Date', 'Please enter date in DD/MM/YYYY format');
       }
     } catch (error) {
       Alert.alert('Error', 'Could not generate password from DOB');
@@ -935,19 +935,19 @@ export default function CreateEmployeePage() {
         style={styles.input}
         value={formData[field]}
         onChangeText={(value) => {
-          // Auto-format as user types
-          let formatted = value.replace(/[^\d-]/g, '');
-          // Auto-add dashes
-          if (formatted.length === 2 && !formatted.includes('-')) {
-            formatted += '-';
-          } else if (formatted.length === 5 && formatted.split('-').length === 2) {
-            formatted += '-';
+          // Auto-format as user types - DD/MM/YYYY format
+          let formatted = value.replace(/[^\d/]/g, '');
+          // Auto-add slashes
+          if (formatted.length === 2 && !formatted.includes('/')) {
+            formatted += '/';
+          } else if (formatted.length === 5 && formatted.split('/').length === 2) {
+            formatted += '/';
           }
           if (formatted.length <= 10) {
             updateField(field, formatted);
           }
         }}
-        placeholder="DD-MM-YYYY"
+        placeholder="DD/MM/YYYY"
         placeholderTextColor={Colors.textDisabled}
         keyboardType="numeric"
         maxLength={10}

@@ -15,6 +15,7 @@ import { useAuthStore } from '../store/authStore';
 import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { api } from '../services/api';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 export default function FillForm() {
   const router = useRouter();
@@ -991,7 +992,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: Colors.gold,
+    backgroundColor: Colors.primary,
     borderRadius: 12,
     paddingVertical: 16,
     marginTop: 24,

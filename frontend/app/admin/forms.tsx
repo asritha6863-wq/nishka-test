@@ -196,7 +196,7 @@ export default function AdminForms() {
               )}
               <View style={styles.formMeta}>
                 <Text style={styles.formMetaText}>
-                  Created: {new Date(form.created_at).toLocaleDateString()}
+                  Created: {(() => { const d = new Date(form.created_at); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })()}
                 </Text>
                 {form.created_by && (
                   <Text style={styles.formMetaText}>By: {form.created_by}</Text>

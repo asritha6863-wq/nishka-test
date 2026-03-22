@@ -1,0 +1,102 @@
+/**
+ * Date formatting utilities for Nishka One
+ * All dates displayed in DD/MM/YYYY format as per UAE standards
+ */
+
+/**
+ * Format a date string or Date object to DD/MM/YYYY format
+ * @param dateInput - Date string, Date object, or undefined
+ * @returns Formatted date string in DD/MM/YYYY format, or empty string if invalid
+ */
+export const formatDateDDMMYYYY = (dateInput?: string | Date | null): string => {
+  if (!dateInput) return '';
+  
+  try {
+    const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+    if (isNaN(date.getTime())) return '';
+    
+    const day = date.getDate().toString().padStart(2, '0');
+    const month = (date.getMonth() + 1).toString().padStart(2, '0');
+    const year = date.getFullYear();
+    
+    return `${day}/${month}/${year}`;
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Format a date string or Date object to DD/MM/YYYY HH:mm format
+ * @param dateInput - Date string, Date object, or undefined
+ * @returns Formatted date-time string, or empty string if invalid
+ */
+export const formatDateTimeDDMMYYYY = (dateInput?: string | Date | null): string => {
+  if (!dateInput) return '';
+  
+  try {
+    const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+    if (isNaN(date.getTime())) return '';
+    
+    const day = date.getDate().toString().padStart(2, '0');
+    const month = (date.getMonth() + 1).toString().padStart(2, '0');
+    const year = date.getFullYear();
+    const hours = date.getHours().toString().padStart(2, '0');
+    const minutes = date.getMinutes().toString().padStart(2, '0');
+    
+    return `${day}/${month}/${year} ${hours}:${minutes}`;
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Parse a DD/MM/YYYY formatted string to Date object
+ * @param dateStr - Date string in DD/MM/YYYY format
+ * @returns Date object or null if invalid
+ */
+export const parseDDMMYYYY = (dateStr: string): Date | null => {
+  if (!dateStr) return null;
+  
+  const parts = dateStr.split('/');
+  if (parts.length !== 3) return null;
+  
+  const day = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10) - 1; // JS months are 0-indexed
+  const year = parseInt(parts[2], 10);
+  
+  if (isNaN(day) || isNaN(month) || isNaN(year)) return null;
+  
+  const date = new Date(year, month, day);
+  return isNaN(date.getTime()) ? null : date;
+};
+
+/**
+ * Convert DD/MM/YYYY to ISO format (YYYY-MM-DD) for API calls
+ * @param dateStr - Date string in DD/MM/YYYY format
+ * @returns ISO date string (YYYY-MM-DD) or empty string if invalid
+ */
+export const ddmmyyyyToISO = (dateStr: string): string => {
+  const date = parseDDMMYYYY(dateStr);
+  if (!date) return '';
+  
+  const year = date.getFullYear();
+  const month = (date.getMonth() + 1).toString().padStart(2, '0');
+  const day = date.getDate().toString().padStart(2, '0');
+  
+  return `${year}-${month}-${day}`;
+};
+
+/**
+ * Get today's date in DD/MM/YYYY format
+ */
+export const getTodayDDMMYYYY = (): string => {
+  return formatDateDDMMYYYY(new Date());
+};
+
+export default {
+  formatDateDDMMYYYY,
+  formatDateTimeDDMMYYYY,
+  parseDDMMYYYY,
+  ddmmyyyyToISO,
+  getTodayDDMMYYYY,
+};

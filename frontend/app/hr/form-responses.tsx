@@ -229,7 +229,7 @@ export default function FormResponsesPage() {
               <View style={styles.responseContent}>
                 <Text style={styles.responseName}>{response.employee_name || response.employee_id}</Text>
                 <Text style={styles.responseSubtext}>
-                  {response.submitted_at ? `Submitted: ${new Date(response.submitted_at).toLocaleDateString()}` : 'Not submitted'}
+                  {response.submitted_at ? `Submitted: ${(() => { const d = new Date(response.submitted_at); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })()}` : 'Not submitted'}
                 </Text>
               </View>
               <View style={[styles.statusBadge, { backgroundColor: getStatusColor(response.status) + '20' }]}>

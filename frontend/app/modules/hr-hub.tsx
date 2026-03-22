@@ -1151,7 +1151,7 @@ const TeamReviewsContent: React.FC<{ router: any; userId?: string; userRole?: st
                   {item.form?.title || 'Assessment Form'}
                 </Text>
                 <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 2 }}>
-                  Score: {item.employee_response?.total_score || 0} • Submitted: {item.employee_response?.submitted_at ? new Date(item.employee_response.submitted_at).toLocaleDateString() : 'N/A'}
+                  Score: {item.employee_response?.total_score || 0} • Submitted: {item.employee_response?.submitted_at ? (() => { const d = new Date(item.employee_response.submitted_at); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })() : 'N/A'}
                 </Text>
               </View>
               <TouchableOpacity 
