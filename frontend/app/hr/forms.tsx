@@ -140,6 +140,20 @@ export default function FormsList() {
     }
   };
 
+  const handleApproveForm = async (form: any) => {
+    setActionLoading(form.form_id);
+    try {
+      await formAPI.approveForm(form.form_id, user?.employee_id || '');
+      showMessage('success', `"${form.title}" approved successfully!`);
+      loadForms();
+    } catch (error: any) {
+      console.error('Error approving form:', error);
+      showMessage('error', error.response?.data?.detail || 'Failed to approve form');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -284,10 +298,29 @@ export default function FormsList() {
                       <Text style={{ fontSize: 16, color: Colors.white }}>📝</Text>
                       <Text style={styles.actionButtonText}>Edit</Text>
                     </TouchableOpacity>
-                    <View style={[styles.pendingInfo, { flex: 2 }]}>
-                      <Text style={{ fontSize: 16, color: Colors.info }}>⏰</Text>
-                      <Text style={styles.pendingText}>Awaiting COO Approval</Text>
-                    </View>
+                    {/* COO/Chairman can approve directly from list */}
+                    {['coo', 'chairman', 'superadmin'].includes(user?.role || '') ? (
+                      <TouchableOpacity
+                        style={[styles.actionButton, styles.approveButtonGreen, { flex: 2 }]}
+                        onPress={() => handleApproveForm(form)}
+                        disabled={actionLoading === form.form_id}
+                        data-testid={`approve-btn-${form.form_id}`}
+                      >
+                        {actionLoading === form.form_id ? (
+                          <ActivityIndicator size="small" color={Colors.white} />
+                        ) : (
+                          <>
+                            <Text style={{ fontSize: 16, color: Colors.white }}>✅</Text>
+                            <Text style={styles.actionButtonText}>Approve</Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    ) : (
+                      <View style={[styles.pendingInfo, { flex: 2 }]}>
+                        <Text style={{ fontSize: 16, color: Colors.info }}>⏰</Text>
+                        <Text style={styles.pendingText}>Awaiting COO Approval</Text>
+                      </View>
+                    )}
                   </View>
                 )}
 
@@ -568,6 +601,9 @@ const styles = StyleSheet.create({
   },
   resubmitButton: {
     backgroundColor: '#9C27B0',
+  },
+  approveButtonGreen: {
+    backgroundColor: '#4CAF50',
   },
   actionButtonText: {
     color: Colors.white,

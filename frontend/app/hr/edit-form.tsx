@@ -266,6 +266,16 @@ export default function EditForm() {
       return;
     }
 
+    // Validate custom_choice options total 100%
+    const customQuestions = questions.filter(q => q.question_type === 'custom_choice');
+    for (const q of customQuestions) {
+      const optionsTotal = (q.custom_options || []).reduce((sum, opt) => sum + (parseFloat(opt.marks) || 0), 0);
+      if (Math.abs(optionsTotal - 100) > 0.1) {
+        setErrorMessage(`Question "${q.question_text}": Custom options must total 100% (currently ${optionsTotal.toFixed(1)}%)`);
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const transformedQuestions = questions.map((q, index) => ({
