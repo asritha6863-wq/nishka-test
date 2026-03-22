@@ -1,0 +1,17 @@
+<analysis>/app/frontend/app/review-form.tsxreviewer_3search_replaceemp-assessment-hub.preview.emergentagent.compending_coo_reviewreview-form.tsxsearch_replace/app/frontend/app/review-form.tsxgetNextReviewerLabel()reviewer_3/app/frontend/app/review-form.tsxflexWrap: 'wrap'/app/frontend/app/review-form.tsxmanagerReviewserver.py/app/backend/models/server.py/app/backend/routes//app/frontend/components/forms/FormComponents.tsxforms.tsxcreate-form.tsxedit-form.tsx/app/frontend/app/admin/index.tsxverify_permission/hr/create-employee.tsx/hr/sales-targets.tsxPUT /api/forms/{form_id}custom_choicedateFormat.tsDD/MM/YYYY#7A4069nishka-frontend.onrender.comexport METRO_CACHE_ROOT=/app/frontend/.metro-cache
+/app
+├── backend/
+│   ├── models/                       # Extracted Pydantic models
+│   └── server.py                     # Core API (Still needs route extraction)
+├── frontend/
+│   ├── app/
+│   │   ├── admin/                    # Superadmin portal, roles-permissions matrix
+│   │   ├── hr/                       # HR management (create-employee, sales-targets, edit-form)
+│   │   ├── modules/                  # Dashboards (hr-hub, sop-hub, etc.)
+│   │   ├── fill-form.tsx             # Employee self-assessment submission
+│   │   └── review-form.tsx           # Manager/Director review interface (NEEDS FIXES)
+│   └── utils/
+│       └── dateFormat.ts             # Date formatting utility (DD/MM/YYYY)
+└── memory/
+    └── PRD.md                        # Project documentation
+useAuthStorereviewer_1reviewer_2reviewer_3responsesNoneapprovedresponses{response_id, form_id, employee_id, status, answers, final_score, comments, reviewer_1, reviewer_2, reviewer_3}users{..., is_active: bool}/app/frontend/app/review-form.tsxpending_coo_review/app/backend/server.pyPOST /api/responses/{response_id}/review/app/backend/server.py/routes/POST /api/responses/{response_id}/reviewPUT /api/forms/{form_id}GET /api/responses/pending/{employee_id}questionsflexWrap: 'wrap'flex: 1pending_manager_reviewpending_director_reviewreviewer_3Noneapproved/app/test_reports/iteration_34.json/app/memory/PRD.mdDD/MM/YYYYreviewer_1/app/frontend/app/review-form.tsxreview-form.tsxemployee_idtest123superadminHR001COO001DIR001MGR001EMP001pending_coo_reviewreview-form.tsxsearch_replace</analysis>

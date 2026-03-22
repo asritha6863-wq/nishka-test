@@ -175,24 +175,47 @@ export default function ReviewForm() {
   };
 
   const getNextStatus = () => {
-    // Determine next status based on current user's role and employee's role
-    const employeeRole = employeeInfo?.role || 'employee';
+    // Determine next status based on the assessed employee's custom reviewer chain
+    // The backend determines the actual status, but we display to match expected flow
     const reviewerRole = user?.role;
+    const currentReviewerId = user?.employee_id;
 
-    // Retail flow: Employee -> Manager -> Director (Final)
-    // Manager flow: Manager -> Director -> COO (Final)
-    // Director flow: Director -> COO -> Chairman (Final)
-    // HOD flow: HOD -> COO -> Chairman (Final)
+    // Check if employee has custom reviewers configured
+    const reviewer1 = employeeInfo?.reviewer_1;
+    const reviewer2 = employeeInfo?.reviewer_2;
+    const reviewer3 = employeeInfo?.reviewer_3;
 
-    if (reviewerRole === 'manager') {
-      return 'pending_director_review';
-    } else if (reviewerRole === 'director') {
-      return 'pending_coo_review'; // All go to COO after director
-    } else if (reviewerRole === 'hod') {
-      return 'pending_coo_review';
-    } else if (reviewerRole === 'coo') {
-      return 'approved'; // COO is final approver
-    } else if (reviewerRole === 'chairman') {
+    // Custom reviewer workflow: match backend logic (lines 4985-4992 of server.py)
+    if (reviewer1 || reviewer2 || reviewer3) {
+      if (currentReviewerId === reviewer1 && reviewer2) {
+        return 'pending_director_review';  // Go to reviewer_2
+      } else if (currentReviewerId === reviewer2 && reviewer3) {
+        return 'pending_coo_review';  // Go to reviewer_3
+      } else {
+        return 'approved';  // Final reviewer done
+      }
+    }
+
+    // Default role-based workflow (when no custom reviewers)
+    const assessedRole = employeeInfo?.role || 'employee';
+    
+    if (assessedRole === 'employee') {
+      // Employee: manager -> director -> DONE
+      if (reviewerRole === 'manager') {
+        return 'pending_director_review';
+      }
+      return 'approved';
+    } else if (assessedRole === 'manager') {
+      // Manager: director -> coo -> DONE
+      if (reviewerRole === 'director') {
+        return 'pending_coo_review';
+      }
+      return 'approved';
+    } else if (['director', 'hod', 'hr'].includes(assessedRole)) {
+      // Director/HOD/HR: coo -> chairman -> DONE
+      if (reviewerRole === 'coo') {
+        return 'pending_chairman_review';
+      }
       return 'approved';
     }
     
@@ -459,18 +482,19 @@ export default function ReviewForm() {
                         })()}
                       </View>
                     ) : question.question_type === 'custom_choice' ? (
-                      <View>
+                      <View style={{ flexDirection: 'column', width: '100%' }}>
                         {(question.custom_options||[]).map((opt: any) => {
                           const calcMarks = ((parseFloat(opt.marks)||0)/100*(question.max_marks||10)).toFixed(1);
                           return (
                             <TouchableOpacity key={opt.label} onPress={() => handleReviewerAnswerChange(question.question_id, opt.label)}
                               style={{paddingVertical:6,paddingHorizontal:8,borderRadius:6,marginBottom:3,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
                                 backgroundColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.background,
-                                borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.border}}>
-                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
+                                borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.border,
+                                flexWrap: 'wrap', minWidth: 0}}>
+                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textPrimary,fontWeight:'600', flex: 1, flexWrap: 'wrap'}}>
                                 {opt.label}
                               </Text>
-                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.primary,fontWeight:'bold'}}>
+                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.primary,fontWeight:'bold', marginLeft: 4}}>
                                 {calcMarks}
                               </Text>
                             </TouchableOpacity>
@@ -562,12 +586,19 @@ export default function ReviewForm() {
           {/* Manager's Comments - Show to Director/COO/Chairman */}
           {managerReview?.reviewer_comments && (
             <View style={styles.employeeCommentsSection}>
-              <Text style={[styles.sectionTitle, { color: Colors.warning }]}>Manager's Comments</Text>
-              <View style={[styles.employeeCommentsBox, { borderLeftColor: Colors.warning }]}>
+              <Text style={[styles.sectionTitle, { color: Colors.warning }]}>Manager's Review</Text>
+              <View style={[styles.employeeCommentsBox, { borderLeftWidth: 4, borderLeftColor: Colors.warning }]}>
                 <Text style={styles.employeeCommentsText}>{managerReview.reviewer_comments}</Text>
-                <Text style={{ fontSize: 10, color: Colors.textSecondary, marginTop: 4 }}>
-                  Reviewed by: {managerReview.reviewer_id || 'Manager'}
-                </Text>
+                <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: Colors.border }}>
+                  <Text style={{ fontSize: 11, color: Colors.textSecondary }}>
+                    Reviewed by: <Text style={{ fontWeight: '600', color: Colors.warning }}>{managerReview.reviewer_id || 'Manager'}</Text>
+                  </Text>
+                  {managerReview.reviewer_total_score !== undefined && (
+                    <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 2 }}>
+                      Manager's Score: <Text style={{ fontWeight: '700', color: Colors.warning }}>{managerReview.reviewer_total_score}</Text>
+                    </Text>
+                  )}
+                </View>
               </View>
             </View>
           )}
@@ -851,11 +882,13 @@ const styles = StyleSheet.create({
   },
   ratingsRow: {
     flexDirection: 'row',
-    gap: 16,
+    gap: 12,
+    flexWrap: 'wrap',
   },
   ratingColumn: {
     flex: 1,
     alignItems: 'center',
+    minWidth: 70,
   },
   ratingLabel: {
     fontSize: 12,

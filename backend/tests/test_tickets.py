@@ -6,7 +6,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://emp-assessment-hub.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://multi-tier-assess.preview.emergentagent.com').rstrip('/')
 
 class TestAuthAndTickets:
     """Authentication and basic ticket tests"""
