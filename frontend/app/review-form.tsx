@@ -388,12 +388,88 @@ export default function ReviewForm() {
               <Text style={styles.questionText}>{question.question_text}</Text>
               
               {(question.question_type === 'rating' || question.question_type === 'number' || question.question_type === 'scoring' || question.question_type === 'multiple_choice' || question.question_type === 'custom_choice') ? (
+                question.question_type === 'custom_choice' || question.question_type === 'multiple_choice' ? (
+                  /* VERTICAL LAYOUT for custom_choice/multiple_choice - prevents text overflow */
+                  <View style={{ gap: 12 }}>
+                    {/* Employee's Answer */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.primary + '15', borderRadius: 8, padding: 10 }}>
+                      <Text style={{ fontSize: 12, color: Colors.textSecondary, width: 70 }}>Employee:</Text>
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.primary, flex: 1 }}>{getEmployeeAnswer(question.question_id)}</Text>
+                    </View>
+                    
+                    {/* Manager's Answer */}
+                    {managerReview && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.warning + '15', borderRadius: 8, padding: 10 }}>
+                        <Text style={{ fontSize: 12, color: Colors.textSecondary, width: 70 }}>Manager:</Text>
+                        <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.warning, flex: 1 }}>{mgrAnswer?.value ?? '-'}</Text>
+                      </View>
+                    )}
+                    
+                    {/* Director's Answer */}
+                    {directorReview && (() => {
+                      const dirAnswer = directorReview?.reviewer_answers?.find((a: any) => a.question_id === question.question_id);
+                      return (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#2196F315', borderRadius: 8, padding: 10 }}>
+                          <Text style={{ fontSize: 12, color: Colors.textSecondary, width: 70 }}>Director:</Text>
+                          <Text style={{ fontSize: 13, fontWeight: '600', color: '#2196F3', flex: 1 }}>{dirAnswer?.value ?? '-'}</Text>
+                        </View>
+                      );
+                    })()}
+                    
+                    {/* Your Rating - Options List */}
+                    <View style={{ marginTop: 4 }}>
+                      <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>Your Rating:</Text>
+                      {question.question_type === 'multiple_choice' ? (
+                        <View style={{ gap: 6 }}>
+                          {(() => {
+                            const mx = question.max_marks || 10;
+                            const st = mx / 5;
+                            const opts = [{l:'Excellent',m:mx},{l:'Very Good',m:Math.round((mx-st)*10)/10},{l:'Good',m:Math.round((mx-st*2)*10)/10},{l:'Average',m:Math.round((mx-st*3)*10)/10},{l:'Poor',m:Math.round(st*10)/10}];
+                            return opts.map(opt => (
+                              <TouchableOpacity key={opt.l} onPress={() => handleReviewerAnswerChange(question.question_id, opt.l)}
+                                style={{paddingVertical:10,paddingHorizontal:12,borderRadius:8,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
+                                  backgroundColor: reviewerAnswers[question.question_id]===opt.l ? Colors.primary : Colors.background,
+                                  borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.l ? Colors.primary : Colors.border}}>
+                                <Text style={{fontSize:13,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
+                                  {opt.l}
+                                </Text>
+                                <Text style={{fontSize:12,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.primary,fontWeight:'bold'}}>
+                                  {opt.m}
+                                </Text>
+                              </TouchableOpacity>
+                            ));
+                          })()}
+                        </View>
+                      ) : (
+                        <View style={{ gap: 6 }}>
+                          {(question.custom_options||[]).map((opt: any) => {
+                            const calcMarks = ((parseFloat(opt.marks)||0)/100*(question.max_marks||10)).toFixed(1);
+                            return (
+                              <TouchableOpacity key={opt.label} onPress={() => handleReviewerAnswerChange(question.question_id, opt.label)}
+                                style={{paddingVertical:10,paddingHorizontal:12,borderRadius:8,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
+                                  backgroundColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.background,
+                                  borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.border}}>
+                                <Text style={{fontSize:13,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textPrimary,fontWeight:'600', flex: 1}}>
+                                  {opt.label}
+                                </Text>
+                                <Text style={{fontSize:12,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.primary,fontWeight:'bold', marginLeft: 8}}>
+                                  {calcMarks}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                ) : (
+                /* HORIZONTAL LAYOUT for rating/number/scoring */
                 <View style={styles.ratingsRow}>
                   {/* Employee's Rating */}
                   <View style={styles.ratingColumn}>
                     <Text style={styles.ratingLabel}>Employee</Text>
-                    <View style={[styles.ratingBox, styles.employeeRatingBox, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { height: 'auto', minHeight: 56, paddingVertical: 8, paddingHorizontal: 6 }]}>
-                      <Text style={[styles.ratingValue, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { fontSize: 11, lineHeight: 14 }]} numberOfLines={2}>{getEmployeeAnswer(question.question_id)}{question.question_type === 'scoring' ? '%' : ''}</Text>
+                    <View style={[styles.ratingBox, styles.employeeRatingBox]}>
+                      <Text style={styles.ratingValue}>{getEmployeeAnswer(question.question_id)}{question.question_type === 'scoring' ? '%' : ''}</Text>
                     </View>
                     {question.question_type === 'scoring' && (
                       <Text style={{fontSize:9,color:Colors.textSecondary,textAlign:'center'}}>
@@ -406,8 +482,8 @@ export default function ReviewForm() {
                   {managerReview && (
                     <View style={styles.ratingColumn}>
                       <Text style={styles.ratingLabel}>Manager</Text>
-                      <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { height: 'auto', minHeight: 56, paddingVertical: 8, paddingHorizontal: 6 }]}>
-                        <Text style={[styles.ratingValue, { color: Colors.warning }, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { fontSize: 11, lineHeight: 14 }]} numberOfLines={2}>{mgrAnswer?.value ?? '-'}{question.question_type === 'scoring' && mgrAnswer?.value ? '%' : ''}</Text>
+                      <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }]}>
+                        <Text style={[styles.ratingValue, { color: Colors.warning }]}>{mgrAnswer?.value ?? '-'}{question.question_type === 'scoring' && mgrAnswer?.value ? '%' : ''}</Text>
                       </View>
                     </View>
                   )}
@@ -425,7 +501,7 @@ export default function ReviewForm() {
                     );
                   })()}
                   
-                  {/* Reviewer's Input - Same type as employee */}
+                  {/* Reviewer's Input */}
                   <View style={[styles.ratingColumn, { flex: 1.5 }]}>
                     <Text style={styles.ratingLabel}>Your Rating</Text>
                     {question.question_type === 'scoring' ? (
@@ -460,47 +536,6 @@ export default function ReviewForm() {
                           {reviewerAnswers[question.question_id]||0}/{question.rating_scale||5}
                         </Text>
                       </View>
-                    ) : question.question_type === 'multiple_choice' ? (
-                      <View>
-                        {(() => {
-                          const mx = question.max_marks || 10;
-                          const st = mx / 5;
-                          const opts = [{l:'Excellent',m:mx},{l:'Very Good',m:Math.round((mx-st)*10)/10},{l:'Good',m:Math.round((mx-st*2)*10)/10},{l:'Average',m:Math.round((mx-st*3)*10)/10},{l:'Poor',m:Math.round(st*10)/10}];
-                          return opts.map(opt => (
-                            <TouchableOpacity key={opt.l} onPress={() => handleReviewerAnswerChange(question.question_id, opt.l)}
-                              style={{paddingVertical:6,paddingHorizontal:8,borderRadius:6,marginBottom:3,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
-                                backgroundColor: reviewerAnswers[question.question_id]===opt.l ? Colors.primary : Colors.background,
-                                borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.l ? Colors.primary : Colors.border}}>
-                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.textPrimary,fontWeight:'600'}}>
-                                {opt.l}
-                              </Text>
-                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.l ? '#fff' : Colors.primary,fontWeight:'bold'}}>
-                                {opt.m}
-                              </Text>
-                            </TouchableOpacity>
-                          ));
-                        })()}
-                      </View>
-                    ) : question.question_type === 'custom_choice' ? (
-                      <View style={{ flexDirection: 'column', width: '100%' }}>
-                        {(question.custom_options||[]).map((opt: any) => {
-                          const calcMarks = ((parseFloat(opt.marks)||0)/100*(question.max_marks||10)).toFixed(1);
-                          return (
-                            <TouchableOpacity key={opt.label} onPress={() => handleReviewerAnswerChange(question.question_id, opt.label)}
-                              style={{paddingVertical:6,paddingHorizontal:8,borderRadius:6,marginBottom:3,flexDirection:'row',justifyContent:'space-between',alignItems:'center',
-                                backgroundColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.background,
-                                borderWidth:1, borderColor: reviewerAnswers[question.question_id]===opt.label ? Colors.primary : Colors.border,
-                                flexWrap: 'wrap', minWidth: 0}}>
-                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.textPrimary,fontWeight:'600', flex: 1, flexWrap: 'wrap'}}>
-                                {opt.label}
-                              </Text>
-                              <Text style={{fontSize:10,color: reviewerAnswers[question.question_id]===opt.label ? '#fff' : Colors.primary,fontWeight:'bold', marginLeft: 4}}>
-                                {calcMarks}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
                     ) : (
                       <TextInput
                         style={[styles.ratingBox, styles.reviewerRatingBox, {fontSize:11}]}
@@ -512,6 +547,7 @@ export default function ReviewForm() {
                     )}
                   </View>
                 </View>
+                )
               ) : (
                 <View style={styles.textAnswers}>
                   <View style={styles.textAnswerBox}>
