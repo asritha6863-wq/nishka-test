@@ -66,6 +66,16 @@ export default function ReviewForm() {
       // Get response details
       const responseRes = await api.get(`/responses/${responseId}`);
       console.log('[ReviewForm] Response data:', responseRes.data);
+      
+      // CHECK: If response is already approved/completed, block access
+      const status = responseRes.data.status?.toLowerCase();
+      if (status === 'approved' || status === 'completed') {
+        showMessage('error', 'This assessment has already been approved and finalized.', false);
+        setTimeout(() => router.back(), 2000);
+        setLoading(false);
+        return;
+      }
+      
       setResponseData(responseRes.data);
 
       // Get form details
@@ -82,14 +92,28 @@ export default function ReviewForm() {
       setEmployeeInfo(employeeRes.data);
 
       // Load previous reviews (manager review for director, etc.)
+      let existingReviews: any[] = [];
       try {
         const reviewsRes = await api.get(`/responses/${responseId}/reviews`);
-        const mgrReview = (reviewsRes.data || []).find((r: any) => r.reviewer_role === 'manager');
-        const dirReview = (reviewsRes.data || []).find((r: any) => r.reviewer_role === 'director');
+        existingReviews = reviewsRes.data || [];
+        const mgrReview = existingReviews.find((r: any) => r.reviewer_role === 'manager');
+        const dirReview = existingReviews.find((r: any) => r.reviewer_role === 'director');
         if (mgrReview) setManagerReview(mgrReview);
         if (dirReview) setDirectorReview(dirReview);
       } catch (e) {
         console.log('[ReviewForm] No previous reviews found');
+      }
+      
+      // CHECK: If current user has already reviewed this response, block re-review
+      const userRole = user?.role?.toLowerCase();
+      const userAlreadyReviewed = existingReviews.some(
+        (r: any) => r.reviewer_id === user?.employee_id || r.reviewer_role === userRole
+      );
+      if (userAlreadyReviewed) {
+        showMessage('error', 'You have already reviewed this assessment.', false);
+        setTimeout(() => router.back(), 2000);
+        setLoading(false);
+        return;
       }
 
       // Load next approver name
