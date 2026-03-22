@@ -559,6 +559,19 @@ export default function ReviewForm() {
             </View>
           )}
 
+          {/* Manager's Comments - Show to Director/COO/Chairman */}
+          {managerReview?.reviewer_comments && (
+            <View style={styles.employeeCommentsSection}>
+              <Text style={[styles.sectionTitle, { color: Colors.warning }]}>Manager's Comments</Text>
+              <View style={[styles.employeeCommentsBox, { borderLeftColor: Colors.warning }]}>
+                <Text style={styles.employeeCommentsText}>{managerReview.reviewer_comments}</Text>
+                <Text style={{ fontSize: 10, color: Colors.textSecondary, marginTop: 4 }}>
+                  Reviewed by: {managerReview.reviewer_id || 'Manager'}
+                </Text>
+              </View>
+            </View>
+          )}
+
           {/* Reviewer Comments Section */}
           <View style={styles.reviewerCommentsSection}>
             <Text style={styles.sectionTitle}>Your Review Comments *</Text>

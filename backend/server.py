@@ -4859,11 +4859,16 @@ async def create_response(response_data: dict):
         "form_id": response_data.get("form_id"),
         "assignment_id": response_data.get("assignment_id"),
         "employee_id": response_data.get("employee_id"),
+        "employee_name": employee.get("name", ""),
         "responder_role": "employee",
         "answers": response_data.get("answers", []),
         "comments": response_data.get("comments", ""),
         "total_score": response_data.get("total_score", 0),
         "status": response_data.get("status", "pending_manager_review"),
+        # Copy reviewer chain from employee for proper workflow
+        "reviewer_1": employee.get("reviewer_1") or employee.get("manager_id"),
+        "reviewer_2": employee.get("reviewer_2") or employee.get("director_id"),
+        "reviewer_3": employee.get("reviewer_3"),
         "submitted_at": datetime.utcnow(),
         "created_at": datetime.utcnow()
     }
@@ -4910,6 +4915,28 @@ async def get_response(response_id: str):
     response["id"] = str(response["_id"])
     response.pop("_id")
     return response
+
+@api_router.post("/responses/fix-reviewers/{employee_id}")
+async def fix_response_reviewers(employee_id: str):
+    """Fix reviewer fields for existing responses (utility endpoint)"""
+    employee = await db.users.find_one({"employee_id": employee_id})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    reviewer_1 = employee.get("reviewer_1") or employee.get("manager_id")
+    reviewer_2 = employee.get("reviewer_2") or employee.get("director_id")
+    reviewer_3 = employee.get("reviewer_3")
+    
+    result = await db.responses.update_many(
+        {"employee_id": employee_id},
+        {"$set": {
+            "reviewer_1": reviewer_1,
+            "reviewer_2": reviewer_2,
+            "reviewer_3": reviewer_3
+        }}
+    )
+    
+    return {"message": f"Updated {result.modified_count} responses", "reviewer_1": reviewer_1, "reviewer_2": reviewer_2, "reviewer_3": reviewer_3}
 
 @api_router.post("/responses/{response_id}/review")
 async def submit_review(response_id: str, review_data: dict):
