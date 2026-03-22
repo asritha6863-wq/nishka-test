@@ -688,6 +688,37 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
     - **Employee Report Modal**: Shows total enrolled, early closures, monthly breakdown, payment history
   - **Employee Home Page Widget**: Shows personal incentive summary (schemes, earned, pending, balance)
 
+## Review Form Bug Fixes (March 22, 2026) - ALL VERIFIED ✅
+
+### Bug Fix 1: Custom Choice Options Overflow (FIXED)
+- **Issue**: "TEAM WORK" custom options were overflowing off-screen
+- **Root Cause**: Custom choice options container lacked proper flex wrapping
+- **Solution**: Added `flexDirection: 'column'`, `flexWrap: 'wrap'`, and `flex: 1` to Text components in `/app/frontend/app/review-form.tsx` (lines 461-480)
+- **Result**: Options now display in vertical column layout without overflow
+
+### Bug Fix 2: Manager's Comments Not Visible to Director (FIXED)
+- **Issue**: Director could not see Manager's comments during review
+- **Root Cause**: Manager's Review section needed enhancement to show complete review data
+- **Solution**: Enhanced Manager's Review section in `/app/frontend/app/review-form.tsx` (lines 562-590) to display:
+  - Reviewer comments with orange left border
+  - Reviewer ID (e.g., "Reviewed by: MGR001")
+  - Manager's Score (e.g., "Manager's Score: 86.3")
+- **Result**: Director can now see full Manager review context
+
+### Bug Fix 3: Incorrect COO Routing When reviewer_3 is Null (FIXED)
+- **Issue**: Director's review was incorrectly routing to COO even when `reviewer_3` was null/empty
+- **Root Cause**: `getNextStatus()` function hardcoded `pending_coo_review` for all director reviews
+- **Solution**: Fixed `getNextStatus()` in `/app/frontend/app/review-form.tsx` (lines 177-220) to:
+  - Check `employeeInfo.reviewer_3` field
+  - If `reviewer_3` is null → return `'approved'`
+  - If `reviewer_3` exists → return `'pending_coo_review'`
+- **Backend**: Already correctly handles this logic (lines 4985-4992 in `server.py`)
+- **Result**: EMP001 (with reviewer_3=null) now shows "Final Approval" and status becomes "approved" after Director review
+
+### Test Results (iteration_35.json)
+- Backend: 7/7 tests passed (100%)
+- Frontend: All 3 bug fixes verified working (100%)
+
 ## Credentials
 - superadmin / test123
 - HR001 / test123
