@@ -392,8 +392,8 @@ export default function ReviewForm() {
                   {/* Employee's Rating */}
                   <View style={styles.ratingColumn}>
                     <Text style={styles.ratingLabel}>Employee</Text>
-                    <View style={[styles.ratingBox, styles.employeeRatingBox]}>
-                      <Text style={styles.ratingValue}>{getEmployeeAnswer(question.question_id)}{question.question_type === 'scoring' ? '%' : ''}</Text>
+                    <View style={[styles.ratingBox, styles.employeeRatingBox, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { height: 'auto', minHeight: 56, paddingVertical: 8, paddingHorizontal: 6 }]}>
+                      <Text style={[styles.ratingValue, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { fontSize: 11, lineHeight: 14 }]} numberOfLines={2}>{getEmployeeAnswer(question.question_id)}{question.question_type === 'scoring' ? '%' : ''}</Text>
                     </View>
                     {question.question_type === 'scoring' && (
                       <Text style={{fontSize:9,color:Colors.textSecondary,textAlign:'center'}}>
@@ -406,8 +406,8 @@ export default function ReviewForm() {
                   {managerReview && (
                     <View style={styles.ratingColumn}>
                       <Text style={styles.ratingLabel}>Manager</Text>
-                      <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }]}>
-                        <Text style={[styles.ratingValue, { color: Colors.warning }]}>{mgrAnswer?.value ?? '-'}{question.question_type === 'scoring' && mgrAnswer?.value ? '%' : ''}</Text>
+                      <View style={[styles.ratingBox, { borderColor: Colors.warning, backgroundColor: Colors.warning + '10' }, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { height: 'auto', minHeight: 56, paddingVertical: 8, paddingHorizontal: 6 }]}>
+                        <Text style={[styles.ratingValue, { color: Colors.warning }, (question.question_type === 'custom_choice' || question.question_type === 'multiple_choice') && { fontSize: 11, lineHeight: 14 }]} numberOfLines={2}>{mgrAnswer?.value ?? '-'}{question.question_type === 'scoring' && mgrAnswer?.value ? '%' : ''}</Text>
                       </View>
                     </View>
                   )}
