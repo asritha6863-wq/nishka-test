@@ -4337,6 +4337,17 @@ async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optiona
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     
+    # Validate custom_choice options must total 100%
+    if 'questions' in update_dict:
+        for q in update_dict['questions']:
+            if q.get('question_type') == 'custom_choice' and q.get('custom_options'):
+                total = sum(float(opt.get('marks', 0)) for opt in q['custom_options'])
+                if abs(total - 100) > 0.1:
+                    raise HTTPException(
+                        status_code=400, 
+                        detail=f"Question '{q.get('question_text', 'Unknown')}': Custom options must total 100% (currently {total:.1f}%)"
+                    )
+    
     result = await db.forms.update_one(
         {"form_id": form_id},
         {"$set": update_dict}
