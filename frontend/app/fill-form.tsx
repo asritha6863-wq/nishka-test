@@ -992,7 +992,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: Colors.primary,
+    backgroundColor: '#2563EB',
     borderRadius: 12,
     paddingVertical: 16,
     marginTop: 24,
