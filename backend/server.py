@@ -4422,6 +4422,20 @@ async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optiona
     if updated_by:
         await verify_permission(updated_by, "forms", "update")
     
+    # Check if form exists and get its status
+    existing_form = await db.forms.find_one({"form_id": form_id})
+    if not existing_form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    # Block editing of published forms that have responses
+    if existing_form.get("status") == "published":
+        response_count = await db.responses.count_documents({"form_id": form_id})
+        if response_count > 0:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Cannot edit published form with {response_count} response(s). This would corrupt existing data."
+            )
+    
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     
     # Validate custom_choice options must total 100%

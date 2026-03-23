@@ -55,6 +55,16 @@ export default function FormDetailPage() {
     try {
       const response = await api.get(`/forms/${formId}`);
       setForm(response.data);
+      
+      // Check if form has responses (to disable editing)
+      if (response.data?.status === 'published') {
+        try {
+          const responsesRes = await api.get(`/responses/form/${formId}`);
+          setHasResponses((responsesRes.data || []).length > 0);
+        } catch (e) {
+          setHasResponses(false);
+        }
+      }
     } catch (error) {
       console.error('Failed to load form:', error);
       Alert.alert('Error', 'Failed to load form details');
@@ -63,7 +73,11 @@ export default function FormDetailPage() {
     }
   };
 
-  const canEdit = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '');
+  const [hasResponses, setHasResponses] = useState(false);
+  
+  // Can edit only if: user has permission AND form is NOT published with responses
+  const canEdit = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '') && 
+                  !(form?.status === 'published' && hasResponses);
 
   const getQuestionTypeIcon = (type: string) => {
     switch (type) {
