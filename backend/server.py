@@ -423,6 +423,8 @@ class FormCreate(BaseModel):
     quantitative_weightage: Optional[float] = 70.0  # % for quantitative questions
     qualitative_weightage: Optional[float] = 30.0  # % for qualitative questions
     questions: List[Question]
+    quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
+    year: Optional[int] = None  # Year for quarterly forms
 
 class Form(BaseModel):
     id: Optional[str] = None
@@ -444,6 +446,8 @@ class Form(BaseModel):
     published_at: Optional[datetime] = None
     recalled_at: Optional[datetime] = None
     recalled_by: Optional[str] = None
+    quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
+    year: Optional[int] = None  # Year for quarterly forms
 
 class FormUpdate(BaseModel):
     title: Optional[str] = None
@@ -4370,10 +4374,14 @@ async def create_form(form_data: FormCreate, created_by: str):
     return Form(**form_dict)
 
 @api_router.get("/forms", response_model=List[Form])
-async def get_forms(status: Optional[str] = None):
+async def get_forms(status: Optional[str] = None, form_type: Optional[str] = None, year: Optional[int] = None):
     query = {}
     if status:
         query["status"] = status
+    if form_type:
+        query["form_type"] = form_type
+    if year:
+        query["year"] = year
     
     forms = await db.forms.find(query).sort("created_at", -1).to_list(1000)
     result = []

@@ -12,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
-import api from '../../services/api';
+import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 interface QuarterlyForm {
@@ -87,9 +87,14 @@ export default function QuarterlyReviews() {
       return;
     }
 
+    if (!user?.employee_id) {
+      Alert.alert('Error', 'User not authenticated');
+      return;
+    }
+
     setCreating(true);
     try {
-      const res = await api.post('/forms', {
+      const res = await api.post(`/forms?created_by=${user.employee_id}`, {
         title: newFormTitle || `${quarter} ${selectedYear} Qualitative Review`,
         description: `Quarterly qualitative performance review for ${quarter} ${selectedYear}`,
         form_type: 'quarterly',
