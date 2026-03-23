@@ -8,11 +8,12 @@ import {
   ActivityIndicator,
   RefreshControl,
   Modal,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { formAPI, branchAPI, scoresAPI } from '../../services/api';
+import { formAPI, branchAPI, scoresAPI, api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
@@ -132,6 +133,126 @@ const Dropdown = ({
   );
 };
 
+// Searchable Dropdown Component (for Employee filter)
+const SearchableDropdown = ({ 
+  label, 
+  value, 
+  options, 
+  onSelect, 
+  placeholder = 'Select...' 
+}: {
+  label: string;
+  value: string;
+  options: { label: string; value: any; subtitle?: string }[];
+  onSelect: (value: any) => void;
+  placeholder?: string;
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+
+  const filteredOptions = options.filter(opt => 
+    opt.label.toLowerCase().includes(searchText.toLowerCase()) ||
+    (opt.subtitle && opt.subtitle.toLowerCase().includes(searchText.toLowerCase()))
+  );
+
+  return (
+    <View style={styles.dropdownContainer}>
+      <Text style={styles.dropdownLabel}>{label}</Text>
+      <TouchableOpacity 
+        style={styles.dropdownButton} 
+        onPress={() => setIsOpen(true)}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.dropdownButtonText} numberOfLines={1}>
+          {value || placeholder}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={Colors.textSecondary} />
+      </TouchableOpacity>
+
+      <Modal
+        visible={isOpen}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => { setIsOpen(false); setSearchText(''); }}
+      >
+        <TouchableOpacity 
+          style={styles.modalOverlay} 
+          activeOpacity={1} 
+          onPress={() => { setIsOpen(false); setSearchText(''); }}
+        >
+          <View style={[styles.modalContent, { maxHeight: '80%' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{label}</Text>
+              <TouchableOpacity onPress={() => { setIsOpen(false); setSearchText(''); }}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            
+            {/* Search Input */}
+            <View style={styles.searchContainer}>
+              <Ionicons name="search" size={18} color={Colors.textSecondary} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search employee..."
+                placeholderTextColor={Colors.textDisabled}
+                value={searchText}
+                onChangeText={setSearchText}
+                autoFocus={true}
+              />
+              {searchText.length > 0 && (
+                <TouchableOpacity onPress={() => setSearchText('')}>
+                  <Ionicons name="close-circle" size={18} color={Colors.textSecondary} />
+                </TouchableOpacity>
+              )}
+            </View>
+            
+            <ScrollView style={styles.modalList} showsVerticalScrollIndicator={true}>
+              {filteredOptions.length === 0 ? (
+                <View style={{ padding: 20, alignItems: 'center' }}>
+                  <Ionicons name="search-outline" size={32} color={Colors.textDisabled} />
+                  <Text style={{ color: Colors.textSecondary, marginTop: 8 }}>No employees found</Text>
+                </View>
+              ) : (
+                filteredOptions.map((option, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    style={[
+                      styles.modalOption,
+                      value === option.label && styles.modalOptionActive
+                    ]}
+                    onPress={() => {
+                      onSelect(option.value);
+                      setIsOpen(false);
+                      setSearchText('');
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[
+                        styles.modalOptionText,
+                        value === option.label && styles.modalOptionTextActive
+                      ]}>
+                        {option.label}
+                      </Text>
+                      {option.subtitle && (
+                        <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 2 }}>
+                          {option.subtitle}
+                        </Text>
+                      )}
+                    </View>
+                    {value === option.label && (
+                      <Ionicons name="checkmark" size={20} color={Colors.primary} />
+                    )}
+                  </TouchableOpacity>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </View>
+  );
+};
+
 export default function ScoreDashboard() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
@@ -139,8 +260,10 @@ export default function ScoreDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [forms, setForms] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [employees, setEmployees] = useState<any[]>([]);
   const [selectedForm, setSelectedForm] = useState<any>(null);
   const [selectedBranch, setSelectedBranch] = useState<any>(null);
+  const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [submissions, setSubmissions] = useState<any[]>([]);
@@ -151,8 +274,16 @@ export default function ScoreDashboard() {
   useEffect(() => {
     if (selectedBranch) {
       loadSubmissions();
+      loadEmployees();
     }
   }, [selectedForm, selectedBranch, selectedMonth, selectedYear]);
+
+  // Reload submissions when employee filter changes
+  useEffect(() => {
+    if (selectedBranch) {
+      loadSubmissions();
+    }
+  }, [selectedEmployee]);
 
   const loadInitialData = async () => {
     try {
@@ -181,6 +312,22 @@ export default function ScoreDashboard() {
     }
   };
 
+  const loadEmployees = async () => {
+    try {
+      const res = await api.get('/users');
+      let emps = (res.data || []).filter((u: any) => u.is_active !== false);
+      
+      // Filter by branch if not "ALL"
+      if (selectedBranch && selectedBranch.branch_id !== 'ALL') {
+        emps = emps.filter((u: any) => u.branch_id === selectedBranch.branch_id);
+      }
+      
+      setEmployees(emps);
+    } catch (error) {
+      console.error('Error loading employees:', error);
+    }
+  };
+
   const loadSubmissions = async () => {
     if (!selectedBranch) return;
     setLoadingScores(true);
@@ -191,7 +338,14 @@ export default function ScoreDashboard() {
         selectedMonth || undefined,
         selectedYear
       );
-      setSubmissions(res.data || []);
+      let data = res.data || [];
+      
+      // Filter by selected employee if any
+      if (selectedEmployee) {
+        data = data.filter((sub: any) => sub.employee_id === selectedEmployee.employee_id);
+      }
+      
+      setSubmissions(data);
     } catch (error) {
       console.error('Error loading submissions:', error);
       setSubmissions([]);
@@ -219,6 +373,15 @@ export default function ScoreDashboard() {
   const monthOptions = [
     { label: 'All Months', value: null },
     ...MONTHS.map((m, i) => ({ label: m, value: i + 1 }))
+  ];
+
+  const employeeOptions = [
+    { label: 'All Employees', value: null, subtitle: `${employees.length} employees in selected branch` },
+    ...employees.map(e => ({ 
+      label: `${e.name} (${e.employee_id})`, 
+      value: e,
+      subtitle: `${e.role?.charAt(0).toUpperCase() + e.role?.slice(1) || ''} • ${e.branch_id || ''}`
+    }))
   ];
 
   if (loading) {
@@ -298,6 +461,17 @@ export default function ScoreDashboard() {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+
+        {/* Employee Filter - Searchable */}
+        <View style={{ marginBottom: 12 }}>
+          <SearchableDropdown
+            label="Employee (Optional)"
+            value={selectedEmployee ? `${selectedEmployee.name} (${selectedEmployee.employee_id})` : 'All Employees'}
+            options={employeeOptions}
+            onSelect={(val) => setSelectedEmployee(val)}
+            placeholder="Search employee..."
+          />
         </View>
 
         {/* Results Summary */}
@@ -458,6 +632,16 @@ const styles = StyleSheet.create({
   modalOptionActive: { backgroundColor: Colors.primary + '10' },
   modalOptionText: { fontSize: 15, color: Colors.textPrimary },
   modalOptionTextActive: { color: Colors.primary, fontWeight: '600' },
+  
+  // Search Container
+  searchContainer: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    paddingHorizontal: 14, paddingVertical: 10,
+    backgroundColor: Colors.background, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  searchInput: {
+    flex: 1, fontSize: 15, color: Colors.textPrimary, paddingVertical: 6,
+  },
   
   // Year Selector
   yearSelector: {
