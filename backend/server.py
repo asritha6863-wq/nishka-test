@@ -5154,6 +5154,29 @@ def _get_custom_reviewers_for_user(user: Dict[str, Any]) -> List[str]:
         reviewers.append(user.get("reviewer_3"))
     return reviewers
 
+
+@api_router.get("/responses/form/{form_id}")
+async def get_form_responses(form_id: str):
+    """Get all responses for a specific form - for HR/Admin to see all submissions"""
+    responses = await db.responses.find({"form_id": form_id}).to_list(500)
+    
+    result = []
+    for r in responses:
+        if "_id" in r:
+            del r["_id"]
+        # Get employee details
+        emp = await db.users.find_one({"employee_id": r.get("employee_id")}, {"_id": 0})
+        r["employee_name"] = emp.get("name", "Unknown") if emp else "Unknown"
+        r["branch_id"] = emp.get("branch_id", "") if emp else ""
+        r["department"] = emp.get("department", "") if emp else ""
+        # Calculate score
+        r["score"] = r.get("final_score") or r.get("total_score") or 0
+        r["max_score"] = 100  # Will be calculated from questions if needed
+        result.append(r)
+    
+    return result
+
+
 @api_router.get("/responses/form/{form_id}/employee/{employee_id}")
 async def get_employee_responses(form_id: str, employee_id: str):
     """Get all responses (employee, manager, director) for a specific employee's form"""

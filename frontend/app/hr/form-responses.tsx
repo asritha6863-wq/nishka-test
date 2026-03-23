@@ -64,10 +64,11 @@ export default function FormResponsesPage() {
       const responsesRes = await api.get(`/responses/form/${form_id}`);
       const submissionsData = responsesRes.data || [];
       
-      // Calculate stats
-      const submitted = submissionsData.filter((r: any) => r.status === 'submitted' || r.status === 'completed').length;
-      const pending = submissionsData.filter((r: any) => r.status === 'pending' || r.status === 'draft').length;
-      const approved = submissionsData.filter((r: any) => r.status === 'approved').length;
+      // Calculate stats - include all pending statuses
+      const pendingStatuses = ['pending', 'draft', 'pending_manager_review', 'pending_director_review', 'pending_coo_review', 'pending_chairman_review'];
+      const submitted = submissionsData.filter((r: any) => ['submitted', 'completed'].includes(r.status?.toLowerCase())).length;
+      const pending = submissionsData.filter((r: any) => pendingStatuses.includes(r.status?.toLowerCase())).length;
+      const approved = submissionsData.filter((r: any) => r.status?.toLowerCase() === 'approved').length;
       
       setStats({
         total_assigned: submissionsData.length,
