@@ -813,6 +813,93 @@ def serialize_doc(doc: Dict) -> Dict:
             result[key] = value
     return result
 
+# ============ Score Calculation Settings ============
+
+# Default score weights configuration
+DEFAULT_SCORE_WEIGHTS = {
+    "employee": {
+        "self": 0.20,      # 20% weight for self-assessment
+        "reviewer_1": 0.30, # 30% weight for manager
+        "reviewer_2": 0.50  # 50% weight for director (final)
+    },
+    "manager": {
+        "self": 0.20,      # 20% weight for self-assessment
+        "reviewer_1": 0.40, # 40% weight for director
+        "reviewer_2": 0.40  # 40% weight for COO (final)
+    },
+    "director": {
+        "self": 0.20,      # 20% weight for self-assessment
+        "reviewer_1": 0.40, # 40% weight for COO
+        "reviewer_2": 0.40  # 40% weight for Chairman (final)
+    },
+    "hod": {
+        "self": 0.20,
+        "reviewer_1": 0.40,
+        "reviewer_2": 0.40
+    }
+}
+
+class ScoreWeightsUpdate(BaseModel):
+    employee: Optional[Dict[str, float]] = None
+    manager: Optional[Dict[str, float]] = None
+    director: Optional[Dict[str, float]] = None
+    hod: Optional[Dict[str, float]] = None
+
+
+async def get_score_weights() -> Dict:
+    """Get score calculation weights from database or return defaults"""
+    settings = await db.settings.find_one({"setting_type": "score_weights"})
+    if settings:
+        weights = settings.get("weights", {})
+        # Merge with defaults to ensure all roles have weights
+        for role in DEFAULT_SCORE_WEIGHTS:
+            if role not in weights:
+                weights[role] = DEFAULT_SCORE_WEIGHTS[role]
+        return weights
+    return DEFAULT_SCORE_WEIGHTS
+
+
+async def calculate_weighted_final_score(
+    self_score: float,
+    reviewer_1_score: Optional[float],
+    reviewer_2_score: Optional[float],
+    employee_role: str
+) -> float:
+    """
+    Calculate weighted final score based on configurable weights.
+    
+    For Employee: Self (20%) + Manager (30%) + Director (50%)
+    For Manager: Self (20%) + Director (40%) + COO (40%)
+    For Director: Self (20%) + COO (40%) + Chairman (40%)
+    """
+    weights = await get_score_weights()
+    role_weights = weights.get(employee_role.lower(), DEFAULT_SCORE_WEIGHTS.get("employee"))
+    
+    total_weight = 0
+    weighted_sum = 0
+    
+    # Self score
+    if self_score is not None:
+        weighted_sum += self_score * role_weights.get("self", 0.20)
+        total_weight += role_weights.get("self", 0.20)
+    
+    # Reviewer 1 score (Manager for employee, Director for manager, etc.)
+    if reviewer_1_score is not None:
+        weighted_sum += reviewer_1_score * role_weights.get("reviewer_1", 0.30)
+        total_weight += role_weights.get("reviewer_1", 0.30)
+    
+    # Reviewer 2 score (Director for employee, COO for manager, etc.)
+    if reviewer_2_score is not None:
+        weighted_sum += reviewer_2_score * role_weights.get("reviewer_2", 0.50)
+        total_weight += role_weights.get("reviewer_2", 0.50)
+    
+    # Normalize if not all reviewers have reviewed yet
+    if total_weight > 0:
+        return round(weighted_sum / total_weight * (role_weights.get("self", 0.20) + role_weights.get("reviewer_1", 0.30) + role_weights.get("reviewer_2", 0.50)), 2)
+    
+    return self_score or 0
+
+
 # ============ Scheme Incentive Models ============
 
 class SchemeIncentiveRecord(BaseModel):
@@ -5023,11 +5110,54 @@ async def submit_review(response_id: str, review_data: dict):
         "updated_at": datetime.utcnow()
     }
     
-    # If final approval, mark as approved
+    # If final approval, calculate weighted final score
     if next_status == "approved":
         update_data["approved_at"] = datetime.utcnow()
         update_data["approved_by"] = review_data.get("reviewer_id")
-        update_data["final_score"] = review_data.get("reviewer_total_score", response.get("total_score", 0))
+        
+        # Get all reviews for this response
+        all_reviews = await db.reviews.find({"response_id": response_id}).to_list(10)
+        
+        # Get employee role
+        employee = await db.users.find_one({"employee_id": response.get("employee_id")})
+        employee_role = employee.get("role", "employee") if employee else "employee"
+        
+        # Extract scores
+        self_score = response.get("total_score", 0)
+        reviewer_1_score = None
+        reviewer_2_score = None
+        
+        for rev in all_reviews:
+            if rev.get("reviewer_role") == "manager":
+                reviewer_1_score = rev.get("reviewer_total_score")
+            elif rev.get("reviewer_role") == "director":
+                if employee_role == "employee":
+                    reviewer_2_score = rev.get("reviewer_total_score")
+                else:
+                    reviewer_1_score = rev.get("reviewer_total_score")
+            elif rev.get("reviewer_role") == "coo":
+                if employee_role in ["manager", "director"]:
+                    reviewer_2_score = rev.get("reviewer_total_score")
+                else:
+                    reviewer_1_score = rev.get("reviewer_total_score")
+            elif rev.get("reviewer_role") == "chairman":
+                reviewer_2_score = rev.get("reviewer_total_score")
+        
+        # Calculate weighted final score
+        final_score = await calculate_weighted_final_score(
+            self_score=self_score,
+            reviewer_1_score=reviewer_1_score,
+            reviewer_2_score=reviewer_2_score,
+            employee_role=employee_role
+        )
+        
+        update_data["final_score"] = final_score
+        update_data["score_breakdown"] = {
+            "self_score": self_score,
+            "reviewer_1_score": reviewer_1_score,
+            "reviewer_2_score": reviewer_2_score,
+            "calculation_method": "weighted_average"
+        }
     
     await db.responses.update_one(
         {"_id": response["_id"]},
@@ -5047,6 +5177,85 @@ async def get_response_reviews(response_id: str):
         r.pop("_id")
         result.append(r)
     return result
+
+
+# ============ Score Calculation Settings API ============
+
+@api_router.get("/settings/score-weights")
+async def get_score_weights_settings():
+    """Get current score calculation weights"""
+    weights = await get_score_weights()
+    return {
+        "weights": weights,
+        "description": {
+            "employee": "Employee workflow: Self -> Manager -> Director",
+            "manager": "Manager workflow: Self -> Director -> COO",
+            "director": "Director workflow: Self -> COO -> Chairman",
+            "hod": "HOD workflow: Self -> COO -> Chairman"
+        },
+        "explanation": {
+            "self": "Weight for employee's self-assessment score",
+            "reviewer_1": "Weight for first reviewer's score (Manager for employees)",
+            "reviewer_2": "Weight for final reviewer's score (Director for employees)"
+        }
+    }
+
+
+@api_router.put("/settings/score-weights")
+async def update_score_weights_settings(weights_update: ScoreWeightsUpdate):
+    """
+    Update score calculation weights.
+    
+    Example payload:
+    {
+        "employee": {"self": 0.20, "reviewer_1": 0.30, "reviewer_2": 0.50},
+        "manager": {"self": 0.20, "reviewer_1": 0.40, "reviewer_2": 0.40}
+    }
+    
+    Weights must sum to 1.0 for each role.
+    """
+    update_dict = weights_update.dict(exclude_none=True)
+    
+    # Validate weights sum to 1.0
+    for role, role_weights in update_dict.items():
+        total = sum(role_weights.values())
+        if abs(total - 1.0) > 0.01:  # Allow small floating point error
+            raise HTTPException(status_code=400, detail=f"Weights for {role} must sum to 1.0, got {total}")
+    
+    # Get existing settings or create new
+    existing = await db.settings.find_one({"setting_type": "score_weights"})
+    
+    if existing:
+        # Merge with existing weights
+        current_weights = existing.get("weights", DEFAULT_SCORE_WEIGHTS)
+        for role, role_weights in update_dict.items():
+            current_weights[role] = role_weights
+        
+        await db.settings.update_one(
+            {"setting_type": "score_weights"},
+            {"$set": {"weights": current_weights, "updated_at": datetime.utcnow()}}
+        )
+    else:
+        # Create new settings with defaults merged
+        new_weights = DEFAULT_SCORE_WEIGHTS.copy()
+        for role, role_weights in update_dict.items():
+            new_weights[role] = role_weights
+        
+        await db.settings.insert_one({
+            "setting_type": "score_weights",
+            "weights": new_weights,
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        })
+    
+    return {"message": "Score weights updated successfully", "weights": await get_score_weights()}
+
+
+@api_router.post("/settings/score-weights/reset")
+async def reset_score_weights():
+    """Reset score weights to default values"""
+    await db.settings.delete_one({"setting_type": "score_weights"})
+    return {"message": "Score weights reset to defaults", "weights": DEFAULT_SCORE_WEIGHTS}
 
 
 # ============ Assessment Routing Helpers ============

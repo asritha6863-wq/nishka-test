@@ -688,6 +688,35 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
     - **Employee Report Modal**: Shows total enrolled, early closures, monthly breakdown, payment history
   - **Employee Home Page Widget**: Shows personal incentive summary (schemes, earned, pending, balance)
 
+## Score Calculation Settings (March 23, 2026)
+
+### Weighted Average Final Score Calculation - IMPLEMENTED ✅
+
+**Formula**: Final Score = (Self × weight1) + (Reviewer1 × weight2) + (Reviewer2 × weight3)
+
+**Default Weights**:
+| Role | Self | Reviewer 1 | Reviewer 2 (Final) |
+|------|------|------------|---------------------|
+| Employee | 20% | 30% (Manager) | 50% (Director) |
+| Manager | 20% | 40% (Director) | 40% (COO) |
+| Director | 20% | 40% (COO) | 40% (Chairman) |
+| HOD | 20% | 40% (COO) | 40% (Chairman) |
+
+### API Endpoints:
+- `GET /api/settings/score-weights` - View current weights
+- `PUT /api/settings/score-weights` - Update weights (JSON body with role weights)
+- `POST /api/settings/score-weights/reset` - Reset to defaults
+
+### Example: Update Employee Weights
+```json
+PUT /api/settings/score-weights
+{
+  "employee": {"self": 0.20, "reviewer_1": 0.30, "reviewer_2": 0.50}
+}
+```
+
+---
+
 ## Score Dashboard & Branch Performance Enhancements (March 23, 2026)
 
 ### Form Scores Dashboard (`/hr/score-dashboard.tsx`) - COMPLETELY REBUILT
