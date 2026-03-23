@@ -202,7 +202,7 @@ export default function ScoreDashboard() {
         <View style={styles.monthYearRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.sectionLabel}>Month</Text>
-            <View style={styles.verticalFilterContainer}>
+            <ScrollView style={styles.verticalFilterContainer} nestedScrollEnabled={true}>
               <TouchableOpacity
                 style={[styles.verticalOption, selectedMonth === null && styles.verticalOptionActive]}
                 onPress={() => setSelectedMonth(null)}
@@ -222,7 +222,7 @@ export default function ScoreDashboard() {
                   {selectedMonth === i + 1 && <Text style={styles.checkMark}>✓</Text>}
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
           </View>
           <View style={{ width: 100, marginLeft: 12 }}>
             <Text style={styles.sectionLabel}>Year</Text>
