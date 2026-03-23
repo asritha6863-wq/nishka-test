@@ -246,6 +246,19 @@ export default function FormsList() {
                     <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                     <Text style={styles.statText}>{form.questions?.length || 0} Questions</Text>
                   </View>
+                  {/* View Responses Link - for published forms */}
+                  {form.status === 'published' && (
+                    <TouchableOpacity 
+                      style={[styles.viewDetailsLink, { backgroundColor: Colors.success + '15', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 }]}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        router.push(`/hr/score-dashboard`);
+                      }}
+                      data-testid={`view-responses-btn-${form.form_id}`}
+                    >
+                      <Text style={[styles.viewDetailsText, { color: Colors.success }]}>View Responses →</Text>
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity 
                     style={styles.viewDetailsLink}
                     onPress={(e) => {

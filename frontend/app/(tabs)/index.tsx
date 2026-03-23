@@ -193,11 +193,6 @@ const PlatformModuleCard: React.FC<{
         <Text style={styles.comingSoonBadgeText}>COMING SOON</Text>
       </View>
     )}
-    {!comingSoon && (
-      <View style={[styles.platformModuleArrow, { backgroundColor: color + '20' }]}>
-        <Ionicons name="chevron-forward" size={18} color={color} />
-      </View>
-    )}
   </TouchableOpacity>
 );
 

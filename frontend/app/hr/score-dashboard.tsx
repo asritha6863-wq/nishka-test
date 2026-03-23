@@ -153,27 +153,29 @@ export default function ScoreDashboard() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
-        {/* Form Filter */}
+        {/* Form Filter - Vertical Dropdown */}
         <Text style={styles.sectionLabel}>Form (Optional)</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+        <View style={styles.verticalFilterContainer}>
           <TouchableOpacity
-            style={[styles.chip, !selectedForm && styles.chipActive]}
+            style={[styles.verticalOption, !selectedForm && styles.verticalOptionActive]}
             onPress={() => setSelectedForm(null)}
           >
-            <Text style={[styles.chipText, !selectedForm && styles.chipTextActive]}>All Forms</Text>
+            <Text style={[styles.verticalOptionText, !selectedForm && styles.verticalOptionTextActive]}>All Forms</Text>
+            {!selectedForm && <Text style={styles.checkMark}>✓</Text>}
           </TouchableOpacity>
           {forms.map((f) => (
             <TouchableOpacity
               key={f.form_id}
-              style={[styles.chip, selectedForm?.form_id === f.form_id && styles.chipActive]}
+              style={[styles.verticalOption, selectedForm?.form_id === f.form_id && styles.verticalOptionActive]}
               onPress={() => setSelectedForm(f)}
             >
-              <Text style={[styles.chipText, selectedForm?.form_id === f.form_id && styles.chipTextActive]}>
+              <Text style={[styles.verticalOptionText, selectedForm?.form_id === f.form_id && styles.verticalOptionTextActive]} numberOfLines={2}>
                 {f.title}
               </Text>
+              {selectedForm?.form_id === f.form_id && <Text style={styles.checkMark}>✓</Text>}
             </TouchableOpacity>
           ))}
-        </ScrollView>
+        </View>
 
         {/* Store Filter */}
         {!isDirector && (
@@ -195,36 +197,43 @@ export default function ScoreDashboard() {
           </>
         )}
 
-        {/* Month Filter */}
-        <Text style={styles.sectionLabel}>Month</Text>
-        <View style={styles.periodRow}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
-            <TouchableOpacity
-              style={[styles.monthChip, selectedMonth === null && styles.chipActive]}
-              onPress={() => setSelectedMonth(null)}
-            >
-              <Text style={[styles.monthText, selectedMonth === null && styles.chipTextActive]}>All</Text>
-            </TouchableOpacity>
-            {MONTHS.map((m, i) => (
+        {/* Month Filter - Vertical Dropdown with Year */}
+        <View style={styles.monthYearRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionLabel}>Month</Text>
+            <View style={styles.verticalFilterContainer}>
               <TouchableOpacity
-                key={i}
-                style={[styles.monthChip, selectedMonth === i + 1 && styles.chipActive]}
-                onPress={() => setSelectedMonth(i + 1)}
+                style={[styles.verticalOption, selectedMonth === null && styles.verticalOptionActive]}
+                onPress={() => setSelectedMonth(null)}
               >
-                <Text style={[styles.monthText, selectedMonth === i + 1 && styles.chipTextActive]}>
-                  {m.slice(0, 3)}
-                </Text>
+                <Text style={[styles.verticalOptionText, selectedMonth === null && styles.verticalOptionTextActive]}>All Months</Text>
+                {selectedMonth === null && <Text style={styles.checkMark}>✓</Text>}
               </TouchableOpacity>
-            ))}
-          </ScrollView>
-          <View style={styles.yearRow}>
-            <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
-              <Text style={{ fontSize: 16, color: Colors.textPrimary }}>‹</Text>
-            </TouchableOpacity>
-            <Text style={styles.yearText}>{selectedYear}</Text>
-            <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
-              <Text style={{ fontSize: 16, color: Colors.textPrimary }}>›</Text>
-            </TouchableOpacity>
+              {MONTHS.map((m, i) => (
+                <TouchableOpacity
+                  key={i}
+                  style={[styles.verticalOption, selectedMonth === i + 1 && styles.verticalOptionActive]}
+                  onPress={() => setSelectedMonth(i + 1)}
+                >
+                  <Text style={[styles.verticalOptionText, selectedMonth === i + 1 && styles.verticalOptionTextActive]}>
+                    {m}
+                  </Text>
+                  {selectedMonth === i + 1 && <Text style={styles.checkMark}>✓</Text>}
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+          <View style={{ width: 100, marginLeft: 12 }}>
+            <Text style={styles.sectionLabel}>Year</Text>
+            <View style={styles.yearSelector}>
+              <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
+                <Text style={{ fontSize: 18, color: Colors.textPrimary }}>‹</Text>
+              </TouchableOpacity>
+              <Text style={styles.yearText}>{selectedYear}</Text>
+              <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
+                <Text style={{ fontSize: 18, color: Colors.textPrimary }}>›</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
 
@@ -396,4 +405,55 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', paddingVertical: 40 },
   emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: 12 },
   emptySubtitle: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, maxWidth: 280 },
+  verticalFilterContainer: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 16,
+    maxHeight: 200,
+    overflow: 'hidden',
+  },
+  verticalOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  verticalOptionActive: {
+    backgroundColor: Colors.primary + '15',
+  },
+  verticalOptionText: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    flex: 1,
+  },
+  verticalOptionTextActive: {
+    color: Colors.primary,
+    fontWeight: '600',
+  },
+  checkMark: {
+    fontSize: 16,
+    color: Colors.primary,
+    fontWeight: '700',
+    marginLeft: 8,
+  },
+  monthYearRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 16,
+  },
+  yearSelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingVertical: 8,
+  },
 });
