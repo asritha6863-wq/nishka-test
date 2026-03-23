@@ -59,6 +59,15 @@ export default function FormResponsesPage() {
       // Load form details
       const formRes = await formAPI.getForm(form_id as string);
       setForm(formRes.data);
+      
+      // Get total employees who should fill this form (retail employees)
+      const usersRes = await api.get('/users');
+      const allUsers = usersRes.data || [];
+      // Filter employees who should fill forms (role = employee or matching form target)
+      const targetEmployees = allUsers.filter((u: any) => 
+        u.role === 'employee' && u.is_active !== false
+      );
+      const totalAssigned = targetEmployees.length;
 
       // Load submissions/responses for this form
       const responsesRes = await api.get(`/responses/form/${form_id}`);
@@ -71,8 +80,8 @@ export default function FormResponsesPage() {
       const approved = submissionsData.filter((r: any) => r.status?.toLowerCase() === 'approved').length;
       
       setStats({
-        total_assigned: submissionsData.length,
-        submitted,
+        total_assigned: totalAssigned,
+        submitted: submissionsData.length, // Total who actually submitted
         pending,
         approved,
       });
@@ -87,17 +96,17 @@ export default function FormResponsesPage() {
 
   const handleDownloadExcel = async () => {
     try {
-      const baseUrl = process.env.REACT_APP_BACKEND_URL || '';
-      const downloadUrl = `${baseUrl}/api/reports/download-submissions/${form_id}`;
+      // Use the API base URL from environment
+      const baseUrl = api.defaults.baseURL || process.env.REACT_APP_BACKEND_URL || '';
+      const downloadUrl = `${baseUrl}/reports/download-submissions/${form_id}`;
       
       if (Platform.OS === 'web') {
         window.open(downloadUrl, '_blank');
       } else {
         await Linking.openURL(downloadUrl);
       }
-      
-      Alert.alert('Success', 'Excel report will be downloaded');
     } catch (error) {
+      console.error('Download error:', error);
       Alert.alert('Error', 'Failed to download Excel report');
     }
   };
@@ -219,10 +228,9 @@ export default function FormResponsesPage() {
           </View>
         ) : (
           responses.map((response: any, index) => (
-            <TouchableOpacity
+            <View
               key={response.response_id || index}
               style={styles.responseCard}
-              onPress={() => router.push(`/review-form?form_id=${form_id}&employee_id=${response.employee_id}`)}
             >
               <View style={styles.responseIcon}>
                 <Ionicons name={getStatusIcon(response.status)} size={20} color={getStatusColor(response.status)} />
@@ -230,16 +238,18 @@ export default function FormResponsesPage() {
               <View style={styles.responseContent}>
                 <Text style={styles.responseName}>{response.employee_name || response.employee_id}</Text>
                 <Text style={styles.responseSubtext}>
+                  {response.branch_id || ''} • Score: {response.score || 0}/{response.max_score || 100}
+                </Text>
+                <Text style={[styles.responseSubtext, { fontSize: 10 }]}>
                   {response.submitted_at ? `Submitted: ${(() => { const d = new Date(response.submitted_at); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })()}` : 'Not submitted'}
                 </Text>
               </View>
               <View style={[styles.statusBadge, { backgroundColor: getStatusColor(response.status) + '20' }]}>
                 <Text style={[styles.statusText, { color: getStatusColor(response.status), fontSize: 10 }]}>
-                  {response.status?.toUpperCase()}
+                  {response.status?.replace(/_/g, ' ').toUpperCase()}
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={Colors.textDisabled} />
-            </TouchableOpacity>
+            </View>
           ))
         )}
 

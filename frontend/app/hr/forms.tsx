@@ -210,7 +210,14 @@ export default function FormsList() {
                 key={form.form_id || form.id} 
                 style={styles.formCard} 
                 data-testid={`form-card-${form.form_id}`}
-                onPress={() => router.push(`/hr/form-detail?form_id=${form.form_id}`)}
+                onPress={() => {
+                  // For published forms, go to responses page; otherwise go to details
+                  if (form.status === 'published') {
+                    router.push(`/hr/form-responses?form_id=${form.form_id}`);
+                  } else {
+                    router.push(`/hr/form-detail?form_id=${form.form_id}`);
+                  }
+                }}
                 activeOpacity={0.7}
               >
                 <View style={styles.formHeader}>
