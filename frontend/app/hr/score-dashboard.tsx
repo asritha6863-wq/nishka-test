@@ -177,23 +177,24 @@ export default function ScoreDashboard() {
           ))}
         </View>
 
-        {/* Store Filter */}
+        {/* Store Filter - Vertical Dropdown */}
         {!isDirector && (
           <>
             <Text style={styles.sectionLabel}>Store</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+            <View style={styles.verticalFilterContainer}>
               {branches.map((b) => (
                 <TouchableOpacity
                   key={b.branch_id}
-                  style={[styles.chip, selectedBranch?.branch_id === b.branch_id && styles.chipActive]}
+                  style={[styles.verticalOption, selectedBranch?.branch_id === b.branch_id && styles.verticalOptionActive]}
                   onPress={() => setSelectedBranch(b)}
                 >
-                  <Text style={[styles.chipText, selectedBranch?.branch_id === b.branch_id && styles.chipTextActive]}>
+                  <Text style={[styles.verticalOptionText, selectedBranch?.branch_id === b.branch_id && styles.verticalOptionTextActive]}>
                     {b.name}
                   </Text>
+                  {selectedBranch?.branch_id === b.branch_id && <Text style={styles.checkMark}>✓</Text>}
                 </TouchableOpacity>
               ))}
-            </ScrollView>
+            </View>
           </>
         )}
 
