@@ -100,6 +100,7 @@ class Department(BaseModel):
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_by: Optional[str] = None
     updated_at: Optional[datetime] = None
+    employee_count: int = 0  # Count of employees in this department
 
 # Audit Log Models (for COO notifications)
 class AuditLog(BaseModel):
@@ -3372,10 +3373,21 @@ async def list_departments(include_inactive: bool = False):
         query["is_active"] = True
 
     docs = await db.departments.find(query).sort("name", 1).to_list(2000)
+    
+    # Get employee counts per department
+    pipeline = [
+        {"$match": {"department": {"$exists": True, "$ne": None, "$ne": ""}}},
+        {"$group": {"_id": "$department", "count": {"$sum": 1}}}
+    ]
+    dept_counts_cursor = await db.users.aggregate(pipeline).to_list(1000)
+    dept_counts = {item["_id"]: item["count"] for item in dept_counts_cursor}
+    
     result: List[Department] = []
     for d in docs:
         d["id"] = str(d["_id"])
         d.pop("_id")
+        # Add employee count - match by department name
+        d["employee_count"] = dept_counts.get(d["name"], 0)
         result.append(Department(**d))
     return result
 
