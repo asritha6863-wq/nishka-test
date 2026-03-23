@@ -324,6 +324,15 @@ export const scoresAPI = {
     api.post(`/scores/calculate?form_id=${form_id}&employee_id=${employee_id}&month=${month}&year=${year}`),
   getStoreSummary: (branch_id: string, form_id: string, month: number, year: number) =>
     api.get(`/scores/store-summary/${branch_id}?form_id=${form_id}&month=${month}&year=${year}`),
+  getFormSubmissions: (branch_id: string, form_id?: string, month?: number, year?: number) => {
+    let url = `/scores/form-submissions/${branch_id}`;
+    const params = new URLSearchParams();
+    if (form_id) params.append('form_id', form_id);
+    if (month) params.append('month', String(month));
+    if (year) params.append('year', String(year));
+    if (params.toString()) url += `?${params.toString()}`;
+    return api.get(url);
+  },
 };
 
 // Notifications API

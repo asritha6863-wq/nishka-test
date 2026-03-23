@@ -9,7 +9,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useNavigation } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { formAPI, branchAPI, scoresAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -27,11 +27,27 @@ const getRankColor = (rank: number) => {
 };
 
 const getPerformanceColor = (pct: number) => {
-  if (pct >= 100) return Colors.success;
-  if (pct >= 80) return '#8BC34A';
+  if (pct >= 90) return Colors.success;
+  if (pct >= 75) return '#8BC34A';
   if (pct >= 60) return Colors.warning;
   if (pct >= 40) return '#FF9800';
   return Colors.error;
+};
+
+const getStatusBadge = (status: string) => {
+  switch (status?.toLowerCase()) {
+    case 'approved':
+    case 'completed':
+      return { text: 'APPROVED', color: Colors.success };
+    case 'pending_director_review':
+      return { text: 'DIRECTOR REVIEW', color: Colors.info };
+    case 'pending_coo_review':
+      return { text: 'COO REVIEW', color: Colors.warning };
+    case 'pending_manager_review':
+      return { text: 'MANAGER REVIEW', color: Colors.info };
+    default:
+      return { text: status?.toUpperCase() || 'PENDING', color: Colors.textSecondary };
+  }
 };
 
 export default function ScoreDashboard() {
@@ -43,16 +59,16 @@ export default function ScoreDashboard() {
   const [branches, setBranches] = useState<any[]>([]);
   const [selectedForm, setSelectedForm] = useState<any>(null);
   const [selectedBranch, setSelectedBranch] = useState<any>(null);
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null); // null = All months
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [scores, setScores] = useState<any[]>([]);
+  const [submissions, setSubmissions] = useState<any[]>([]);
   const [loadingScores, setLoadingScores] = useState(false);
 
   useEffect(() => { loadInitialData(); }, []);
 
   useEffect(() => {
-    if (selectedForm && selectedBranch) {
-      loadScores();
+    if (selectedBranch) {
+      loadSubmissions();
     }
   }, [selectedForm, selectedBranch, selectedMonth, selectedYear]);
 
@@ -63,17 +79,19 @@ export default function ScoreDashboard() {
         branchAPI.getAllBranches(),
       ]);
       const publishedForms = formsRes.data || [];
-      const allBranches = (branchesRes.data || []).filter((b: any) => b.branch_id !== 'HEAD_OFFICE');
+      const allBranches = [
+        { branch_id: 'ALL', name: 'All Stores' },
+        ...(branchesRes.data || []).filter((b: any) => b.branch_id !== 'HEAD_OFFICE')
+      ];
       setForms(publishedForms);
       setBranches(allBranches);
 
-      // Auto-select first form and branch based on user role
-      if (publishedForms.length > 0) setSelectedForm(publishedForms[0]);
+      // Auto-select first branch based on user role
       if (user?.role === 'director' && user?.branch_id) {
         const userBranch = allBranches.find((b: any) => b.branch_id === user.branch_id);
         if (userBranch) setSelectedBranch(userBranch);
-      } else if (allBranches.length > 0) {
-        setSelectedBranch(allBranches[0]);
+      } else {
+        setSelectedBranch(allBranches[0]); // "All Stores"
       }
     } catch (error) {
       console.error('Error loading data:', error);
@@ -82,20 +100,20 @@ export default function ScoreDashboard() {
     }
   };
 
-  const loadScores = async () => {
-    if (!selectedForm || !selectedBranch) return;
+  const loadSubmissions = async () => {
+    if (!selectedBranch) return;
     setLoadingScores(true);
     try {
-      const res = await scoresAPI.getStoreSummary(
+      const res = await scoresAPI.getFormSubmissions(
         selectedBranch.branch_id,
-        selectedForm.form_id,
-        selectedMonth,
+        selectedForm?.form_id || undefined,
+        selectedMonth || undefined,
         selectedYear
       );
-      setScores(res.data || []);
+      setSubmissions(res.data || []);
     } catch (error) {
-      console.error('Error loading scores:', error);
-      setScores([]);
+      console.error('Error loading submissions:', error);
+      setSubmissions([]);
     } finally {
       setLoadingScores(false);
       setRefreshing(false);
@@ -104,10 +122,9 @@ export default function ScoreDashboard() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadScores();
+    loadSubmissions();
   };
 
-  // Determine if user is Director (limited to own branch)
   const isDirector = user?.role === 'director';
 
   if (loading) {
@@ -125,7 +142,7 @@ export default function ScoreDashboard() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
           <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Score Dashboard</Text>
+        <Text style={styles.headerTitle}>Form Scores</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -136,9 +153,15 @@ export default function ScoreDashboard() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
-        {/* Form Selector */}
-        <Text style={styles.sectionLabel}>Form</Text>
+        {/* Form Filter */}
+        <Text style={styles.sectionLabel}>Form (Optional)</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+          <TouchableOpacity
+            style={[styles.chip, !selectedForm && styles.chipActive]}
+            onPress={() => setSelectedForm(null)}
+          >
+            <Text style={[styles.chipText, !selectedForm && styles.chipTextActive]}>All Forms</Text>
+          </TouchableOpacity>
           {forms.map((f) => (
             <TouchableOpacity
               key={f.form_id}
@@ -152,7 +175,7 @@ export default function ScoreDashboard() {
           ))}
         </ScrollView>
 
-        {/* Branch Selector (COO/HR see all, Director sees own) */}
+        {/* Store Filter */}
         {!isDirector && (
           <>
             <Text style={styles.sectionLabel}>Store</Text>
@@ -172,9 +195,16 @@ export default function ScoreDashboard() {
           </>
         )}
 
-        {/* Period */}
+        {/* Month Filter */}
+        <Text style={styles.sectionLabel}>Month</Text>
         <View style={styles.periodRow}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+            <TouchableOpacity
+              style={[styles.monthChip, selectedMonth === null && styles.chipActive]}
+              onPress={() => setSelectedMonth(null)}
+            >
+              <Text style={[styles.monthText, selectedMonth === null && styles.chipTextActive]}>All</Text>
+            </TouchableOpacity>
             {MONTHS.map((m, i) => (
               <TouchableOpacity
                 key={i}
@@ -198,13 +228,14 @@ export default function ScoreDashboard() {
           </View>
         </View>
 
-        {/* Store Banner */}
+        {/* Results Summary */}
         {selectedBranch && (
           <View style={styles.storeBanner}>
-            <Text style={{ fontSize: 20, color: Colors.primary }}>🏪</Text>
+            <Text style={{ fontSize: 20, color: Colors.primary }}>📊</Text>
             <Text style={styles.storeBannerText}>
-              {selectedBranch.name} - {MONTHS[selectedMonth - 1]} {selectedYear}
+              {selectedBranch.name} {selectedMonth ? `- ${MONTHS[selectedMonth - 1]}` : ''} {selectedYear}
             </Text>
+            <Text style={styles.countBadge}>{submissions.length} submissions</Text>
           </View>
         )}
 
@@ -213,17 +244,18 @@ export default function ScoreDashboard() {
           <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 20 }} />
         )}
 
-        {/* Leaderboard */}
-        {!loadingScores && scores.length > 0 && (
+        {/* Submissions List */}
+        {!loadingScores && submissions.length > 0 && (
           <View style={styles.leaderboard}>
-            {scores.map((emp, index) => {
+            {submissions.map((sub, index) => {
               const rank = index + 1;
-              const pct = emp.percentage || 0;
+              const pct = sub.percentage || 0;
               const performanceColor = getPerformanceColor(pct);
               const rankColor = getRankColor(rank);
+              const statusBadge = getStatusBadge(sub.status);
 
               return (
-                <View key={emp.employee_id} style={styles.leaderRow} data-testid={`score-row-${emp.employee_id}`}>
+                <View key={sub.response_id} style={styles.leaderRow} data-testid={`score-row-${sub.employee_id}`}>
                   {/* Rank */}
                   <View style={[styles.rankBadge, { backgroundColor: rankColor + '20', borderColor: rankColor + '40' }]}>
                     <Text style={[styles.rankText, { color: rankColor }]}>
@@ -234,79 +266,60 @@ export default function ScoreDashboard() {
                   {/* Employee Info */}
                   <View style={styles.empSection}>
                     <View style={styles.empNameRow}>
-                      <Text style={styles.empName}>{emp.employee_name}</Text>
-                      <View style={styles.statusDots}>
-                        {emp.has_targets && (
-                          <View style={[styles.statusDot, { backgroundColor: Colors.success }]} />
-                        )}
-                        {emp.has_response && (
-                          <View style={[styles.statusDot, { backgroundColor: Colors.info }]} />
-                        )}
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.empName}>{sub.employee_name}</Text>
+                        <Text style={styles.empMeta}>{sub.employee_id} • {sub.branch_id}</Text>
+                      </View>
+                      <View style={[styles.statusBadgeSmall, { backgroundColor: statusBadge.color + '20' }]}>
+                        <Text style={[styles.statusBadgeText, { color: statusBadge.color }]}>{statusBadge.text}</Text>
+                      </View>
+                    </View>
+
+                    {/* Form Title */}
+                    <Text style={styles.formTitle}>{sub.form_title}</Text>
+
+                    {/* Scores Row */}
+                    <View style={styles.scoresRow}>
+                      <View style={styles.scoreBox}>
+                        <Text style={styles.scoreLabel}>Self</Text>
+                        <Text style={styles.scoreValue}>{sub.self_score}</Text>
+                      </View>
+                      <View style={styles.scoreBox}>
+                        <Text style={styles.scoreLabel}>Manager</Text>
+                        <Text style={[styles.scoreValue, { color: Colors.warning }]}>{sub.manager_score ?? '-'}</Text>
+                      </View>
+                      <View style={styles.scoreBox}>
+                        <Text style={styles.scoreLabel}>Director</Text>
+                        <Text style={[styles.scoreValue, { color: Colors.info }]}>{sub.director_score ?? '-'}</Text>
+                      </View>
+                      <View style={[styles.scoreBox, { backgroundColor: performanceColor + '15', borderColor: performanceColor }]}>
+                        <Text style={styles.scoreLabel}>Final</Text>
+                        <Text style={[styles.scoreValue, { color: performanceColor, fontWeight: '800' }]}>{sub.final_score}</Text>
                       </View>
                     </View>
 
                     {/* Progress Bar */}
                     <View style={styles.progressContainer}>
                       <View style={styles.progressTrack}>
-                        <View
-                          style={[
-                            styles.progressFill,
-                            { width: `${Math.min(pct, 100)}%`, backgroundColor: performanceColor }
-                          ]}
-                        />
+                        <View style={[styles.progressFill, { width: `${Math.min(pct, 100)}%`, backgroundColor: performanceColor }]} />
                       </View>
-                      <Text style={[styles.pctText, { color: performanceColor }]}>
-                        {pct.toFixed(1)}%
-                      </Text>
-                    </View>
-
-                    {/* Score Detail */}
-                    <View style={styles.scoreDetail}>
-                      <Text style={styles.scoreText}>
-                        Score: {emp.total_score.toFixed(1)} / {emp.total_max_score.toFixed(1)}
-                      </Text>
-                      {!emp.has_targets && (
-                        <Text style={styles.noTargetLabel}>No targets assigned</Text>
-                      )}
-                      {emp.has_targets && !emp.has_response && (
-                        <Text style={styles.pendingLabel}>Pending submission</Text>
-                      )}
+                      <Text style={[styles.pctText, { color: performanceColor }]}>{pct.toFixed(1)}%</Text>
                     </View>
                   </View>
                 </View>
               );
             })}
-
-            {/* Legend */}
-            <View style={styles.legend}>
-              <View style={styles.legendItem}>
-                <View style={[styles.statusDot, { backgroundColor: Colors.success }]} />
-                <Text style={styles.legendText}>Targets set</Text>
-              </View>
-              <View style={styles.legendItem}>
-                <View style={[styles.statusDot, { backgroundColor: Colors.info }]} />
-                <Text style={styles.legendText}>Response submitted</Text>
-              </View>
-            </View>
           </View>
         )}
 
         {/* Empty State */}
-        {!loadingScores && scores.length === 0 && selectedForm && selectedBranch && (
+        {!loadingScores && submissions.length === 0 && selectedBranch && (
           <View style={styles.emptyState}>
             <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📊</Text>
-            <Text style={styles.emptyTitle}>No Scores Available</Text>
+            <Text style={styles.emptyTitle}>No Submissions Found</Text>
             <Text style={styles.emptySubtitle}>
-              No employees found in this store, or targets haven't been set for this period.
+              No assessment submissions found for the selected filters. Try selecting a different store, form, or time period.
             </Text>
-          </View>
-        )}
-
-        {!selectedForm && (
-          <View style={styles.emptyState}>
-            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
-            <Text style={styles.emptyTitle}>Select a Form</Text>
-            <Text style={styles.emptySubtitle}>Choose a published form to view scores.</Text>
           </View>
         )}
 
@@ -334,7 +347,7 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 13, color: Colors.textSecondary, fontWeight: '500' },
-  chipTextActive: { color: Colors.textPrimary },
+  chipTextActive: { color: '#fff' },
   periodRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, gap: 10 },
   monthChip: {
     paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14, marginRight: 4,
@@ -352,7 +365,8 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary + '10', borderRadius: 10, padding: 12, marginBottom: 16,
     borderWidth: 1, borderColor: Colors.primary + '25',
   },
-  storeBannerText: { fontSize: 14, fontWeight: '600', color: Colors.primary },
+  storeBannerText: { fontSize: 14, fontWeight: '600', color: Colors.primary, flex: 1 },
+  countBadge: { fontSize: 12, fontWeight: '700', color: Colors.primary, backgroundColor: Colors.primary + '20', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
   leaderboard: { gap: 0 },
   leaderRow: {
     flexDirection: 'row', alignItems: 'flex-start',
@@ -365,23 +379,20 @@ const styles = StyleSheet.create({
   },
   rankText: { fontSize: 12, fontWeight: '800' },
   empSection: { flex: 1 },
-  empNameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  empNameRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 4 },
   empName: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
-  statusDots: { flexDirection: 'row', gap: 4 },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
-  progressContainer: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
-  progressTrack: {
-    flex: 1, height: 8, borderRadius: 4, backgroundColor: Colors.border, overflow: 'hidden',
-  },
+  empMeta: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  formTitle: { fontSize: 11, color: Colors.primary, marginBottom: 8, fontWeight: '500' },
+  statusBadgeSmall: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  statusBadgeText: { fontSize: 9, fontWeight: '700' },
+  scoresRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  scoreBox: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 8, backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border },
+  scoreLabel: { fontSize: 9, color: Colors.textSecondary, marginBottom: 2 },
+  scoreValue: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  progressContainer: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  progressTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: Colors.border, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 4 },
   pctText: { fontSize: 14, fontWeight: '800', width: 55, textAlign: 'right' },
-  scoreDetail: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  scoreText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '500' },
-  noTargetLabel: { fontSize: 11, color: Colors.warning, fontWeight: '500' },
-  pendingLabel: { fontSize: 11, color: Colors.info, fontWeight: '500' },
-  legend: { flexDirection: 'row', gap: 16, marginTop: 12, paddingHorizontal: 4 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  legendText: { fontSize: 11, color: Colors.textSecondary },
   emptyState: { alignItems: 'center', paddingVertical: 40 },
   emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: 12 },
   emptySubtitle: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, maxWidth: 280 },

@@ -7,24 +7,31 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  TextInput,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Picker } from '@react-native-picker/picker';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
-import { api } from '../../services/api';
+import { api, branchAPI } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 
-// Period filter options
-const PERIOD_OPTIONS = [
-  { label: 'All Time', value: 'all' },
-  { label: 'This Month', value: 'month' },
-  { label: 'This Quarter', value: 'quarter' },
-  { label: 'This Year', value: 'year' },
-  { label: 'Last 30 Days', value: '30days' },
-  { label: 'Last 90 Days', value: '90days' },
+const MONTHS = [
+  { label: 'All Months', value: 0 },
+  { label: 'January', value: 1 },
+  { label: 'February', value: 2 },
+  { label: 'March', value: 3 },
+  { label: 'April', value: 4 },
+  { label: 'May', value: 5 },
+  { label: 'June', value: 6 },
+  { label: 'July', value: 7 },
+  { label: 'August', value: 8 },
+  { label: 'September', value: 9 },
+  { label: 'October', value: 10 },
+  { label: 'November', value: 11 },
+  { label: 'December', value: 12 },
 ];
 
 export default function DirectorSchemePerformancePage() {
@@ -35,8 +42,16 @@ export default function DirectorSchemePerformancePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [branchData, setBranchData] = useState<any>(null);
   const [employees, setEmployees] = useState<any[]>([]);
-  const [periodFilter, setPeriodFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'incentive' | 'schemes' | 'name'>('incentive');
+  
+  // Filter states
+  const [branches, setBranches] = useState<any[]>([]);
+  const [selectedBranch, setSelectedBranch] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<number>(0);
+  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
+  const [useCustomDates, setUseCustomDates] = useState<boolean>(false);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -45,46 +60,57 @@ export default function DirectorSchemePerformancePage() {
   }, [authLoading, user]);
 
   useEffect(() => {
-    if (!authLoading && user?.branch_id) {
+    if (!authLoading && user) {
+      loadBranches();
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (selectedBranch) {
       loadData();
     }
-  }, [authLoading, user, periodFilter]);
+  }, [selectedBranch, selectedMonth, selectedYear, fromDate, toDate, useCustomDates]);
+
+  const loadBranches = async () => {
+    try {
+      const res = await branchAPI.getAllBranches();
+      const allBranches = (res.data || []).filter((b: any) => b.branch_id !== 'HEAD_OFFICE');
+      setBranches(allBranches);
+      
+      // Set default branch based on user role
+      if (user?.role === 'director' && user?.branch_id) {
+        setSelectedBranch(user.branch_id);
+      } else if (allBranches.length > 0) {
+        setSelectedBranch(allBranches[0].branch_id);
+      }
+    } catch (error) {
+      console.error('Error loading branches:', error);
+    }
+  };
 
   const loadData = async () => {
-    if (!user?.branch_id) return;
+    if (!selectedBranch) return;
     
+    setLoading(true);
     try {
-      // Get branch performance data
       const params = new URLSearchParams();
-      if (periodFilter !== 'all') {
-        const now = new Date();
-        let startDate: Date;
-        
-        switch (periodFilter) {
-          case 'month':
-            startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-            break;
-          case 'quarter':
-            const quarter = Math.floor(now.getMonth() / 3);
-            startDate = new Date(now.getFullYear(), quarter * 3, 1);
-            break;
-          case 'year':
-            startDate = new Date(now.getFullYear(), 0, 1);
-            break;
-          case '30days':
-            startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-            break;
-          case '90days':
-            startDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-            break;
-          default:
-            startDate = new Date(2020, 0, 1);
-        }
+      
+      if (useCustomDates && fromDate && toDate) {
+        params.append('start_date', fromDate);
+        params.append('end_date', toDate);
+      } else if (selectedMonth > 0 && selectedYear) {
+        const startDate = new Date(selectedYear, selectedMonth - 1, 1);
+        const endDate = new Date(selectedYear, selectedMonth, 0);
         params.append('start_date', startDate.toISOString().split('T')[0]);
-        params.append('end_date', now.toISOString().split('T')[0]);
+        params.append('end_date', endDate.toISOString().split('T')[0]);
+      } else if (selectedYear) {
+        const startDate = new Date(selectedYear, 0, 1);
+        const endDate = new Date(selectedYear, 11, 31);
+        params.append('start_date', startDate.toISOString().split('T')[0]);
+        params.append('end_date', endDate.toISOString().split('T')[0]);
       }
 
-      const response = await api.get(`/scheme-incentives/branch-performance/${user.branch_id}?${params.toString()}`);
+      const response = await api.get(`/scheme-incentives/branch-performance/${selectedBranch}?${params.toString()}`);
       setBranchData(response.data);
       
       // Sort employees
@@ -107,7 +133,7 @@ export default function DirectorSchemePerformancePage() {
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadData();
-  }, [user, periodFilter]);
+  }, [selectedBranch, selectedMonth, selectedYear, fromDate, toDate, useCustomDates]);
 
   const getStatusColor = (status: string) => {
     switch (status?.toLowerCase()) {
@@ -120,7 +146,9 @@ export default function DirectorSchemePerformancePage() {
     }
   };
 
-  if (authLoading || loading) {
+  const canSwitchBranch = ['coo', 'chairman', 'superadmin', 'hr'].includes(user?.role || '');
+
+  if (authLoading || (loading && !branchData)) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
@@ -133,14 +161,14 @@ export default function DirectorSchemePerformancePage() {
 
   if (!user) return null;
 
-  // Check if user is a director
-  if (!['director', 'coo', 'chairman', 'superadmin'].includes(user.role || '')) {
+  // Check if user has access
+  if (!['director', 'coo', 'chairman', 'superadmin', 'hr'].includes(user.role || '')) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.textDisabled} />
           <Text style={styles.accessDeniedText}>Access Denied</Text>
-          <Text style={styles.accessDeniedSubtext}>This page is only available to Directors</Text>
+          <Text style={styles.accessDeniedSubtext}>This page is only available to Directors and above</Text>
         </View>
       </SafeAreaView>
     );
@@ -153,7 +181,7 @@ export default function DirectorSchemePerformancePage() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>My Branch Performance</Text>
+        <Text style={styles.headerTitle}>Branch Performance</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -162,31 +190,107 @@ export default function DirectorSchemePerformancePage() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
         showsVerticalScrollIndicator={false}
       >
+        {/* Branch Filter (for COO/Chairman/SuperAdmin) */}
+        {canSwitchBranch && branches.length > 0 && (
+          <View style={styles.filterSection}>
+            <Text style={styles.filterLabel}>Branch</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+              {branches.map((b) => (
+                <TouchableOpacity
+                  key={b.branch_id}
+                  style={[styles.chipBtn, selectedBranch === b.branch_id && styles.chipBtnActive]}
+                  onPress={() => setSelectedBranch(b.branch_id)}
+                >
+                  <Text style={[styles.chipBtnText, selectedBranch === b.branch_id && styles.chipBtnTextActive]}>
+                    {b.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Year & Month Filter */}
+        <View style={styles.filterSection}>
+          <View style={styles.filterRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.filterLabel}>Year</Text>
+              <View style={styles.yearSelector}>
+                <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
+                  <Text style={{ fontSize: 18, color: Colors.textPrimary }}>‹</Text>
+                </TouchableOpacity>
+                <Text style={styles.yearValue}>{selectedYear}</Text>
+                <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
+                  <Text style={{ fontSize: 18, color: Colors.textPrimary }}>›</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <View style={{ flex: 2, marginLeft: 12 }}>
+              <Text style={styles.filterLabel}>Month</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {MONTHS.map((m) => (
+                  <TouchableOpacity
+                    key={m.value}
+                    style={[styles.monthChip, selectedMonth === m.value && styles.chipBtnActive]}
+                    onPress={() => { setSelectedMonth(m.value); setUseCustomDates(false); }}
+                  >
+                    <Text style={[styles.monthChipText, selectedMonth === m.value && styles.chipBtnTextActive]}>
+                      {m.value === 0 ? 'All' : m.label.slice(0, 3)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        </View>
+
+        {/* Custom Date Range */}
+        <View style={styles.filterSection}>
+          <TouchableOpacity 
+            onPress={() => setUseCustomDates(!useCustomDates)} 
+            style={styles.customDateToggle}
+          >
+            <Ionicons name={useCustomDates ? 'checkbox' : 'square-outline'} size={20} color={Colors.primary} />
+            <Text style={styles.customDateLabel}>Custom Date Range</Text>
+          </TouchableOpacity>
+          
+          {useCustomDates && (
+            <View style={styles.dateInputRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dateLabel}>From</Text>
+                <TextInput
+                  style={styles.dateInput}
+                  placeholder="YYYY-MM-DD"
+                  value={fromDate}
+                  onChangeText={setFromDate}
+                  placeholderTextColor={Colors.textDisabled}
+                />
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.dateLabel}>To</Text>
+                <TextInput
+                  style={styles.dateInput}
+                  placeholder="YYYY-MM-DD"
+                  value={toDate}
+                  onChangeText={setToDate}
+                  placeholderTextColor={Colors.textDisabled}
+                />
+              </View>
+            </View>
+          )}
+        </View>
+
         {/* Branch Info */}
         <View style={styles.branchCard}>
           <View style={styles.branchHeader}>
             <Ionicons name="business" size={24} color={Colors.primary} />
-            <Text style={styles.branchName}>{branchData?.branch_name || user.branch_name || 'My Branch'}</Text>
+            <Text style={styles.branchName}>
+              {branches.find(b => b.branch_id === selectedBranch)?.name || branchData?.branch_name || 'Branch'}
+            </Text>
           </View>
           <Text style={styles.branchSubtext}>
-            {employees.length} employees in your branch
+            {employees.length} employees • {selectedMonth > 0 ? MONTHS.find(m => m.value === selectedMonth)?.label : 'All Year'} {selectedYear}
           </Text>
-        </View>
-
-        {/* Period Filter */}
-        <View style={styles.filterSection}>
-          <Text style={styles.filterLabel}>Filter by Period:</Text>
-          <View style={styles.pickerContainer}>
-            <Picker
-              selectedValue={periodFilter}
-              onValueChange={setPeriodFilter}
-              style={styles.picker}
-            >
-              {PERIOD_OPTIONS.map(opt => (
-                <Picker.Item key={opt.value} label={opt.label} value={opt.value} />
-              ))}
-            </Picker>
-          </View>
         </View>
 
         {/* Branch Summary */}
@@ -564,5 +668,98 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: Colors.textSecondary,
     marginTop: 12,
+  },
+  chipBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginRight: 8,
+  },
+  chipBtnActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  chipBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: Colors.textSecondary,
+  },
+  chipBtnTextActive: {
+    color: '#fff',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  yearSelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  yearBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: Colors.background,
+  },
+  yearValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    paddingHorizontal: 12,
+  },
+  monthChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginRight: 6,
+  },
+  monthChipText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.textSecondary,
+  },
+  customDateToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  customDateLabel: {
+    fontSize: 14,
+    color: Colors.textPrimary,
+    fontWeight: '500',
+  },
+  dateInputRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  dateLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginBottom: 4,
+  },
+  dateInput: {
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: Colors.textPrimary,
   },
 });

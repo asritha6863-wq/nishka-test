@@ -688,6 +688,39 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
     - **Employee Report Modal**: Shows total enrolled, early closures, monthly breakdown, payment history
   - **Employee Home Page Widget**: Shows personal incentive summary (schemes, earned, pending, balance)
 
+## Score Dashboard & Branch Performance Enhancements (March 23, 2026)
+
+### Form Scores Dashboard (`/hr/score-dashboard.tsx`) - COMPLETELY REBUILT
+- **Issue**: Dashboard showed "0/240" scores and "No forms found" - was using wrong API
+- **Solution**: Created new backend API `/api/scores/form-submissions/{branch_id}` that returns actual approved form assessments with all reviewer scores
+- **New Features**:
+  - Filter by Form (optional)
+  - Filter by Store (for HR/COO/SuperAdmin)
+  - Filter by Month (All, Jan-Dec)
+  - Filter by Year (with selector)
+  - Shows: Employee Name, Branch, Status Badge, Self Score, Manager Score, Director Score, Final Score, Percentage Progress Bar
+  - Ranked leaderboard format
+
+### Branch Performance (`/app/frontend/app/director/scheme-performance.tsx`) - ENHANCED
+- **Added Filters**:
+  - Branch selector (for COO/Chairman/SuperAdmin/HR)
+  - Year selector with +/- navigation
+  - Month filter chips (All, Jan-Dec)
+  - Custom Date Range toggle with From/To date inputs
+- Directors remain locked to their own branch
+
+### Backend API Added
+- `GET /api/scores/form-submissions/{branch_id}` - Returns all submitted assessments (approved + pending review) with:
+  - Employee details (name, ID, branch, department)
+  - Form details (title, ID)
+  - All scores: self_score, manager_score, director_score, final_score
+  - max_score, percentage
+  - Status, submitted_at, approved_at
+
+### Review Form Protections (`/app/frontend/app/review-form.tsx`)
+- Added check: If response `status === 'approved'`, blocks access with message "This assessment has already been approved and finalized"
+- Added check: If current user has already reviewed, blocks re-review
+
 ## Review Form Bug Fixes (March 22, 2026) - ALL VERIFIED ✅
 
 ### Bug Fix 1: Custom Choice Options Overflow (FIXED)

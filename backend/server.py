@@ -6049,6 +6049,81 @@ async def get_store_score_summary(branch_id: str, form_id: str, month: int, year
     results.sort(key=lambda x: x["total_score"], reverse=True)
     return results
 
+
+@api_router.get("/scores/form-submissions/{branch_id}")
+async def get_form_submissions_scores(branch_id: str, form_id: str = None, month: int = None, year: int = None):
+    """Get all approved form submissions with reviewer scores for a branch"""
+    # Build query for responses
+    query = {"status": {"$in": ["approved", "completed", "pending_director_review", "pending_coo_review"]}}
+    
+    # Get employees in the branch
+    emp_query = {"branch_id": branch_id}
+    if branch_id == "ALL":
+        emp_query = {}
+    employees = await db.users.find(emp_query).to_list(500)
+    emp_ids = [e["employee_id"] for e in employees]
+    emp_map = {e["employee_id"]: e for e in employees}
+    
+    query["employee_id"] = {"$in": emp_ids}
+    
+    if form_id:
+        query["form_id"] = form_id
+    
+    # Filter by month/year based on submitted_at
+    if month and year:
+        start_date = datetime(year, month, 1)
+        if month == 12:
+            end_date = datetime(year + 1, 1, 1)
+        else:
+            end_date = datetime(year, month + 1, 1)
+        query["submitted_at"] = {"$gte": start_date, "$lt": end_date}
+    
+    responses = await db.responses.find(query).to_list(500)
+    
+    results = []
+    for resp in responses:
+        emp_id = resp.get("employee_id")
+        emp = emp_map.get(emp_id, {})
+        resp_id = resp.get("response_id")
+        
+        # Get form info
+        form = await db.forms.find_one({"form_id": resp.get("form_id")}, {"_id": 0, "form_id": 1, "title": 1})
+        
+        # Get all reviews
+        reviews = await db.reviews.find({"response_id": resp_id}).to_list(10)
+        mgr_review = next((r for r in reviews if r.get("reviewer_role") == "manager"), None)
+        dir_review = next((r for r in reviews if r.get("reviewer_role") == "director"), None)
+        
+        # Calculate max possible score from form questions
+        form_doc = await db.forms.find_one({"form_id": resp.get("form_id")})
+        questions = form_doc.get("questions", []) if form_doc else []
+        max_score = sum(q.get("max_marks", 10) for q in questions) if questions else 240
+        
+        results.append({
+            "response_id": resp_id,
+            "employee_id": emp_id,
+            "employee_name": emp.get("name", "Unknown"),
+            "employee_role": emp.get("role", ""),
+            "branch_id": emp.get("branch_id", ""),
+            "department": emp.get("department", ""),
+            "form_id": resp.get("form_id"),
+            "form_title": form.get("title", "") if form else "",
+            "status": resp.get("status"),
+            "self_score": resp.get("total_score", 0),
+            "manager_score": mgr_review.get("reviewer_total_score") if mgr_review else None,
+            "director_score": dir_review.get("reviewer_total_score") if dir_review else None,
+            "final_score": resp.get("final_score") or resp.get("total_score", 0),
+            "max_score": max_score,
+            "percentage": round((resp.get("final_score") or resp.get("total_score", 0)) / max_score * 100, 1) if max_score > 0 else 0,
+            "submitted_at": str(resp.get("submitted_at", "")),
+            "approved_at": str(resp.get("approved_at", "")),
+        })
+    
+    # Sort by final_score descending
+    results.sort(key=lambda x: x.get("final_score") or 0, reverse=True)
+    return results
+
+
 # ============ Sales Achievement & Dashboard APIs ============
 
 @api_router.get("/incentive/employee/{employee_id}")
