@@ -30,6 +30,8 @@ const getHRTabs = (userRole: string) => {
     { key: 'team-reviews', label: 'Team Reviews', icon: 'checkmark-done-outline', roles: ['manager', 'director', 'coo', 'chairman'] },
     // Appraisals - HR management only
     { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+    // Roles & Permissions - HR, COO, Superadmin only
+    { key: 'roles', label: 'Roles', icon: 'shield-checkmark-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
     // Attendance - HR management only
     { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
     // Departments - HR management only
@@ -155,6 +157,8 @@ export default function HRHubPage() {
         return <TeamReviewsContent router={router} userId={user?.employee_id} userRole={user?.role} />;
       case 'appraisals':
         return <AppraisalsContent router={router} />;
+      case 'roles':
+        return <RolesPermissionsContent router={router} />;
       case 'attendance':
         return <AttendanceContent />;
       case 'departments':
@@ -1253,6 +1257,68 @@ const AttendanceContent: React.FC = () => {
         <View style={styles.comingSoonBadge}>
           <Text style={styles.comingSoonBadgeText}>COMING SOON</Text>
         </View>
+      </View>
+    </View>
+  );
+};
+
+// Roles & Permissions Content - Navigate to the full page
+const RolesPermissionsContent: React.FC<{ router: any }> = ({ router }) => {
+  return (
+    <View style={styles.tabContent}>
+      <View style={styles.sectionCard}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
+          <View style={[styles.featureIcon, { backgroundColor: '#E8F5E9', width: 56, height: 56 }]}>
+            <Ionicons name="shield-checkmark" size={28} color="#4CAF50" />
+          </View>
+          <View style={{ marginLeft: 14, flex: 1 }}>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: Colors.textPrimary }}>Roles & Permissions</Text>
+            <Text style={{ fontSize: 13, color: Colors.textSecondary, marginTop: 2 }}>
+              Control what each role can view, create, edit, or delete
+            </Text>
+          </View>
+        </View>
+        
+        <View style={{ backgroundColor: Colors.background, borderRadius: 10, padding: 14, marginBottom: 16 }}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.textPrimary, marginBottom: 8 }}>
+            How Permissions Work:
+          </Text>
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary }}>
+              • <Text style={{ fontWeight: '600' }}>View</Text> - Can see the module and its data
+            </Text>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary }}>
+              • <Text style={{ fontWeight: '600' }}>Add</Text> - Can create new items
+            </Text>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary }}>
+              • <Text style={{ fontWeight: '600' }}>Update</Text> - Can edit existing items
+            </Text>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary }}>
+              • <Text style={{ fontWeight: '600' }}>Delete</Text> - Can remove items
+            </Text>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary }}>
+              • <Text style={{ fontWeight: '600' }}>Publish/Approve</Text> - Can publish forms or approve requests
+            </Text>
+          </View>
+        </View>
+
+        <TouchableOpacity 
+          style={{
+            backgroundColor: Colors.primary,
+            paddingVertical: 14,
+            borderRadius: 10,
+            alignItems: 'center',
+          }}
+          onPress={() => router.push('/admin/roles-permissions')}
+        >
+          <Text style={{ color: '#fff', fontSize: 15, fontWeight: '600' }}>
+            Open Permissions Matrix
+          </Text>
+        </TouchableOpacity>
+        
+        <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center', marginTop: 12 }}>
+          Changes are enforced in both frontend (UI visibility) and backend (API calls)
+        </Text>
       </View>
     </View>
   );
