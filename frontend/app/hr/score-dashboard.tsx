@@ -7,9 +7,11 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { formAPI, branchAPI, scoresAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -50,6 +52,86 @@ const getStatusBadge = (status: string) => {
   }
 };
 
+// Dropdown Component
+const Dropdown = ({ 
+  label, 
+  value, 
+  options, 
+  onSelect, 
+  placeholder = 'Select...' 
+}: {
+  label: string;
+  value: string;
+  options: { label: string; value: any }[];
+  onSelect: (value: any) => void;
+  placeholder?: string;
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <View style={styles.dropdownContainer}>
+      <Text style={styles.dropdownLabel}>{label}</Text>
+      <TouchableOpacity 
+        style={styles.dropdownButton} 
+        onPress={() => setIsOpen(true)}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.dropdownButtonText} numberOfLines={1}>
+          {value || placeholder}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={Colors.textSecondary} />
+      </TouchableOpacity>
+
+      <Modal
+        visible={isOpen}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setIsOpen(false)}
+      >
+        <TouchableOpacity 
+          style={styles.modalOverlay} 
+          activeOpacity={1} 
+          onPress={() => setIsOpen(false)}
+        >
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{label}</Text>
+              <TouchableOpacity onPress={() => setIsOpen(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalList} showsVerticalScrollIndicator={true}>
+              {options.map((option, index) => (
+                <TouchableOpacity
+                  key={index}
+                  style={[
+                    styles.modalOption,
+                    value === option.label && styles.modalOptionActive
+                  ]}
+                  onPress={() => {
+                    onSelect(option.value);
+                    setIsOpen(false);
+                  }}
+                >
+                  <Text style={[
+                    styles.modalOptionText,
+                    value === option.label && styles.modalOptionTextActive
+                  ]}>
+                    {option.label}
+                  </Text>
+                  {value === option.label && (
+                    <Ionicons name="checkmark" size={20} color={Colors.primary} />
+                  )}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </View>
+  );
+};
+
 export default function ScoreDashboard() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
@@ -59,7 +141,7 @@ export default function ScoreDashboard() {
   const [branches, setBranches] = useState<any[]>([]);
   const [selectedForm, setSelectedForm] = useState<any>(null);
   const [selectedBranch, setSelectedBranch] = useState<any>(null);
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(null); // null = All months
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [submissions, setSubmissions] = useState<any[]>([]);
   const [loadingScores, setLoadingScores] = useState(false);
@@ -86,12 +168,11 @@ export default function ScoreDashboard() {
       setForms(publishedForms);
       setBranches(allBranches);
 
-      // Auto-select first branch based on user role
       if (user?.role === 'director' && user?.branch_id) {
         const userBranch = allBranches.find((b: any) => b.branch_id === user.branch_id);
         if (userBranch) setSelectedBranch(userBranch);
       } else {
-        setSelectedBranch(allBranches[0]); // "All Stores"
+        setSelectedBranch(allBranches[0]);
       }
     } catch (error) {
       console.error('Error loading data:', error);
@@ -127,6 +208,19 @@ export default function ScoreDashboard() {
 
   const isDirector = user?.role === 'director';
 
+  // Build dropdown options
+  const formOptions = [
+    { label: 'All Forms', value: null },
+    ...forms.map(f => ({ label: f.title, value: f }))
+  ];
+
+  const branchOptions = branches.map(b => ({ label: b.name, value: b }));
+
+  const monthOptions = [
+    { label: 'All Months', value: null },
+    ...MONTHS.map((m, i) => ({ label: m, value: i + 1 }))
+  ];
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -140,7 +234,7 @@ export default function ScoreDashboard() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
+          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Form Scores</Text>
         <View style={{ width: 40 }} />
@@ -153,86 +247,54 @@ export default function ScoreDashboard() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
-        {/* Form Filter - Vertical Dropdown */}
-        <Text style={styles.sectionLabel}>Form (Optional)</Text>
-        <ScrollView style={styles.verticalFilterContainer} nestedScrollEnabled={true}>
-          <TouchableOpacity
-            style={[styles.verticalOption, !selectedForm && styles.verticalOptionActive]}
-            onPress={() => setSelectedForm(null)}
-          >
-            <Text style={[styles.verticalOptionText, !selectedForm && styles.verticalOptionTextActive]}>All Forms</Text>
-            {!selectedForm && <Text style={styles.checkMark}>✓</Text>}
-          </TouchableOpacity>
-          {forms.map((f) => (
-            <TouchableOpacity
-              key={f.form_id}
-              style={[styles.verticalOption, selectedForm?.form_id === f.form_id && styles.verticalOptionActive]}
-              onPress={() => setSelectedForm(f)}
-            >
-              <Text style={[styles.verticalOptionText, selectedForm?.form_id === f.form_id && styles.verticalOptionTextActive]} numberOfLines={2}>
-                {f.title}
-              </Text>
-              {selectedForm?.form_id === f.form_id && <Text style={styles.checkMark}>✓</Text>}
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-
-        {/* Store Filter - Vertical Dropdown */}
-        {!isDirector && (
-          <>
-            <Text style={styles.sectionLabel}>Store</Text>
-            <ScrollView style={styles.verticalFilterContainer} nestedScrollEnabled={true}>
-              {branches.map((b) => (
-                <TouchableOpacity
-                  key={b.branch_id}
-                  style={[styles.verticalOption, selectedBranch?.branch_id === b.branch_id && styles.verticalOptionActive]}
-                  onPress={() => setSelectedBranch(b)}
-                >
-                  <Text style={[styles.verticalOptionText, selectedBranch?.branch_id === b.branch_id && styles.verticalOptionTextActive]}>
-                    {b.name}
-                  </Text>
-                  {selectedBranch?.branch_id === b.branch_id && <Text style={styles.checkMark}>✓</Text>}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </>
-        )}
-
-        {/* Month Filter - Vertical Dropdown with Year */}
-        <View style={styles.monthYearRow}>
+        {/* Filters Row */}
+        <View style={styles.filtersContainer}>
+          {/* Form Dropdown */}
           <View style={{ flex: 1 }}>
-            <Text style={styles.sectionLabel}>Month</Text>
-            <ScrollView style={styles.verticalFilterContainer} nestedScrollEnabled={true}>
-              <TouchableOpacity
-                style={[styles.verticalOption, selectedMonth === null && styles.verticalOptionActive]}
-                onPress={() => setSelectedMonth(null)}
-              >
-                <Text style={[styles.verticalOptionText, selectedMonth === null && styles.verticalOptionTextActive]}>All Months</Text>
-                {selectedMonth === null && <Text style={styles.checkMark}>✓</Text>}
-              </TouchableOpacity>
-              {MONTHS.map((m, i) => (
-                <TouchableOpacity
-                  key={i}
-                  style={[styles.verticalOption, selectedMonth === i + 1 && styles.verticalOptionActive]}
-                  onPress={() => setSelectedMonth(i + 1)}
-                >
-                  <Text style={[styles.verticalOptionText, selectedMonth === i + 1 && styles.verticalOptionTextActive]}>
-                    {m}
-                  </Text>
-                  {selectedMonth === i + 1 && <Text style={styles.checkMark}>✓</Text>}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+            <Dropdown
+              label="Form"
+              value={selectedForm?.title || 'All Forms'}
+              options={formOptions}
+              onSelect={setSelectedForm}
+              placeholder="Select Form"
+            />
           </View>
-          <View style={{ width: 100, marginLeft: 12 }}>
-            <Text style={styles.sectionLabel}>Year</Text>
+
+          {/* Store Dropdown - Only for non-directors */}
+          {!isDirector && (
+            <View style={{ flex: 1 }}>
+              <Dropdown
+                label="Store"
+                value={selectedBranch?.name || 'Select Store'}
+                options={branchOptions}
+                onSelect={setSelectedBranch}
+                placeholder="Select Store"
+              />
+            </View>
+          )}
+        </View>
+
+        {/* Month and Year Row */}
+        <View style={styles.filtersContainer}>
+          <View style={{ flex: 1 }}>
+            <Dropdown
+              label="Month"
+              value={selectedMonth ? MONTHS[selectedMonth - 1] : 'All Months'}
+              options={monthOptions}
+              onSelect={setSelectedMonth}
+              placeholder="Select Month"
+            />
+          </View>
+          
+          <View style={{ flex: 1 }}>
+            <Text style={styles.dropdownLabel}>Year</Text>
             <View style={styles.yearSelector}>
               <TouchableOpacity onPress={() => setSelectedYear(y => y - 1)} style={styles.yearBtn}>
-                <Text style={{ fontSize: 18, color: Colors.textPrimary }}>‹</Text>
+                <Ionicons name="chevron-back" size={20} color={Colors.textPrimary} />
               </TouchableOpacity>
               <Text style={styles.yearText}>{selectedYear}</Text>
               <TouchableOpacity onPress={() => setSelectedYear(y => y + 1)} style={styles.yearBtn}>
-                <Text style={{ fontSize: 18, color: Colors.textPrimary }}>›</Text>
+                <Ionicons name="chevron-forward" size={20} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
           </View>
@@ -241,11 +303,11 @@ export default function ScoreDashboard() {
         {/* Results Summary */}
         {selectedBranch && (
           <View style={styles.storeBanner}>
-            <Text style={{ fontSize: 20, color: Colors.primary }}>📊</Text>
+            <Ionicons name="stats-chart" size={20} color={Colors.primary} />
             <Text style={styles.storeBannerText}>
-              {selectedBranch.name} {selectedMonth ? `- ${MONTHS[selectedMonth - 1]}` : ''} {selectedYear}
+              {selectedBranch.name} {selectedMonth ? `• ${MONTHS[selectedMonth - 1]}` : ''} {selectedYear}
             </Text>
-            <Text style={styles.countBadge}>{submissions.length} submissions</Text>
+            <Text style={styles.countBadge}>{submissions.length}</Text>
           </View>
         )}
 
@@ -325,10 +387,10 @@ export default function ScoreDashboard() {
         {/* Empty State */}
         {!loadingScores && submissions.length === 0 && selectedBranch && (
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📊</Text>
+            <Ionicons name="document-text-outline" size={48} color={Colors.textDisabled} />
             <Text style={styles.emptyTitle}>No Submissions Found</Text>
             <Text style={styles.emptySubtitle}>
-              No assessment submissions found for the selected filters. Try selecting a different store, form, or time period.
+              No assessment submissions found for the selected filters.
             </Text>
           </View>
         )}
@@ -347,36 +409,82 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cardBackground,
     borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
-  backBtn: { padding: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#FFFFFF', marginRight: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 2, elevation: 2 },
+  backBtn: { 
+    width: 40, height: 40, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 20, backgroundColor: Colors.background,
+  },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
   content: { flex: 1, padding: 16 },
-  sectionLabel: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
-  chip: {
-    paddingHorizontal: 14, paddingVertical: 9, borderRadius: 20, marginRight: 8,
-    backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border,
+  
+  // Filters
+  filtersContainer: { flexDirection: 'row', gap: 12, marginBottom: 12 },
+  dropdownContainer: { marginBottom: 4 },
+  dropdownLabel: { 
+    fontSize: 12, fontWeight: '600', color: Colors.textSecondary, 
+    marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 
   },
-  chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  chipText: { fontSize: 13, color: Colors.textSecondary, fontWeight: '500' },
-  chipTextActive: { color: '#fff' },
-  periodRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, gap: 10 },
-  monthChip: {
-    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14, marginRight: 4,
-    backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border,
+  dropdownButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: Colors.cardBackground, borderRadius: 10,
+    borderWidth: 1, borderColor: Colors.border,
+    paddingHorizontal: 14, paddingVertical: 12,
   },
-  monthText: { fontSize: 11, color: Colors.textSecondary, fontWeight: '500' },
-  yearRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dropdownButtonText: { 
+    fontSize: 14, color: Colors.textPrimary, fontWeight: '500', flex: 1, marginRight: 8 
+  },
+  
+  // Modal
+  modalOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center', alignItems: 'center', padding: 20,
+  },
+  modalContent: {
+    backgroundColor: Colors.cardBackground, borderRadius: 16,
+    width: '100%', maxWidth: 400, maxHeight: '70%',
+    overflow: 'hidden',
+  },
+  modalHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 16, paddingVertical: 14,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  modalList: { maxHeight: 400 },
+  modalOption: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 16, paddingVertical: 14,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  modalOptionActive: { backgroundColor: Colors.primary + '10' },
+  modalOptionText: { fontSize: 15, color: Colors.textPrimary },
+  modalOptionTextActive: { color: Colors.primary, fontWeight: '600' },
+  
+  // Year Selector
+  yearSelector: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: Colors.cardBackground, borderRadius: 10,
+    borderWidth: 1, borderColor: Colors.border,
+    paddingVertical: 8, paddingHorizontal: 4,
+  },
   yearBtn: {
-    width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border,
+    width: 36, height: 36, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 18, backgroundColor: Colors.background,
   },
-  yearText: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  yearText: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  
+  // Results
   storeBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     backgroundColor: Colors.primary + '10', borderRadius: 10, padding: 12, marginBottom: 16,
     borderWidth: 1, borderColor: Colors.primary + '25',
   },
   storeBannerText: { fontSize: 14, fontWeight: '600', color: Colors.primary, flex: 1 },
-  countBadge: { fontSize: 12, fontWeight: '700', color: Colors.primary, backgroundColor: Colors.primary + '20', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  countBadge: { 
+    fontSize: 14, fontWeight: '700', color: Colors.primary, 
+    backgroundColor: Colors.primary + '20', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 
+  },
+  
+  // Leaderboard
   leaderboard: { gap: 0 },
   leaderRow: {
     flexDirection: 'row', alignItems: 'flex-start',
@@ -396,65 +504,19 @@ const styles = StyleSheet.create({
   statusBadgeSmall: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
   statusBadgeText: { fontSize: 9, fontWeight: '700' },
   scoresRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-  scoreBox: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 8, backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border },
+  scoreBox: { 
+    flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 8, 
+    backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border 
+  },
   scoreLabel: { fontSize: 9, color: Colors.textSecondary, marginBottom: 2 },
   scoreValue: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
   progressContainer: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   progressTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: Colors.border, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 4 },
   pctText: { fontSize: 14, fontWeight: '800', width: 55, textAlign: 'right' },
+  
+  // Empty
   emptyState: { alignItems: 'center', paddingVertical: 40 },
   emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: 12 },
   emptySubtitle: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, maxWidth: 280 },
-  verticalFilterContainer: {
-    backgroundColor: Colors.cardBackground,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    marginBottom: 16,
-    maxHeight: 200,
-    overflow: 'hidden',
-  },
-  verticalOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  verticalOptionActive: {
-    backgroundColor: Colors.primary + '15',
-  },
-  verticalOptionText: {
-    fontSize: 14,
-    color: Colors.textPrimary,
-    flex: 1,
-  },
-  verticalOptionTextActive: {
-    color: Colors.primary,
-    fontWeight: '600',
-  },
-  checkMark: {
-    fontSize: 16,
-    color: Colors.primary,
-    fontWeight: '700',
-    marginLeft: 8,
-  },
-  monthYearRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-  },
-  yearSelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.cardBackground,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingVertical: 8,
-  },
 });
