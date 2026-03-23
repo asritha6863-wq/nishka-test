@@ -253,28 +253,32 @@ export default function FormsList() {
                     <Text style={{ fontSize: 16, color: Colors.textSecondary }}>❓</Text>
                     <Text style={styles.statText}>{form.questions?.length || 0} Questions</Text>
                   </View>
+                </View>
+                
+                {/* Action Links Row - Wrapped */}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
                   {/* View Responses Link - for published forms */}
                   {form.status === 'published' && (
                     <TouchableOpacity 
-                      style={[styles.viewDetailsLink, { backgroundColor: Colors.success + '15', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 }]}
+                      style={{ backgroundColor: Colors.success + '15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}
                       onPress={(e) => {
                         e.stopPropagation();
-                        router.push(`/hr/score-dashboard`);
+                        router.push(`/hr/form-responses?form_id=${form.form_id}`);
                       }}
                       data-testid={`view-responses-btn-${form.form_id}`}
                     >
-                      <Text style={[styles.viewDetailsText, { color: Colors.success }]}>View Responses →</Text>
+                      <Text style={{ fontSize: 12, color: Colors.success, fontWeight: '600' }}>View Responses</Text>
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity 
-                    style={styles.viewDetailsLink}
+                    style={{ backgroundColor: Colors.primary + '15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}
                     onPress={(e) => {
                       e.stopPropagation();
                       router.push(`/hr/form-detail?form_id=${form.form_id}`);
                     }}
                     data-testid={`view-details-btn-${form.form_id}`}
                   >
-                    <Text style={styles.viewDetailsText}>View Details →</Text>
+                    <Text style={{ fontSize: 12, color: Colors.primary, fontWeight: '600' }}>View Details</Text>
                   </TouchableOpacity>
                 </View>
 

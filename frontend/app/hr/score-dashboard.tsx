@@ -155,7 +155,7 @@ export default function ScoreDashboard() {
       >
         {/* Form Filter - Vertical Dropdown */}
         <Text style={styles.sectionLabel}>Form (Optional)</Text>
-        <View style={styles.verticalFilterContainer}>
+        <ScrollView style={styles.verticalFilterContainer} nestedScrollEnabled={true}>
           <TouchableOpacity
             style={[styles.verticalOption, !selectedForm && styles.verticalOptionActive]}
             onPress={() => setSelectedForm(null)}
@@ -175,13 +175,13 @@ export default function ScoreDashboard() {
               {selectedForm?.form_id === f.form_id && <Text style={styles.checkMark}>✓</Text>}
             </TouchableOpacity>
           ))}
-        </View>
+        </ScrollView>
 
         {/* Store Filter - Vertical Dropdown */}
         {!isDirector && (
           <>
             <Text style={styles.sectionLabel}>Store</Text>
-            <View style={styles.verticalFilterContainer}>
+            <ScrollView style={styles.verticalFilterContainer} nestedScrollEnabled={true}>
               {branches.map((b) => (
                 <TouchableOpacity
                   key={b.branch_id}
@@ -194,7 +194,7 @@ export default function ScoreDashboard() {
                   {selectedBranch?.branch_id === b.branch_id && <Text style={styles.checkMark}>✓</Text>}
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
           </>
         )}
 
