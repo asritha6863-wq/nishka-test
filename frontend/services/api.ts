@@ -15,7 +15,7 @@ const getBackendUrl = () => {
     return process.env.REACT_APP_BACKEND_URL;
   }
   // Fallback to the known preview URL
-  return 'https://multi-tier-assess.preview.emergentagent.com';
+  return 'https://nishka-hrms-core.preview.emergentagent.com';
 };
 
 const BACKEND_URL = getBackendUrl();

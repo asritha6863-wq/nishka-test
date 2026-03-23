@@ -100,9 +100,47 @@ tr:hover{background:#FDF5F7}
 .placeholder .icon{font-size:48px;margin-bottom:16px}
 .placeholder h3{font-size:18px;color:#666;margin-bottom:8px}
 .placeholder p{font-size:13px}
+
+/* Login Screen */
+.login-screen{display:flex;align-items:center;justify-content:center;position:fixed;top:0;left:0;right:0;bottom:0;background:#FDF5F7;z-index:1000}
+.login-box{background:#fff;border-radius:16px;padding:40px;width:360px;box-shadow:0 8px 32px rgba(192,67,101,0.15);border:1px solid #F0D4DB}
+.login-box h2{color:#C04365;text-align:center;margin-bottom:8px;font-size:24px}
+.login-box .subtitle{color:#999;text-align:center;font-size:13px;margin-bottom:24px}
+.login-box .form-group{margin-bottom:16px}
+.login-box input{width:100%;padding:12px;border:1px solid #F0D4DB;border-radius:8px;font-size:14px}
+.login-box input:focus{outline:none;border-color:#C04365}
+.login-box .login-btn{width:100%;padding:14px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;margin-top:8px}
+.login-box .login-btn:hover{background:#A03555}
+.login-box .login-btn:disabled{opacity:0.6;cursor:not-allowed}
+.login-box .error{background:#FFEBEE;color:#C62828;padding:10px;border-radius:6px;font-size:13px;margin-bottom:12px;display:none}
+.login-box .allowed-roles{background:#F8E8EC;padding:12px;border-radius:8px;margin-top:20px;font-size:12px;color:#C04365}
 </style>
 </head>
 <body>
+
+<!-- Login Screen -->
+<div class="login-screen" id="login-screen">
+  <div class="login-box">
+    <h2>NISHKA</h2>
+    <p class="subtitle">Admin Portal Login</p>
+    <div class="error" id="login-error"></div>
+    <div class="form-group">
+      <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Employee ID</label>
+      <input type="text" id="login-emp-id" placeholder="Enter your Employee ID">
+    </div>
+    <div class="form-group">
+      <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Password</label>
+      <input type="password" id="login-pwd" placeholder="Enter your password" onkeypress="if(event.key==='Enter')portalLogin()">
+    </div>
+    <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
+    <div class="allowed-roles">
+      <strong>Allowed Roles:</strong> HR, COO, Chairman, Super Admin, IT
+    </div>
+  </div>
+</div>
+
+<!-- Main App (hidden until login) -->
+<div id="main-app" style="display:none;width:100%;height:100%">
 
 <!-- Sidebar -->
 <div class="sidebar">
@@ -131,6 +169,9 @@ tr:hover{background:#FDF5F7}
     <div class="sub-item" onclick="navigate('api-docs')">API Documentation</div>
   </div>
   <div class="nav-item" onclick="navigate('settings')">System Settings</div>
+  <div style="margin-top:auto;padding:16px;border-top:1px solid #F0D4DB">
+    <button class="btn btn-outline" style="width:100%" onclick="logout()">Logout</button>
+  </div>
 </div>
 
 <!-- Main -->
@@ -138,7 +179,8 @@ tr:hover{background:#FDF5F7}
   <div class="topbar">
     <h1 id="page-title">Dashboard</h1>
     <div class="user-info">
-      <span>Admin</span>
+      <span id="user-name">Admin</span>
+      <span style="font-size:11px;background:rgba(255,255,255,0.2);padding:2px 8px;border-radius:4px;margin-left:6px" id="user-role">HR</span>
       <div class="avatar">👤</div>
     </div>
   </div>
@@ -147,12 +189,90 @@ tr:hover{background:#FDF5F7}
   </div>
 </div>
 
+</div> <!-- End main-app -->
+
 <script>
 const API = window.location.origin + '/api';
 const now = new Date();
 const curMonth = now.getMonth()+1;
 const curYear = now.getFullYear();
 let currentPage = 'dashboard';
+let currentUser = null;
+
+// Allowed roles for portal access
+const ALLOWED_ROLES = ['hr', 'coo', 'chairman', 'superadmin', 'it'];
+
+// Check if user is logged in
+function checkAuth() {
+  const user = localStorage.getItem('portal_user');
+  if (user) {
+    currentUser = JSON.parse(user);
+    if (!ALLOWED_ROLES.includes(currentUser.role)) {
+      alert('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, and IT.');
+      logout();
+      return false;
+    }
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('main-app').style.display = 'flex';
+    document.getElementById('user-name').textContent = currentUser.name;
+    document.getElementById('user-role').textContent = currentUser.role.toUpperCase();
+    return true;
+  }
+  document.getElementById('login-screen').style.display = 'flex';
+  document.getElementById('main-app').style.display = 'none';
+  return false;
+}
+
+async function portalLogin() {
+  const empId = document.getElementById('login-emp-id').value.trim();
+  const pwd = document.getElementById('login-pwd').value;
+  const btn = document.getElementById('login-btn');
+  const error = document.getElementById('login-error');
+  
+  if (!empId || !pwd) { error.textContent = 'Please enter Employee ID and Password'; error.style.display = 'block'; return; }
+  
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading"></span> Logging in...';
+  error.style.display = 'none';
+  
+  try {
+    const res = await fetch(API + '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: empId, password: pwd })
+    });
+    const data = await res.json();
+    
+    if (res.ok && data.user) {
+      if (!ALLOWED_ROLES.includes(data.user.role)) {
+        error.textContent = 'Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, and IT.';
+        error.style.display = 'block';
+        btn.disabled = false;
+        btn.textContent = 'Login';
+        return;
+      }
+      currentUser = data.user;
+      localStorage.setItem('portal_user', JSON.stringify(data.user));
+      checkAuth();
+      renderPage('dashboard');
+    } else {
+      error.textContent = data.detail || 'Invalid credentials';
+      error.style.display = 'block';
+    }
+  } catch (e) {
+    error.textContent = 'Connection error: ' + e.message;
+    error.style.display = 'block';
+  }
+  
+  btn.disabled = false;
+  btn.textContent = 'Login';
+}
+
+function logout() {
+  localStorage.removeItem('portal_user');
+  currentUser = null;
+  checkAuth();
+}
 
 function toggleMenu(id) {
   const menu = document.getElementById('menu-'+id);
@@ -676,7 +796,9 @@ async function loadReport() {
 }
 
 // Init
-renderPage('dashboard');
+if (checkAuth()) {
+  renderPage('dashboard');
+}
 </script>
 </body>
 </html>

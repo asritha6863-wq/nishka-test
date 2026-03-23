@@ -1,17 +1,133 @@
-<analysis>/app/frontend/app/review-form.tsxreviewer_3search_replaceemp-assessment-hub.preview.emergentagent.compending_coo_reviewreview-form.tsxsearch_replace/app/frontend/app/review-form.tsxgetNextReviewerLabel()reviewer_3/app/frontend/app/review-form.tsxflexWrap: 'wrap'/app/frontend/app/review-form.tsxmanagerReviewserver.py/app/backend/models/server.py/app/backend/routes//app/frontend/components/forms/FormComponents.tsxforms.tsxcreate-form.tsxedit-form.tsx/app/frontend/app/admin/index.tsxverify_permission/hr/create-employee.tsx/hr/sales-targets.tsxPUT /api/forms/{form_id}custom_choicedateFormat.tsDD/MM/YYYY#7A4069nishka-frontend.onrender.comexport METRO_CACHE_ROOT=/app/frontend/.metro-cache
-/app
-├── backend/
-│   ├── models/                       # Extracted Pydantic models
-│   └── server.py                     # Core API (Still needs route extraction)
-├── frontend/
-│   ├── app/
-│   │   ├── admin/                    # Superadmin portal, roles-permissions matrix
-│   │   ├── hr/                       # HR management (create-employee, sales-targets, edit-form)
-│   │   ├── modules/                  # Dashboards (hr-hub, sop-hub, etc.)
-│   │   ├── fill-form.tsx             # Employee self-assessment submission
-│   │   └── review-form.tsx           # Manager/Director review interface (NEEDS FIXES)
-│   └── utils/
-│       └── dateFormat.ts             # Date formatting utility (DD/MM/YYYY)
-└── memory/
-    └── PRD.md                        # Project documentation
-useAuthStorereviewer_1reviewer_2reviewer_3responsesNoneapprovedresponses{response_id, form_id, employee_id, status, answers, final_score, comments, reviewer_1, reviewer_2, reviewer_3}users{..., is_active: bool}/app/frontend/app/review-form.tsxpending_coo_review/app/backend/server.pyPOST /api/responses/{response_id}/review/app/backend/server.py/routes/POST /api/responses/{response_id}/reviewPUT /api/forms/{form_id}GET /api/responses/pending/{employee_id}questionsflexWrap: 'wrap'flex: 1pending_manager_reviewpending_director_reviewreviewer_3Noneapproved/app/test_reports/iteration_34.json/app/memory/PRD.mdDD/MM/YYYYreviewer_1/app/frontend/app/review-form.tsxreview-form.tsxemployee_idtest123superadminHR001COO001DIR001MGR001EMP001pending_coo_reviewreview-form.tsxsearch_replace</analysis>
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, a multi-tier assessment workflow, role-based dashboards, scheme incentive tracking, and an administrative Web Portal.
+
+**User's preferred language**: English
+*(INSTRUCT next agent to respond in the user's preferred language only)*
+
+**what currently exists?** 
+A full-stack React Native Web (Expo) / FastAPI / MongoDB platform. Features include multi-tier assessment forms with approval workflows, real-time backend RBAC, employee management, and form score tracking. The system recently added weighted scoring for final assessments, strict edit-locks on published forms, scrollable/searchable UI filters, and a separate HTML-based Web Admin Portal () for bulk management. 
+
+**Last working item**:
+- **Last item agent was working**: Adding Login and Role-Based Access Control (RBAC) to the static Web Admin Portal (). The user requested that this portal be strictly restricted to HR, Super Admin, COO, and IT roles. 
+- **Status**: IN PROGRESS (The agent added the HTML/JS login UI and role verification logic to the file, but the session ended before any testing could be performed).
+- **Agent Testing Done**: N
+- **Which testing method agent to use?**: Manual testing by screenshot tool or browser interaction. (Navigate to , attempt to log in as  to ensure rejection, and as  or  to ensure access).
+- **User Testing Done**: N
+
+**All Pending/In progress Issue list**: 
+  - **Issue 1: Web Portal Auth & Security Verification (P0)**
+     - **Attempted fixes**: Added JS fetch logic in  to authenticate via  and verify user roles.
+     - **Next debug checklist**: Test the  file via the browser. Ensure the login function successfully retrieves a token, stores it, and correctly grants/denies access based on the user's role.
+     - **Why fix this issue and what will be achieved with the fix?**: Highly critical security request from the user to prevent standard employees/managers from accessing bulk data and reports via the web portal.
+     - **Status**: IN PROGRESS
+     - **Is recurring issue?**: N
+     - **Should Test frontend/backend/both after fix?**: Frontend (Screenshot tool navigating the portal).
+     - **Blocked on other issue**: None
+
+**In progress Task List**:
+  - **Task 1: Modularize  (Phase 2)**
+     - **Where to resume**: Extract the API endpoints out of the 10,000+ line  into a  directory. Pydantic models are already in .
+     - **What will be achieved with this?**: Resolves massive technical debt and makes the backend maintainable.
+     - **Status**: NOT STARTED (Carried over from previous sessions).
+     - **Should Test frontend/backend/both after fix?**: Both (Full Regression required).
+     - **Blocked on something**: None.
+
+**Upcoming and Future Tasks**:
+  - **P1: Admin UI for Score Weights**: The backend API for managing weighted scores () is complete, but it needs a visual UI in the Admin panel so users can adjust weights without using the backend.
+  - **P2: HRMS Expansion**: Build out the Attendance and Leave management modules.
+  - **P2: Helpdesk Department-Specific Views**: Add UI tabs for IT/HR/Finance queues in the Helpdesk module.
+  *Note: The previously planned Document OCR Upload task was explicitly CANCELLED by the user. Do not implement it.*
+
+**Completed work in this session**:
+- **Review Form Bug Fixes (DONE)**: Fixed UI flex-wrap overflow for custom choices, made previous reviewer comments visible, and fixed routing logic so forms go to  if  is null. Verified by testing agent.
+- **Score Dashboard Overhaul (DONE)**: Replaced mock target APIs with actual form response data (). Converted horizontal chip filters into vertical, scrollable dropdowns. Added an Employee dropdown with a text search bar.
+- **Form Responses View (DONE)**: HR can now view read-only lists of individual form responses without being pushed into the Review Assessment screen.
+- **Weighted Score Logic (DONE)**: Implemented Option B (Weighted Average) for final score calculations (e.g., 20% Self, 30% Manager, 50% Director). Added backend configurable settings for these weights.
+- **Form Edit Locking (DONE)**: Added strict frontend and backend protections preventing the editing of any published form that has existing responses.
+- **Roles & Permissions UI (DONE)**: Added a Roles & Permissions visibility matrix tab to the HR & Team hub.
+
+**Earlier issues found/mentioned but not fixed**:
+   - **Issue 1**: User viewing production caches instead of Preview changes.
+     - **Debug checklist**: User frequently complains that buttons/UI haven't updated because they view their Render production URL ().
+     - **Why to solve**: Reduces user frustration.
+     - **Should Test frontend/backend/both after fix**: NA
+     - **Is recurring issue?**: Y. Consistently remind the user to click Save to Github to deploy to production, or explicitly guide them to the Preview URL.
+
+**Known issue recurrence from previous fork**:
+  - **Issue recurrence in previous fork**: Metro Bundler / Frontend Caching issues.
+  - **Recurrence count**: High.
+  - **Status**: RESOLVED (Agent used  and cleared caches successfully during the session).
+
+**Code Architecture**:
+
+
+**Key Technical Concepts**:
+- Frontend: React Native (Expo Web), Zustand state management.
+- Backend: FastAPI, Pydantic models.
+- Database: MongoDB (Motor async driver).
+- Authentication: JWT tokens. Web portal auth relies on vanilla JS fetch API appending the Bearer token.
+- RBAC Workflow: Core functionality depends heavily on backend  enforcement.
+
+**key DB schema**:
+  - : 
+  - : Handles global configurations, such as the newly added .
+
+**changes in tech stack**: None.
+
+**All files of reference**:
+1.  (Requires immediate testing for the newly implemented login/RBAC system).
+2.  (Contains the new scoring endpoints and the web portal serving route).
+3.  (Contains the newly implemented dropdowns and search filters).
+
+**Areas that need refactoring**: 
+-  MUST have its routes extracted. It is bloated.
+
+**key api endpoints**:
+-  (Serves the Web Admin HTML portal).
+-  (Fetches actual completed assessment scores).
+-  (Configures the weighted average math).
+
+**Critical Info for New Agent**: 
+- **User Tone:** The user gets highly frustrated if bugs regress or if they perceive credits are being wasted. Verify your changes thoroughly before confirming completion.
+- **Document OCR Upload is CANCELLED:** The user explicitly requested to drop this feature for the next 3 months. Remove it from your immediate plans.
+- **Data Integrity:** Published forms with >0 responses are strictly locked from editing to prevent array corruption. Maintain this logic.
+- **Deployment Confusion:** If the user shares screenshots missing your changes, they are likely looking at their Render production app. Advise them to use Save to Github to push changes.
+
+**documents and test reports created in this job**:
+- 
+- 
+
+**Last 10 User Messages and any pending HUMAN messages**:
+1. User complained that the Store filter in Form Scores was horizontal while others were vertical. (Resolved).
+2. User noted they couldn't scroll past March in the Month dropdown. (Resolved - added ScrollView).
+3. User reported missing back buttons on some screens and UI overflow on View Details. (Resolved).
+4. User requested the Store dropdown to collapse and only show the selected value. (Resolved).
+5. User asked how the Final Score is calculated across Employee/Manager/Director. (Resolved - Agent implemented a configurable Weighted Average logic based on user's choice).
+6. User noticed Published forms with responses could still be edited. (Resolved - Agent added strict UI and Backend edit-locks).
+7. User uploaded a video showing the Edit button still existing (User was viewing production cache), and requested an Employee dropdown filter with a search bar. (Resolved - Search added).
+8. User asked how to view/determine user permissions. (Resolved - Agent added Roles & Permissions matrix to the HR Hub).
+9. **LATEST**: User uploaded a screenshot of the Web Admin Portal (), asked its purpose, and stated it MUST be restricted to HR, HACOMS (COO), Super Admin, and IT roles only. (STATUS: P0 IN PROGRESS - Agent implemented HTML login, but session ended before testing).
+
+**Project Health Check**:
+- **Broken**:  UI might be in an untested state after the injection of the vanilla JS login code.
+- **Mocked**: None.
+
+**3rd Party Integrations**: 
+- None actively running.
+
+**Testing status**:
+  - Testing agent used after significant changes: YES (iteration_35.json used for Review Form bug fixes).
+  - Troubleshoot agent used after agent stuck in loop: NO.
+  - Test files created: None.
+  - Known regressions: None currently known, but Web Portal auth is untested.
+
+**Credentials to test flow**:
+Use  as username and  as password for: 
+- 
+-  (HR)
+-  (COO)
+-  (Director)
+-  (Manager)
+-  (Employee)
+
+**What agent forgot to execute**:
+The agent wrote the HTML and JavaScript for the Web Admin Portal () login overlay and role restrictions, but the session ended before the agent could verify if the static HTML page successfully connects to the FastAPI backend, retrieves the token, and correctly routes users based on their roles.</analysis>

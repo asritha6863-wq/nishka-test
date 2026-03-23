@@ -490,6 +490,12 @@ A comprehensive IT Helpdesk system for store operations, enabling staff to raise
 - [x] HR: Organization overview, employees by role, assessment status
 
 ### Web Admin Portal (/api/portal)
+- [x] **Login & RBAC Authentication (NEW - March 23, 2026)** - Portal now requires login
+  - Allowed roles: HR, COO, Chairman, Super Admin, IT
+  - Denied roles: Employee, Manager, Director, HOD
+  - JWT token stored in localStorage
+  - Role verification on login and page load
+  - Logout functionality
 - [x] Dashboard with stats
 - [x] Data Upload (Targets, Sales, Attendance, Incentive Excel)
 - [x] Reports & Download (Submission tracking, Consolidated report, Excel data)
@@ -791,5 +797,5 @@ PUT /api/settings/score-weights
 - EMP001 / test123
 
 ## URLs
-- App: https://multi-tier-assess.preview.emergentagent.com
-- Web Portal: https://multi-tier-assess.preview.emergentagent.com/api/portal
+- App: https://nishka-hrms-core.preview.emergentagent.com
+- Web Portal: https://nishka-hrms-core.preview.emergentagent.com/api/portal
