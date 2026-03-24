@@ -903,8 +903,12 @@ PUT /api/settings/score-weights
 - **Action Buttons**: "Yes, Issue Fixed" and "No, Still Broken" shown when status=`pending_confirmation` and logged-in user is ticket creator
 - **Testing**: 21/21 backend tests passed, all frontend tests passed (iteration_37.json)
 
+### Admin Score Weights UI (COMPLETED - March 24, 2026)
+- **Frontend**: Added to `/app/frontend/app/admin/settings.tsx` - Performance Score Weights section with role tabs (Employee/Manager/Director/HOD), progress bars, percentage inputs, save and reset buttons
+- **Backend APIs**: `GET/PUT /api/settings/score-weights`, `POST /api/settings/score-weights/reset`
+- **Validation**: Weights must sum to 100% before saving; real-time total indicator shows valid/invalid state
+
 ### Pending Tasks:
-- **P1: Admin UI for Score Weights** - Visual interface for adjusting weighted averages on performance forms
 - **P2: HRMS Expansion** - Attendance and Leave management modules
 - **Backlog: Modularize server.py** - Extract 10,800+ line monolith into /app/backend/routes/
 

@@ -14,6 +14,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
+import { Ionicons } from '@expo/vector-icons';
+
+const ROLE_LABELS: Record<string, { title: string; self: string; reviewer_1: string; reviewer_2: string }> = {
+  employee: { title: 'Employee', self: 'Self Assessment', reviewer_1: 'Manager Review', reviewer_2: 'Director Review' },
+  manager: { title: 'Manager', self: 'Self Assessment', reviewer_1: 'Director Review', reviewer_2: 'COO Review' },
+  director: { title: 'Director', self: 'Self Assessment', reviewer_1: 'COO Review', reviewer_2: 'Chairman Review' },
+  hod: { title: 'HOD', self: 'Self Assessment', reviewer_1: 'COO Review', reviewer_2: 'Chairman Review' },
+};
 
 export default function AdminSettings() {
   const router = useRouter();
@@ -28,24 +36,78 @@ export default function AdminSettings() {
   const [forms, setForms] = useState<any[]>([]);
   const [deleting, setDeleting] = useState<string | null>(null);
 
+  // Score Weights state
+  const [scoreWeights, setScoreWeights] = useState<Record<string, Record<string, number>>>({});
+  const [activeWeightRole, setActiveWeightRole] = useState('employee');
+  const [savingWeights, setSavingWeights] = useState(false);
+  const [weightsChanged, setWeightsChanged] = useState(false);
+
   useEffect(() => {
     loadData();
   }, []);
 
   const loadData = async () => {
     try {
-      const [branchesRes, deptsRes, formsRes] = await Promise.all([
+      const [branchesRes, deptsRes, formsRes, weightsRes] = await Promise.all([
         api.get('/branches'),
         api.get('/departments'),
         api.get('/forms'),
+        api.get('/settings/score-weights'),
       ]);
       setBranches(branchesRes.data);
       setDepartments(deptsRes.data);
       setForms(formsRes.data);
+      setScoreWeights(weightsRes.data.weights || {});
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const updateWeight = (role: string, key: string, value: string) => {
+    const numVal = parseFloat(value) / 100;
+    if (isNaN(numVal) || numVal < 0 || numVal > 1) return;
+    setScoreWeights(prev => ({
+      ...prev,
+      [role]: { ...prev[role], [key]: numVal }
+    }));
+    setWeightsChanged(true);
+  };
+
+  const getWeightTotal = (role: string) => {
+    const w = scoreWeights[role];
+    if (!w) return 0;
+    return Math.round(((w.self || 0) + (w.reviewer_1 || 0) + (w.reviewer_2 || 0)) * 100);
+  };
+
+  const handleSaveWeights = async () => {
+    const total = getWeightTotal(activeWeightRole);
+    if (total !== 100) {
+      alert(`Weights for ${ROLE_LABELS[activeWeightRole].title} must sum to 100%. Currently: ${total}%`);
+      return;
+    }
+    setSavingWeights(true);
+    try {
+      await api.put('/settings/score-weights', { [activeWeightRole]: scoreWeights[activeWeightRole] });
+      alert('Score weights saved successfully!');
+      setWeightsChanged(false);
+    } catch (error: any) {
+      alert(error.response?.data?.detail || 'Error saving weights');
+    } finally {
+      setSavingWeights(false);
+    }
+  };
+
+  const handleResetWeights = async () => {
+    if (Platform.OS === 'web' && !window.confirm('Reset all score weights to defaults?')) return;
+    try {
+      const res = await api.post('/settings/score-weights/reset');
+      setScoreWeights(res.data.weights);
+      setWeightsChanged(false);
+      alert('Score weights reset to defaults');
+    } catch (error) {
+      alert('Error resetting weights');
     }
   };
 
@@ -221,6 +283,128 @@ export default function AdminSettings() {
                 </TouchableOpacity>
               </View>
             ))
+          )}
+        </View>
+
+        {/* Score Weights Section */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View>
+              <Text style={styles.sectionTitle}>Performance Score Weights</Text>
+              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 4 }}>
+                Adjust how much each reviewer's score counts toward the final score
+              </Text>
+            </View>
+          </View>
+
+          {/* Role Tabs */}
+          <View style={styles.weightRoleTabs}>
+            {Object.keys(ROLE_LABELS).map((role) => (
+              <TouchableOpacity
+                key={role}
+                style={[styles.weightRoleTab, activeWeightRole === role && styles.weightRoleTabActive]}
+                onPress={() => setActiveWeightRole(role)}
+                data-testid={`weight-tab-${role}`}
+              >
+                <Text style={[styles.weightRoleTabText, activeWeightRole === role && styles.weightRoleTabTextActive]}>
+                  {ROLE_LABELS[role].title}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Weight Inputs */}
+          {scoreWeights[activeWeightRole] && (
+            <View style={styles.weightInputsContainer}>
+              {(['self', 'reviewer_1', 'reviewer_2'] as const).map((key) => {
+                const labels = ROLE_LABELS[activeWeightRole];
+                const label = key === 'self' ? labels.self : key === 'reviewer_1' ? labels.reviewer_1 : labels.reviewer_2;
+                const value = Math.round((scoreWeights[activeWeightRole]?.[key] || 0) * 100);
+
+                return (
+                  <View key={key} style={styles.weightRow}>
+                    <View style={styles.weightLabelContainer}>
+                      <Ionicons
+                        name={key === 'self' ? 'person' : key === 'reviewer_1' ? 'people' : 'shield-checkmark'}
+                        size={18}
+                        color={key === 'self' ? '#3B82F6' : key === 'reviewer_1' ? '#8B5CF6' : '#10B981'}
+                      />
+                      <Text style={styles.weightLabel}>{label}</Text>
+                    </View>
+                    <View style={styles.weightValueContainer}>
+                      {/* Visual bar */}
+                      <View style={styles.weightBarTrack}>
+                        <View
+                          style={[
+                            styles.weightBarFill,
+                            {
+                              width: `${value}%`,
+                              backgroundColor: key === 'self' ? '#3B82F6' : key === 'reviewer_1' ? '#8B5CF6' : '#10B981',
+                            },
+                          ]}
+                        />
+                      </View>
+                      {/* Input */}
+                      <View style={styles.weightInputWrapper}>
+                        <TextInput
+                          style={styles.weightInput}
+                          value={String(value)}
+                          onChangeText={(v) => updateWeight(activeWeightRole, key, v)}
+                          keyboardType="numeric"
+                          maxLength={3}
+                          data-testid={`weight-input-${key}`}
+                        />
+                        <Text style={styles.weightPercent}>%</Text>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+
+              {/* Total Indicator */}
+              <View style={styles.weightTotalRow}>
+                <Text style={styles.weightTotalLabel}>Total</Text>
+                <Text
+                  style={[
+                    styles.weightTotalValue,
+                    { color: getWeightTotal(activeWeightRole) === 100 ? '#10B981' : '#EF4444' },
+                  ]}
+                >
+                  {getWeightTotal(activeWeightRole)}%
+                  {getWeightTotal(activeWeightRole) === 100 ? ' (Valid)' : ' (Must be 100%)'}
+                </Text>
+              </View>
+
+              {/* Save / Reset Buttons */}
+              <View style={styles.weightActions}>
+                <TouchableOpacity
+                  style={styles.weightResetBtn}
+                  onPress={handleResetWeights}
+                  data-testid="reset-weights-btn"
+                >
+                  <Ionicons name="refresh" size={16} color={Colors.textSecondary} />
+                  <Text style={styles.weightResetBtnText}>Reset All to Defaults</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.weightSaveBtn,
+                    getWeightTotal(activeWeightRole) !== 100 && { opacity: 0.5 },
+                  ]}
+                  onPress={handleSaveWeights}
+                  disabled={savingWeights || getWeightTotal(activeWeightRole) !== 100}
+                  data-testid="save-weights-btn"
+                >
+                  {savingWeights ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <>
+                      <Ionicons name="save" size={16} color="#fff" />
+                      <Text style={styles.weightSaveBtnText}>Save {ROLE_LABELS[activeWeightRole].title} Weights</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
           )}
         </View>
 
@@ -612,6 +796,141 @@ const styles = StyleSheet.create({
   },
   saveBtnText: {
     color: Colors.white,
+    fontWeight: '600',
+  },
+  // Score Weights styles
+  weightRoleTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 10,
+    padding: 4,
+    marginBottom: 20,
+  },
+  weightRoleTab: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  weightRoleTabActive: {
+    backgroundColor: Colors.primary,
+  },
+  weightRoleTabText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: Colors.textSecondary,
+  },
+  weightRoleTabTextActive: {
+    color: '#fff',
+    fontWeight: '600',
+  },
+  weightInputsContainer: {
+    gap: 16,
+  },
+  weightRow: {
+    gap: 8,
+  },
+  weightLabelContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  weightLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+  },
+  weightValueContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  weightBarTrack: {
+    flex: 1,
+    height: 8,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  weightBarFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  weightInputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minWidth: 72,
+  },
+  weightInput: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    width: 36,
+    textAlign: 'right',
+  },
+  weightPercent: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    marginLeft: 2,
+  },
+  weightTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    marginTop: 4,
+  },
+  weightTotalLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  weightTotalValue: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  weightActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  weightResetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  weightResetBtnText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    fontWeight: '500',
+  },
+  weightSaveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+  },
+  weightSaveBtnText: {
+    fontSize: 13,
+    color: '#fff',
     fontWeight: '600',
   },
 });
