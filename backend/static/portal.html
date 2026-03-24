@@ -169,6 +169,8 @@ tr:hover{background:#FDF5F7}
     <div class="sub-item" onclick="navigate('api-docs')">API Documentation</div>
   </div>
   <div class="nav-item" onclick="navigate('settings')">System Settings</div>
+  <div class="nav-item" onclick="navigate('helpdesk-settings')">Helpdesk / SLA</div>
+  <div class="nav-item" onclick="navigate('sop-management')">SOP Management</div>
   <div style="margin-top:auto;padding:16px;border-top:1px solid #F0D4DB">
     <button class="btn btn-outline" style="width:100%" onclick="logout()">Logout</button>
   </div>
@@ -290,7 +292,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'App User List',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'App User List',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','sop-management':'SOP Management'};
   return titles[page] || page;
 }
 
@@ -312,6 +314,8 @@ async function renderPage(page) {
     case 'employee-positions': await renderEmployeePositions(c); break;
     case 'hr-completed': await renderHRCompleted(c); break;
     case 'settings': await renderSettings(c); break;
+    case 'helpdesk-settings': await renderHelpdeskSettings(c); break;
+    case 'sop-management': await renderSOPManagement(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -888,6 +892,199 @@ async function loadReport() {
     html+='</table></div><p style="margin-top:8px;font-size:12px;color:#999">'+data.length+' rows</p>';
     div.innerHTML=html;
   } catch(e) { div.innerHTML='<p style="color:red">Error: '+e.message+'</p>'; }
+}
+
+// ==================== HELPDESK / SLA SETTINGS ====================
+async function renderHelpdeskSettings(c) {
+  c.innerHTML = '<div class="card"><h3>Loading SLA Settings...</h3></div>';
+  try {
+    const res = await fetch(API+'/settings/sla');
+    const sla = await res.json();
+    const priorities = sla.priorities || {};
+    const pColors = {critical:'#EF4444',high:'#F97316',medium:'#EAB308',low:'#3B82F6'};
+    const pLabels = {critical:'Critical',high:'High',medium:'Medium',low:'Low'};
+
+    let html = '<div class="card"><h3>SLA Priority Configuration</h3>';
+    html += '<p style="color:#666;margin-bottom:20px">Set response time, resolution time, and escalation thresholds for each ticket priority level.</p>';
+    html += '<table><tr><th>Priority</th><th>Response Time (hrs)</th><th>Resolution Time (hrs)</th><th>Escalation After (days)</th></tr>';
+    ['critical','high','medium','low'].forEach(p => {
+      const cfg = priorities[p] || {response_hours:4,resolution_hours:24,escalation_days:5};
+      html += '<tr><td><span style="background:'+pColors[p]+';color:#fff;padding:4px 12px;border-radius:4px;font-weight:600;font-size:12px">'+pLabels[p]+'</span></td>';
+      html += '<td><input type="number" id="sla-'+p+'-response" value="'+cfg.response_hours+'" step="0.5" min="0" style="width:80px;padding:6px;border:1px solid #F0D4DB;border-radius:6px;text-align:center"></td>';
+      html += '<td><input type="number" id="sla-'+p+'-resolution" value="'+cfg.resolution_hours+'" step="1" min="0" style="width:80px;padding:6px;border:1px solid #F0D4DB;border-radius:6px;text-align:center"></td>';
+      html += '<td><input type="number" id="sla-'+p+'-escalation" value="'+cfg.escalation_days+'" step="1" min="0" style="width:80px;padding:6px;border:1px solid #F0D4DB;border-radius:6px;text-align:center"></td></tr>';
+    });
+    html += '</table></div>';
+
+    // Escalation & Notification Settings
+    html += '<div class="card"><h3>Escalation & Notification Settings</h3>';
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px">';
+    // Toggles
+    const toggles = [
+      {id:'sla-escalation-enabled', label:'Enable Auto-Escalation', val:sla.escalation_enabled!==false},
+      {id:'sla-store-confirmation', label:'Require Store Confirmation', val:sla.require_store_confirmation!==false},
+      {id:'sla-notify-breach', label:'Notify on SLA Breach', val:sla.notify_on_sla_breach!==false},
+      {id:'sla-notify-escalation', label:'Notify on Escalation', val:sla.notify_on_escalation!==false},
+    ];
+    toggles.forEach(t => {
+      html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#FAFAFA;border-radius:8px;border:1px solid #F0D4DB">';
+      html += '<span style="font-weight:500">'+t.label+'</span>';
+      html += '<label style="position:relative;display:inline-block;width:48px;height:26px;cursor:pointer"><input type="checkbox" id="'+t.id+'" '+(t.val?'checked':'')+' style="opacity:0;width:0;height:0"><span style="position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:'+(t.val?'#C04365':'#ccc')+';border-radius:13px;transition:0.3s" onclick="this.previousElementSibling.checked=!this.previousElementSibling.checked;this.style.background=this.previousElementSibling.checked?\'#C04365\':\'#ccc\';this.querySelector(\'span\').style.transform=this.previousElementSibling.checked?\'translateX(22px)\':\'translateX(0)\'"><span style="position:absolute;height:20px;width:20px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:0.3s;transform:'+(t.val?'translateX(22px)':'translateX(0)')+'"></span></span></label>';
+      html += '</div>';
+    });
+    html += '</div>';
+    // Escalation days
+    html += '<div style="display:flex;gap:16px;margin-top:16px">';
+    html += '<div class="form-group" style="flex:1"><label>Auto-Escalate to Director (days)</label><input type="number" id="sla-escalate-director" value="'+(sla.auto_escalate_to_director_days||3)+'" min="1" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>';
+    html += '<div class="form-group" style="flex:1"><label>Auto-Escalate to COO (days)</label><input type="number" id="sla-escalate-coo" value="'+(sla.auto_escalate_to_coo_days||7)+'" min="1" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>';
+    html += '</div></div>';
+
+    // Action buttons
+    html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">';
+    html += '<button class="btn btn-outline" onclick="resetSLASettings()">Reset to Defaults</button>';
+    html += '<button class="btn btn-primary" onclick="saveSLASettings()">Save SLA Settings</button>';
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+async function saveSLASettings() {
+  const priorities = {};
+  ['critical','high','medium','low'].forEach(p => {
+    priorities[p] = {
+      response_hours: parseFloat(document.getElementById('sla-'+p+'-response').value)||0,
+      resolution_hours: parseFloat(document.getElementById('sla-'+p+'-resolution').value)||0,
+      escalation_days: parseInt(document.getElementById('sla-'+p+'-escalation').value)||1
+    };
+  });
+  const body = {
+    priorities,
+    escalation_enabled: document.getElementById('sla-escalation-enabled').checked,
+    require_store_confirmation: document.getElementById('sla-store-confirmation').checked,
+    notify_on_sla_breach: document.getElementById('sla-notify-breach').checked,
+    notify_on_escalation: document.getElementById('sla-notify-escalation').checked,
+    auto_escalate_to_director_days: parseInt(document.getElementById('sla-escalate-director').value)||3,
+    auto_escalate_to_coo_days: parseInt(document.getElementById('sla-escalate-coo').value)||7
+  };
+  try {
+    const res = await fetch(API+'/settings/sla',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(res.ok) alert('SLA settings saved successfully!');
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Save failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function resetSLASettings() {
+  if(!confirm('Reset SLA settings to defaults?')) return;
+  try {
+    const res = await fetch(API+'/settings/sla/reset',{method:'POST'});
+    if(res.ok) { alert('SLA settings reset!'); navigate('helpdesk-settings'); }
+    else alert('Error resetting SLA');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== SOP MANAGEMENT ====================
+async function renderSOPManagement(c) {
+  c.innerHTML = '<div class="card"><h3>Loading SOPs...</h3></div>';
+  try {
+    const res = await fetch(API+'/sops');
+    const sops = await res.json();
+    const statusColors = {draft:'#6B7280',published:'#4CAF50',pending_approval:'#FF9800',approved:'#2196F3',rejected:'#EF4444'};
+    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+    html += '<h3 style="margin:0">Standard Operating Procedures ('+sops.length+')</h3>';
+    html += '<button class="btn btn-primary" onclick="showCreateSOPModal()">+ Create New SOP</button></div>';
+
+    if(sops.length === 0) {
+      html += '<p style="text-align:center;padding:30px;color:#999">No SOPs created yet. Click "Create New SOP" to get started.</p>';
+    } else {
+      html += '<table><tr><th>SOP Code</th><th>Title</th><th>Department</th><th>Version</th><th>Status</th><th>Steps</th><th>Actions</th></tr>';
+      sops.forEach(s => {
+        const st = (s.status||'draft').replace(/_/g,' ').toUpperCase();
+        const stColor = statusColors[s.status]||'#999';
+        html += '<tr><td><strong>'+s.sop_code+'</strong></td>';
+        html += '<td>'+s.title+'</td>';
+        html += '<td>'+(s.department||'-')+'</td>';
+        html += '<td style="text-align:center">'+(s.version||1)+'</td>';
+        html += '<td><span style="background:'+stColor+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+st+'</span></td>';
+        html += '<td style="text-align:center">'+(s.steps?s.steps.length:0)+'</td>';
+        html += '<td><button class="btn btn-info" style="padding:4px 10px;font-size:11px" onclick="viewSOP(\''+s.sop_code+'\')">View</button> ';
+        if(s.status==='draft') html += '<button class="btn btn-success" style="padding:4px 10px;font-size:11px" onclick="submitSOPApproval(\''+s.sop_code+'\')">Submit</button> ';
+        html += '<button class="btn" style="padding:4px 10px;font-size:11px;background:#EF4444;color:#fff" onclick="deleteSOP(\''+s.sop_code+'\')">Delete</button>';
+        html += '</td></tr>';
+      });
+      html += '</table>';
+    }
+    html += '</div>';
+
+    // Assignment Matrix
+    try {
+      const matRes = await fetch(API+'/sops/assignment-matrix');
+      const matrix = await matRes.json();
+      if(matrix.length > 0) {
+        html += '<div class="card"><h3>SOP Assignment Matrix</h3>';
+        html += '<table><tr><th>SOP</th><th>Assigned Designations</th><th>Assigned Branches</th></tr>';
+        matrix.forEach(m => {
+          html += '<tr><td><strong>'+m.sop_code+'</strong><br><span style="font-size:11px;color:#999">'+m.title+'</span></td>';
+          html += '<td>'+(m.designations_applicable||[]).join(', ')||'-'+'</td>';
+          html += '<td>'+(m.branches_applicable||[]).join(', ')||'All Branches'+'</td></tr>';
+        });
+        html += '</table></div>';
+      }
+    } catch(e) {}
+
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+async function viewSOP(code) {
+  try {
+    const res = await fetch(API+'/sops/'+code);
+    const sop = await res.json();
+    let details = '<strong>'+sop.title+'</strong> ('+sop.sop_code+')\n\n';
+    details += 'Department: '+(sop.department||'-')+'\n';
+    details += 'Version: '+(sop.version||1)+'\n';
+    details += 'Status: '+(sop.status||'draft')+'\n\n';
+    if(sop.steps && sop.steps.length) {
+      details += 'Steps:\n';
+      sop.steps.forEach((s,i) => { details += (i+1)+'. '+s.title+'\n   '+s.description+'\n'; });
+    }
+    if(sop.description) details += '\nDescription: '+sop.description;
+    alert(details);
+  } catch(e) { alert('Error loading SOP: '+e.message); }
+}
+
+async function deleteSOP(code) {
+  if(!confirm('Delete SOP '+code+'? This cannot be undone.')) return;
+  try {
+    const res = await fetch(API+'/sops/'+code,{method:'DELETE'});
+    if(res.ok) { alert('SOP deleted'); navigate('sop-management'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Delete failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function submitSOPApproval(code) {
+  if(!confirm('Submit SOP '+code+' for approval?')) return;
+  try {
+    const res = await fetch(API+'/sops/submit-for-approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sop_code:code,submitted_by:currentUser.employee_id||'superadmin'})});
+    if(res.ok) { alert('SOP submitted for approval!'); navigate('sop-management'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Submit failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+function showCreateSOPModal() {
+  const code = prompt('Enter SOP Code (e.g., SOP-IT-001):');
+  if(!code) return;
+  const title = prompt('Enter SOP Title:');
+  if(!title) return;
+  const dept = prompt('Enter Department (e.g., IT, HR, Operations):');
+  createSOP(code, title, dept||'');
+}
+
+async function createSOP(code, title, dept) {
+  try {
+    const res = await fetch(API+'/sops',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sop_code:code,title:title,department:dept,status:'draft',version:1,steps:[],created_by:currentUser.employee_id||'superadmin'})});
+    if(res.ok) { alert('SOP created!'); navigate('sop-management'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Create failed')); }
+  } catch(e) { alert('Error: '+e.message); }
 }
 
 // Init
