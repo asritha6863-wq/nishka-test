@@ -799,3 +799,45 @@ PUT /api/settings/score-weights
 ## URLs
 - App: https://nishka-hrms-core.preview.emergentagent.com
 - Web Portal: https://nishka-hrms-core.preview.emergentagent.com/api/portal
+
+### Helpdesk Module Enhancements (March 24, 2026)
+
+#### Ticket Categories (9 Departments)
+1. **IT & Hardware** - POS, Network, Printers, ERP, Software (14 types)
+2. **Store Operations** - Security, Daily operations (7 types)
+3. **Maintenance** - AC, Electrical, Furniture, Glass, Shutter, Alarm, Civil Defence (12 types)
+4. **Inventory** - Stock, Requirements, Transfer, Tagging (9 types)
+5. **HR & Admin** - Leave, Salary, Documents, Training (10 types)
+6. **Finance** - VAT, Invoices, Payments, Card swiping (9 types)
+7. **Marketing** - Promotions, Standee, Flex, Creative, Events (9 types)
+8. **Investment Support** - Agreements, Legal, Documentation (7 types)
+9. **General** - Feedback, Suggestions, Other issues (5 types)
+
+#### Features Implemented:
+- **Dashboard as default tab** - Shows stats when opening Helpdesk
+- **Tab badge counts** - Each tab shows number of open tickets
+- **Store auto-selection** - Employees don't need to select store, auto-filled from profile
+- **SLA Settings page** (`/admin/sla-settings`) - Configure resolution times and escalation rules
+
+#### SLA Configuration:
+- Resolution time per priority (Critical: 2hrs, High: 6hrs, Medium: 24hrs, Low: 48hrs)
+- Escalation to Director after X days
+- Escalation to COO after Y days
+- Store confirmation required before closing
+- Notifications on SLA breach and escalation
+
+#### Ticket Workflow:
+1. Employee creates ticket
+2. Director approves
+3. Routes to concerned department (IT, HR, Finance, etc.)
+4. Department works on issue
+5. Sends back for store confirmation
+6. Store confirms "Fixed" → Ticket closed
+
+#### APIs Added:
+- `GET /settings/sla` - Get SLA configuration
+- `PUT /settings/sla` - Update SLA settings
+- `POST /settings/sla/reset` - Reset to defaults
+- `GET /tickets/overdue` - Get SLA breached tickets
+- `GET /tickets/escalations` - Get tickets needing escalation
+- `GET /tickets/tab-counts/{employee_id}` - Get badge counts for tabs

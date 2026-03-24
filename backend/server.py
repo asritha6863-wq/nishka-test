@@ -5292,6 +5292,133 @@ async def reset_score_weights():
     return {"message": "Score weights reset to defaults", "weights": DEFAULT_SCORE_WEIGHTS}
 
 
+# ============ SLA Settings APIs ============
+
+# Default SLA configuration
+DEFAULT_SLA_SETTINGS = {
+    "priorities": {
+        "critical": {"response_hours": 0.5, "resolution_hours": 2, "escalation_days": 1},
+        "high": {"response_hours": 1, "resolution_hours": 6, "escalation_days": 2},
+        "medium": {"response_hours": 4, "resolution_hours": 24, "escalation_days": 5},
+        "low": {"response_hours": 8, "resolution_hours": 48, "escalation_days": 10}
+    },
+    "escalation_enabled": True,
+    "require_store_confirmation": True,  # Store must confirm before IT can close
+    "auto_escalate_to_director_days": 3,  # Days before escalating to department director
+    "auto_escalate_to_coo_days": 7,  # Days before escalating to COO
+    "notify_on_sla_breach": True,
+    "notify_on_escalation": True
+}
+
+@api_router.get("/settings/sla")
+async def get_sla_settings():
+    """Get current SLA settings"""
+    settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    if settings:
+        return settings.get("config", DEFAULT_SLA_SETTINGS)
+    return DEFAULT_SLA_SETTINGS
+
+@api_router.put("/settings/sla")
+async def update_sla_settings(config: dict):
+    """Update SLA settings"""
+    await db.settings.update_one(
+        {"setting_type": "sla_settings"},
+        {"$set": {"setting_type": "sla_settings", "config": config, "updated_at": datetime.utcnow()}},
+        upsert=True
+    )
+    return {"message": "SLA settings updated successfully", "config": config}
+
+@api_router.post("/settings/sla/reset")
+async def reset_sla_settings():
+    """Reset SLA settings to defaults"""
+    await db.settings.delete_one({"setting_type": "sla_settings"})
+    return {"message": "SLA settings reset to defaults", "config": DEFAULT_SLA_SETTINGS}
+
+@api_router.get("/tickets/overdue")
+async def get_overdue_tickets():
+    """Get all tickets that have breached SLA"""
+    now = datetime.utcnow()
+    
+    # Get SLA settings
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    sla_config = sla_settings.get("config", DEFAULT_SLA_SETTINGS) if sla_settings else DEFAULT_SLA_SETTINGS
+    
+    overdue_tickets = []
+    
+    # Find all open tickets
+    tickets = await db.tickets.find({
+        "status": {"$nin": ["closed", "resolved", "rejected"]}
+    }).to_list(1000)
+    
+    for ticket in tickets:
+        created_at = ticket.get("created_at")
+        if not created_at:
+            continue
+            
+        priority = ticket.get("priority", "medium")
+        priority_config = sla_config["priorities"].get(priority, {"resolution_hours": 24})
+        sla_hours = priority_config.get("resolution_hours", 24)
+        
+        # Calculate SLA deadline
+        sla_deadline = created_at + timedelta(hours=sla_hours)
+        
+        if now > sla_deadline:
+            hours_overdue = (now - sla_deadline).total_seconds() / 3600
+            ticket["_id"] = str(ticket["_id"])
+            ticket["hours_overdue"] = round(hours_overdue, 1)
+            ticket["sla_deadline"] = sla_deadline.isoformat()
+            overdue_tickets.append(ticket)
+    
+    return {"overdue_count": len(overdue_tickets), "tickets": overdue_tickets}
+
+@api_router.get("/tickets/escalations")
+async def get_tickets_for_escalation():
+    """Get tickets that need escalation based on SLA settings"""
+    now = datetime.utcnow()
+    
+    # Get SLA settings
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    sla_config = sla_settings.get("config", DEFAULT_SLA_SETTINGS) if sla_settings else DEFAULT_SLA_SETTINGS
+    
+    if not sla_config.get("escalation_enabled", True):
+        return {"escalation_enabled": False, "tickets": []}
+    
+    escalate_to_director = []
+    escalate_to_coo = []
+    
+    # Find all unresolved tickets
+    tickets = await db.tickets.find({
+        "status": {"$nin": ["closed", "resolved", "rejected"]}
+    }).to_list(1000)
+    
+    director_days = sla_config.get("auto_escalate_to_director_days", 3)
+    coo_days = sla_config.get("auto_escalate_to_coo_days", 7)
+    
+    for ticket in tickets:
+        created_at = ticket.get("created_at")
+        if not created_at:
+            continue
+            
+        days_open = (now - created_at).days
+        ticket["_id"] = str(ticket["_id"])
+        ticket["days_open"] = days_open
+        
+        if days_open >= coo_days:
+            escalate_to_coo.append(ticket)
+        elif days_open >= director_days:
+            escalate_to_director.append(ticket)
+    
+    return {
+        "escalation_enabled": True,
+        "escalate_to_director": escalate_to_director,
+        "escalate_to_coo": escalate_to_coo,
+        "thresholds": {
+            "director_days": director_days,
+            "coo_days": coo_days
+        }
+    }
+
+
 # ============ Assessment Routing Helpers ============
 
 
@@ -9120,19 +9247,37 @@ TICKET_CATEGORIES = {
         "name": "Store Operations",
         "icon": "storefront-outline",
         "color": "#4CAF50",
-        "description": "Security, Facility, AC, Maintenance issues",
+        "description": "Store daily operations, security issues",
         "routes_to": "operations",
         "types": [
             {"code": "OPS001", "name": "Display/Lighting issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS002", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS003", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS004", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS005", "name": "Fire alarm issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS006", "name": "Biometric machine issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS007", "name": "Electrical issue", "priority": "high", "sla_hours": 6},
-            {"code": "OPS008", "name": "Cleaning/Housekeeping", "priority": "low", "sla_hours": 48},
-            {"code": "OPS009", "name": "Furniture/Fixture repair", "priority": "low", "sla_hours": 48},
+            {"code": "OPS002", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS003", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS004", "name": "Biometric machine issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS005", "name": "Cleaning/Housekeeping", "priority": "low", "sla_hours": 48},
+            {"code": "OPS006", "name": "Store opening/closing issue", "priority": "high", "sla_hours": 6},
             {"code": "OPS999", "name": "Other operations issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "maintenance": {
+        "name": "Maintenance",
+        "icon": "construct-outline",
+        "color": "#795548",
+        "description": "AC, Electrical, Furniture, Glass, Shutter, Alarm, Civil Defence",
+        "routes_to": "maintenance",
+        "types": [
+            {"code": "MNT001", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT002", "name": "Electrical issue", "priority": "high", "sla_hours": 6},
+            {"code": "MNT003", "name": "Furniture damage/repair", "priority": "low", "sla_hours": 48},
+            {"code": "MNT004", "name": "Glass door damage", "priority": "high", "sla_hours": 6},
+            {"code": "MNT005", "name": "Shutter problem", "priority": "high", "sla_hours": 6},
+            {"code": "MNT006", "name": "Fire alarm issue", "priority": "critical", "sla_hours": 2},
+            {"code": "MNT007", "name": "Civil defence issue", "priority": "critical", "sla_hours": 2},
+            {"code": "MNT008", "name": "Plumbing issue", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT009", "name": "Painting/Wall repair", "priority": "low", "sla_hours": 48},
+            {"code": "MNT010", "name": "Ceiling/Floor repair", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT011", "name": "Signage repair", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT999", "name": "Other maintenance issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "inventory": {
@@ -9252,6 +9397,7 @@ TICKET_PRIORITIES = {
 TICKET_DEPARTMENT_ROUTING = {
     "it_hardware": "IT Department",
     "operations": "Operations Department",
+    "maintenance": "Maintenance Department",
     "inventory": "Inventory Department",
     "hr_admin": "HR Department",
     "finance": "Finance Department",
