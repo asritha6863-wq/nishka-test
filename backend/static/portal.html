@@ -311,7 +311,7 @@ async function renderPage(page) {
     case 'store-ranking': await renderStoreRanking(c); break;
     case 'employee-positions': await renderEmployeePositions(c); break;
     case 'hr-completed': await renderHRCompleted(c); break;
-    case 'settings': c.innerHTML = settingsPage(); break;
+    case 'settings': await renderSettings(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -718,12 +718,107 @@ async function renderHRCompleted(c) {
 
 
 function settingsPage() {
-  return `
-    <div class="card"><h3>System Settings</h3>
+  return `<div class="card"><h3>System Settings</h3><p>Loading...</p></div>`;
+}
+
+async function renderSettings(c) {
+  c.innerHTML = '<div class="card"><h3>Loading Settings...</h3></div>';
+  const roleLabels = {
+    employee: {title:'Employee', self:'Self Assessment', r1:'Manager Review', r2:'Director Review'},
+    manager: {title:'Manager', self:'Self Assessment', r1:'Director Review', r2:'COO Review'},
+    director: {title:'Director', self:'Self Assessment', r1:'COO Review', r2:'Chairman Review'},
+    hod: {title:'HOD', self:'Self Assessment', r1:'COO Review', r2:'Chairman Review'}
+  };
+  try {
+    const res = await fetch(API+'/settings/score-weights');
+    const data = await res.json();
+    const weights = data.weights;
+    let html = `<div class="card"><h3>Performance Score Weights</h3>
+      <p style="color:#666;margin-bottom:16px">Configure how much each reviewer's score counts toward the final performance score. Weights must total 100% for each role.</p>
+      <div style="display:flex;gap:8px;margin-bottom:20px">`;
+    Object.keys(roleLabels).forEach((role,i) => {
+      html += '<button class="btn '+(i===0?'btn-primary':'btn-outline')+'" id="sw-tab-'+role+'" onclick="switchWeightTab(\''+role+'\')">'+roleLabels[role].title+'</button>';
+    });
+    html += '</div>';
+    Object.keys(roleLabels).forEach((role,i) => {
+      const w = weights[role] || {self:0.2,reviewer_1:0.3,reviewer_2:0.5};
+      const lab = roleLabels[role];
+      const selfPct = Math.round(w.self*100), r1Pct = Math.round(w.reviewer_1*100), r2Pct = Math.round(w.reviewer_2*100);
+      html += '<div id="sw-panel-'+role+'" style="display:'+(i===0?'block':'none')+'">';
+      html += '<div style="display:flex;flex-direction:column;gap:16px">';
+      // Self
+      html += weightRow(role, 'self', lab.self, selfPct, '#3B82F6');
+      // Reviewer 1
+      html += weightRow(role, 'reviewer_1', lab.r1, r1Pct, '#8B5CF6');
+      // Reviewer 2
+      html += weightRow(role, 'reviewer_2', lab.r2, r2Pct, '#10B981');
+      html += '</div>';
+      // Total
+      const total = selfPct + r1Pct + r2Pct;
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:12px;border-top:1px solid #F0D4DB" id="sw-total-'+role+'">';
+      html += '<strong>Total</strong><span style="font-weight:700;color:'+(total===100?'#10B981':'#EF4444')+'">'+total+'%'+(total===100?' (Valid)':' (Must be 100%)')+'</span></div>';
+      // Buttons
+      html += '<div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">';
+      html += '<button class="btn btn-outline" onclick="resetWeights()">Reset All to Defaults</button>';
+      html += '<button class="btn btn-primary" id="sw-save-'+role+'" onclick="saveWeights(\''+role+'\')">Save '+lab.title+' Weights</button>';
+      html += '</div></div>';
+    });
+    html += '</div>';
+    // General settings card
+    html += `<div class="card" style="margin-top:20px"><h3>General Settings</h3>
       <div class="form-row"><div class="form-group"><label>Company Name</label><input value="Nishka Jewellery"></div><div class="form-group"><label>Default Currency</label><input value="AED (Dirham)"></div></div>
       <div class="form-row"><div class="form-group"><label>Performance Cap %</label><input type="number" value="120"></div><div class="form-group"><label>Default Rating Scale</label><input type="number" value="5"></div></div>
       <button class="btn btn-outline" disabled>Save (Coming Soon)</button>
     </div>`;
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+function weightRow(role, key, label, pct, color) {
+  return '<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-weight:500">'+label+'</span><div style="display:flex;align-items:center;gap:4px"><input type="number" id="sw-'+role+'-'+key+'" value="'+pct+'" min="0" max="100" style="width:60px;padding:6px 8px;border:1px solid #F0D4DB;border-radius:6px;font-size:14px;font-weight:600;text-align:right" oninput="updateWeightBar(\''+role+'\',\''+key+'\',this.value)"><span style="color:#999;font-size:13px">%</span></div></div><div style="background:#f0f0f0;border-radius:6px;height:10px;overflow:hidden"><div id="sw-bar-'+role+'-'+key+'" style="width:'+pct+'%;height:100%;background:'+color+';border-radius:6px;transition:width 0.3s"></div></div></div>';
+}
+
+function switchWeightTab(role) {
+  ['employee','manager','director','hod'].forEach(r => {
+    document.getElementById('sw-panel-'+r).style.display = r===role?'block':'none';
+    const tab = document.getElementById('sw-tab-'+r);
+    tab.className = r===role?'btn btn-primary':'btn btn-outline';
+  });
+}
+
+function updateWeightBar(role, key, val) {
+  const bar = document.getElementById('sw-bar-'+role+'-'+key);
+  if(bar) bar.style.width = val+'%';
+  // Update total
+  const s = parseInt(document.getElementById('sw-'+role+'-self').value)||0;
+  const r1 = parseInt(document.getElementById('sw-'+role+'-reviewer_1').value)||0;
+  const r2 = parseInt(document.getElementById('sw-'+role+'-reviewer_2').value)||0;
+  const total = s+r1+r2;
+  const totalEl = document.getElementById('sw-total-'+role);
+  if(totalEl) totalEl.innerHTML = '<strong>Total</strong><span style="font-weight:700;color:'+(total===100?'#10B981':'#EF4444')+'">'+total+'%'+(total===100?' (Valid)':' (Must be 100%)')+'</span>';
+}
+
+async function saveWeights(role) {
+  const s = parseInt(document.getElementById('sw-'+role+'-self').value)||0;
+  const r1 = parseInt(document.getElementById('sw-'+role+'-reviewer_1').value)||0;
+  const r2 = parseInt(document.getElementById('sw-'+role+'-reviewer_2').value)||0;
+  if(s+r1+r2 !== 100) { alert('Weights must sum to 100%. Currently: '+(s+r1+r2)+'%'); return; }
+  const body = {}; body[role] = {self:s/100, reviewer_1:r1/100, reviewer_2:r2/100};
+  try {
+    const res = await fetch(API+'/settings/score-weights',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await res.json();
+    if(res.ok) alert('Score weights saved successfully!');
+    else alert('Error: '+(data.detail||'Failed to save'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function resetWeights() {
+  if(!confirm('Reset all score weights to defaults?')) return;
+  try {
+    const res = await fetch(API+'/settings/score-weights/reset',{method:'POST'});
+    if(res.ok) { alert('Score weights reset to defaults!'); navigate('settings'); }
+    else alert('Error resetting weights');
+  } catch(e) { alert('Error: '+e.message); }
 }
 
 // Upload helpers
