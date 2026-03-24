@@ -152,46 +152,70 @@ async def upload_sales_excel(file: UploadFile = File(...), month: int = 1, year:
         raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
 
 @router.get("/excel/template/{template_type}")
-async def download_template(template_type: str):
-    """Download Excel template for targets or sales"""
+async def download_template(template_type: str, branch_id: str = None):
+    """Download Excel template for targets or sales, optionally filtered by branch"""
     wb = Workbook()
     ws = wb.active
     
+    # Get employees for the selected branch (or all)
+    query = {}
+    if branch_id:
+        query["branch_id"] = branch_id
+    employees = await db.users.find(query, {"_id": 0, "employee_id": 1, "branch_id": 1, "name": 1, "role": 1}).to_list(1000)
+    # Filter out non-employee roles for templates
+    emp_list = [e for e in employees if e.get("role") not in ("superadmin",)]
+    
+    branch_label = branch_id or "ALL"
+    
     if template_type == "targets":
         ws.title = "Targets"
-        ws.append(["employee_id", "branch_id", "category", "target_amount"])
-        ws.append(["EMP001", "BR001", "gold", 500000])
-        ws.append(["EMP001", "BR001", "diamond", 300000])
-        ws.append(["EMP002", "BR001", "gold", 400000])
+        ws.append(["employee_id", "employee_name", "branch_id", "category", "target_amount"])
+        if emp_list:
+            for e in emp_list:
+                ws.append([e["employee_id"], e.get("name",""), e.get("branch_id",""), "gold", 0])
+        else:
+            ws.append(["EMP001", "Sample Employee", branch_label, "gold", 500000])
     elif template_type == "sales":
         ws.title = "Sales"
-        ws.append(["employee_id", "branch_id", "category", "sales_amount"])
-        ws.append(["EMP001", "BR001", "gold", 450000])
-        ws.append(["EMP001", "BR001", "diamond", 280000])
-        ws.append(["EMP002", "BR001", "gold", 380000])
+        ws.append(["employee_id", "employee_name", "branch_id", "category", "sales_amount"])
+        if emp_list:
+            for e in emp_list:
+                ws.append([e["employee_id"], e.get("name",""), e.get("branch_id",""), "gold", 0])
+        else:
+            ws.append(["EMP001", "Sample Employee", branch_label, "gold", 0])
     elif template_type == "attendance":
         ws.title = "Attendance"
-        ws.append(["employee_id", "branch_id", "days_present", "days_absent", "late_days"])
-        ws.append(["EMP001", "BR001", 26, 2, 1])
-        ws.append(["EMP002", "BR001", 24, 4, 3])
+        ws.append(["employee_id", "employee_name", "branch_id", "days_present", "days_absent", "late_days"])
+        if emp_list:
+            for e in emp_list:
+                ws.append([e["employee_id"], e.get("name",""), e.get("branch_id",""), 26, 0, 0])
+        else:
+            ws.append(["EMP001", "Sample Employee", branch_label, 26, 2, 1])
     elif template_type == "incentive":
         ws.title = "Incentive"
-        ws.append(["employee_id", "branch_id", "category", "incentive_amount", "incentive_type"])
-        ws.append(["EMP001", "BR001", "gold", 5000, "sales"])
-        ws.append(["EMP001", "BR001", "diamond", 3000, "sales"])
-        ws.append(["EMP002", "BR001", "gold", 4000, "sales"])
-        ws.append(["MGR001", "BR001", "", 2000, "performance"])
+        ws.append(["employee_id", "employee_name", "branch_id", "category", "incentive_amount", "incentive_type"])
+        if emp_list:
+            for e in emp_list:
+                ws.append([e["employee_id"], e.get("name",""), e.get("branch_id",""), "", 0, "sales"])
+        else:
+            ws.append(["EMP001", "Sample Employee", branch_label, "gold", 5000, "sales"])
     else:
         raise HTTPException(status_code=400, detail="Invalid template type. Use 'targets', 'sales', 'attendance', or 'incentive'")
+    
+    # Auto-fit column widths
+    for col in ws.columns:
+        max_length = max(len(str(cell.value or "")) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = min(max_length + 3, 30)
     
     output = io.BytesIO()
     wb.save(output)
     output.seek(0)
     
+    filename = f"{template_type}_template{'_'+branch_id if branch_id else ''}.xlsx"
     return StreamingResponse(
         output,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename={template_type}_template.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
 
 @router.get("/excel/uploaded-data")

@@ -302,7 +302,7 @@ async function renderPage(page) {
   const c = document.getElementById('content');
   switch(page) {
     case 'dashboard': c.innerHTML = await dashboardPage(); break;
-    case 'upload': c.innerHTML = uploadPage(); break;
+    case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); break;
     case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
     case 'users': await renderUsers(c); break;
     case 'branches': await renderBranches(c); break;
@@ -351,16 +351,24 @@ async function dashboardPage() {
 
 function uploadPage() {
   return `
+    <div class="card" style="background:linear-gradient(135deg,#FDF2F4,#fff);border:2px solid #F0D4DB">
+      <h3 style="margin:0 0 12px">Select Branch</h3>
+      <p style="color:#666;font-size:13px;margin-bottom:10px">Choose a branch to upload data for. Templates and uploads will be filtered to employees of the selected branch.</p>
+      <select id="upload-branch" onchange="window._uploadBranch=this.value" style="width:100%;padding:10px;border:2px solid #C04365;border-radius:8px;font-size:14px;font-weight:600;background:#fff;color:#333">
+        <option value="">All Branches (No Filter)</option>
+      </select>
+      <div id="upload-branch-info" style="margin-top:8px;font-size:12px;color:#999"></div>
+    </div>
     <div class="card"><h3>Upload Targets</h3>
       <div class="columns-hint">Columns: employee_id, branch_id, category, target_amount</div>
       <div class="form-row">
         <div class="form-group"><label>Month</label><input type="number" id="t-month" value="${curMonth}" min="1" max="12"></div>
         <div class="form-group"><label>Year</label><input type="number" id="t-year" value="${curYear}"></div>
-        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('targets')">⬇️ Template</button></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('targets')">Download Template</button></div>
       </div>
-      <div class="file-drop" id="t-drop" onclick="document.getElementById('t-file').click()">📂 Click to select Targets Excel</div>
+      <div class="file-drop" id="t-drop" onclick="document.getElementById('t-file').click()">Click to select Targets Excel</div>
       <input type="file" id="t-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('t')">
-      <button class="btn btn-primary" id="t-btn" onclick="upload('targets','t')" disabled>📤 Upload Targets</button>
+      <button class="btn btn-primary" id="t-btn" onclick="upload('targets','t')" disabled>Upload Targets</button>
       <div class="result" id="t-result"></div>
     </div>
     <div class="card"><h3>Upload Sales Data</h3>
@@ -368,11 +376,11 @@ function uploadPage() {
       <div class="form-row">
         <div class="form-group"><label>Month</label><input type="number" id="s-month" value="${curMonth}" min="1" max="12"></div>
         <div class="form-group"><label>Year</label><input type="number" id="s-year" value="${curYear}"></div>
-        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('sales')">⬇️ Template</button></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('sales')">Download Template</button></div>
       </div>
-      <div class="file-drop" id="s-drop" onclick="document.getElementById('s-file').click()">📂 Click to select Sales Excel</div>
+      <div class="file-drop" id="s-drop" onclick="document.getElementById('s-file').click()">Click to select Sales Excel</div>
       <input type="file" id="s-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('s')">
-      <button class="btn btn-success" id="s-btn" onclick="upload('sales','s')" disabled>📤 Upload Sales</button>
+      <button class="btn btn-success" id="s-btn" onclick="upload('sales','s')" disabled>Upload Sales</button>
       <div class="result" id="s-result"></div>
     </div>
     <div class="card"><h3>Upload Attendance</h3>
@@ -380,11 +388,11 @@ function uploadPage() {
       <div class="form-row">
         <div class="form-group"><label>Month</label><input type="number" id="a-month" value="${curMonth}" min="1" max="12"></div>
         <div class="form-group"><label>Year</label><input type="number" id="a-year" value="${curYear}"></div>
-        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('attendance')">⬇️ Template</button></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('attendance')">Download Template</button></div>
       </div>
-      <div class="file-drop" id="a-drop" onclick="document.getElementById('a-file').click()">📂 Click to select Attendance Excel</div>
+      <div class="file-drop" id="a-drop" onclick="document.getElementById('a-file').click()">Click to select Attendance Excel</div>
       <input type="file" id="a-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('a')">
-      <button class="btn btn-info" id="a-btn" onclick="upload('attendance','a')" disabled>📤 Upload Attendance</button>
+      <button class="btn btn-info" id="a-btn" onclick="upload('attendance','a')" disabled>Upload Attendance</button>
       <div class="result" id="a-result"></div>
     </div>
     <div class="card"><h3>Upload Incentive</h3>
@@ -392,13 +400,26 @@ function uploadPage() {
       <div class="form-row">
         <div class="form-group"><label>Month</label><input type="number" id="i-month" value="${curMonth}" min="1" max="12"></div>
         <div class="form-group"><label>Year</label><input type="number" id="i-year" value="${curYear}"></div>
-        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('incentive')">⬇️ Template</button></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dl('incentive')">Download Template</button></div>
       </div>
-      <div class="file-drop" id="i-drop" onclick="document.getElementById('i-file').click()">📂 Click to select Incentive Excel</div>
+      <div class="file-drop" id="i-drop" onclick="document.getElementById('i-file').click()">Click to select Incentive Excel</div>
       <input type="file" id="i-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('i')">
-      <button class="btn btn-primary" id="i-btn" onclick="upload('incentive','i')" disabled style="background:#E91E63">📤 Upload Incentive</button>
+      <button class="btn btn-primary" id="i-btn" onclick="upload('incentive','i')" disabled style="background:#E91E63">Upload Incentive</button>
       <div class="result" id="i-result"></div>
     </div>`;
+}
+
+async function loadUploadBranches() {
+  try {
+    const res = await fetch(API+'/branches');
+    const branches = await res.json();
+    const sel = document.getElementById('upload-branch');
+    if(!sel) return;
+    branches.forEach(b => {
+      sel.innerHTML += '<option value="'+b.branch_id+'">'+b.name+(b.city?' ('+b.city+')':'')+'</option>';
+    });
+    window._portalBranches = branches;
+  } catch(e) {}
 }
 
 function reportsPage() {
@@ -1013,18 +1034,74 @@ function renderQuestionsList() {
   }
   let html = '';
   window._formQuestions.forEach((q, idx) => {
-    const types = ['rating','text','scoring','multiple_choice','sales_target','expense_target','gp_target'];
+    const types = ['rating','text','scoring','multiple_choice','custom_choice','sales_target','gp_target','expense_target','number'];
     html += '<div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:12px;margin-bottom:8px">';
     html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong style="color:#C04365">Q'+(idx+1)+'</strong><button onclick="removeFormQuestion('+idx+')" style="background:#EF4444;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Remove</button></div>';
     html += '<div class="form-row" style="margin-bottom:6px"><div class="form-group" style="flex:3;margin-bottom:0"><input id="fq-text-'+idx+'" value="'+q.question_text.replace(/"/g,'&quot;')+'" placeholder="Question text *" style="width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].question_text=this.value"></div>';
-    html += '<div class="form-group" style="margin-bottom:0"><select id="fq-type-'+idx+'" onchange="window._formQuestions['+idx+'].question_type=this.value">'+types.map(t=>'<option value="'+t+'"'+(q.question_type===t?' selected':'')+'>'+t.replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
+    html += '<div class="form-group" style="margin-bottom:0"><select id="fq-type-'+idx+'" onchange="window._formQuestions['+idx+'].question_type=this.value;renderQuestionsList()">'+types.map(t=>'<option value="'+t+'"'+(q.question_type===t?' selected':'')+'>'+t.replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
     html += '<div class="form-row"><div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Max Marks</label><input type="number" id="fq-marks-'+idx+'" value="'+q.max_marks+'" style="width:70px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].max_marks=parseFloat(this.value)"></div>';
     html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Weightage %</label><input type="number" id="fq-weight-'+idx+'" value="'+q.weightage+'" style="width:70px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].weightage=parseFloat(this.value)"></div>';
     html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Category</label><select onchange="window._formQuestions['+idx+'].question_category=this.value"><option value="quantitative"'+(q.question_category==='quantitative'?' selected':'')+'>Quantitative</option><option value="qualitative"'+(q.question_category==='qualitative'?' selected':'')+'>Qualitative</option></select></div>';
-    html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Rating Scale</label><input type="number" value="'+(q.rating_scale||5)+'" style="width:50px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].rating_scale=parseInt(this.value)"></div></div>';
+
+    // Type-specific fields
+    if(q.question_type === 'rating') {
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Rating Scale</label><input type="number" value="'+(q.rating_scale||5)+'" min="2" max="10" style="width:50px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].rating_scale=parseInt(this.value)"></div>';
+    } else if(q.question_type === 'scoring' || q.question_type === 'sales_target' || q.question_type === 'gp_target') {
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Cap %</label><input type="number" value="'+(q.cap_percentage||120)+'" style="width:60px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].cap_percentage=parseFloat(this.value)"></div>';
+    }
+    html += '</div>';
+
+    // Extended config rows for specific types
+    if(q.question_type === 'sales_target' || q.question_type === 'gp_target') {
+      const cats = ['gold','diamond','precia','uncut','platinum','silver','scheme','leads','google_reviews'];
+      const units = ['aed','grams','numbers','percentage'];
+      html += '<div class="form-row" style="margin-top:6px"><div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Product Category</label><select onchange="window._formQuestions['+idx+'].product_category=this.value"><option value="">Any</option>'+cats.map(c=>'<option value="'+c+'"'+(q.product_category===c?' selected':'')+'>'+c.charAt(0).toUpperCase()+c.slice(1)+'</option>').join('')+'</select></div>';
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Unit</label><select onchange="window._formQuestions['+idx+'].measurement_unit=this.value"><option value="">Default</option>'+units.map(u=>'<option value="'+u+'"'+(q.measurement_unit===u?' selected':'')+'>'+u.toUpperCase()+'</option>').join('')+'</select></div></div>';
+    }
+
+    if(q.question_type === 'expense_target') {
+      html += '<div class="form-row" style="margin-top:6px;background:#FFF7ED;padding:8px;border-radius:6px">';
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Optimal Min %</label><input type="number" value="'+(q.optimal_min||90)+'" style="width:60px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].optimal_min=parseFloat(this.value)"></div>';
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Optimal Max %</label><input type="number" value="'+(q.optimal_max||100)+'" style="width:60px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].optimal_max=parseFloat(this.value)"></div>';
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Overspend Max %</label><input type="number" value="'+(q.overspend_max||150)+'" style="width:60px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].overspend_max=parseFloat(this.value)"></div>';
+      html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Overspend Marks %</label><input type="number" value="'+(q.overspend_marks_percentage||75)+'" style="width:60px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].overspend_marks_percentage=parseFloat(this.value)"></div>';
+      html += '</div>';
+    }
+
+    if(q.question_type === 'multiple_choice') {
+      html += '<div style="margin-top:6px;padding:8px;background:#F0FDF4;border-radius:6px;font-size:12px;color:#16A34A"><strong>Auto-generated choices:</strong> Excellent (100%), Very Good (80%), Good (60%), Average (40%), Poor (20%) — marks proportional to Max Marks</div>';
+    }
+
+    if(q.question_type === 'custom_choice') {
+      if(!q.custom_options) { q.custom_options = [{label:'Option A',marks:100},{label:'Option B',marks:75},{label:'Option C',marks:50}]; }
+      html += '<div style="margin-top:6px;padding:8px;background:#EFF6FF;border-radius:6px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:12px;font-weight:600;color:#2563EB">Custom Options</span><button onclick="addCustomOption('+idx+')" style="font-size:11px;background:#2563EB;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer">+ Add Option</button></div>';
+      (q.custom_options||[]).forEach((opt,oi) => {
+        html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><input value="'+opt.label.replace(/"/g,'&quot;')+'" placeholder="Label" style="flex:2;padding:4px;border:1px solid #93C5FD;border-radius:4px;font-size:12px" onchange="window._formQuestions['+idx+'].custom_options['+oi+'].label=this.value">';
+        html += '<input type="number" value="'+opt.marks+'" placeholder="Marks %" style="width:60px;padding:4px;border:1px solid #93C5FD;border-radius:4px;font-size:12px" onchange="window._formQuestions['+idx+'].custom_options['+oi+'].marks=parseFloat(this.value)">';
+        html += '<span style="font-size:11px;color:#999">%</span>';
+        html += '<button onclick="removeCustomOption('+idx+','+oi+')" style="font-size:10px;background:#EF4444;color:#fff;border:none;border-radius:3px;padding:1px 6px;cursor:pointer">x</button></div>';
+      });
+      html += '</div>';
+    }
+
+    if(q.question_type === 'number') {
+      html += '<div style="margin-top:6px;padding:8px;background:#F5F3FF;border-radius:6px;font-size:12px;color:#7C3AED">Number input — employee enters a numeric value.</div>';
+    }
+
     html += '</div>';
   });
   list.innerHTML = html;
+}
+
+function addCustomOption(qIdx) {
+  if(!window._formQuestions[qIdx].custom_options) window._formQuestions[qIdx].custom_options = [];
+  window._formQuestions[qIdx].custom_options.push({label:'Option '+(window._formQuestions[qIdx].custom_options.length+1), marks:50});
+  renderQuestionsList();
+}
+
+function removeCustomOption(qIdx, optIdx) {
+  window._formQuestions[qIdx].custom_options.splice(optIdx,1);
+  renderQuestionsList();
 }
 
 async function submitForm(status) {
@@ -1358,13 +1435,18 @@ async function resetWeights() {
 }
 
 // Upload helpers
-function dl(type) { window.open(API+'/excel/template/'+type,'_blank'); }
+function dl(type) {
+  const branch = window._uploadBranch || '';
+  let url = API+'/excel/template/'+type;
+  if(branch) url += '?branch_id='+encodeURIComponent(branch);
+  window.open(url,'_blank');
+}
 
 function filePick(prefix) {
   const input = document.getElementById(prefix+'-file');
   const drop = document.getElementById(prefix+'-drop');
   const btn = document.getElementById(prefix+'-btn');
-  if(input.files.length) { drop.textContent='✅ '+input.files[0].name; drop.classList.add('has-file'); btn.disabled=false; }
+  if(input.files.length) { drop.textContent='Selected: '+input.files[0].name; drop.classList.add('has-file'); btn.disabled=false; }
 }
 
 async function upload(type, prefix) {
@@ -1373,17 +1455,20 @@ async function upload(type, prefix) {
   const year = document.getElementById(prefix+'-year').value;
   const result = document.getElementById(prefix+'-result');
   const btn = document.getElementById(prefix+'-btn');
+  const branch = window._uploadBranch || '';
   if(!input.files.length) return;
   btn.disabled=true; btn.innerHTML='<span class="loading"></span> Uploading...';
   const fd = new FormData(); fd.append('file', input.files[0]);
   try {
     const ep = type==='attendance'?'upload-attendance':'upload-'+type;
-    const res = await fetch(API+'/excel/'+ep+'?month='+month+'&year='+year,{method:'POST',body:fd});
+    let url = API+'/excel/'+ep+'?month='+month+'&year='+year;
+    if(branch) url += '&branch_id='+encodeURIComponent(branch);
+    const res = await fetch(url,{method:'POST',body:fd});
     const data = await res.json();
     result.className='result show '+(res.ok?'success':'error');
-    result.textContent=(res.ok?'✅ ':'❌ ')+(data.message||data.detail||'Done');
-  } catch(e) { result.className='result show error'; result.textContent='❌ '+e.message; }
-  btn.disabled=false; btn.textContent='📤 Upload';
+    result.textContent=(res.ok?'Success: ':'Error: ')+(data.message||data.detail||'Done');
+  } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
+  btn.disabled=false; btn.textContent='Upload';
 }
 
 async function loadConsolidated() {

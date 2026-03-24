@@ -14,7 +14,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 ```
 /app/backend/
-├── server.py              # 110 lines - App init, middleware, router includes, API docs metadata
+├── server.py              # ~110 lines - App init, middleware, router includes, API docs metadata
 ├── database.py            # MongoDB connection (db, client)
 ├── helpers/
 │   ├── auth.py            # Password hashing, validation, generation
@@ -41,10 +41,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 │   ├── targets.py         # Store/Employee target management
 │   ├── scores.py          # Score calculation
 │   ├── sales.py           # Sales, categories, metrics, sales targets, HR dashboard
-│   ├── reports.py         # Reports, Excel upload/download, admin stats
+│   ├── reports.py         # Reports, Excel upload/download, admin stats (branch-filtered templates)
 │   └── portal.py          # Portal HTML endpoint
 ├── static/
-│   └── portal.html        # Web Admin Portal
+│   └── portal.html        # Web Admin Portal (fully featured)
 ├── models/                # Legacy model files
 └── server_original.py     # Backup of original 11,000-line monolith
 ```
@@ -61,7 +61,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] User authentication with password strength validation
 - [x] Role-based access control (RBAC) with module permissions
 - [x] Multi-tier performance assessment workflow
-- [x] Form builder with complex question types
+- [x] Form builder with all question types (rating, scoring, sales_target, gp_target, expense_target, multiple_choice, custom_choice, text, number)
 - [x] Score calculation with configurable weights
 - [x] Scheme incentive tracking with bulk payments
 - [x] Helpdesk/Ticketing with SLA management
@@ -72,13 +72,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Backend-only audit logging with IP geolocation
 
 ### Web Admin Portal (`portal.html`)
-- [x] Full employee/branch/department CRUD
+- [x] Employee Management with full profile viewer
+- [x] Full employee/branch/department CRUD (Add/Edit/Delete)
 - [x] Roles & Permissions matrix
 - [x] Helpdesk/SLA settings
 - [x] Score weights configuration
-- [x] SOP management list view + Create SOP modal (VERIFIED)
-- [x] Forms management list view + Create Form modal (VERIFIED)
+- [x] SOP Management + Create SOP modal
+- [x] Form Management + Create Form modal (all question types with type-specific config)
 - [x] Audit dashboard with login reports
+- [x] Branch-wise Data Upload filtering (templates pre-populated per branch)
 
 ## Key API Endpoints
 - `POST /api/login` - Auth with IP audit logging
@@ -91,6 +93,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - `GET /api/portal` - Web Admin Portal
 - `GET /api/audit-log` - Activity/location logs
 - `GET /api/docs` - Swagger UI Documentation
+- `GET /api/excel/template/{type}?branch_id=X` - Branch-filtered Excel templates
 
 ## Test Credentials
 - `superadmin/test123` - SuperAdmin
