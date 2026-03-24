@@ -875,3 +875,41 @@ PUT /api/settings/score-weights
 - `DELETE /notifications/{notification_id}` - Delete notification
 - `POST /notifications/run-sla-check` - Run SLA check job
 - `GET /notifications/summary/{employee_id}` - Get summary by type
+
+### Store Confirmation Workflow (March 24, 2026)
+
+#### Ticket Lifecycle with Store Confirmation:
+1. **Employee creates ticket** → Status: `pending_approval`
+2. **Director approves** → Status: `approved` → Routes to department
+3. **Department assigns to staff** → Status: `assigned`
+4. **Staff works on issue** → Status: `in_progress`
+5. **Staff marks resolved** → Status: `pending_confirmation`
+   - Notification sent to store employee who raised ticket
+6. **Store confirms:**
+   - **"Yes, it's fixed"** → Status: `closed` → Notify IT staff
+   - **"No, still broken"** → Status: `in_progress` → Reopens for IT → Notify IT staff (urgent)
+
+#### New Ticket Status Added:
+- `pending_confirmation` - Awaiting store confirmation (orange badge)
+
+#### APIs Added:
+- `POST /tickets/{id}/resolve` - Department marks as resolved (sends for confirmation)
+- `POST /tickets/{id}/confirm` - Store confirms issue is fixed → closes ticket
+- `POST /tickets/{id}/reject-resolution` - Store says issue not fixed → reopens ticket
+
+#### Escalation Flow (Department-Specific):
+- Each ticket category maps to specific department head roles
+- SLA Breach → Notifies assigned staff member
+- After X days unresolved → Notifies department head (IT Manager, HR Head, etc.)
+- After Y days unresolved → Notifies COO and Chairman
+
+#### Department Head Mapping:
+- IT & Hardware → IT Manager/Director
+- Operations → Operations Manager/HOD
+- Maintenance → Maintenance Manager/HOD
+- Inventory → Inventory Manager/HOD
+- HR & Admin → HR Manager
+- Finance → Finance Manager/CFO
+- Marketing → Marketing Manager/HOD
+- Investment → Investment Manager/HOD
+- General → HOD/Manager

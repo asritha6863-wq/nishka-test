@@ -5556,18 +5556,42 @@ async def run_sla_check_job():
         
         # Check for escalation to Director
         if days_open >= director_days and days_open < coo_days and notify_on_escalation:
-            # Get the department head/director
+            # Get the department based on ticket category
             category = ticket.get("category", "")
             routing = TICKET_DEPARTMENT_ROUTING.get(category, "General Support")
+            store_name = ticket.get("store_name", "Unknown Store")
             
-            # Find directors
-            directors = await db.users.find({"role": "director"}).to_list(10)
-            for director in directors:
+            # Map category to department head role
+            # Each department has a specific head/manager
+            department_head_mapping = {
+                "it_hardware": ["it_manager", "it_director"],  # IT tickets → IT Manager/Director
+                "operations": ["operations_manager", "hod"],    # Operations → Ops Manager/HOD
+                "maintenance": ["maintenance_manager", "hod"],  # Maintenance → Maintenance Manager
+                "inventory": ["inventory_manager", "hod"],      # Inventory → Inventory Manager
+                "hr_admin": ["hr", "hr_manager"],               # HR tickets → HR Manager
+                "finance": ["finance_manager", "cfo"],          # Finance → Finance Manager/CFO
+                "marketing": ["marketing_manager", "hod"],      # Marketing → Marketing Manager
+                "investment": ["investment_manager", "hod"],    # Investment → Investment Manager
+                "general": ["hod", "manager"],                  # General → HOD/Manager
+            }
+            
+            target_roles = department_head_mapping.get(category, ["hod", "manager"])
+            
+            # Find the department head for this category
+            dept_heads = await db.users.find({
+                "role": {"$in": target_roles}
+            }).to_list(10)
+            
+            # If no specific department head found, fall back to directors
+            if not dept_heads:
+                dept_heads = await db.users.find({"role": "director"}).to_list(10)
+            
+            for dept_head in dept_heads:
                 await db.notifications.insert_one({
                     "notification_id": str(uuid.uuid4()),
-                    "recipient_id": director.get("employee_id"),
-                    "title": "Ticket Escalation Alert",
-                    "message": f"Ticket #{ticket_id} is unresolved for {days_open} days. Requires attention. Dept: {routing}",
+                    "recipient_id": dept_head.get("employee_id"),
+                    "title": f"Ticket Escalation - {routing}",
+                    "message": f"Ticket #{ticket_id} from {store_name} is unresolved for {days_open} days. Category: {category.replace('_', ' ').title()}",
                     "type": "escalation",
                     "reference_type": "ticket",
                     "reference_id": ticket_id,
@@ -9613,6 +9637,7 @@ TICKET_STATUSES = {
     "assigned": {"label": "Assigned", "color": "#3B82F6"},
     "in_progress": {"label": "In Progress", "color": "#8B5CF6"},
     "waiting_user": {"label": "Waiting on User", "color": "#F59E0B"},
+    "pending_confirmation": {"label": "Awaiting Store Confirmation", "color": "#F97316"},
     "resolved": {"label": "Resolved", "color": "#22C55E"},
     "closed": {"label": "Closed", "color": "#6B7280"},
     "escalated": {"label": "Escalated", "color": "#EF4444"}
@@ -10055,7 +10080,7 @@ async def start_ticket(ticket_id: str, started_by: str = ""):
 
 @api_router.post("/tickets/{ticket_id}/resolve")
 async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = ""):
-    """IT Engineer resolves the ticket"""
+    """IT Engineer resolves the ticket - sends to store for confirmation"""
     if not resolved_by:
         raise HTTPException(status_code=400, detail="resolved_by is required")
     
@@ -10063,19 +10088,29 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     
-    if ticket["status"] not in ["in_progress", "waiting_user", "assigned"]:
+    if ticket["status"] not in ["in_progress", "waiting_user", "assigned", "approved"]:
         raise HTTPException(status_code=400, detail="Ticket cannot be resolved in current status")
     
     engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
     now = datetime.utcnow()
     
+    # Check SLA settings for store confirmation requirement
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    require_confirmation = True
+    if sla_settings and sla_settings.get("config"):
+        require_confirmation = sla_settings["config"].get("require_store_confirmation", True)
+    
+    # Set status based on whether store confirmation is required
+    new_status = "pending_confirmation" if require_confirmation else "resolved"
+    
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
         {"$set": {
-            "status": "resolved",
+            "status": new_status,
             "resolution_notes": resolution_notes,
             "root_cause": root_cause,
             "resolved_at": now,
+            "resolved_by": resolved_by,
             "updated_at": now
         }}
     )
@@ -10084,20 +10119,35 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     await db.ticket_activity.insert_one({
         "log_id": str(uuid.uuid4()),
         "ticket_id": ticket_id,
-        "action": "resolved",
+        "action": "resolved" if not require_confirmation else "sent_for_confirmation",
         "old_value": ticket["status"],
-        "new_value": "resolved",
+        "new_value": new_status,
         "performed_by": resolved_by,
         "performed_by_name": engineer.get("name", resolved_by) if engineer else resolved_by,
-        "details": f"Ticket resolved: {resolution_notes[:100] if resolution_notes else 'No notes'}",
+        "details": f"Resolution: {resolution_notes[:100] if resolution_notes else 'No notes'}",
         "created_at": now
     })
     
-    return {"success": True, "message": "Ticket resolved"}
+    # Send notification to store employee who raised the ticket
+    if require_confirmation:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_id": ticket.get("created_by"),
+            "title": "Ticket Ready for Confirmation",
+            "message": f"Ticket #{ticket_id} has been worked on. Please confirm if the issue is resolved.",
+            "type": "confirmation_required",
+            "reference_type": "ticket",
+            "reference_id": ticket_id,
+            "priority": "high",
+            "is_read": False,
+            "created_at": now
+        })
+    
+    return {"success": True, "message": "Ticket sent for store confirmation" if require_confirmation else "Ticket resolved"}
 
 @api_router.post("/tickets/{ticket_id}/confirm")
 async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str = "", rating: int = 5):
-    """Store Manager confirms the resolution"""
+    """Store employee confirms the issue is resolved"""
     if not confirmed_by:
         raise HTTPException(status_code=400, detail="confirmed_by is required")
     
@@ -10105,8 +10155,8 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     
-    if ticket["status"] != "resolved":
-        raise HTTPException(status_code=400, detail="Ticket must be resolved first")
+    if ticket["status"] not in ["resolved", "pending_confirmation"]:
+        raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
     confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
     now = datetime.utcnow()
@@ -10117,6 +10167,7 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
             "status": "closed",
             "store_confirmed": True,
             "store_confirmed_at": now,
+            "store_confirmed_by": confirmed_by,
             "store_feedback": feedback,
             "store_rating": rating,
             "closed_at": now,
@@ -10128,16 +10179,91 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
     await db.ticket_activity.insert_one({
         "log_id": str(uuid.uuid4()),
         "ticket_id": ticket_id,
-        "action": "closed",
-        "old_value": "resolved",
+        "action": "confirmed_and_closed",
+        "old_value": ticket["status"],
         "new_value": "closed",
         "performed_by": confirmed_by,
         "performed_by_name": confirmer.get("name", confirmed_by) if confirmer else confirmed_by,
-        "details": f"Store confirmed resolution. Rating: {rating}/5",
+        "details": f"Store confirmed: Issue is resolved. Rating: {rating}/5. Feedback: {feedback[:100] if feedback else 'None'}",
         "created_at": now
     })
     
-    return {"success": True, "message": "Ticket closed"}
+    # Notify the IT person who resolved the ticket
+    resolved_by = ticket.get("resolved_by") or ticket.get("assigned_to")
+    if resolved_by:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_id": resolved_by,
+            "title": "Ticket Closed - Confirmed by Store",
+            "message": f"Ticket #{ticket_id} has been confirmed as resolved by the store. Rating: {rating}/5",
+            "type": "ticket_closed",
+            "reference_type": "ticket",
+            "reference_id": ticket_id,
+            "priority": "normal",
+            "is_read": False,
+            "created_at": now
+        })
+    
+    return {"success": True, "message": "Issue confirmed as resolved. Ticket closed."}
+
+@api_router.post("/tickets/{ticket_id}/reject-resolution")
+async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str = ""):
+    """Store employee rejects the resolution - issue not fixed"""
+    if not rejected_by:
+        raise HTTPException(status_code=400, detail="rejected_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] not in ["resolved", "pending_confirmation"]:
+        raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
+    
+    rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "in_progress",  # Reopen for IT to work on again
+            "store_confirmed": False,
+            "resolution_rejected_at": now,
+            "resolution_rejected_by": rejected_by,
+            "resolution_rejection_reason": reason,
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "resolution_rejected",
+        "old_value": ticket["status"],
+        "new_value": "in_progress",
+        "performed_by": rejected_by,
+        "performed_by_name": rejecter.get("name", rejected_by) if rejecter else rejected_by,
+        "details": f"Store rejected resolution: {reason[:200] if reason else 'Issue not fixed'}",
+        "created_at": now
+    })
+    
+    # Notify the IT person who resolved the ticket
+    resolved_by = ticket.get("resolved_by") or ticket.get("assigned_to")
+    if resolved_by:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_id": resolved_by,
+            "title": "Resolution Rejected - Issue Not Fixed",
+            "message": f"Ticket #{ticket_id} resolution was rejected by store. Reason: {reason[:100] if reason else 'Issue not fixed'}. Please re-work on this ticket.",
+            "type": "resolution_rejected",
+            "reference_type": "ticket",
+            "reference_id": ticket_id,
+            "priority": "urgent",
+            "is_read": False,
+            "created_at": now
+        })
+    
+    return {"success": True, "message": "Resolution rejected. Ticket reopened for further work."}
 
 @api_router.post("/tickets/{ticket_id}/reopen")
 async def reopen_ticket(ticket_id: str, reopened_by: str = "", reason: str = ""):
