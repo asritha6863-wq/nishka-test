@@ -14,8 +14,8 @@ const getBackendUrl = () => {
   if (process.env.REACT_APP_BACKEND_URL) {
     return process.env.REACT_APP_BACKEND_URL;
   }
-  // Fallback to the known preview URL
-  return 'https://perf-tracking-sys.preview.emergentagent.com';
+  console.error('EXPO_PUBLIC_BACKEND_URL not set in environment');
+  return '';
 };
 
 const BACKEND_URL = getBackendUrl();
