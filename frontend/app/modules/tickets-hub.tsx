@@ -21,11 +21,11 @@ import { api } from '../../services/api';
 // Tab configuration based on role
 const getTabs = (role: string) => {
   const baseTabs = [
+    { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', roles: ['all'] },
     { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', roles: ['all'] },
     { key: 'pending', label: 'Pending Approval', icon: 'time-outline', roles: ['director', 'coo', 'chairman'] },
     { key: 'it-queue', label: 'IT Queue', icon: 'construct-outline', roles: ['it_engineer', 'it_manager', 'hr', 'coo', 'superadmin'] },
     { key: 'all', label: 'All Tickets', icon: 'list-outline', roles: ['it_manager', 'hr', 'coo', 'chairman', 'superadmin'] },
-    { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', roles: ['it_manager', 'hr', 'coo', 'chairman', 'superadmin'] },
   ];
   
   return baseTabs.filter(tab => 
@@ -72,7 +72,7 @@ interface Ticket {
 export default function TicketsHubPage() {
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuthStore();
-  const [activeTab, setActiveTab] = useState('my-tickets');
+  const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);

@@ -519,23 +519,28 @@ export default function CreateTicketPage() {
               />
             </View>
 
-            {/* Store/Branch - Auto-selected if user has branch */}
-            <View style={styles.formSection}>
-              <Text style={styles.fieldLabel}>Store/Branch</Text>
-              {userBranch ? (
-                // User has a branch - show as locked
+            {/* Store/Branch - Auto-selected based on user's branch */}
+            {/* Only show store selection for users without a branch (like super admins/COO) */}
+            {userBranch ? (
+              <View style={styles.formSection}>
+                <Text style={styles.fieldLabel}>Your Store</Text>
                 <View style={styles.lockedBranchCard}>
                   <View style={styles.lockedBranchInfo}>
                     <Ionicons name="storefront" size={20} color={Colors.primary} />
                     <View style={styles.lockedBranchText}>
                       <Text style={styles.lockedBranchName}>{userBranch.name}</Text>
-                      <Text style={styles.lockedBranchLocation}>{userBranch.location || 'Your assigned branch'}</Text>
+                      <Text style={styles.lockedBranchLocation}>{userBranch.location || 'Auto-selected from your profile'}</Text>
                     </View>
                   </View>
-                  <Ionicons name="lock-closed" size={16} color={Colors.textDisabled} />
+                  <View style={styles.autoSelectBadge}>
+                    <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+                    <Text style={styles.autoSelectText}>Auto</Text>
+                  </View>
                 </View>
-              ) : (
-                // No branch assigned - allow selection
+              </View>
+            ) : (
+              <View style={styles.formSection}>
+                <Text style={styles.fieldLabel}>Store/Branch</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.storeScroll}>
                   {stores.map((store) => (
                     <TouchableOpacity
@@ -549,8 +554,8 @@ export default function CreateTicketPage() {
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
-              )}
-            </View>
+              </View>
+            )}
 
             <View style={styles.formSection}>
               <Text style={styles.fieldLabel}>Device/Equipment (Optional)</Text>
@@ -943,6 +948,20 @@ const styles = StyleSheet.create({
   lockedBranchLocation: {
     fontSize: 12,
     color: Colors.textSecondary,
+  },
+  autoSelectBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#D1FAE5',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  autoSelectText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#059669',
   },
   // Attachment styles
   fieldHint: {
