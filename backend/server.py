@@ -1315,15 +1315,41 @@ async def create_bulk_notifications(
     return count
 
 # ============ Audit Log ============
+import httpx
+
+async def resolve_ip_location(ip_address: str) -> dict:
+    """Resolve IP address to city/country using free IP geolocation"""
+    if not ip_address or ip_address in ("127.0.0.1", "localhost", ""):
+        return {"city": "Local", "country": "Local", "region": "", "lat": None, "lon": None}
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            res = await client.get(f"http://ip-api.com/json/{ip_address}?fields=status,city,regionName,country,lat,lon")
+            data = res.json()
+            if data.get("status") == "success":
+                return {
+                    "city": data.get("city", ""),
+                    "country": data.get("country", ""),
+                    "region": data.get("regionName", ""),
+                    "lat": data.get("lat"),
+                    "lon": data.get("lon"),
+                }
+    except Exception:
+        pass
+    return {"city": "Unknown", "country": "Unknown", "region": "", "lat": None, "lon": None}
+
 async def log_audit(employee_id: str, action: str, details: str = "", latitude: float = None, longitude: float = None, ip_address: str = ""):
-    """Log all user actions with optional GPS coordinates"""
+    """Log all user actions with IP-based location resolution"""
+    location = await resolve_ip_location(ip_address)
     await db.audit_log.insert_one({
         "employee_id": employee_id,
         "action": action,
         "details": details,
-        "latitude": latitude,
-        "longitude": longitude,
         "ip_address": ip_address,
+        "city": location.get("city", ""),
+        "country": location.get("country", ""),
+        "region": location.get("region", ""),
+        "latitude": location.get("lat") or latitude,
+        "longitude": location.get("lon") or longitude,
         "timestamp": datetime.utcnow(),
     })
 
@@ -1356,11 +1382,12 @@ async def get_audit_log(employee_id: str = None, action: str = None, limit: int 
 async def report_screenshot_attempt(request: Request):
     """Log when a user attempts to take a screenshot (reported from mobile app)"""
     data = await request.json()
+    real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     await log_audit(
         employee_id=data.get("employee_id", "unknown"),
         action="screenshot_attempt",
         details=data.get("details", "User attempted to capture screen"),
-        ip_address=request.client.host if request.client else "",
+        ip_address=real_ip,
     )
     return {"success": True}
 
@@ -1378,11 +1405,13 @@ async def get_login_report(days: int = 30):
     for log in logs:
         eid = log.get("employee_id", "unknown")
         if eid not in employee_stats:
-            employee_stats[eid] = {"logins": 0, "failed": 0, "last_login": None, "ips": set()}
+            employee_stats[eid] = {"logins": 0, "failed": 0, "last_login": None, "ips": set(), "last_city": "", "last_country": ""}
         if log["action"] == "login":
             employee_stats[eid]["logins"] += 1
             if not employee_stats[eid]["last_login"]:
                 employee_stats[eid]["last_login"] = log.get("timestamp")
+                employee_stats[eid]["last_city"] = log.get("city", "")
+                employee_stats[eid]["last_country"] = log.get("country", "")
         else:
             employee_stats[eid]["failed"] += 1
         if log.get("ip_address"):
@@ -1415,6 +1444,11 @@ async def get_login_report(days: int = 30):
 # Auth Routes
 @api_router.post("/login")
 async def login(credentials: UserLogin, request: Request = None):
+    # Get real IP from proxy headers
+    real_ip = ""
+    if request:
+        real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    
     user = await db.users.find_one({"employee_id": credentials.employee_id})
     if not user or not verify_password(credentials.password, user["password"]):
         # Log failed login attempt
@@ -1422,7 +1456,7 @@ async def login(credentials: UserLogin, request: Request = None):
             employee_id=credentials.employee_id,
             action="login_failed",
             details="Invalid credentials",
-            ip_address=request.client.host if request and request.client else "",
+            ip_address=real_ip,
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
@@ -1435,7 +1469,7 @@ async def login(credentials: UserLogin, request: Request = None):
         employee_id=credentials.employee_id,
         action="login",
         details=f"Login successful - {user.get('name', '')} ({user.get('role', '')})",
-        ip_address=request.client.host if request and request.client else "",
+        ip_address=real_ip,
     )
     
     # Include must_change_password flag in response

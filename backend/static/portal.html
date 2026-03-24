@@ -1249,7 +1249,7 @@ async function renderAuditLog(c) {
     const stats = report.employee_stats;
     const entries = Object.entries(stats).sort((a,b) => b[1].logins - a[1].logins);
     if(entries.length > 0) {
-      html += '<table><tr><th>Employee ID</th><th>Successful Logins</th><th>Failed Attempts</th><th>Last Login</th><th>IP Addresses</th></tr>';
+      html += '<table><tr><th>Employee ID</th><th>Successful Logins</th><th>Failed Attempts</th><th>Last Login</th><th>Location</th><th>IP Addresses</th></tr>';
       entries.forEach(([eid, s]) => {
         const lastLogin = s.last_login ? new Date(s.last_login).toLocaleString() : '-';
         const failColor = s.failed > 3 ? '#EF4444' : '#666';
@@ -1257,6 +1257,7 @@ async function renderAuditLog(c) {
         html += '<td style="text-align:center;color:#10B981;font-weight:600">'+s.logins+'</td>';
         html += '<td style="text-align:center;color:'+failColor+';font-weight:600">'+s.failed+(s.failed>3?' !!':'')+'</td>';
         html += '<td style="font-size:12px">'+lastLogin+'</td>';
+        html += '<td style="font-size:12px">'+(s.last_city||'-')+', '+(s.last_country||'-')+'</td>';
         html += '<td style="font-size:11px;color:#999">'+s.ips.join(', ')+'</td></tr>';
       });
       html += '</table>';
@@ -1268,11 +1269,15 @@ async function renderAuditLog(c) {
     // Screenshot Attempts
     if(report.screenshot_attempts && report.screenshot_attempts.length > 0) {
       html += '<div class="card"><h3 style="color:#F97316">Screenshot Attempts ('+report.screenshot_attempts.length+')</h3>';
-      html += '<table><tr><th>Timestamp</th><th>Employee</th><th>Details</th><th>IP</th></tr>';
+      html += '<table><tr><th>Timestamp</th><th>Employee</th><th>Details</th><th>Location</th><th>IP</th></tr>';
       report.screenshot_attempts.forEach(s => {
+        const hasLoc = s.latitude && s.longitude;
+        const locText = s.city ? s.city+(s.country?', '+s.country:'') : (hasLoc ? s.latitude.toFixed(3)+', '+s.longitude.toFixed(3) : '-');
+        const mapLink = hasLoc ? ' <a href="https://maps.google.com/?q='+s.latitude+','+s.longitude+'" target="_blank" style="color:#3B82F6;font-size:11px">Map</a>' : '';
         html += '<tr style="background:#FEF2F2"><td style="font-size:12px">'+(s.timestamp?new Date(s.timestamp).toLocaleString():'-')+'</td>';
         html += '<td><strong>'+s.employee_id+'</strong></td>';
         html += '<td>'+(s.details||'-')+'</td>';
+        html += '<td style="font-size:12px">'+locText+mapLink+'</td>';
         html += '<td style="font-size:11px">'+(s.ip_address||'-')+'</td></tr>';
       });
       html += '</table></div>';
@@ -1285,15 +1290,19 @@ async function renderAuditLog(c) {
     if(logs.length === 0) {
       html += '<p style="text-align:center;padding:20px;color:#999">No activity logged yet.</p>';
     } else {
-      html += '<table><tr><th>Timestamp</th><th>Employee</th><th>Action</th><th>Details</th><th>IP</th></tr>';
+      html += '<table><tr><th>Timestamp</th><th>Employee</th><th>Action</th><th>Details</th><th>Location</th><th>IP</th></tr>';
       logs.forEach(l => {
         const ts = l.timestamp ? new Date(l.timestamp).toLocaleString() : '-';
         const action = (l.action||'').replace(/_/g,' ').toUpperCase();
         const color = actionColors[l.action] || '#6B7280';
+        const hasLoc = l.latitude && l.longitude;
+        const locText = l.city ? l.city+(l.country?', '+l.country:'') : (hasLoc ? l.latitude.toFixed(3)+', '+l.longitude.toFixed(3) : '-');
+        const mapLink = hasLoc ? ' <a href="https://maps.google.com/?q='+l.latitude+','+l.longitude+'" target="_blank" style="color:#3B82F6;font-size:11px">Map</a>' : '';
         html += '<tr><td style="font-size:12px;white-space:nowrap">'+ts+'</td>';
         html += '<td><strong>'+l.employee_id+'</strong></td>';
         html += '<td><span style="background:'+color+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+action+'</span></td>';
         html += '<td style="font-size:13px">'+(l.details||'-')+'</td>';
+        html += '<td style="font-size:12px">'+locText+mapLink+'</td>';
         html += '<td style="font-size:11px">'+(l.ip_address||'-')+'</td></tr>';
       });
       html += '</table>';
