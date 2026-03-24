@@ -95,13 +95,13 @@ export default function QuarterlyReviews() {
     setCreating(true);
     try {
       const res = await api.post(`/forms?created_by=${user.employee_id}`, {
-        title: newFormTitle || `${quarter} ${selectedYear} Qualitative Review`,
-        description: `Quarterly qualitative performance review for ${quarter} ${selectedYear}`,
+        title: newFormTitle || `${quarter} ${selectedYear} Performance Review`,
+        description: `Quarterly performance review for ${quarter} ${selectedYear}`,
         form_type: 'quarterly',
         quarter: quarter,
         year: selectedYear,
-        quantitative_weightage: 0,
-        qualitative_weightage: 100, // 100% qualitative for quarterly reviews
+        quantitative_weightage: 30,
+        qualitative_weightage: 70, // Default weightage for quarterly reviews
         questions: [],
         status: 'draft',
       });
@@ -147,8 +147,8 @@ export default function QuarterlyReviews() {
           <Text style={{ fontSize: 18 }}>←</Text>
         </TouchableOpacity>
         <View>
-          <Text style={styles.headerTitle}>Quarterly Qualitative Reviews</Text>
-          <Text style={styles.headerSubtitle}>100% Qualitative Assessments</Text>
+          <Text style={styles.headerTitle}>Quarterly Performance Reviews</Text>
+          <Text style={styles.headerSubtitle}>Comprehensive Performance Assessments</Text>
         </View>
       </View>
 
@@ -174,8 +174,8 @@ export default function QuarterlyReviews() {
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.infoTitle}>About Quarterly Reviews</Text>
             <Text style={styles.infoText}>
-              Quarterly reviews focus on qualitative performance aspects like communication, 
-              teamwork, leadership, and professional development. These are conducted every 3 months.
+              Quarterly reviews assess overall performance including both measurable targets and 
+              behavioral competencies like communication, teamwork, and leadership. These are conducted every 3 months.
             </Text>
           </View>
         </View>
@@ -202,7 +202,7 @@ export default function QuarterlyReviews() {
                     navigateToForm(form);
                   } else {
                     setSelectedQuarter(quarter);
-                    setNewFormTitle(`${quarter} ${selectedYear} Qualitative Review`);
+                    setNewFormTitle(`${quarter} ${selectedYear} Performance Review`);
                     setShowCreateModal(true);
                   }
                 }}
@@ -275,7 +275,7 @@ export default function QuarterlyReviews() {
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Create {selectedQuarter} Review</Text>
             <Text style={styles.modalSubtitle}>
-              This will create a 100% qualitative review form
+              This will create a performance review form with both quantitative and qualitative questions
             </Text>
             
             <Text style={styles.label}>Form Title</Text>
