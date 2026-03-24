@@ -288,10 +288,7 @@ export default function TicketDetailPage() {
   const handleConfirm = async () => {
     setActionLoading(true);
     try {
-      await api.post(`/tickets/${ticket_id}/confirm?confirmed_by=${user!.employee_id}`, {
-        feedback,
-        rating
-      });
+      await api.post(`/tickets/${ticket_id}/confirm?confirmed_by=${user!.employee_id}&feedback=${encodeURIComponent(feedback)}&rating=${rating}`);
       Alert.alert('Success', 'Resolution confirmed. Ticket closed.');
       setShowConfirmModal(false);
       setFeedback('');
@@ -981,11 +978,49 @@ export default function TicketDetailPage() {
               style={[styles.modalButton, styles.confirmModalButton]}
               onPress={handleConfirm}
               disabled={actionLoading}
+              data-testid="confirm-close-btn"
             >
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
                 <Text style={styles.modalButtonText}>Confirm & Close</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Reject Resolution Modal */}
+      <Modal visible={showRejectResolutionModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Reject Resolution</Text>
+              <TouchableOpacity onPress={() => setShowRejectResolutionModal(false)}>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalLabel}>Why is the issue still not resolved? *</Text>
+            <TextInput
+              style={styles.modalTextArea}
+              value={rejectionReason}
+              onChangeText={setRejectionReason}
+              placeholder="Describe what is still not working..."
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={4}
+              data-testid="rejection-reason-input"
+            />
+            <TouchableOpacity 
+              style={[styles.modalButton, styles.rejectModalButton]}
+              onPress={handleRejectResolution}
+              disabled={actionLoading}
+              data-testid="submit-reject-resolution-btn"
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Reject & Reopen Ticket</Text>
               )}
             </TouchableOpacity>
           </View>
