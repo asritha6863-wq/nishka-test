@@ -897,6 +897,17 @@ PUT /api/settings/score-weights
 - `POST /tickets/{id}/confirm` - Store confirms issue is fixed → closes ticket
 - `POST /tickets/{id}/reject-resolution` - Store says issue not fixed → reopens ticket
 
+### Store Confirmation UI (COMPLETED - March 24, 2026)
+- **Confirm Resolution Modal**: Star rating (1-5), optional feedback, "Confirm & Close" button
+- **Reject Resolution Modal**: Required reason field, "Reject & Reopen Ticket" button
+- **Action Buttons**: "Yes, Issue Fixed" and "No, Still Broken" shown when status=`pending_confirmation` and logged-in user is ticket creator
+- **Testing**: 21/21 backend tests passed, all frontend tests passed (iteration_37.json)
+
+### Pending Tasks:
+- **P1: Admin UI for Score Weights** - Visual interface for adjusting weighted averages on performance forms
+- **P2: HRMS Expansion** - Attendance and Leave management modules
+- **Backlog: Modularize server.py** - Extract 10,800+ line monolith into /app/backend/routes/
+
 #### Escalation Flow (Department-Specific):
 - Each ticket category maps to specific department head roles
 - SLA Breach → Notifies assigned staff member
