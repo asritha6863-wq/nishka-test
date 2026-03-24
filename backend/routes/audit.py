@@ -11,7 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.audit import log_audit
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Audit"])
 
 @router.post("/audit-log")
 async def create_audit_log(request: Request):

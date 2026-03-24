@@ -11,7 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.scoring import DEFAULT_SCORE_WEIGHTS, get_score_weights
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Settings"])
 
 
 class ScoreWeightsUpdate(BaseModel):

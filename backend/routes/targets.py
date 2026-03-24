@@ -11,7 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Targets"])
 
 class Target(BaseModel):
     id: Optional[str] = None

@@ -15,7 +15,7 @@ import base64
 import os
 from pathlib import Path
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Tickets"])
 
 # ==================== SUPPORT TICKETS MODULE ====================
 

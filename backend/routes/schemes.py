@@ -14,7 +14,7 @@ from helpers.notifications import create_notification
 import io
 from openpyxl import Workbook, load_workbook
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Schemes"])
 
 class SchemeIncentiveRecord(BaseModel):
     employee_id: str

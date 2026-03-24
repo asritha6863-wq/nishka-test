@@ -16,8 +16,40 @@ from routes import (
     tickets, targets, scores, sales, reports, portal
 )
 
-# Create the main app
-app = FastAPI()
+# API documentation metadata
+tags_metadata = [
+    {"name": "Health", "description": "System health and status checks"},
+    {"name": "Auth", "description": "Login and password management"},
+    {"name": "Users", "description": "Employee/User CRUD, teams, celebrations, documents"},
+    {"name": "Branches", "description": "Branch management"},
+    {"name": "Departments", "description": "Department management and entity audit logs"},
+    {"name": "Designations", "description": "Designation (job title) management"},
+    {"name": "Permissions", "description": "Module visibility and RBAC role permissions"},
+    {"name": "Forms", "description": "Performance form builder - create, approve, publish"},
+    {"name": "Responses", "description": "Form responses, reviews, assessment routing"},
+    {"name": "Schemes", "description": "Scheme incentive tracking and bulk payments"},
+    {"name": "Notifications", "description": "Notification system and SLA monitoring"},
+    {"name": "Settings", "description": "Score weights and SLA configuration"},
+    {"name": "SOPs", "description": "Standard Operating Procedures - CRUD, approval, daily tasks"},
+    {"name": "Tasks", "description": "Manual task management"},
+    {"name": "Tickets", "description": "Helpdesk ticketing with SLA workflow"},
+    {"name": "Targets", "description": "Store and employee target management"},
+    {"name": "Scores", "description": "Score calculation engine"},
+    {"name": "Sales", "description": "Sales recording, dashboard, categories, metrics"},
+    {"name": "Reports", "description": "Reports, Excel uploads/downloads, admin statistics"},
+    {"name": "Audit", "description": "Audit log with IP geolocation tracking"},
+    {"name": "Portal", "description": "Web Admin Portal"},
+]
+
+app = FastAPI(
+    title="Nishka One API",
+    description="Multi-level employee performance management system for Nishka Jewellery (UAE). Covers assessments, Helpdesk/SLA, scheme incentives, SOPs, sales tracking, and a full Web Admin Portal.",
+    version="2.0.0",
+    openapi_tags=tags_metadata,
+    openapi_url="/api/openapi.json",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+)
 
 # Include all routers
 app.include_router(auth.router)
@@ -42,7 +74,7 @@ app.include_router(reports.router)
 app.include_router(portal.router)
 
 # Health check (on main app, not a router)
-@app.get("/api/health")
+@app.get("/api/health", tags=["Health"])
 async def health_check():
     """Health check endpoint for deployment readiness"""
     try:

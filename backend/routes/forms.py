@@ -12,7 +12,7 @@ from helpers.serialize import serialize_doc
 from helpers.permissions import verify_permission
 from helpers.notifications import create_notification
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Forms"])
 
 class Question(BaseModel):
     question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))

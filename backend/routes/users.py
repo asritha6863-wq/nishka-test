@@ -13,7 +13,7 @@ from helpers.auth import hash_password, verify_password
 from helpers.permissions import verify_permission
 from helpers.notifications import create_notification
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Users"])
 
 class UserCreate(BaseModel):
     """Basic user creation - for backward compatibility"""

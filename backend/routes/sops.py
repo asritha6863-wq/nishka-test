@@ -12,7 +12,18 @@ from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 from database import EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["SOPs"])
+
+DESIGNATIONS = [
+    "Trainee", "Sales Trainee", "Sales Executive", "Executive",
+    "Senior Sales Executive", "Assistant Sales Manager", "Assistant Manager",
+    "Senior Manager", "Store Manager", "Management Trainee",
+    "Assistant Store Head", "Store Head", "Cluster Head", "Zonal Head",
+    "Regional Head", "National Head", "Guest Relations Executive",
+    "Cashier", "Inventory Controller", "Security Officer",
+    "Visual Merchandiser", "Customer Service Representative",
+    "Showroom Supervisor", "Area Manager",
+]
 
 class SOPStep(BaseModel):
     step_no: int

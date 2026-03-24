@@ -11,7 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.scoring import calculate_weighted_final_score
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Scores"])
 
 # ============ Score Calculation APIs ============
 

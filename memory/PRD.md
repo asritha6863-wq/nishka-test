@@ -14,7 +14,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 ```
 /app/backend/
-├── server.py              # 81 lines - App init, middleware, router includes
+├── server.py              # 110 lines - App init, middleware, router includes, API docs metadata
 ├── database.py            # MongoDB connection (db, client)
 ├── helpers/
 │   ├── auth.py            # Password hashing, validation, generation
@@ -23,7 +23,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 │   ├── audit.py           # IP geolocation, audit logging
 │   ├── permissions.py     # RBAC/module permission constants & enforcement
 │   └── serialize.py       # MongoDB document serialization
-├── routes/
+├── routes/ (21 files, ~10,500 lines total)
 │   ├── auth.py            # Login + password management
 │   ├── users.py           # User/Employee CRUD, celebrations, documents
 │   ├── branches.py        # Branch CRUD
@@ -45,9 +45,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 │   └── portal.py          # Portal HTML endpoint
 ├── static/
 │   └── portal.html        # Web Admin Portal
-├── models/                # Legacy model files (not actively used)
+├── models/                # Legacy model files
 └── server_original.py     # Backup of original 11,000-line monolith
 ```
+
+## API Documentation
+- **Swagger UI**: `/api/docs` - Interactive API documentation with 21 tag groups
+- **ReDoc**: `/api/redoc` - Alternative documentation view
+- **OpenAPI JSON**: `/api/openapi.json` - Machine-readable spec
+- **195 total endpoints** organized by module tags
 
 ## Implemented Features
 
@@ -70,11 +76,9 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Roles & Permissions matrix
 - [x] Helpdesk/SLA settings
 - [x] Score weights configuration
-- [x] SOP management list view
-- [x] Forms management list view
+- [x] SOP management list view + Create SOP modal (VERIFIED)
+- [x] Forms management list view + Create Form modal (VERIFIED)
 - [x] Audit dashboard with login reports
-- [x] Create SOP modal (NEEDS VERIFICATION)
-- [x] Create Form modal (NEEDS VERIFICATION)
 
 ## Key API Endpoints
 - `POST /api/login` - Auth with IP audit logging
@@ -86,20 +90,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - `GET /api/tickets`, `POST /api/tickets` - Ticket system
 - `GET /api/portal` - Web Admin Portal
 - `GET /api/audit-log` - Activity/location logs
-
-## DB Collections
-- `users` (has `is_active` boolean for soft-delete)
-- `forms`, `form_assignments`, `form_responses`
-- `sops`, `sop_acknowledgments`
-- `tickets`
-- `scheme_incentives`, `bulk_payments`
-- `notifications`
-- `rbac_permissions`, `module_permissions`
-- `audit_log` (with lat/lon, city, country)
-- `settings` (score weights, SLA config)
-- `branches`, `departments`, `designations`
-- `sales`, `product_categories`
-- `tasks`, `daily_tasks`
+- `GET /api/docs` - Swagger UI Documentation
 
 ## Test Credentials
 - `superadmin/test123` - SuperAdmin
@@ -109,9 +100,6 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - `EMP001/test123` - Employee
 
 ## Backlog (Priority Order)
-### P0 - Verification Pending
-- [ ] Verify SOP/Form creation modals in portal.html
-
 ### P1 - Upcoming
 - [ ] HRMS Expansion: Attendance & Leave management
 
@@ -120,3 +108,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [ ] Custom Workflow Builder
 - [ ] Reports & Analytics Dashboard
 - [ ] Incident Reporting System
+
+### Refactoring
+- [ ] Remove `server_original.py` backup after production deployment confirmed
+- [ ] Consolidate legacy `models/` directory with actual Pydantic models in routes

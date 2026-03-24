@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 import os
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Portal"])
 
 @router.get("/portal", response_class=HTMLResponse)
 async def serve_portal():

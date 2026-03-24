@@ -11,7 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, verify_permission, get_user_permissions
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Permissions"])
 
 
 class ModulePermissionUpdate(BaseModel):

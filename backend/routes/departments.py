@@ -11,7 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import verify_permission
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Departments"])
 
 class DepartmentCreate(BaseModel):
     name: str

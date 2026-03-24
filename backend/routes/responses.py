@@ -13,7 +13,7 @@ from helpers.scoring import calculate_advanced_score, calculate_weighted_final_s
 from helpers.notifications import create_notification
 from helpers.permissions import verify_permission
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Responses"])
 
 class ScoreResult(BaseModel):
     question_id: str

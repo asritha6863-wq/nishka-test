@@ -12,7 +12,7 @@ from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password
 from helpers.audit import log_audit
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Auth"])
 
 
 class UserLogin(BaseModel):

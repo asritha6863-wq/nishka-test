@@ -14,7 +14,7 @@ from helpers.audit import log_audit
 from routes.settings import DEFAULT_SLA_SETTINGS
 from routes.tickets import TICKET_DEPARTMENT_ROUTING
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Notifications"])
 
 @router.get("/notifications/{employee_id}")
 async def get_notifications(employee_id: str, limit: int = 50, unread_only: bool = False):

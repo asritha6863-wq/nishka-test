@@ -514,7 +514,6 @@ async function renderUsers(c) {
       html += '<td>'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+'</td>';
       html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
       html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
-      const isActive = u.is_active !== false;
       if(currentUser.role === 'superadmin') {
         if(isActive) {
           html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';

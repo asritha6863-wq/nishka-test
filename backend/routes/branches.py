@@ -10,7 +10,7 @@ import logging
 from database import db
 from helpers.serialize import serialize_doc
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Branches"])
 
 class Branch(BaseModel):
     id: Optional[str] = None

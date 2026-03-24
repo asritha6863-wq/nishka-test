@@ -14,7 +14,7 @@ import io
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", tags=["Reports"])
 
 # ============ Admin Endpoints ============
 
