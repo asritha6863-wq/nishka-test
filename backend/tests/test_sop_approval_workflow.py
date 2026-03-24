@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 
 # Use the public URL from frontend env
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://nishka-tickets-dev.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://perf-tracking-sys.preview.emergentagent.com')
 
 # Test credentials from user input
 HR_CREDENTIALS = {"employee_id": "HR001", "password": "test123"}

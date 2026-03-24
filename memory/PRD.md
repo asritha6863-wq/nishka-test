@@ -797,8 +797,8 @@ PUT /api/settings/score-weights
 - EMP001 / test123
 
 ## URLs
-- App: https://nishka-tickets-dev.preview.emergentagent.com
-- Web Portal: https://nishka-tickets-dev.preview.emergentagent.com/api/portal
+- App: https://perf-tracking-sys.preview.emergentagent.com
+- Web Portal: https://perf-tracking-sys.preview.emergentagent.com/api/portal
 
 ### Helpdesk Module Enhancements (March 24, 2026)
 

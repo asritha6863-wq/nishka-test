@@ -11,7 +11,7 @@ import requests
 import os
 import uuid
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://nishka-tickets-dev.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://perf-tracking-sys.preview.emergentagent.com')
 
 # Test credentials
 HR_USER = "HR001"

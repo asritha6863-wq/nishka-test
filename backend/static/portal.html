@@ -839,21 +839,139 @@ async function renderForms(c) {
     const res = await fetch(API+'/forms');
     const forms = await res.json();
     const statusColor = s => ({published:'#4CAF50',approved:'#8BC34A',draft:'#FF9800',pending_approval:'#2196F3',rejected:'#F44336',recalled:'#9C27B0'}[s]||'#999');
-    let html = '<div class="card"><h3>All Forms ('+forms.length+')</h3><div style="overflow-x:auto"><table><tr><th>#</th><th>Title</th><th>Type</th><th>Quant %</th><th>Qual %</th><th>Questions</th><th>Status</th><th>Actions</th></tr>';
+    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><h3 style="margin:0">Performance Forms ('+forms.length+')</h3>';
+    html += '<button class="btn btn-primary" onclick="showCreateFormModal()">+ Create New Form</button></div>';
+    html += '<div style="overflow-x:auto"><table><tr><th>#</th><th>Title</th><th>Type</th><th>Quant %</th><th>Qual %</th><th>Questions</th><th>Status</th><th>Created By</th><th>Actions</th></tr>';
     forms.forEach((f,i) => {
       const st = (f.status||'').replace(/_/g,' ').toUpperCase();
-      html += '<tr><td>'+(i+1)+'</td><td><strong>'+f.title+'</strong></td><td>'+f.form_type+'</td><td>'+(f.quantitative_weightage||70)+'%</td><td>'+(f.qualitative_weightage||30)+'%</td><td>'+(f.questions?.length||0)+'</td><td><span style="background:'+statusColor(f.status)+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+st+'</span></td><td>';
+      html += '<tr><td>'+(i+1)+'</td><td><strong>'+f.title+'</strong><br><span style="font-size:11px;color:#999">'+f.form_id.substring(0,8)+'...</span></td><td style="text-transform:capitalize">'+f.form_type+'</td><td>'+(f.quantitative_weightage||70)+'%</td><td>'+(f.qualitative_weightage||30)+'%</td><td style="text-align:center">'+(f.questions?.length||0)+'</td><td><span style="background:'+statusColor(f.status)+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+st+'</span></td><td style="font-size:12px">'+(f.created_by||'-')+'</td><td style="white-space:nowrap">';
+      if(f.status==='draft') html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" onclick="publishFormDirect(\''+f.form_id+'\')">Publish</button> ';
       if(f.status==='published'||f.status==='approved') {
-        html += '<button class="btn btn-success btn-sm" onclick="window.open(API+\'/reports/download-submissions/'+f.form_id+'\',\'_blank\')">⬇️ Download</button> ';
-        html += '<button class="btn btn-info btn-sm" onclick="showFormSubmissions(\''+f.form_id+'\')">📋 Status</button> ';
+        html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" onclick="window.open(API+\'/reports/download-submissions/'+f.form_id+'\',\'_blank\')">Download</button> ';
+        html += '<button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="showFormSubmissions(\''+f.form_id+'\')">Status</button> ';
       }
-      html += '<button class="btn btn-sm" style="background:#F44336;color:#fff" onclick="deleteFormPortal(\''+f.form_id+'\',\''+f.title.replace(/'/g,'')+'\')">🗑️ Delete</button>';
+      html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#EF4444;color:#fff" onclick="deleteFormPortal(\''+f.form_id+'\',\''+f.title.replace(/'/g,'')+'\')">Delete</button>';
       html += '</td></tr>';
     });
-    html += '</table></div></div><div id="form-submissions-detail"></div>';
+    html += '</table></div></div><div id="form-modal-area"></div><div id="form-submissions-detail"></div>';
     c.innerHTML = html;
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
+
+window._formQuestions = [];
+
+function showCreateFormModal() {
+  window._formQuestions = [];
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px">';
+  html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0">Create Performance Form</h3><button onclick="closeFormModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
+  
+  // Form Details
+  html += '<h4 style="color:#C04365;margin:12px 0 8px">Form Details</h4>';
+  html += '<div class="form-row"><div class="form-group" style="flex:2"><label>Form Title *</label><input id="frm-title" placeholder="e.g. Monthly Performance Review - January 2026"></div><div class="form-group"><label>Form Type *</label><select id="frm-type"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group" style="flex:2"><label>Description</label><textarea id="frm-desc" rows="2" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px" placeholder="Describe the purpose of this form"></textarea></div><div class="form-group"><label>Department (optional)</label><input id="frm-dept" placeholder="Leave blank for all"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Quantitative Weightage %</label><input id="frm-quant" type="number" value="70" min="0" max="100"></div><div class="form-group"><label>Qualitative Weightage %</label><input id="frm-qual" type="number" value="30" min="0" max="100"></div>';
+  html += '<div class="form-group"><label>Quarter (if quarterly)</label><select id="frm-quarter"><option value="">N/A</option><option>Q1</option><option>Q2</option><option>Q3</option><option>Q4</option></select></div><div class="form-group"><label>Year</label><input id="frm-year" type="number" value="2026"></div></div>';
+  
+  // Questions
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Questions <button class="btn btn-primary" style="padding:4px 12px;font-size:12px;margin-left:8px" onclick="addFormQuestion()">+ Add Question</button></h4>';
+  html += '<div id="frm-questions-list"><p style="color:#999;text-align:center;padding:16px;background:#F9FAFB;border-radius:8px">No questions added yet. Click "+ Add Question" to start building your form.</p></div>';
+  
+  // Action buttons
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid #F0D4DB">';
+  html += '<button class="btn btn-outline" onclick="closeFormModal()">Cancel</button>';
+  html += '<button class="btn btn-outline" onclick="submitForm(\'draft\')">Save as Draft</button>';
+  html += '<button class="btn btn-primary" onclick="submitForm(\'published\')">Create & Publish</button></div>';
+  html += '</div></div>';
+  document.getElementById('form-modal-area').innerHTML = html;
+}
+
+function addFormQuestion() {
+  const idx = window._formQuestions.length;
+  window._formQuestions.push({question_text:'',question_type:'rating',max_marks:10,weightage:10,question_category:'quantitative',order_index:idx});
+  renderQuestionsList();
+}
+
+function removeFormQuestion(idx) {
+  window._formQuestions.splice(idx, 1);
+  renderQuestionsList();
+}
+
+function renderQuestionsList() {
+  const list = document.getElementById('frm-questions-list');
+  if(window._formQuestions.length === 0) {
+    list.innerHTML = '<p style="color:#999;text-align:center;padding:16px;background:#F9FAFB;border-radius:8px">No questions added yet.</p>';
+    return;
+  }
+  let html = '';
+  window._formQuestions.forEach((q, idx) => {
+    const types = ['rating','text','scoring','multiple_choice','sales_target','expense_target','gp_target'];
+    html += '<div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:12px;margin-bottom:8px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong style="color:#C04365">Q'+(idx+1)+'</strong><button onclick="removeFormQuestion('+idx+')" style="background:#EF4444;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Remove</button></div>';
+    html += '<div class="form-row" style="margin-bottom:6px"><div class="form-group" style="flex:3;margin-bottom:0"><input id="fq-text-'+idx+'" value="'+q.question_text.replace(/"/g,'&quot;')+'" placeholder="Question text *" style="width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].question_text=this.value"></div>';
+    html += '<div class="form-group" style="margin-bottom:0"><select id="fq-type-'+idx+'" onchange="window._formQuestions['+idx+'].question_type=this.value">'+types.map(t=>'<option value="'+t+'"'+(q.question_type===t?' selected':'')+'>'+t.replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
+    html += '<div class="form-row"><div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Max Marks</label><input type="number" id="fq-marks-'+idx+'" value="'+q.max_marks+'" style="width:70px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].max_marks=parseFloat(this.value)"></div>';
+    html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Weightage %</label><input type="number" id="fq-weight-'+idx+'" value="'+q.weightage+'" style="width:70px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].weightage=parseFloat(this.value)"></div>';
+    html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Category</label><select onchange="window._formQuestions['+idx+'].question_category=this.value"><option value="quantitative"'+(q.question_category==='quantitative'?' selected':'')+'>Quantitative</option><option value="qualitative"'+(q.question_category==='qualitative'?' selected':'')+'>Qualitative</option></select></div>';
+    html += '<div class="form-group" style="margin-bottom:0"><label style="font-size:11px">Rating Scale</label><input type="number" value="'+(q.rating_scale||5)+'" style="width:50px;padding:4px;border:1px solid #ddd;border-radius:4px" onchange="window._formQuestions['+idx+'].rating_scale=parseInt(this.value)"></div></div>';
+    html += '</div>';
+  });
+  list.innerHTML = html;
+}
+
+async function submitForm(status) {
+  const title = document.getElementById('frm-title').value;
+  const desc = document.getElementById('frm-desc').value;
+  const ftype = document.getElementById('frm-type').value;
+  if(!title) { alert('Form title is required'); return; }
+  
+  // Sync question text values from inputs
+  window._formQuestions.forEach((q, idx) => {
+    const el = document.getElementById('fq-text-'+idx);
+    if(el) q.question_text = el.value;
+    q.order_index = idx;
+  });
+  
+  if(window._formQuestions.length === 0) { alert('Add at least one question'); return; }
+  if(window._formQuestions.some(q => !q.question_text)) { alert('All questions must have text'); return; }
+  
+  const body = {
+    title: title,
+    description: desc || title,
+    form_type: ftype,
+    department: document.getElementById('frm-dept').value || null,
+    quantitative_weightage: parseFloat(document.getElementById('frm-quant').value) || 70,
+    qualitative_weightage: parseFloat(document.getElementById('frm-qual').value) || 30,
+    quarter: document.getElementById('frm-quarter').value || null,
+    year: parseInt(document.getElementById('frm-year').value) || null,
+    questions: window._formQuestions,
+  };
+  
+  try {
+    const res = await fetch(API+'/forms?created_by='+(currentUser.employee_id||'superadmin'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok) { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); return; }
+    const data = await res.json();
+    
+    // If superadmin wants to publish directly
+    if(status === 'published' && data.form_id) {
+      await fetch(API+'/forms/'+data.form_id+'/publish',{method:'POST'});
+    }
+    alert('Form '+(status==='published'?'created & published':'saved as draft')+'!');
+    closeFormModal();
+    navigate('forms');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function publishFormDirect(formId) {
+  if(!confirm('Publish this form? It will become visible to assigned employees.')) return;
+  try {
+    const res = await fetch(API+'/forms/'+formId+'/publish',{method:'POST'});
+    if(res.ok) { alert('Form published!'); navigate('forms'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+function closeFormModal() { document.getElementById('form-modal-area').innerHTML = ''; window._formQuestions = []; }
 
 
 async function deleteFormPortal(formId, title) {
@@ -1376,22 +1494,108 @@ async function submitSOPApproval(code) {
   } catch(e) { alert('Error: '+e.message); }
 }
 
+window._sopSteps = [];
+
 function showCreateSOPModal() {
-  const code = prompt('Enter SOP Code (e.g., SOP-IT-001):');
-  if(!code) return;
-  const title = prompt('Enter SOP Title:');
-  if(!title) return;
-  const dept = prompt('Enter Department (e.g., IT, HR, Operations):');
-  createSOP(code, title, dept||'');
+  window._sopSteps = [];
+  const categories = ['store_operations','sales','inventory','security','finance','hr','customer_service','maintenance'];
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px">';
+  html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0">Create New SOP</h3><button onclick="closeSOPModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
+  
+  html += '<h4 style="color:#C04365;margin:12px 0 8px">SOP Details</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>SOP Code *</label><input id="sop-code" placeholder="e.g. SOP-IT-001"></div><div class="form-group" style="flex:2"><label>Title *</label><input id="sop-title" placeholder="e.g. Daily Store Opening Procedure"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Category *</label><select id="sop-category">'+categories.map(c=>'<option value="'+c+'">'+c.replace(/_/g,' ').replace(/\b\w/g,l=>l.toUpperCase())+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Department *</label><input id="sop-dept" placeholder="e.g. Operations"></div>';
+  html += '<div class="form-group"><label>Version</label><input id="sop-version" value="1.0"></div></div>';
+  html += '<div class="form-group"><label>Description *</label><textarea id="sop-desc" rows="3" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px" placeholder="Describe the purpose and scope of this SOP"></textarea></div>';
+  
+  html += '<div class="form-row"><div class="form-group"><label>Country Scope</label><select id="sop-country"><option value="Global">Global</option><option value="UAE">UAE</option><option value="India">India</option></select></div>';
+  html += '<div class="form-group"><label>Daily Checklist?</label><select id="sop-checklist"><option value="false">No</option><option value="true">Yes - Require daily completion</option></select></div></div>';
+  
+  html += '<div class="form-group"><label>Applicable Designations (comma-separated)</label><input id="sop-designations" placeholder="e.g. Store Manager, Sales Executive, Cashier"></div>';
+  
+  // Steps
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Steps <button class="btn btn-primary" style="padding:4px 12px;font-size:12px;margin-left:8px" onclick="addSOPStep()">+ Add Step</button></h4>';
+  html += '<div id="sop-steps-list"><p style="color:#999;text-align:center;padding:16px;background:#F9FAFB;border-radius:8px">No steps added yet.</p></div>';
+  
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid #F0D4DB">';
+  html += '<button class="btn btn-outline" onclick="closeSOPModal()">Cancel</button>';
+  html += '<button class="btn btn-outline" onclick="submitSOP(\'draft\')">Save as Draft</button>';
+  html += '<button class="btn btn-primary" onclick="submitSOP(\'active\')">Create & Activate</button></div>';
+  html += '</div></div>';
+  
+  // Check if there's a modal area, create one if not
+  let area = document.getElementById('sop-modal-area');
+  if(!area) { area = document.createElement('div'); area.id='sop-modal-area'; document.body.appendChild(area); }
+  area.innerHTML = html;
 }
 
-async function createSOP(code, title, dept) {
+function addSOPStep() {
+  const idx = window._sopSteps.length;
+  window._sopSteps.push({step_no:idx+1,step_title:'',step_description:''});
+  renderSOPSteps();
+}
+
+function removeSOPStep(idx) {
+  window._sopSteps.splice(idx, 1);
+  window._sopSteps.forEach((s,i) => s.step_no = i+1);
+  renderSOPSteps();
+}
+
+function renderSOPSteps() {
+  const list = document.getElementById('sop-steps-list');
+  if(window._sopSteps.length === 0) { list.innerHTML = '<p style="color:#999;text-align:center;padding:16px;background:#F9FAFB;border-radius:8px">No steps added yet.</p>'; return; }
+  let html = '';
+  window._sopSteps.forEach((s, idx) => {
+    html += '<div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:12px;margin-bottom:8px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong style="color:#C04365">Step '+(idx+1)+'</strong><button onclick="removeSOPStep('+idx+')" style="background:#EF4444;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Remove</button></div>';
+    html += '<div class="form-group" style="margin-bottom:6px"><input id="ss-title-'+idx+'" value="'+s.step_title.replace(/"/g,'&quot;')+'" placeholder="Step title *" style="width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:4px" onchange="window._sopSteps['+idx+'].step_title=this.value"></div>';
+    html += '<div class="form-group" style="margin-bottom:0"><textarea id="ss-desc-'+idx+'" rows="2" placeholder="Step description..." style="width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:4px" onchange="window._sopSteps['+idx+'].step_description=this.value">'+s.step_description+'</textarea></div>';
+    html += '</div>';
+  });
+  list.innerHTML = html;
+}
+
+async function submitSOP(status) {
+  const code = document.getElementById('sop-code').value;
+  const title = document.getElementById('sop-title').value;
+  const desc = document.getElementById('sop-desc').value;
+  if(!code||!title||!desc) { alert('SOP Code, Title, and Description are required'); return; }
+  
+  // Sync step values
+  window._sopSteps.forEach((s, idx) => {
+    const tEl = document.getElementById('ss-title-'+idx);
+    const dEl = document.getElementById('ss-desc-'+idx);
+    if(tEl) s.step_title = tEl.value;
+    if(dEl) s.step_description = dEl.value;
+  });
+  
+  const designations = document.getElementById('sop-designations').value.split(',').map(s=>s.trim()).filter(Boolean);
+  
+  const body = {
+    sop_code: code,
+    title: title,
+    description: desc,
+    category: document.getElementById('sop-category').value,
+    department: document.getElementById('sop-dept').value,
+    version: document.getElementById('sop-version').value || '1.0',
+    country_scope: document.getElementById('sop-country').value,
+    requires_daily_checklist: document.getElementById('sop-checklist').value === 'true',
+    designations_applicable: designations,
+    steps: window._sopSteps,
+    status: status,
+    created_by: currentUser.employee_id || 'superadmin',
+  };
+  
   try {
-    const res = await fetch(API+'/sops',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sop_code:code,title:title,department:dept,status:'draft',version:1,steps:[],created_by:currentUser.employee_id||'superadmin'})});
-    if(res.ok) { alert('SOP created!'); navigate('sop-management'); }
-    else { const d=await res.json(); alert('Error: '+(d.detail||'Create failed')); }
+    const res = await fetch(API+'/sops',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(res.ok) { alert('SOP '+(status==='active'?'created & activated':'saved as draft')+'!'); closeSOPModal(); navigate('sop-management'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
   } catch(e) { alert('Error: '+e.message); }
 }
+
+function closeSOPModal() { const a=document.getElementById('sop-modal-area'); if(a) a.innerHTML=''; window._sopSteps=[]; }
 
 // ==================== ROLES & PERMISSIONS ====================
 async function renderRBAC(c) {

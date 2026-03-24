@@ -7,7 +7,7 @@ import requests
 import json
 
 # Base URL for API testing
-BASE_URL = "https://nishka-tickets-dev.preview.emergentagent.com/api"
+BASE_URL = "https://perf-tracking-sys.preview.emergentagent.com/api"
 
 def login_hr():
     """Login as HR user"""

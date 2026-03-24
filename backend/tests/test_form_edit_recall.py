@@ -12,7 +12,7 @@ import requests
 import os
 from datetime import datetime
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://nishka-tickets-dev.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://perf-tracking-sys.preview.emergentagent.com')
 
 # Test form ID - recalled form for testing (hr testing form)
 TEST_RECALLED_FORM_ID = "3cf32f49-8a02-461c-907e-b628af122670"
