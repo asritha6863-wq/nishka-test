@@ -1,0 +1,624 @@
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any, Union
+from datetime import datetime, timedelta
+from bson import ObjectId
+import uuid
+import logging
+
+from database import db
+from helpers.serialize import serialize_doc
+from helpers.permissions import verify_permission
+from helpers.notifications import create_notification
+
+router = APIRouter(prefix="/api")
+
+class Question(BaseModel):
+    question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    question_text: str
+    question_type: str  # "text", "rating", "scoring", "multiple_choice", "sales_target", "expense_target", "gp_target"
+    max_marks: float
+    weightage: float
+    question_category: Optional[str] = "quantitative"  # "quantitative" or "qualitative"
+    product_category: Optional[str] = None
+    custom_options: Optional[List[dict]] = None  # [{label: "Option A", marks: 10}, ...]  # "gold", "diamond", "precia", "uncut", "platinum", "silver", "scheme", "leads", "google_reviews"
+    measurement_unit: Optional[str] = None  # "grams", "aed", "numbers"
+    options: Optional[List[str]] = None  # for multiple_choice
+    rating_scale: Optional[int] = None  # e.g., 5 for 1-5, 10 for 1-10
+    is_mandatory: bool = True
+    order_index: int = 0
+    # Scoring configuration
+    cap_percentage: Optional[float] = 120.0  # For sales targets (default 120%)
+    optimal_min: Optional[float] = 90.0  # For expense targets (default 90%)
+    optimal_max: Optional[float] = 100.0  # For expense targets (default 100%)
+    overspend_max: Optional[float] = 150.0  # For expense targets (default 150%)
+    overspend_marks_percentage: Optional[float] = 75.0  # Marks for overspend (default 75%)
+
+class FormCreate(BaseModel):
+    title: str
+    description: str
+    form_type: str  # "monthly", "quarterly", "annual"
+    department: Optional[str] = None  # if department-specific
+    quantitative_weightage: Optional[float] = 70.0  # % for quantitative questions
+    qualitative_weightage: Optional[float] = 30.0  # % for qualitative questions
+    questions: List[Question]
+    quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
+    year: Optional[int] = None  # Year for quarterly forms
+
+class Form(BaseModel):
+    id: Optional[str] = None
+    form_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    title: str
+    description: str
+    form_type: str
+    department: Optional[str] = None
+    quantitative_weightage: Optional[float] = 70.0
+    qualitative_weightage: Optional[float] = 30.0
+    created_by: str  # HR employee_id
+    status: str = "draft"  # draft, pending_approval, approved, rejected, published, recalled, archived
+    approval_status: Optional[str] = None  # pending, approved, rejected
+    approved_by: Optional[str] = None  # COO employee_id
+    approval_date: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
+    questions: List[Question]
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    published_at: Optional[datetime] = None
+    recalled_at: Optional[datetime] = None
+    recalled_by: Optional[str] = None
+    quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
+    year: Optional[int] = None  # Year for quarterly forms
+
+class FormUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    quantitative_weightage: Optional[float] = None
+    qualitative_weightage: Optional[float] = None
+    questions: Optional[List[Question]] = None
+
+class FormApprovalRequest(BaseModel):
+    action: str  # approve, reject
+    reason: Optional[str] = None  # Required for rejection
+
+class FormRecallRequest(BaseModel):
+    reason: Optional[str] = None
+
+# Form Assignment Models
+class FormAssignmentCreate(BaseModel):
+    form_id: str
+    assigned_to: Union[List[str], str]  # List of employee_ids or "all"
+    start_date: datetime
+    end_date: datetime
+
+class FormAssignment(BaseModel):
+    id: Optional[str] = None
+    assignment_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    form_id: str
+    assigned_to: List[str]  # List of employee_ids
+    start_date: datetime
+    end_date: datetime
+    status: str = "active"  # active, expired, completed
+    assigned_by: str  # HR employee_id
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+# Target Models
+
+@router.post("/forms", response_model=Form)
+async def create_form(form_data: FormCreate, created_by: str):
+    # Enforce RBAC permission
+    await verify_permission(created_by, "forms", "add")
+    
+    form_dict = form_data.dict()
+    form_dict["form_id"] = str(uuid.uuid4())
+    form_dict["created_by"] = created_by
+    form_dict["status"] = "draft"
+    form_dict["created_at"] = datetime.utcnow()
+    
+    result = await db.forms.insert_one(form_dict)
+    form_dict["id"] = str(result.inserted_id)
+    form_dict.pop("_id", None)
+    
+    return Form(**form_dict)
+
+@router.get("/forms", response_model=List[Form])
+async def get_forms(status: Optional[str] = None, form_type: Optional[str] = None, year: Optional[int] = None):
+    query = {}
+    if status:
+        query["status"] = status
+    if form_type:
+        query["form_type"] = form_type
+    if year:
+        query["year"] = year
+    
+    forms = await db.forms.find(query).sort("created_at", -1).to_list(1000)
+    result = []
+    for form in forms:
+        form["id"] = str(form["_id"])
+        form.pop("_id")
+        form_id = form.get("form_id", "")
+        
+        # Check for questions in the form document first
+        questions_in_form = form.get("questions", [])
+        
+        # If no questions in form doc, check the separate questions collection
+        if not questions_in_form and form_id:
+            questions_from_collection = await db.questions.find({"form_id": form_id}).to_list(100)
+            if questions_from_collection:
+                # Clean up and add questions from collection
+                for q in questions_from_collection:
+                    if "_id" in q:
+                        q.pop("_id")
+                questions_in_form = questions_from_collection
+        
+        form["questions"] = questions_in_form
+        form.setdefault("description", "")
+        form.setdefault("form_type", "assessment")
+        form.setdefault("created_by", "system")
+        form.setdefault("status", "draft")
+        result.append(Form(**form))
+    return result
+
+# Get forms pending COO approval (MUST be before /forms/{form_id})
+@router.get("/forms/pending-approval")
+async def get_forms_pending_approval(coo_id: str):
+    """Get all forms pending COO approval"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can view pending approvals")
+    
+    forms = await db.forms.find({"status": "pending_approval"}).to_list(1000)
+    for form in forms:
+        form["id"] = str(form["_id"])
+        form.pop("_id")
+    return forms
+
+@router.get("/forms/{form_id}", response_model=Form)
+async def get_form(form_id: str):
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    form["id"] = str(form["_id"])
+    form.pop("_id")
+    return Form(**form)
+
+@router.put("/forms/{form_id}")
+async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optional[str] = None):
+    # Enforce RBAC permission if updated_by is provided
+    if updated_by:
+        await verify_permission(updated_by, "forms", "update")
+    
+    # Check if form exists and get its status
+    existing_form = await db.forms.find_one({"form_id": form_id})
+    if not existing_form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    # Block editing of published forms that have responses
+    if existing_form.get("status") == "published":
+        response_count = await db.responses.count_documents({"form_id": form_id})
+        if response_count > 0:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Cannot edit published form with {response_count} response(s). This would corrupt existing data."
+            )
+    
+    update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+    
+    # Validate custom_choice options must total 100%
+    if 'questions' in update_dict:
+        for q in update_dict['questions']:
+            if q.get('question_type') == 'custom_choice' and q.get('custom_options'):
+                total = sum(float(opt.get('marks', 0)) for opt in q['custom_options'])
+                if abs(total - 100) > 0.1:
+                    raise HTTPException(
+                        status_code=400, 
+                        detail=f"Question '{q.get('question_text', 'Unknown')}': Custom options must total 100% (currently {total:.1f}%)"
+                    )
+    
+    result = await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": update_dict}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    updated = await db.forms.find_one({"form_id": form_id})
+    updated["id"] = str(updated["_id"])
+    updated.pop("_id")
+    return Form(**updated)
+
+@router.delete("/forms/{form_id}")
+async def delete_form(form_id: str, deleted_by: Optional[str] = None):
+    # Enforce RBAC permission if deleted_by is provided
+    if deleted_by:
+        await verify_permission(deleted_by, "forms", "delete")
+    
+    # Delete the form
+    result = await db.forms.delete_one({"form_id": form_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    # Delete all related data
+    # Get response_ids first for review cleanup
+    responses = await db.responses.find({"form_id": form_id}, {"response_id": 1}).to_list(1000)
+    response_ids = [r.get("response_id") for r in responses if r.get("response_id")]
+    
+    # Delete reviews for these responses
+    if response_ids:
+        await db.reviews.delete_many({"response_id": {"$in": response_ids}})
+    
+    # Delete responses
+    await db.responses.delete_many({"form_id": form_id})
+    
+    # Delete assignments
+    await db.form_assignments.delete_many({"form_id": form_id})
+    
+    # Delete questions
+    await db.questions.delete_many({"form_id": form_id})
+    
+    return {"message": "Form and all related data deleted successfully"}
+
+@router.get("/forms/{form_id}/questions")
+async def get_form_questions(form_id: str):
+    """Get all questions for a specific form"""
+    # First try to get from questions collection
+    questions = await db.questions.find({"form_id": form_id}).to_list(100)
+    
+    # If no questions in separate collection, get from form document
+    if not questions:
+        form = await db.forms.find_one({"form_id": form_id})
+        if form and form.get("questions"):
+            questions = form.get("questions", [])
+            # Ensure each question has a question_id
+            for i, q in enumerate(questions):
+                if not q.get("question_id"):
+                    q["question_id"] = f"{form_id}_q{i}"
+            return questions
+    
+    result = []
+    for q in questions:
+        if "_id" in q:
+            q["id"] = str(q["_id"])
+            q.pop("_id")
+        result.append(q)
+    return result
+
+@router.get("/responses/employee/{employee_id}")
+async def get_employee_responses(employee_id: str):
+    """Get all responses submitted by an employee"""
+    responses = await db.responses.find({"employee_id": employee_id}).to_list(100)
+    result = []
+    for r in responses:
+        r["id"] = str(r["_id"])
+        r.pop("_id")
+        result.append(r)
+    return result
+
+@router.get("/forms/assigned/{employee_id}")
+async def get_assigned_forms(employee_id: str):
+    """Get all forms assigned to a specific employee that they need to fill"""
+    current_time = datetime.utcnow()
+    
+    # Get user info
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    user_role = user.get("role", "employee")
+    user_department = user.get("department", "")
+    user_branch = user.get("branch_id", "")
+    
+    # Find all active assignments that include this employee
+    assignments = await db.form_assignments.find({
+        "status": "active"
+    }).to_list(1000)
+    
+    assigned_forms = []
+    
+    for assignment in assignments:
+        assigned_to = assignment.get("assigned_to", [])
+        target_departments = assignment.get("target_departments", [])
+        
+        # Check if user is in the assigned list
+        is_assigned = False
+        
+        if isinstance(assigned_to, list):
+            if employee_id in assigned_to or "all" in assigned_to:
+                is_assigned = True
+        elif assigned_to == "all" or assigned_to == employee_id:
+            is_assigned = True
+        
+        # Also check by department if target_departments is specified
+        if target_departments and user_department:
+            if user_department in target_departments:
+                is_assigned = True
+        
+        if not is_assigned:
+            continue
+        
+        # Get form details
+        form = await db.forms.find_one({"form_id": assignment["form_id"]})
+        if not form:
+            continue
+        
+        # Check if user has already submitted a response
+        existing_response = await db.responses.find_one({
+            "form_id": assignment["form_id"],
+            "assignment_id": assignment["assignment_id"],
+            "employee_id": employee_id,
+            "responder_role": "employee"
+        })
+        
+        status = "pending"
+        if existing_response:
+            status = existing_response.get("status", "completed")
+        
+        assigned_forms.append({
+            "form_id": form["form_id"],
+            "assignment_id": assignment["assignment_id"],
+            "title": form.get("title", "Assessment Form"),
+            "form_title": form.get("title", "Assessment Form"),
+            "description": form.get("description", ""),
+            "period": f"{assignment.get('start_date', '').strftime('%b %Y') if assignment.get('start_date') else 'Current'}",
+            "start_date": assignment.get("start_date"),
+            "end_date": assignment.get("end_date"),
+            "due_date": assignment.get("end_date"),
+            "status": status,
+            "response_id": str(existing_response["_id"]) if existing_response else None
+        })
+    
+    return assigned_forms
+
+@router.post("/forms/{form_id}/publish")
+async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assigned_by: str):
+    # Check if form exists
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    # Check if form is approved by COO (only approved forms can be published)
+    if form.get("status") != "approved":
+        if form.get("status") == "draft":
+            raise HTTPException(status_code=400, detail="Form must be approved by COO before publishing. Please submit for approval first.")
+        elif form.get("status") == "pending_approval":
+            raise HTTPException(status_code=400, detail="Form is pending COO approval. Please wait for approval.")
+        elif form.get("status") == "rejected":
+            raise HTTPException(status_code=400, detail="Form was rejected by COO. Please edit and resubmit.")
+        elif form.get("status") == "recalled":
+            raise HTTPException(status_code=400, detail="Form was recalled. Please resubmit for approval.")
+        elif form.get("status") == "published":
+            raise HTTPException(status_code=400, detail="Form is already published")
+        else:
+            raise HTTPException(status_code=400, detail=f"Form cannot be published. Current status: {form.get('status')}")
+    
+    # Update form status to published
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {"status": "published", "published_at": datetime.utcnow()}}
+    )
+    
+    # Get employee list
+    if assignment_data.assigned_to == "all":
+        users = await db.users.find({"role": "employee"}).to_list(1000)
+        employee_ids = [u["employee_id"] for u in users]
+    else:
+        employee_ids = assignment_data.assigned_to if isinstance(assignment_data.assigned_to, list) else [assignment_data.assigned_to]
+    
+    # Create assignment
+    assignment_dict = {
+        "assignment_id": str(uuid.uuid4()),
+        "form_id": form_id,
+        "assigned_to": employee_ids,
+        "start_date": assignment_data.start_date,
+        "end_date": assignment_data.end_date,
+        "status": "active",
+        "assigned_by": assigned_by,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.form_assignments.insert_one(assignment_dict)
+    assignment_dict["id"] = str(result.inserted_id)
+    assignment_dict.pop("_id", None)
+    
+    # Send notifications to all assigned employees
+    form_title = form.get("title", "Assessment Form")
+    await create_bulk_notifications(
+        employee_ids=employee_ids,
+        title="New Assessment Published",
+        message=f"A new assessment form '{form_title}' has been published. Please complete it before the deadline.",
+        notification_type="form_published",
+        reference_type="form",
+        reference_id=form_id
+    )
+    
+    return FormAssignment(**assignment_dict)
+
+@router.get("/forms/{form_id}/assignments")
+async def get_form_assignments(form_id: str):
+    assignments = await db.form_assignments.find({"form_id": form_id}).to_list(1000)
+    for assignment in assignments:
+        assignment["id"] = str(assignment["_id"])
+        assignment.pop("_id")
+    return [FormAssignment(**assignment) for assignment in assignments]
+
+# Form Submission for Approval (HR submits form for COO approval)
+@router.post("/forms/{form_id}/submit-for-approval")
+async def submit_form_for_approval(form_id: str, submitted_by: str):
+    """HR submits a draft form for COO approval"""
+    # Verify user is HR
+    user = await db.users.find_one({"employee_id": submitted_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can submit forms for approval")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") not in ["draft", "rejected"]:
+        raise HTTPException(status_code=400, detail="Only draft or rejected forms can be submitted for approval")
+    
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {
+            "status": "pending_approval",
+            "approval_status": "pending",
+            "rejection_reason": None
+        }}
+    )
+    
+    # Notify COO about new form pending approval
+    form_title = form.get("title", "Assessment Form")
+    await create_notification(
+        recipient_role="coo",
+        title="Form Pending Approval",
+        message=f"A new form '{form_title}' is pending your approval.",
+        notification_type="form_pending_approval",
+        reference_type="form",
+        reference_id=form_id
+    )
+    
+    return {"message": "Form submitted for approval", "status": "pending_approval"}
+
+# COO Approves or Rejects Form
+@router.post("/forms/{form_id}/approval")
+async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprovalRequest):
+    """COO approves or rejects a form"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can approve/reject forms")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") != "pending_approval":
+        raise HTTPException(status_code=400, detail="Form is not pending approval")
+    
+    form_title = form.get("title", "Assessment Form")
+    created_by = form.get("created_by", "")
+    
+    if request.action == "approve":
+        await db.forms.update_one(
+            {"form_id": form_id},
+            {"$set": {
+                "status": "approved",
+                "approval_status": "approved",
+                "approved_by": coo_id,
+                "approval_date": datetime.utcnow(),
+                "rejection_reason": None
+            }}
+        )
+        # Notify HR that form was approved
+        if created_by:
+            await create_notification(
+                recipient_employee_id=created_by,
+                title="Form Approved",
+                message=f"Your form '{form_title}' has been approved by COO. You can now publish it to employees.",
+                notification_type="form_approved",
+                reference_type="form",
+                reference_id=form_id
+            )
+        return {"message": "Form approved successfully", "status": "approved"}
+    
+    elif request.action == "reject":
+        if not request.reason:
+            raise HTTPException(status_code=400, detail="Rejection reason is required")
+        
+        await db.forms.update_one(
+            {"form_id": form_id},
+            {"$set": {
+                "status": "rejected",
+                "approval_status": "rejected",
+                "approved_by": coo_id,
+                "approval_date": datetime.utcnow(),
+                "rejection_reason": request.reason
+            }}
+        )
+        # Notify HR that form was rejected
+        if created_by:
+            await create_notification(
+                recipient_employee_id=created_by,
+                title="Form Rejected",
+                message=f"Your form '{form_title}' was rejected. Reason: {request.reason}",
+                notification_type="form_rejected",
+                reference_type="form",
+                reference_id=form_id
+            )
+        return {"message": "Form rejected", "status": "rejected", "reason": request.reason}
+    
+    else:
+        raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
+
+# COO Recalls a Published Form (deletes all submissions)
+@router.post("/forms/{form_id}/recall")
+async def recall_form(form_id: str, coo_id: str, request: FormRecallRequest):
+    """COO recalls a published form - deletes all submissions and assignments"""
+    # Verify user is COO
+    user = await db.users.find_one({"employee_id": coo_id})
+    if not user or user.get("role") != "coo":
+        raise HTTPException(status_code=403, detail="Only COO can recall forms")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") != "published":
+        raise HTTPException(status_code=400, detail="Only published forms can be recalled")
+    
+    # Delete all form responses/submissions
+    deleted_responses = await db.responses.delete_many({"form_id": form_id})
+    
+    # Delete all form assignments
+    deleted_assignments = await db.form_assignments.delete_many({"form_id": form_id})
+    
+    # Update form status to recalled
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {
+            "status": "recalled",
+            "recalled_at": datetime.utcnow(),
+            "recalled_by": coo_id,
+            "published_at": None
+        }}
+    )
+    
+    return {
+        "message": "Form recalled successfully",
+        "status": "recalled",
+        "deleted_responses": deleted_responses.deleted_count,
+        "deleted_assignments": deleted_assignments.deleted_count,
+        "reason": request.reason
+    }
+
+# Resubmit recalled form for approval
+@router.post("/forms/{form_id}/resubmit")
+async def resubmit_form(form_id: str, submitted_by: str):
+    """HR resubmits a recalled or rejected form for approval"""
+    # Verify user is HR
+    user = await db.users.find_one({"employee_id": submitted_by})
+    if not user or user.get("role") != "hr":
+        raise HTTPException(status_code=403, detail="Only HR can resubmit forms")
+    
+    form = await db.forms.find_one({"form_id": form_id})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    
+    if form.get("status") not in ["recalled", "rejected"]:
+        raise HTTPException(status_code=400, detail="Only recalled or rejected forms can be resubmitted")
+    
+    await db.forms.update_one(
+        {"form_id": form_id},
+        {"$set": {
+            "status": "pending_approval",
+            "approval_status": "pending",
+            "recalled_at": None,
+            "recalled_by": None,
+            "rejection_reason": None
+        }}
+    )
+    
+    return {"message": "Form resubmitted for approval", "status": "pending_approval"}
+

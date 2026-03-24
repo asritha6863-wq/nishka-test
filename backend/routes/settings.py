@@ -1,0 +1,226 @@
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta
+from bson import ObjectId
+import uuid
+import logging
+
+from database import db
+from helpers.serialize import serialize_doc
+from helpers.scoring import DEFAULT_SCORE_WEIGHTS, get_score_weights
+
+router = APIRouter(prefix="/api")
+
+
+class ScoreWeightsUpdate(BaseModel):
+    employee: Optional[Dict[str, float]] = None
+    manager: Optional[Dict[str, float]] = None
+    director: Optional[Dict[str, float]] = None
+    hod: Optional[Dict[str, float]] = None
+
+@router.get("/settings/score-weights")
+async def get_score_weights_settings():
+    """Get current score calculation weights"""
+    weights = await get_score_weights()
+    return {
+        "weights": weights,
+        "description": {
+            "employee": "Employee workflow: Self -> Manager -> Director",
+            "manager": "Manager workflow: Self -> Director -> COO",
+            "director": "Director workflow: Self -> COO -> Chairman",
+            "hod": "HOD workflow: Self -> COO -> Chairman"
+        },
+        "explanation": {
+            "self": "Weight for employee's self-assessment score",
+            "reviewer_1": "Weight for first reviewer's score (Manager for employees)",
+            "reviewer_2": "Weight for final reviewer's score (Director for employees)"
+        }
+    }
+
+
+@router.put("/settings/score-weights")
+async def update_score_weights_settings(weights_update: ScoreWeightsUpdate):
+    """
+    Update score calculation weights.
+    
+    Example payload:
+    {
+        "employee": {"self": 0.20, "reviewer_1": 0.30, "reviewer_2": 0.50},
+        "manager": {"self": 0.20, "reviewer_1": 0.40, "reviewer_2": 0.40}
+    }
+    
+    Weights must sum to 1.0 for each role.
+    """
+    update_dict = weights_update.dict(exclude_none=True)
+    
+    # Validate weights sum to 1.0
+    for role, role_weights in update_dict.items():
+        total = sum(role_weights.values())
+        if abs(total - 1.0) > 0.01:  # Allow small floating point error
+            raise HTTPException(status_code=400, detail=f"Weights for {role} must sum to 1.0, got {total}")
+    
+    # Get existing settings or create new
+    existing = await db.settings.find_one({"setting_type": "score_weights"})
+    
+    if existing:
+        # Merge with existing weights
+        current_weights = existing.get("weights", DEFAULT_SCORE_WEIGHTS)
+        for role, role_weights in update_dict.items():
+            current_weights[role] = role_weights
+        
+        await db.settings.update_one(
+            {"setting_type": "score_weights"},
+            {"$set": {"weights": current_weights, "updated_at": datetime.utcnow()}}
+        )
+    else:
+        # Create new settings with defaults merged
+        new_weights = DEFAULT_SCORE_WEIGHTS.copy()
+        for role, role_weights in update_dict.items():
+            new_weights[role] = role_weights
+        
+        await db.settings.insert_one({
+            "setting_type": "score_weights",
+            "weights": new_weights,
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        })
+    
+    return {"message": "Score weights updated successfully", "weights": await get_score_weights()}
+
+
+@router.post("/settings/score-weights/reset")
+async def reset_score_weights():
+    """Reset score weights to default values"""
+    await db.settings.delete_one({"setting_type": "score_weights"})
+    return {"message": "Score weights reset to defaults", "weights": DEFAULT_SCORE_WEIGHTS}
+
+
+
+# ============ SLA Settings APIs ============
+
+# Default SLA configuration
+DEFAULT_SLA_SETTINGS = {
+    "priorities": {
+        "critical": {"response_hours": 0.5, "resolution_hours": 2, "escalation_days": 1},
+        "high": {"response_hours": 1, "resolution_hours": 6, "escalation_days": 2},
+        "medium": {"response_hours": 4, "resolution_hours": 24, "escalation_days": 5},
+        "low": {"response_hours": 8, "resolution_hours": 48, "escalation_days": 10}
+    },
+    "escalation_enabled": True,
+    "require_store_confirmation": True,  # Store must confirm before IT can close
+    "auto_escalate_to_director_days": 3,  # Days before escalating to department director
+    "auto_escalate_to_coo_days": 7,  # Days before escalating to COO
+    "notify_on_sla_breach": True,
+    "notify_on_escalation": True
+}
+
+@router.get("/settings/sla")
+async def get_sla_settings():
+    """Get current SLA settings"""
+    settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    if settings:
+        return settings.get("config", DEFAULT_SLA_SETTINGS)
+    return DEFAULT_SLA_SETTINGS
+
+@router.put("/settings/sla")
+async def update_sla_settings(config: dict):
+    """Update SLA settings"""
+    await db.settings.update_one(
+        {"setting_type": "sla_settings"},
+        {"$set": {"setting_type": "sla_settings", "config": config, "updated_at": datetime.utcnow()}},
+        upsert=True
+    )
+    return {"message": "SLA settings updated successfully", "config": config}
+
+@router.post("/settings/sla/reset")
+async def reset_sla_settings():
+    """Reset SLA settings to defaults"""
+    await db.settings.delete_one({"setting_type": "sla_settings"})
+    return {"message": "SLA settings reset to defaults", "config": DEFAULT_SLA_SETTINGS}
+
+@router.get("/tickets/overdue")
+async def get_overdue_tickets():
+    """Get all tickets that have breached SLA"""
+    now = datetime.utcnow()
+    
+    # Get SLA settings
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    sla_config = sla_settings.get("config", DEFAULT_SLA_SETTINGS) if sla_settings else DEFAULT_SLA_SETTINGS
+    
+    overdue_tickets = []
+    
+    # Find all open tickets
+    tickets = await db.tickets.find({
+        "status": {"$nin": ["closed", "resolved", "rejected"]}
+    }).to_list(1000)
+    
+    for ticket in tickets:
+        created_at = ticket.get("created_at")
+        if not created_at:
+            continue
+            
+        priority = ticket.get("priority", "medium")
+        priority_config = sla_config["priorities"].get(priority, {"resolution_hours": 24})
+        sla_hours = priority_config.get("resolution_hours", 24)
+        
+        # Calculate SLA deadline
+        sla_deadline = created_at + timedelta(hours=sla_hours)
+        
+        if now > sla_deadline:
+            hours_overdue = (now - sla_deadline).total_seconds() / 3600
+            ticket["_id"] = str(ticket["_id"])
+            ticket["hours_overdue"] = round(hours_overdue, 1)
+            ticket["sla_deadline"] = sla_deadline.isoformat()
+            overdue_tickets.append(ticket)
+    
+    return {"overdue_count": len(overdue_tickets), "tickets": overdue_tickets}
+
+@router.get("/tickets/escalations")
+async def get_tickets_for_escalation():
+    """Get tickets that need escalation based on SLA settings"""
+    now = datetime.utcnow()
+    
+    # Get SLA settings
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    sla_config = sla_settings.get("config", DEFAULT_SLA_SETTINGS) if sla_settings else DEFAULT_SLA_SETTINGS
+    
+    if not sla_config.get("escalation_enabled", True):
+        return {"escalation_enabled": False, "tickets": []}
+    
+    escalate_to_director = []
+    escalate_to_coo = []
+    
+    # Find all unresolved tickets
+    tickets = await db.tickets.find({
+        "status": {"$nin": ["closed", "resolved", "rejected"]}
+    }).to_list(1000)
+    
+    director_days = sla_config.get("auto_escalate_to_director_days", 3)
+    coo_days = sla_config.get("auto_escalate_to_coo_days", 7)
+    
+    for ticket in tickets:
+        created_at = ticket.get("created_at")
+        if not created_at:
+            continue
+            
+        days_open = (now - created_at).days
+        ticket["_id"] = str(ticket["_id"])
+        ticket["days_open"] = days_open
+        
+        if days_open >= coo_days:
+            escalate_to_coo.append(ticket)
+        elif days_open >= director_days:
+            escalate_to_director.append(ticket)
+    
+    return {
+        "escalation_enabled": True,
+        "escalate_to_director": escalate_to_director,
+        "escalate_to_coo": escalate_to_coo,
+        "thresholds": {
+            "director_days": director_days,
+            "coo_days": coo_days
+        }
+    }
+

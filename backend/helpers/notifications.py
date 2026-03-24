@@ -1,0 +1,68 @@
+"""Notification helper functions."""
+from datetime import datetime
+from typing import Dict, List, Optional
+import uuid
+
+from database import db
+
+
+async def create_notification(
+    title: str,
+    message: str,
+    notification_type: str,
+    recipient_employee_id: Optional[str] = None,
+    recipient_role: Optional[str] = None,
+    reference_type: Optional[str] = None,
+    reference_id: Optional[str] = None
+) -> Dict:
+    """Create a notification for a specific user or all users with a specific role"""
+    notification_dict = {
+        "notification_id": str(uuid.uuid4()),
+        "title": title,
+        "message": message,
+        "notification_type": notification_type,
+        "reference_type": reference_type,
+        "reference_id": reference_id,
+        "is_read": False,
+        "created_at": datetime.utcnow()
+    }
+    
+    if recipient_employee_id:
+        notification_dict["recipient_employee_id"] = recipient_employee_id
+        await db.notifications.insert_one(notification_dict.copy())
+    elif recipient_role:
+        users = await db.users.find({"role": recipient_role}).to_list(1000)
+        for user in users:
+            notif = notification_dict.copy()
+            notif["notification_id"] = str(uuid.uuid4())
+            notif["recipient_employee_id"] = user["employee_id"]
+            await db.notifications.insert_one(notif)
+    
+    return notification_dict
+
+
+async def create_bulk_notifications(
+    employee_ids: List[str],
+    title: str,
+    message: str,
+    notification_type: str,
+    reference_type: Optional[str] = None,
+    reference_id: Optional[str] = None
+) -> int:
+    """Create notifications for multiple specific users"""
+    count = 0
+    for emp_id in employee_ids:
+        notification_dict = {
+            "notification_id": str(uuid.uuid4()),
+            "recipient_employee_id": emp_id,
+            "title": title,
+            "message": message,
+            "notification_type": notification_type,
+            "reference_type": reference_type,
+            "reference_id": reference_id,
+            "is_read": False,
+            "created_at": datetime.utcnow()
+        }
+        await db.notifications.insert_one(notification_dict)
+        count += 1
+    return count

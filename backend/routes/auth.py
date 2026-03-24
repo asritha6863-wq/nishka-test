@@ -1,0 +1,201 @@
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta
+from bson import ObjectId
+import uuid
+import logging
+
+from database import db
+from helpers.serialize import serialize_doc
+from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password
+from helpers.audit import log_audit
+
+router = APIRouter(prefix="/api")
+
+
+class UserLogin(BaseModel):
+    employee_id: str
+    password: str
+
+class PasswordResetRequest(BaseModel):
+    employee_id: str
+    reset_by: str
+
+class PasswordChangeRequest(BaseModel):
+    employee_id: str
+    current_password: Optional[str] = None
+    new_password: str
+
+class PasswordValidateRequest(BaseModel):
+    password: str
+
+@router.post("/login")
+async def login(credentials: UserLogin, request: Request = None):
+    # Get real IP from proxy headers
+    real_ip = ""
+    if request:
+        real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    
+    user = await db.users.find_one({"employee_id": credentials.employee_id})
+    if not user or not verify_password(credentials.password, user["password"]):
+        # Log failed login attempt
+        await log_audit(
+            employee_id=credentials.employee_id,
+            action="login_failed",
+            details="Invalid credentials",
+            ip_address=real_ip,
+        )
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    # Block deactivated users
+    if user.get("is_active") == False:
+        await log_audit(
+            employee_id=credentials.employee_id,
+            action="login_blocked",
+            details="Account is disabled",
+            ip_address=real_ip,
+        )
+        raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
+    
+    user["id"] = str(user["_id"])
+    user.pop("_id")
+    user.pop("password")
+    
+    # Log successful login
+    await log_audit(
+        employee_id=credentials.employee_id,
+        action="login",
+        details=f"Login successful - {user.get('name', '')} ({user.get('role', '')})",
+        ip_address=real_ip,
+    )
+    
+    # Include must_change_password flag in response
+    must_change = user.get("must_change_password", False)
+    
+    return {
+        "user": user, 
+        "message": "Login successful",
+        "must_change_password": must_change
+    }
+
+@router.post("/password/validate")
+async def validate_password(request: PasswordValidateRequest):
+    """Validate password strength without saving"""
+    result = validate_password_strength(request.password)
+    return result
+
+@router.post("/password/reset")
+async def reset_user_password(request: PasswordResetRequest):
+    """Admin resets a user's password - generates temporary password"""
+    # Verify the user exists
+    user = await db.users.find_one({"employee_id": request.employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Verify the admin has permission (hr, coo, superadmin)
+    admin = await db.users.find_one({"employee_id": request.reset_by})
+    if not admin or admin.get("role") not in ["hr", "coo", "superadmin"]:
+        raise HTTPException(status_code=403, detail="Only HR, COO, or SuperAdmin can reset passwords")
+    
+    # Generate temporary password
+    temp_password = generate_temporary_password()
+    
+    # Update user with new password and force change flag
+    await db.users.update_one(
+        {"employee_id": request.employee_id},
+        {
+            "$set": {
+                "password": hash_password(temp_password),
+                "must_change_password": True,
+                "password_reset_at": datetime.utcnow(),
+                "password_reset_by": request.reset_by
+            }
+        }
+    )
+    
+    # Create mock email record (for future Outlook integration)
+    email_record = {
+        "type": "password_reset",
+        "to_email": user.get("email"),
+        "to_name": user.get("name"),
+        "to_employee_id": request.employee_id,
+        "subject": "Nishka One - Your Password Has Been Reset",
+        "body": f"""
+Dear {user.get('name')},
+
+Your password for Nishka One has been reset by {admin.get('name')} ({admin.get('role').upper()}).
+
+Your temporary password is: {temp_password}
+
+Please log in using this temporary password. You will be required to create a new password upon login.
+
+Password Requirements:
+- At least 8 characters
+- At least 1 uppercase letter (A-Z)
+- At least 1 lowercase letter (a-z)
+- At least 1 number (0-9)
+- At least 1 special character (!@#$%^&*)
+
+If you did not request this reset, please contact HR immediately.
+
+Best regards,
+Nishka One System
+        """.strip(),
+        "status": "pending",  # pending, sent, failed
+        "created_at": datetime.utcnow(),
+        "created_by": request.reset_by,
+        "mock_email": True  # Flag indicating this is a mock email
+    }
+    await db.email_queue.insert_one(email_record)
+    
+    return {
+        "success": True,
+        "message": f"Password reset for {request.employee_id}",
+        "temporary_password": temp_password,
+        "note": "User must change password on next login",
+        "email_queued": True,
+        "email_to": user.get("email")
+    }
+
+@router.post("/password/change")
+async def change_password(request: PasswordChangeRequest):
+    """User changes their own password"""
+    user = await db.users.find_one({"employee_id": request.employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # If not a forced reset, verify current password
+    must_change = user.get("must_change_password", False)
+    if not must_change:
+        if not request.current_password:
+            raise HTTPException(status_code=400, detail="Current password is required")
+        if not verify_password(request.current_password, user["password"]):
+            raise HTTPException(status_code=401, detail="Current password is incorrect")
+    
+    # Validate new password strength
+    validation = validate_password_strength(request.new_password)
+    if not validation["is_valid"]:
+        raise HTTPException(
+            status_code=400, 
+            detail={"message": "Password does not meet requirements", "errors": validation["errors"]}
+        )
+    
+    # Update password and clear the force change flag
+    await db.users.update_one(
+        {"employee_id": request.employee_id},
+        {
+            "$set": {
+                "password": hash_password(request.new_password),
+                "must_change_password": False,
+                "password_changed_at": datetime.utcnow()
+            }
+        }
+    )
+    
+    return {
+        "success": True,
+        "message": "Password changed successfully"
+    }
+

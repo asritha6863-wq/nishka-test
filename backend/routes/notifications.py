@@ -1,0 +1,291 @@
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta
+from bson import ObjectId
+import uuid
+import logging
+
+from database import db
+from helpers.serialize import serialize_doc
+from helpers.notifications import create_notification as helper_create_notification, create_bulk_notifications
+from helpers.audit import log_audit
+from routes.settings import DEFAULT_SLA_SETTINGS
+from routes.tickets import TICKET_DEPARTMENT_ROUTING
+
+router = APIRouter(prefix="/api")
+
+@router.get("/notifications/{employee_id}")
+async def get_notifications(employee_id: str, limit: int = 50, unread_only: bool = False):
+    """Get notifications for a specific employee"""
+    query = {"recipient_employee_id": employee_id}
+    if unread_only:
+        query["is_read"] = False
+    
+    notifications = await db.notifications.find(query).sort("created_at", -1).limit(limit).to_list(limit)
+    
+    # Get unread count
+    unread_count = await db.notifications.count_documents({
+        "recipient_employee_id": employee_id,
+        "is_read": False
+    })
+    
+    return {
+        "notifications": [serialize_doc(n) for n in notifications],
+        "unread_count": unread_count
+    }
+
+@router.post("/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str):
+    """Mark a notification as read"""
+    result = await db.notifications.update_one(
+        {"notification_id": notification_id},
+        {"$set": {"is_read": True}}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"message": "Notification marked as read"}
+
+@router.post("/notifications/{employee_id}/read-all")
+async def mark_all_notifications_read(employee_id: str):
+    """Mark all notifications as read for an employee"""
+    result = await db.notifications.update_many(
+        {"recipient_employee_id": employee_id, "is_read": False},
+        {"$set": {"is_read": True}}
+    )
+    return {"message": f"Marked {result.modified_count} notifications as read"}
+
+@router.delete("/notifications/{notification_id}")
+async def delete_notification(notification_id: str):
+    """Delete a notification"""
+    result = await db.notifications.delete_one({"notification_id": notification_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"message": "Notification deleted"}
+
+# Branch Routes
+
+# ============ Notifications System ============
+
+class NotificationCreate(BaseModel):
+    recipient_id: str  # employee_id of the recipient
+    title: str
+    message: str
+    type: str  # sla_breach, escalation, ticket_update, approval_required, etc.
+    reference_type: Optional[str] = None  # ticket, form, response, etc.
+    reference_id: Optional[str] = None
+    priority: str = "normal"  # low, normal, high, urgent
+
+@router.get("/notifications/{employee_id}")
+async def get_notifications(employee_id: str, unread_only: bool = False, limit: int = 50):
+    """Get notifications for an employee"""
+    query = {"recipient_id": employee_id}
+    if unread_only:
+        query["is_read"] = False
+    
+    notifications = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    unread_count = await db.notifications.count_documents({"recipient_id": employee_id, "is_read": False})
+    
+    return {"notifications": notifications, "unread_count": unread_count}
+
+@router.post("/notifications")
+async def create_notification(notification: NotificationCreate):
+    """Create a new notification"""
+    doc = {
+        "notification_id": str(uuid.uuid4()),
+        "recipient_id": notification.recipient_id,
+        "title": notification.title,
+        "message": notification.message,
+        "type": notification.type,
+        "reference_type": notification.reference_type,
+        "reference_id": notification.reference_id,
+        "priority": notification.priority,
+        "is_read": False,
+        "created_at": datetime.utcnow()
+    }
+    await db.notifications.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@router.put("/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str):
+    """Mark a notification as read"""
+    await db.notifications.update_one(
+        {"notification_id": notification_id},
+        {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
+    )
+    return {"message": "Notification marked as read"}
+
+@router.put("/notifications/{employee_id}/read-all")
+async def mark_all_notifications_read(employee_id: str):
+    """Mark all notifications as read for an employee"""
+    result = await db.notifications.update_many(
+        {"recipient_id": employee_id, "is_read": False},
+        {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
+    )
+    return {"message": f"Marked {result.modified_count} notifications as read"}
+
+@router.delete("/notifications/{notification_id}")
+async def delete_notification(notification_id: str):
+    """Delete a notification"""
+    await db.notifications.delete_one({"notification_id": notification_id})
+    return {"message": "Notification deleted"}
+
+@router.post("/notifications/run-sla-check")
+async def run_sla_check_job():
+    """
+    Background job to check for SLA breaches and escalations.
+    This should be called periodically (e.g., every hour via cron or scheduler).
+    """
+    now = datetime.utcnow()
+    notifications_created = 0
+    
+    # Get SLA settings
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    sla_config = sla_settings.get("config", DEFAULT_SLA_SETTINGS) if sla_settings else DEFAULT_SLA_SETTINGS
+    
+    if not sla_config.get("escalation_enabled", True):
+        return {"message": "Escalation is disabled", "notifications_created": 0}
+    
+    director_days = sla_config.get("auto_escalate_to_director_days", 3)
+    coo_days = sla_config.get("auto_escalate_to_coo_days", 7)
+    notify_on_breach = sla_config.get("notify_on_sla_breach", True)
+    notify_on_escalation = sla_config.get("notify_on_escalation", True)
+    
+    # Find all open tickets
+    tickets = await db.tickets.find({
+        "status": {"$nin": ["closed", "resolved", "rejected"]}
+    }).to_list(1000)
+    
+    for ticket in tickets:
+        created_at = ticket.get("created_at")
+        ticket_id = ticket.get("ticket_id")
+        if not created_at or not ticket_id:
+            continue
+        
+        # Check if we already sent notification for this ticket today
+        existing_notification = await db.notifications.find_one({
+            "reference_id": ticket_id,
+            "created_at": {"$gte": now - timedelta(hours=24)}
+        })
+        if existing_notification:
+            continue
+        
+        priority = ticket.get("priority", "medium")
+        priority_config = sla_config["priorities"].get(priority, {"resolution_hours": 24})
+        sla_hours = priority_config.get("resolution_hours", 24)
+        
+        # Calculate SLA deadline
+        sla_deadline = created_at + timedelta(hours=sla_hours)
+        days_open = (now - created_at).days
+        
+        # Check for SLA breach
+        if now > sla_deadline and notify_on_breach:
+            hours_overdue = (now - sla_deadline).total_seconds() / 3600
+            
+            # Notify the assigned person
+            assigned_to = ticket.get("assigned_to")
+            if assigned_to:
+                await db.notifications.insert_one({
+                    "notification_id": str(uuid.uuid4()),
+                    "recipient_id": assigned_to,
+                    "title": "SLA Breach Alert",
+                    "message": f"Ticket #{ticket_id} has breached SLA by {round(hours_overdue, 1)} hours. Priority: {priority.upper()}",
+                    "type": "sla_breach",
+                    "reference_type": "ticket",
+                    "reference_id": ticket_id,
+                    "priority": "urgent" if priority == "critical" else "high",
+                    "is_read": False,
+                    "created_at": now
+                })
+                notifications_created += 1
+        
+        # Check for escalation to Director
+        if days_open >= director_days and days_open < coo_days and notify_on_escalation:
+            # Get the department based on ticket category
+            category = ticket.get("category", "")
+            routing = TICKET_DEPARTMENT_ROUTING.get(category, "General Support")
+            store_name = ticket.get("store_name", "Unknown Store")
+            
+            # Map category to department head role
+            # Each department has a specific head/manager
+            department_head_mapping = {
+                "it_hardware": ["it_manager", "it_director"],  # IT tickets → IT Manager/Director
+                "operations": ["operations_manager", "hod"],    # Operations → Ops Manager/HOD
+                "maintenance": ["maintenance_manager", "hod"],  # Maintenance → Maintenance Manager
+                "inventory": ["inventory_manager", "hod"],      # Inventory → Inventory Manager
+                "hr_admin": ["hr", "hr_manager"],               # HR tickets → HR Manager
+                "finance": ["finance_manager", "cfo"],          # Finance → Finance Manager/CFO
+                "marketing": ["marketing_manager", "hod"],      # Marketing → Marketing Manager
+                "investment": ["investment_manager", "hod"],    # Investment → Investment Manager
+                "general": ["hod", "manager"],                  # General → HOD/Manager
+            }
+            
+            target_roles = department_head_mapping.get(category, ["hod", "manager"])
+            
+            # Find the department head for this category
+            dept_heads = await db.users.find({
+                "role": {"$in": target_roles}
+            }).to_list(10)
+            
+            # If no specific department head found, fall back to directors
+            if not dept_heads:
+                dept_heads = await db.users.find({"role": "director"}).to_list(10)
+            
+            for dept_head in dept_heads:
+                await db.notifications.insert_one({
+                    "notification_id": str(uuid.uuid4()),
+                    "recipient_id": dept_head.get("employee_id"),
+                    "title": f"Ticket Escalation - {routing}",
+                    "message": f"Ticket #{ticket_id} from {store_name} is unresolved for {days_open} days. Category: {category.replace('_', ' ').title()}",
+                    "type": "escalation",
+                    "reference_type": "ticket",
+                    "reference_id": ticket_id,
+                    "priority": "high",
+                    "is_read": False,
+                    "created_at": now
+                })
+                notifications_created += 1
+        
+        # Check for escalation to COO
+        if days_open >= coo_days and notify_on_escalation:
+            # Notify COO and Chairman
+            coo_users = await db.users.find({"role": {"$in": ["coo", "chairman"]}}).to_list(10)
+            for coo in coo_users:
+                await db.notifications.insert_one({
+                    "notification_id": str(uuid.uuid4()),
+                    "recipient_id": coo.get("employee_id"),
+                    "title": "Critical Escalation - COO Review Required",
+                    "message": f"Ticket #{ticket_id} is unresolved for {days_open} days. Immediate action required.",
+                    "type": "escalation_coo",
+                    "reference_type": "ticket",
+                    "reference_id": ticket_id,
+                    "priority": "urgent",
+                    "is_read": False,
+                    "created_at": now
+                })
+                notifications_created += 1
+    
+    return {
+        "message": "SLA check completed",
+        "notifications_created": notifications_created,
+        "tickets_checked": len(tickets)
+    }
+
+@router.get("/notifications/summary/{employee_id}")
+async def get_notification_summary(employee_id: str):
+    """Get notification summary by type"""
+    pipeline = [
+        {"$match": {"recipient_id": employee_id, "is_read": False}},
+        {"$group": {"_id": "$type", "count": {"$sum": 1}}},
+    ]
+    result = await db.notifications.aggregate(pipeline).to_list(20)
+    
+    summary = {item["_id"]: item["count"] for item in result}
+    total = sum(summary.values())
+    
+    return {"summary": summary, "total_unread": total}
+
+
+# ============ Assessment Routing Helpers ============

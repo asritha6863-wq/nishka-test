@@ -1,0 +1,1296 @@
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta
+from bson import ObjectId
+import uuid
+import logging
+
+from database import db
+from helpers.serialize import serialize_doc
+from helpers.notifications import create_notification
+from helpers.audit import log_audit
+import base64
+import os
+from pathlib import Path
+
+router = APIRouter(prefix="/api")
+
+# ==================== SUPPORT TICKETS MODULE ====================
+
+# Ticket Categories and Types
+TICKET_CATEGORIES = {
+    "it_hardware": {
+        "name": "IT & Hardware",
+        "icon": "hardware-chip-outline",
+        "color": "#2196F3",
+        "description": "POS, Network, Printers, ERP, Software issues",
+        "routes_to": "it",
+        "types": [
+            {"code": "ITH001", "name": "POS not starting", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH002", "name": "POS login/slowdown issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH003", "name": "Invoice/Receipt printing error", "priority": "high", "sla_hours": 6},
+            {"code": "ITH004", "name": "Barcode scanner failure", "priority": "high", "sla_hours": 6},
+            {"code": "ITH005", "name": "Payment terminal/Card error", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH006", "name": "Printer/Scanner hardware issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH007", "name": "CCTV offline", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH008", "name": "Network/Internet down", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH009", "name": "Computer/Laptop issue", "priority": "medium", "sla_hours": 24},
+            {"code": "ITH010", "name": "ERP login/access issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH011", "name": "Software installation/update", "priority": "low", "sla_hours": 48},
+            {"code": "ITH012", "name": "Email/Communication issue", "priority": "medium", "sla_hours": 24},
+            {"code": "ITH013", "name": "Password reset/Account setup", "priority": "high", "sla_hours": 6},
+            {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "operations": {
+        "name": "Store Operations",
+        "icon": "storefront-outline",
+        "color": "#4CAF50",
+        "description": "Store daily operations, security issues",
+        "routes_to": "operations",
+        "types": [
+            {"code": "OPS001", "name": "Display/Lighting issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS002", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS003", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS004", "name": "Biometric machine issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS005", "name": "Cleaning/Housekeeping", "priority": "low", "sla_hours": 48},
+            {"code": "OPS006", "name": "Store opening/closing issue", "priority": "high", "sla_hours": 6},
+            {"code": "OPS999", "name": "Other operations issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "maintenance": {
+        "name": "Maintenance",
+        "icon": "construct-outline",
+        "color": "#795548",
+        "description": "AC, Electrical, Furniture, Glass, Shutter, Alarm, Civil Defence",
+        "routes_to": "maintenance",
+        "types": [
+            {"code": "MNT001", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT002", "name": "Electrical issue", "priority": "high", "sla_hours": 6},
+            {"code": "MNT003", "name": "Furniture damage/repair", "priority": "low", "sla_hours": 48},
+            {"code": "MNT004", "name": "Glass door damage", "priority": "high", "sla_hours": 6},
+            {"code": "MNT005", "name": "Shutter problem", "priority": "high", "sla_hours": 6},
+            {"code": "MNT006", "name": "Fire alarm issue", "priority": "critical", "sla_hours": 2},
+            {"code": "MNT007", "name": "Civil defence issue", "priority": "critical", "sla_hours": 2},
+            {"code": "MNT008", "name": "Plumbing issue", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT009", "name": "Painting/Wall repair", "priority": "low", "sla_hours": 48},
+            {"code": "MNT010", "name": "Ceiling/Floor repair", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT011", "name": "Signage repair", "priority": "medium", "sla_hours": 24},
+            {"code": "MNT999", "name": "Other maintenance issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "inventory": {
+        "name": "Inventory",
+        "icon": "cube-outline",
+        "color": "#FF9800",
+        "description": "Stock, Requirements, Transfer, Tagging issues",
+        "routes_to": "inventory",
+        "types": [
+            {"code": "INV001", "name": "Stock correction request", "priority": "medium", "sla_hours": 24},
+            {"code": "INV002", "name": "Item tagging/Barcode issue", "priority": "medium", "sla_hours": 24},
+            {"code": "INV003", "name": "Transfer mismatch", "priority": "high", "sla_hours": 6},
+            {"code": "INV004", "name": "Physical stock discrepancy", "priority": "high", "sla_hours": 6},
+            {"code": "INV005", "name": "Item not found in system", "priority": "medium", "sla_hours": 24},
+            {"code": "INV006", "name": "New item requirement", "priority": "medium", "sla_hours": 24},
+            {"code": "INV007", "name": "Stock replenishment request", "priority": "medium", "sla_hours": 24},
+            {"code": "INV008", "name": "Weighing scale issue", "priority": "high", "sla_hours": 6},
+            {"code": "INV999", "name": "Other inventory issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "hr_admin": {
+        "name": "HR & Admin",
+        "icon": "people-outline",
+        "color": "#E91E63",
+        "description": "Leave, Salary, Documents, Training, Grievances",
+        "routes_to": "hr",
+        "types": [
+            {"code": "HR001", "name": "Leave application issue", "priority": "medium", "sla_hours": 24},
+            {"code": "HR002", "name": "Salary/Payslip query", "priority": "high", "sla_hours": 6},
+            {"code": "HR003", "name": "Document request (letter/NOC)", "priority": "medium", "sla_hours": 24},
+            {"code": "HR004", "name": "ID card/Access card issue", "priority": "medium", "sla_hours": 24},
+            {"code": "HR005", "name": "Insurance/Medical claim", "priority": "medium", "sla_hours": 24},
+            {"code": "HR006", "name": "Visa/Labor card query", "priority": "high", "sla_hours": 6},
+            {"code": "HR007", "name": "Training request", "priority": "low", "sla_hours": 48},
+            {"code": "HR008", "name": "Grievance/Complaint", "priority": "high", "sla_hours": 6},
+            {"code": "HR009", "name": "Attendance correction", "priority": "medium", "sla_hours": 24},
+            {"code": "HR999", "name": "Other HR issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "finance": {
+        "name": "Finance",
+        "icon": "cash-outline",
+        "color": "#9C27B0",
+        "description": "VAT, Invoices, Payments, Card swiping issues",
+        "routes_to": "finance",
+        "types": [
+            {"code": "FIN001", "name": "VAT invoice correction", "priority": "high", "sla_hours": 6},
+            {"code": "FIN002", "name": "Credit note request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN003", "name": "Invoice editing request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN004", "name": "Payment gateway issue", "priority": "critical", "sla_hours": 2},
+            {"code": "FIN005", "name": "Card swiping machine error", "priority": "critical", "sla_hours": 2},
+            {"code": "FIN006", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN007", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
+            {"code": "FIN008", "name": "Petty cash request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN999", "name": "Other finance issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "marketing": {
+        "name": "Marketing",
+        "icon": "megaphone-outline",
+        "color": "#FF5722",
+        "description": "Promotions, Standee, Flex, Creative requirements, Events",
+        "routes_to": "marketing",
+        "types": [
+            {"code": "MKT001", "name": "Promotion/Offer setup", "priority": "high", "sla_hours": 6},
+            {"code": "MKT002", "name": "Standee/Banner request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT003", "name": "Flex/Signage change", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT004", "name": "Creative design requirement", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT005", "name": "Social media content request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT006", "name": "Website update request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT007", "name": "Event/Campaign support", "priority": "high", "sla_hours": 6},
+            {"code": "MKT008", "name": "Photography/Video request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT999", "name": "Other marketing request (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "investment": {
+        "name": "Investment Support",
+        "icon": "briefcase-outline",
+        "color": "#00BCD4",
+        "description": "Agreements, Legal, Documentation",
+        "routes_to": "investment",
+        "types": [
+            {"code": "INS001", "name": "Agreement preparation", "priority": "medium", "sla_hours": 24},
+            {"code": "INS002", "name": "Agreement renewal", "priority": "high", "sla_hours": 6},
+            {"code": "INS003", "name": "Legal documentation", "priority": "medium", "sla_hours": 24},
+            {"code": "INS004", "name": "Investor query", "priority": "high", "sla_hours": 6},
+            {"code": "INS005", "name": "Scheme/Plan clarification", "priority": "medium", "sla_hours": 24},
+            {"code": "INS006", "name": "Payout/Settlement query", "priority": "high", "sla_hours": 6},
+            {"code": "INS999", "name": "Other investment issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "general": {
+        "name": "General",
+        "icon": "help-circle-outline",
+        "color": "#607D8B",
+        "description": "Feedback, Suggestions, Other issues",
+        "routes_to": "general",
+        "types": [
+            {"code": "GEN001", "name": "Customer feedback/complaint", "priority": "high", "sla_hours": 6},
+            {"code": "GEN002", "name": "Suggestion/Improvement idea", "priority": "low", "sla_hours": 48},
+            {"code": "GEN003", "name": "Inter-department request", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN004", "name": "Stationery/Supplies request", "priority": "low", "sla_hours": 48},
+            {"code": "GEN999", "name": "Other request (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    }
+}
+
+# Priority configuration
+TICKET_PRIORITIES = {
+    "critical": {"label": "Critical", "color": "#EF4444", "response_hours": 0.5, "resolution_hours": 2},
+    "high": {"label": "High", "color": "#F97316", "response_hours": 1, "resolution_hours": 6},
+    "medium": {"label": "Medium", "color": "#EAB308", "response_hours": 4, "resolution_hours": 24},
+    "low": {"label": "Low", "color": "#3B82F6", "response_hours": 8, "resolution_hours": 48}
+}
+
+# Department routing based on ticket category
+TICKET_DEPARTMENT_ROUTING = {
+    "it_hardware": "IT Department",
+    "operations": "Operations Department",
+    "maintenance": "Maintenance Department",
+    "inventory": "Inventory Department",
+    "hr_admin": "HR Department",
+    "finance": "Finance Department",
+    "marketing": "Marketing Department",
+    "investment": "Investment Department",
+    "general": "General Support",
+}
+
+# Status configuration
+TICKET_STATUSES = {
+    "open": {"label": "Open", "color": "#6B7280"},
+    "pending_approval": {"label": "Pending Approval", "color": "#F59E0B"},
+    "approved": {"label": "Approved", "color": "#10B981"},
+    "rejected": {"label": "Rejected", "color": "#EF4444"},
+    "assigned": {"label": "Assigned", "color": "#3B82F6"},
+    "in_progress": {"label": "In Progress", "color": "#8B5CF6"},
+    "waiting_user": {"label": "Waiting on User", "color": "#F59E0B"},
+    "pending_confirmation": {"label": "Awaiting Store Confirmation", "color": "#F97316"},
+    "resolved": {"label": "Resolved", "color": "#22C55E"},
+    "closed": {"label": "Closed", "color": "#6B7280"},
+    "escalated": {"label": "Escalated", "color": "#EF4444"}
+}
+
+# Pydantic models for tickets
+class TicketCreate(BaseModel):
+    title: str
+    description: str
+    category: str
+    type_code: str
+    priority: Optional[str] = None  # Will be auto-set from type if not provided
+    store_id: str
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+    attachments: Optional[List[dict]] = []
+
+class TicketUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    priority: Optional[str] = None
+    status: Optional[str] = None
+    assigned_to: Optional[str] = None
+    resolution_notes: Optional[str] = None
+    root_cause: Optional[str] = None
+
+class TicketComment(BaseModel):
+    comment: str
+    is_internal: bool = False
+    attachments: Optional[List[dict]] = []
+
+# Generate unique ticket number
+async def generate_ticket_number():
+    year = datetime.utcnow().year
+    # Get count of tickets this year
+    count = await db.tickets.count_documents({"ticket_id": {"$regex": f"^TKT-{year}"}})
+    return f"TKT-{year}-{str(count + 1).zfill(5)}"
+
+@router.get("/ticket-categories")
+async def get_ticket_categories():
+    """Get all ticket categories with their types"""
+    return TICKET_CATEGORIES
+
+@router.get("/ticket-types")
+async def get_ticket_types(category: Optional[str] = None):
+    """Get ticket types, optionally filtered by category"""
+    if category and category in TICKET_CATEGORIES:
+        return TICKET_CATEGORIES[category]["types"]
+    
+    # Return all types flattened
+    all_types = []
+    for cat_key, cat_data in TICKET_CATEGORIES.items():
+        for t in cat_data["types"]:
+            all_types.append({**t, "category": cat_key, "category_name": cat_data["name"]})
+    return all_types
+
+@router.get("/ticket-priorities")
+async def get_ticket_priorities():
+    """Get priority levels"""
+    return TICKET_PRIORITIES
+
+@router.get("/ticket-statuses")
+async def get_ticket_statuses():
+    """Get all possible statuses"""
+    return TICKET_STATUSES
+
+@router.post("/tickets")
+async def create_ticket(ticket: TicketCreate, created_by: str = ""):
+    """Create a new support ticket"""
+    if not created_by:
+        raise HTTPException(status_code=400, detail="created_by is required")
+    
+    # Get creator info
+    creator = await db.users.find_one({"employee_id": created_by}, {"_id": 0})
+    if not creator:
+        raise HTTPException(status_code=404, detail="Creator not found")
+    
+    # Get store info
+    store = await db.branches.find_one({"branch_id": ticket.store_id}, {"_id": 0})
+    store_name = store.get("name", ticket.store_id) if store else ticket.store_id
+    
+    # Get type info
+    type_info = None
+    for cat_key, cat_data in TICKET_CATEGORIES.items():
+        for t in cat_data["types"]:
+            if t["code"] == ticket.type_code:
+                type_info = t
+                break
+        if type_info:
+            break
+    
+    if not type_info:
+        raise HTTPException(status_code=400, detail="Invalid ticket type code")
+    
+    # Set priority from type if not provided
+    priority = ticket.priority or type_info.get("priority", "medium")
+    sla_hours = type_info.get("sla_hours", TICKET_PRIORITIES[priority]["resolution_hours"])
+    
+    ticket_number = await generate_ticket_number()
+    now = datetime.utcnow()
+    
+    # Get department routing based on category
+    routed_department = TICKET_DEPARTMENT_ROUTING.get(ticket.category, "General Support")
+    
+    ticket_doc = {
+        "ticket_id": ticket_number,
+        "ticket_number": ticket_number,
+        "title": ticket.title,
+        "description": ticket.description,
+        "category": ticket.category,
+        "type_code": ticket.type_code,
+        "type_name": type_info["name"],
+        "priority": priority,
+        "status": "pending_approval",  # Needs director approval
+        
+        # Department Routing
+        "routed_to_department": routed_department,
+        
+        # Location
+        "store_id": ticket.store_id,
+        "store_name": store_name,
+        
+        # Device
+        "device_id": ticket.device_id,
+        "device_name": ticket.device_name,
+        
+        # People
+        "created_by": created_by,
+        "created_by_name": creator.get("name", created_by),
+        "approved_by": None,
+        "approved_by_name": None,
+        "approved_at": None,
+        "assigned_to": None,
+        "assigned_to_name": None,
+        "assigned_by": None,
+        "assigned_at": None,
+        
+        # SLA
+        "sla_response_due": now + timedelta(hours=TICKET_PRIORITIES[priority]["response_hours"]),
+        "sla_resolution_due": now + timedelta(hours=sla_hours),
+        "sla_breached": False,
+        "escalation_level": 0,
+        
+        # Timestamps
+        "created_at": now,
+        "updated_at": now,
+        "first_response_at": None,
+        "resolved_at": None,
+        "closed_at": None,
+        
+        # Resolution
+        "resolution_notes": None,
+        "root_cause": None,
+        "store_confirmed": False,
+        "store_confirmed_at": None,
+        "store_feedback": None,
+        "store_rating": None,
+        
+        # Attachments
+        "attachments": ticket.attachments or [],
+        
+        # Tags
+        "tags": []
+    }
+    
+    await db.tickets.insert_one(ticket_doc)
+    ticket_doc.pop("_id", None)
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_number,
+        "action": "created",
+        "old_value": None,
+        "new_value": "pending_approval",
+        "performed_by": created_by,
+        "performed_by_name": creator.get("name", created_by),
+        "details": f"Ticket created: {ticket.title}",
+        "created_at": now
+    })
+    
+    return {"success": True, "message": "Ticket created successfully", "ticket": ticket_doc}
+
+@router.get("/tickets")
+async def get_tickets(
+    status: Optional[str] = None,
+    priority: Optional[str] = None,
+    category: Optional[str] = None,
+    store_id: Optional[str] = None,
+    assigned_to: Optional[str] = None,
+    created_by: Optional[str] = None,
+    routed_to_department: Optional[str] = None,
+    limit: int = 50,
+    skip: int = 0
+):
+    """Get tickets with filters"""
+    query = {}
+    
+    if status:
+        query["status"] = status
+    if priority:
+        query["priority"] = priority
+    if category:
+        query["category"] = category
+    if store_id:
+        query["store_id"] = store_id
+    if assigned_to:
+        query["assigned_to"] = assigned_to
+    if created_by:
+        query["created_by"] = created_by
+    if routed_to_department:
+        query["routed_to_department"] = routed_to_department
+    
+    tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.tickets.count_documents(query)
+    
+    return {"tickets": tickets, "total": total, "limit": limit, "skip": skip}
+
+@router.get("/tickets/{ticket_id}")
+async def get_ticket(ticket_id: str):
+    """Get single ticket details"""
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Get comments
+    comments = await db.ticket_comments.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    
+    # Get activity log
+    activity = await db.ticket_activity.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    
+    return {"ticket": ticket, "comments": comments, "activity": activity}
+
+@router.get("/tickets/tab-counts/{employee_id}")
+async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
+    """Get counts for each ticket tab for badge display"""
+    counts = {}
+    
+    # My Tickets - tickets created by user or assigned to user
+    my_query = {"$or": [
+        {"created_by": employee_id},
+        {"assigned_to": employee_id}
+    ]}
+    # Count only open/active tickets
+    my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
+    counts["my-tickets"] = await db.tickets.count_documents(my_query)
+    
+    # Pending Approval - for directors/managers
+    if role in ["director", "coo", "chairman", "superadmin"]:
+        counts["pending"] = await db.tickets.count_documents({"status": "pending_approval"})
+    
+    # IT Queue - approved tickets waiting for IT
+    if role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
+        counts["it-queue"] = await db.tickets.count_documents({
+            "status": {"$in": ["approved", "assigned", "in_progress"]}
+        })
+    
+    # All Tickets - total open tickets
+    if role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
+        counts["all"] = await db.tickets.count_documents({
+            "status": {"$nin": ["closed", "resolved", "rejected"]}
+        })
+    
+    return counts
+
+@router.post("/tickets/{ticket_id}/approve")
+async def approve_ticket(ticket_id: str, approved_by: str = ""):
+    """Store Director approves the ticket"""
+    if not approved_by:
+        raise HTTPException(status_code=400, detail="approved_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] != "pending_approval":
+        raise HTTPException(status_code=400, detail="Ticket is not pending approval")
+    
+    approver = await db.users.find_one({"employee_id": approved_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "approved",
+            "approved_by": approved_by,
+            "approved_by_name": approver.get("name", approved_by) if approver else approved_by,
+            "approved_at": now,
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "approved",
+        "old_value": "pending_approval",
+        "new_value": "approved",
+        "performed_by": approved_by,
+        "performed_by_name": approver.get("name", approved_by) if approver else approved_by,
+        "details": "Ticket approved",
+        "created_at": now
+    })
+    
+    return {"success": True, "message": "Ticket approved"}
+
+@router.post("/tickets/{ticket_id}/reject")
+async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = ""):
+    """Store Director rejects the ticket"""
+    if not rejected_by:
+        raise HTTPException(status_code=400, detail="rejected_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] != "pending_approval":
+        raise HTTPException(status_code=400, detail="Ticket is not pending approval")
+    
+    rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "rejected",
+            "approved_by": rejected_by,
+            "approved_by_name": rejecter.get("name", rejected_by) if rejecter else rejected_by,
+            "approved_at": now,
+            "resolution_notes": reason,
+            "updated_at": now,
+            "closed_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "rejected",
+        "old_value": "pending_approval",
+        "new_value": "rejected",
+        "performed_by": rejected_by,
+        "performed_by_name": rejecter.get("name", rejected_by) if rejecter else rejected_by,
+        "details": f"Ticket rejected: {reason}",
+        "created_at": now
+    })
+    
+    return {"success": True, "message": "Ticket rejected"}
+
+@router.post("/tickets/{ticket_id}/assign")
+async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str = ""):
+    """IT Manager assigns ticket to an engineer"""
+    if not assigned_to or not assigned_by:
+        raise HTTPException(status_code=400, detail="assigned_to and assigned_by are required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] not in ["approved", "assigned", "escalated"]:
+        raise HTTPException(status_code=400, detail="Ticket cannot be assigned in current status")
+    
+    assignee = await db.users.find_one({"employee_id": assigned_to}, {"_id": 0})
+    assigner = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    old_assignee = ticket.get("assigned_to")
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "assigned",
+            "assigned_to": assigned_to,
+            "assigned_to_name": assignee.get("name", assigned_to) if assignee else assigned_to,
+            "assigned_by": assigned_by,
+            "assigned_at": now,
+            "updated_at": now,
+            "first_response_at": now if not ticket.get("first_response_at") else ticket.get("first_response_at")
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "assigned",
+        "old_value": old_assignee,
+        "new_value": assigned_to,
+        "performed_by": assigned_by,
+        "performed_by_name": assigner.get("name", assigned_by) if assigner else assigned_by,
+        "details": f"Assigned to {assignee.get('name', assigned_to) if assignee else assigned_to}",
+        "created_at": now
+    })
+    
+    return {"success": True, "message": "Ticket assigned"}
+
+@router.post("/tickets/{ticket_id}/start")
+async def start_ticket(ticket_id: str, started_by: str = ""):
+    """IT Engineer starts working on the ticket"""
+    if not started_by:
+        raise HTTPException(status_code=400, detail="started_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] != "assigned":
+        raise HTTPException(status_code=400, detail="Ticket must be assigned first")
+    
+    if ticket.get("assigned_to") != started_by:
+        raise HTTPException(status_code=403, detail="Only assigned engineer can start the ticket")
+    
+    engineer = await db.users.find_one({"employee_id": started_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "in_progress",
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "status_changed",
+        "old_value": "assigned",
+        "new_value": "in_progress",
+        "performed_by": started_by,
+        "performed_by_name": engineer.get("name", started_by) if engineer else started_by,
+        "details": "Started working on ticket",
+        "created_at": now
+    })
+    
+    return {"success": True, "message": "Ticket work started"}
+
+@router.post("/tickets/{ticket_id}/resolve")
+async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = ""):
+    """IT Engineer resolves the ticket - sends to store for confirmation"""
+    if not resolved_by:
+        raise HTTPException(status_code=400, detail="resolved_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] not in ["in_progress", "waiting_user", "assigned", "approved"]:
+        raise HTTPException(status_code=400, detail="Ticket cannot be resolved in current status")
+    
+    engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    # Check SLA settings for store confirmation requirement
+    sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
+    require_confirmation = True
+    if sla_settings and sla_settings.get("config"):
+        require_confirmation = sla_settings["config"].get("require_store_confirmation", True)
+    
+    # Set status based on whether store confirmation is required
+    new_status = "pending_confirmation" if require_confirmation else "resolved"
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": new_status,
+            "resolution_notes": resolution_notes,
+            "root_cause": root_cause,
+            "resolved_at": now,
+            "resolved_by": resolved_by,
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "resolved" if not require_confirmation else "sent_for_confirmation",
+        "old_value": ticket["status"],
+        "new_value": new_status,
+        "performed_by": resolved_by,
+        "performed_by_name": engineer.get("name", resolved_by) if engineer else resolved_by,
+        "details": f"Resolution: {resolution_notes[:100] if resolution_notes else 'No notes'}",
+        "created_at": now
+    })
+    
+    # Send notification to store employee who raised the ticket
+    if require_confirmation:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_id": ticket.get("created_by"),
+            "title": "Ticket Ready for Confirmation",
+            "message": f"Ticket #{ticket_id} has been worked on. Please confirm if the issue is resolved.",
+            "type": "confirmation_required",
+            "reference_type": "ticket",
+            "reference_id": ticket_id,
+            "priority": "high",
+            "is_read": False,
+            "created_at": now
+        })
+    
+    return {"success": True, "message": "Ticket sent for store confirmation" if require_confirmation else "Ticket resolved"}
+
+@router.post("/tickets/{ticket_id}/confirm")
+async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str = "", rating: int = 5):
+    """Store employee confirms the issue is resolved"""
+    if not confirmed_by:
+        raise HTTPException(status_code=400, detail="confirmed_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] not in ["resolved", "pending_confirmation"]:
+        raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
+    
+    confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "closed",
+            "store_confirmed": True,
+            "store_confirmed_at": now,
+            "store_confirmed_by": confirmed_by,
+            "store_feedback": feedback,
+            "store_rating": rating,
+            "closed_at": now,
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "confirmed_and_closed",
+        "old_value": ticket["status"],
+        "new_value": "closed",
+        "performed_by": confirmed_by,
+        "performed_by_name": confirmer.get("name", confirmed_by) if confirmer else confirmed_by,
+        "details": f"Store confirmed: Issue is resolved. Rating: {rating}/5. Feedback: {feedback[:100] if feedback else 'None'}",
+        "created_at": now
+    })
+    
+    # Notify the IT person who resolved the ticket
+    resolved_by = ticket.get("resolved_by") or ticket.get("assigned_to")
+    if resolved_by:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_id": resolved_by,
+            "title": "Ticket Closed - Confirmed by Store",
+            "message": f"Ticket #{ticket_id} has been confirmed as resolved by the store. Rating: {rating}/5",
+            "type": "ticket_closed",
+            "reference_type": "ticket",
+            "reference_id": ticket_id,
+            "priority": "normal",
+            "is_read": False,
+            "created_at": now
+        })
+    
+    return {"success": True, "message": "Issue confirmed as resolved. Ticket closed."}
+
+@router.post("/tickets/{ticket_id}/reject-resolution")
+async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str = ""):
+    """Store employee rejects the resolution - issue not fixed"""
+    if not rejected_by:
+        raise HTTPException(status_code=400, detail="rejected_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] not in ["resolved", "pending_confirmation"]:
+        raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
+    
+    rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "in_progress",  # Reopen for IT to work on again
+            "store_confirmed": False,
+            "resolution_rejected_at": now,
+            "resolution_rejected_by": rejected_by,
+            "resolution_rejection_reason": reason,
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "resolution_rejected",
+        "old_value": ticket["status"],
+        "new_value": "in_progress",
+        "performed_by": rejected_by,
+        "performed_by_name": rejecter.get("name", rejected_by) if rejecter else rejected_by,
+        "details": f"Store rejected resolution: {reason[:200] if reason else 'Issue not fixed'}",
+        "created_at": now
+    })
+    
+    # Notify the IT person who resolved the ticket
+    resolved_by = ticket.get("resolved_by") or ticket.get("assigned_to")
+    if resolved_by:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_id": resolved_by,
+            "title": "Resolution Rejected - Issue Not Fixed",
+            "message": f"Ticket #{ticket_id} resolution was rejected by store. Reason: {reason[:100] if reason else 'Issue not fixed'}. Please re-work on this ticket.",
+            "type": "resolution_rejected",
+            "reference_type": "ticket",
+            "reference_id": ticket_id,
+            "priority": "urgent",
+            "is_read": False,
+            "created_at": now
+        })
+    
+    return {"success": True, "message": "Resolution rejected. Ticket reopened for further work."}
+
+@router.post("/tickets/{ticket_id}/reopen")
+async def reopen_ticket(ticket_id: str, reopened_by: str = "", reason: str = ""):
+    """Store Manager reopens a resolved/closed ticket"""
+    if not reopened_by:
+        raise HTTPException(status_code=400, detail="reopened_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    if ticket["status"] not in ["resolved", "closed"]:
+        raise HTTPException(status_code=400, detail="Only resolved or closed tickets can be reopened")
+    
+    user = await db.users.find_one({"employee_id": reopened_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {
+            "status": "in_progress" if ticket.get("assigned_to") else "approved",
+            "store_confirmed": False,
+            "resolved_at": None,
+            "closed_at": None,
+            "updated_at": now
+        }}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "reopened",
+        "old_value": ticket["status"],
+        "new_value": "in_progress" if ticket.get("assigned_to") else "approved",
+        "performed_by": reopened_by,
+        "performed_by_name": user.get("name", reopened_by) if user else reopened_by,
+        "details": f"Ticket reopened: {reason}",
+        "created_at": now
+    })
+    
+    return {"success": True, "message": "Ticket reopened"}
+
+@router.post("/tickets/{ticket_id}/comments")
+async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by: str = ""):
+    """Add a comment to a ticket"""
+    if not created_by:
+        raise HTTPException(status_code=400, detail="created_by is required")
+    
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    user = await db.users.find_one({"employee_id": created_by}, {"_id": 0})
+    now = datetime.utcnow()
+    
+    comment_doc = {
+        "comment_id": f"CMT-{str(uuid.uuid4())[:8]}",
+        "ticket_id": ticket_id,
+        "comment": comment.comment,
+        "comment_type": "update",
+        "created_by": created_by,
+        "created_by_name": user.get("name", created_by) if user else created_by,
+        "created_by_role": user.get("role", "") if user else "",
+        "is_internal": comment.is_internal,
+        "attachments": comment.attachments or [],
+        "created_at": now
+    }
+    
+    await db.ticket_comments.insert_one(comment_doc)
+    comment_doc.pop("_id", None)
+    
+    # Update ticket timestamp
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$set": {"updated_at": now}}
+    )
+    
+    # Log activity
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "action": "commented",
+        "old_value": None,
+        "new_value": None,
+        "performed_by": created_by,
+        "performed_by_name": user.get("name", created_by) if user else created_by,
+        "details": f"Added {'internal ' if comment.is_internal else ''}comment",
+        "created_at": now
+    })
+    
+    return {"success": True, "comment": comment_doc}
+
+@router.get("/tickets/{ticket_id}/comments")
+async def get_ticket_comments(ticket_id: str, include_internal: bool = False):
+    """Get all comments for a ticket"""
+    query = {"ticket_id": ticket_id}
+    if not include_internal:
+        query["is_internal"] = {"$ne": True}
+    
+    comments = await db.ticket_comments.find(query, {"_id": 0}).sort("created_at", 1).to_list(100)
+    return comments
+
+@router.get("/tickets/{ticket_id}/activity")
+async def get_ticket_activity(ticket_id: str):
+    """Get activity log for a ticket"""
+    activity = await db.ticket_activity.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return activity
+
+# Dashboard endpoints
+@router.get("/tickets/dashboard/store/{store_id}")
+async def get_store_ticket_dashboard(store_id: str):
+    """Get ticket dashboard for a store"""
+    pipeline = [
+        {"$match": {"store_id": store_id}},
+        {"$group": {
+            "_id": "$status",
+            "count": {"$sum": 1}
+        }}
+    ]
+    
+    status_counts = {item["_id"]: item["count"] for item in await db.tickets.aggregate(pipeline).to_list(20)}
+    
+    # Get recent tickets
+    recent = await db.tickets.find(
+        {"store_id": store_id},
+        {"_id": 0}
+    ).sort("created_at", -1).limit(10).to_list(10)
+    
+    # Get SLA breaches
+    now = datetime.utcnow()
+    sla_breached = await db.tickets.count_documents({
+        "store_id": store_id,
+        "status": {"$nin": ["closed", "resolved", "rejected"]},
+        "sla_resolution_due": {"$lt": now}
+    })
+    
+    return {
+        "status_counts": status_counts,
+        "total_open": sum(status_counts.get(s, 0) for s in ["open", "pending_approval", "approved", "assigned", "in_progress", "waiting_user", "escalated"]),
+        "total_closed": status_counts.get("closed", 0) + status_counts.get("resolved", 0),
+        "sla_breached": sla_breached,
+        "recent_tickets": recent
+    }
+
+@router.get("/tickets/dashboard/it")
+async def get_it_ticket_dashboard():
+    """Get ticket dashboard for IT team"""
+    # Status counts
+    pipeline = [
+        {"$group": {
+            "_id": "$status",
+            "count": {"$sum": 1}
+        }}
+    ]
+    status_counts = {item["_id"]: item["count"] for item in await db.tickets.aggregate(pipeline).to_list(20)}
+    
+    # Priority counts for open tickets
+    priority_pipeline = [
+        {"$match": {"status": {"$nin": ["closed", "resolved", "rejected"]}}},
+        {"$group": {
+            "_id": "$priority",
+            "count": {"$sum": 1}
+        }}
+    ]
+    priority_counts = {item["_id"]: item["count"] for item in await db.tickets.aggregate(priority_pipeline).to_list(10)}
+    
+    # Category counts
+    category_pipeline = [
+        {"$match": {"status": {"$nin": ["closed", "resolved", "rejected"]}}},
+        {"$group": {
+            "_id": "$category",
+            "count": {"$sum": 1}
+        }}
+    ]
+    category_counts = {item["_id"]: item["count"] for item in await db.tickets.aggregate(category_pipeline).to_list(20)}
+    
+    # Unassigned approved tickets
+    unassigned = await db.tickets.count_documents({"status": "approved", "assigned_to": None})
+    
+    # SLA breaches
+    now = datetime.utcnow()
+    sla_breached = await db.tickets.count_documents({
+        "status": {"$nin": ["closed", "resolved", "rejected"]},
+        "sla_resolution_due": {"$lt": now}
+    })
+    
+    # Get critical tickets
+    critical = await db.tickets.find(
+        {"priority": "critical", "status": {"$nin": ["closed", "resolved", "rejected"]}},
+        {"_id": 0}
+    ).sort("created_at", -1).limit(10).to_list(10)
+    
+    return {
+        "status_counts": status_counts,
+        "priority_counts": priority_counts,
+        "category_counts": category_counts,
+        "unassigned": unassigned,
+        "sla_breached": sla_breached,
+        "critical_tickets": critical,
+        "total_open": sum(status_counts.get(s, 0) for s in ["open", "pending_approval", "approved", "assigned", "in_progress", "waiting_user", "escalated"])
+    }
+
+@router.get("/tickets/my-tickets/{employee_id}")
+async def get_my_tickets(employee_id: str, role: str = "employee"):
+    """Get tickets relevant to a user based on their role"""
+    query = {}
+    
+    if role in ["manager", "employee"]:
+        # Store Manager sees tickets they created
+        query["created_by"] = employee_id
+    elif role == "director":
+        # Store Director sees pending approval tickets for their store
+        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
+        if user and user.get("branch_id"):
+            query["$or"] = [
+                {"store_id": user.get("branch_id"), "status": "pending_approval"},
+                {"approved_by": employee_id}
+            ]
+    elif role in ["it_engineer"]:
+        # IT Engineer sees assigned tickets
+        query["assigned_to"] = employee_id
+    elif role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
+        # IT Manager and above see all
+        pass
+    
+    tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    return tickets
+
+@router.get("/it-engineers")
+async def get_it_engineers():
+    """Get list of IT engineers"""
+    # Get users with IT-related roles/designations
+    engineers = await db.users.find(
+        {"$or": [
+            {"role": "it_engineer"},
+            {"designation": {"$regex": "IT", "$options": "i"}}
+        ]},
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1, "branch_id": 1}
+    ).to_list(50)
+    
+    # Get their current workload
+    for eng in engineers:
+        eng["current_tickets"] = await db.tickets.count_documents({
+            "assigned_to": eng["employee_id"],
+            "status": {"$in": ["assigned", "in_progress", "waiting_user"]}
+        })
+    
+    return engineers
+
+# File upload directory
+UPLOAD_DIR = Path("/tmp/ticket_attachments")
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+class Base64AttachmentUpload(BaseModel):
+    filename: str
+    content_type: str
+    base64_data: str
+
+@router.post("/tickets/{ticket_id}/attachments/base64")
+async def upload_ticket_attachment_base64(
+    ticket_id: str,
+    uploaded_by: str,
+    attachment: Base64AttachmentUpload
+):
+    """Upload an attachment to a ticket using base64 encoding (for web compatibility)"""
+    import base64
+    
+    # Verify ticket exists
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Validate file type
+    allowed_types = [
+        "image/jpeg", "image/png", "image/gif", "image/webp",
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ]
+    
+    if attachment.content_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"File type {attachment.content_type} not allowed")
+    
+    # Decode base64
+    try:
+        # Remove data URL prefix if present
+        base64_data = attachment.base64_data
+        if ',' in base64_data:
+            base64_data = base64_data.split(',')[1]
+        content = base64.b64decode(base64_data)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 data: {str(e)}")
+    
+    # Generate unique filename
+    file_ext = attachment.filename.split('.')[-1] if '.' in attachment.filename else 'bin'
+    unique_filename = f"{ticket_id}_{uuid.uuid4().hex[:8]}.{file_ext}"
+    file_path = UPLOAD_DIR / unique_filename
+    
+    # Save file
+    try:
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
+    
+    # Create attachment record
+    att_record = {
+        "attachment_id": f"ATT-{uuid.uuid4().hex[:8].upper()}",
+        "filename": attachment.filename,
+        "file_path": str(file_path),
+        "content_type": attachment.content_type,
+        "size": len(content),
+        "uploaded_by": uploaded_by,
+        "uploaded_at": datetime.utcnow().isoformat()
+    }
+    
+    # Update ticket with new attachment
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$push": {"attachments": att_record}}
+    )
+    
+    # Add activity log
+    await db.ticket_activity.insert_one({
+        "log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}",
+        "ticket_id": ticket_id,
+        "action": "attachment_added",
+        "details": f"Attached file: {attachment.filename}",
+        "performed_by": uploaded_by,
+        "created_at": datetime.utcnow().isoformat()
+    })
+    
+    return {
+        "success": True,
+        "message": "Attachment uploaded successfully",
+        "attachment": {
+            "attachment_id": att_record["attachment_id"],
+            "filename": att_record["filename"],
+            "content_type": att_record["content_type"],
+            "size": att_record["size"]
+        }
+    }
+
+@router.post("/tickets/{ticket_id}/attachments")
+async def upload_ticket_attachment(
+    ticket_id: str,
+    uploaded_by: str,
+    file: UploadFile = File(...)
+):
+    """Upload an attachment to a ticket"""
+    # Verify ticket exists
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Validate file type
+    allowed_types = [
+        "image/jpeg", "image/png", "image/gif", "image/webp",
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ]
+    
+    if file.content_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"File type {file.content_type} not allowed")
+    
+    # Generate unique filename
+    file_ext = file.filename.split('.')[-1] if '.' in file.filename else 'bin'
+    unique_filename = f"{ticket_id}_{uuid.uuid4().hex[:8]}.{file_ext}"
+    file_path = UPLOAD_DIR / unique_filename
+    
+    # Save file
+    try:
+        content = await file.read()
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
+    
+    # Create attachment record
+    attachment = {
+        "attachment_id": f"ATT-{uuid.uuid4().hex[:8].upper()}",
+        "filename": file.filename,
+        "file_path": str(file_path),
+        "content_type": file.content_type,
+        "size": len(content),
+        "uploaded_by": uploaded_by,
+        "uploaded_at": datetime.utcnow().isoformat()
+    }
+    
+    # Update ticket with new attachment
+    await db.tickets.update_one(
+        {"ticket_id": ticket_id},
+        {"$push": {"attachments": attachment}}
+    )
+    
+    # Add activity log
+    await db.ticket_activity.insert_one({
+        "log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}",
+        "ticket_id": ticket_id,
+        "action": "attachment_added",
+        "details": f"Attached file: {file.filename}",
+        "performed_by": uploaded_by,
+        "created_at": datetime.utcnow().isoformat()
+    })
+    
+    return {
+        "success": True,
+        "message": "Attachment uploaded successfully",
+        "attachment": {
+            "attachment_id": attachment["attachment_id"],
+            "filename": attachment["filename"],
+            "content_type": attachment["content_type"],
+            "size": attachment["size"]
+        }
+    }
+
+@router.get("/tickets/{ticket_id}/attachments/{attachment_id}")
+async def get_ticket_attachment(ticket_id: str, attachment_id: str):
+    """Download a ticket attachment"""
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    # Find the attachment
+    attachment = None
+    for att in (ticket.get("attachments") or []):
+        if att.get("attachment_id") == attachment_id:
+            attachment = att
+            break
+    
+    if not attachment:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    
+    file_path = Path(attachment["file_path"])
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Attachment file not found")
+    
+    def iter_file():
+        with open(file_path, "rb") as f:
+            yield from f
+    
+    return StreamingResponse(
+        iter_file(),
+        media_type=attachment["content_type"],
+        headers={"Content-Disposition": f'attachment; filename="{attachment["filename"]}"'}
+    )
+
+
+# ============ Sales Targets API ============
