@@ -168,6 +168,13 @@ export default function Login() {
       
       await setUser(response.data.user);
       console.log('Login: Success, navigating to tabs...');
+      
+      // Audit log: track login with location
+      try {
+        const { logAudit } = require('../services/auditService');
+        logAudit(response.data.user.employee_id, 'login', 'User logged in');
+      } catch {}
+      
       router.replace('/(tabs)');
     } catch (error: any) {
       console.error('Login error:', error);

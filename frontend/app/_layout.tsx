@@ -6,6 +6,7 @@ import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
 import * as ScreenCapture from 'expo-screen-capture';
+import { LocationGate } from '../components/LocationGate';
 import Colors from '../constants/Colors';
 
 const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b2-44cb-83dc-c1a69c0808ed/images/84ed1ce9e38de5290ca99b58bd8f145d1995ceaad506b4c2e067b92d4d3dd73f.png';
@@ -123,6 +124,7 @@ export default function RootLayout() {
   };
 
   return (
+    <LocationGate>
     <View style={{ flex: 1 }}>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
@@ -176,6 +178,7 @@ export default function RootLayout() {
         </View>
       )}
     </View>
+    </LocationGate>
   );
 }
 

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
@@ -675,11 +675,11 @@ class ModulePermissionUpdate(BaseModel):
 # Note: hr_team, sop, tickets are set to True for all roles by default
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {
-        "sales": True,
-        "forms": True,
-        "hr_team": True,  # HR Hub accessible to all
-        "sop": True,  # SOP Hub accessible to all
-        "incentives": True,
+        "sales": False,
+        "forms": False,
+        "hr_team": False,
+        "sop": True,
+        "incentives": False,
         "attendance": True,
         "tasks": True,
         "tickets": True,
@@ -687,7 +687,8 @@ DEFAULT_MODULE_PERMISSIONS = {
         "quarterly": False,
         "workflows": False,
         "reports": False,
-        "incidents": True,
+        "incidents": False,
+        "branch-performance": False,
     },
     "manager": {
         "sales": True,
@@ -1312,6 +1313,44 @@ async def create_bulk_notifications(
         await db.notifications.insert_one(notification_dict)
         count += 1
     return count
+
+# ============ Audit Log ============
+async def log_audit(employee_id: str, action: str, details: str = "", latitude: float = None, longitude: float = None, ip_address: str = ""):
+    """Log all user actions with optional GPS coordinates"""
+    await db.audit_log.insert_one({
+        "employee_id": employee_id,
+        "action": action,
+        "details": details,
+        "latitude": latitude,
+        "longitude": longitude,
+        "ip_address": ip_address,
+        "timestamp": datetime.utcnow(),
+    })
+
+@api_router.post("/audit-log")
+async def create_audit_log(request: Request):
+    """Frontend sends audit events with location"""
+    data = await request.json()
+    await log_audit(
+        employee_id=data.get("employee_id", ""),
+        action=data.get("action", ""),
+        details=data.get("details", ""),
+        latitude=data.get("latitude"),
+        longitude=data.get("longitude"),
+        ip_address=request.client.host if request.client else "",
+    )
+    return {"success": True}
+
+@api_router.get("/audit-log")
+async def get_audit_log(employee_id: str = None, action: str = None, limit: int = 100):
+    """Retrieve audit logs for admin review"""
+    query = {}
+    if employee_id:
+        query["employee_id"] = employee_id
+    if action:
+        query["action"] = action
+    logs = await db.audit_log.find(query, {"_id": 0}).sort("timestamp", -1).limit(limit).to_list(limit)
+    return logs
 
 # ============ API Routes ============
 

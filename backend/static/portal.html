@@ -172,6 +172,7 @@ tr:hover{background:#FDF5F7}
   <div class="nav-item" onclick="navigate('helpdesk-settings')">Helpdesk / SLA</div>
   <div class="nav-item" onclick="navigate('sop-management')">SOP Management</div>
   <div class="nav-item" onclick="navigate('rbac')">Roles & Permissions</div>
+  <div class="nav-item" onclick="navigate('audit-log')">Audit Log</div>
   <div style="margin-top:auto;padding:16px;border-top:1px solid #F0D4DB">
     <button class="btn btn-outline" style="width:100%" onclick="logout()">Logout</button>
   </div>
@@ -293,7 +294,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'App User List',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','sop-management':'SOP Management','rbac':'Roles & Permissions'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'App User List',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','audit-log':'Audit Log'};
   return titles[page] || page;
 }
 
@@ -318,6 +319,7 @@ async function renderPage(page) {
     case 'helpdesk-settings': await renderHelpdeskSettings(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
     case 'rbac': await renderRBAC(c); break;
+    case 'audit-log': await renderAuditLog(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -1220,6 +1222,42 @@ async function resetRBACRole(role) {
     if(res.ok) { alert('Permissions reset for '+role); navigate('rbac'); }
     else alert('Error resetting permissions');
   } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== AUDIT LOG ====================
+async function renderAuditLog(c) {
+  c.innerHTML = '<div class="card"><h3>Loading Audit Log...</h3></div>';
+  try {
+    const res = await fetch(API+'/audit-log?limit=200');
+    const logs = await res.json();
+    const actionColors = {login:'#3B82F6',ticket_created:'#10B981',form_submitted:'#8B5CF6',document_uploaded:'#F97316',sop_acknowledged:'#06B6D4'};
+    
+    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+    html += '<h3 style="margin:0">Activity Audit Log ('+logs.length+' entries)</h3>';
+    html += '<button class="btn btn-outline" onclick="navigate(\'audit-log\')">Refresh</button></div>';
+    
+    if(logs.length === 0) {
+      html += '<p style="text-align:center;padding:30px;color:#999">No audit entries yet. Activity will be logged here once users start using the mobile app.</p>';
+    } else {
+      html += '<table><tr><th>Timestamp</th><th>Employee</th><th>Action</th><th>Details</th><th>Location</th></tr>';
+      logs.forEach(l => {
+        const ts = l.timestamp ? new Date(l.timestamp).toLocaleString() : '-';
+        const action = (l.action||'').replace(/_/g,' ').toUpperCase();
+        const color = actionColors[l.action] || '#6B7280';
+        const hasLoc = l.latitude && l.longitude;
+        const locText = hasLoc ? l.latitude.toFixed(4)+', '+l.longitude.toFixed(4) : '<span style="color:#999">No GPS</span>';
+        const mapLink = hasLoc ? '<a href="https://maps.google.com/?q='+l.latitude+','+l.longitude+'" target="_blank" style="color:#3B82F6;text-decoration:none;margin-left:4px">Map</a>' : '';
+        html += '<tr><td style="font-size:12px;white-space:nowrap">'+ts+'</td>';
+        html += '<td><strong>'+l.employee_id+'</strong></td>';
+        html += '<td><span style="background:'+color+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+action+'</span></td>';
+        html += '<td style="font-size:13px">'+(l.details||'-')+'</td>';
+        html += '<td style="font-size:12px">'+locText+mapLink+'</td></tr>';
+      });
+      html += '</table>';
+    }
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
 // Init

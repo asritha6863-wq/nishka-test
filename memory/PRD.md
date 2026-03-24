@@ -912,6 +912,28 @@ PUT /api/settings/score-weights
 - **P2: HRMS Expansion** - Attendance and Leave management modules
 - **Backlog: Modularize server.py** - Extract 10,800+ line monolith into /app/backend/routes/
 
+### Web Admin Portal Enhancements (COMPLETED - March 24, 2026)
+- **Helpdesk / SLA Settings**: SLA priority configuration, escalation toggles, notification settings
+- **SOP Management**: Full SOP listing with View/Submit/Delete, assignment matrix
+- **Roles & Permissions**: Full CRUD permission matrix for all 8 roles × 16 modules × 5 actions
+- **Audit Log**: Activity viewer with GPS coordinates and Google Maps links
+- **Score Weights**: Performance score weight sliders per role
+
+### Permissions Bug Fix (COMPLETED - March 24, 2026)
+- **Root cause**: `module_permissions` and `rbac_permissions` were disconnected — RBAC changes didn't affect dashboard visibility
+- **Fix**: `/api/my-modules/{employee_id}` now checks both `module_permissions` AND `rbac_permissions`. If RBAC removes "view" from a module, it's hidden from dashboard
+- **Default fix**: Employee default permissions now correctly hide Form Scores, HR Team, Incentives modules
+
+### Location Enforcement & Audit System (COMPLETED - March 24, 2026)
+- **LocationGate component**: Full blocking screen on mobile if GPS is off/denied
+- **Audit Log service**: `logAudit()` function sends GPS coordinates with every user action
+- **Backend**: `POST /api/audit-log` + `GET /api/audit-log` endpoints for recording and viewing
+- **Tracked actions**: Login, ticket creation (more to be added)
+
+### Ticket Submission UX Fix (COMPLETED - March 24, 2026)
+- **Replaced `Alert.alert`** with a visible success screen showing "Ticket Created!" with View/Create Another buttons
+- Camera code already uses `launchCameraAsync` on mobile (opens camera, not gallery)
+
 #### Escalation Flow (Department-Specific):
 - Each ticket category maps to specific department head roles
 - SLA Breach → Notifies assigned staff member
