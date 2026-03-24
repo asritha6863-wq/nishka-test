@@ -841,3 +841,37 @@ PUT /api/settings/score-weights
 - `GET /tickets/overdue` - Get SLA breached tickets
 - `GET /tickets/escalations` - Get tickets needing escalation
 - `GET /tickets/tab-counts/{employee_id}` - Get badge counts for tabs
+
+### Notification System (March 24, 2026)
+
+#### Features Implemented:
+- **Notification Bell with Badge** - Shows unread count in app header
+- **Notification Panel** - Slide-up modal showing all notifications
+- **Mark as Read** - Individual or bulk mark all as read
+- **Auto-navigation** - Click notification to go to related ticket/form
+- **Real-time polling** - Checks for new notifications every 30 seconds
+
+#### Notification Types:
+- `sla_breach` - Ticket exceeded resolution time (red warning icon)
+- `escalation` - Ticket escalated to department director (orange icon)
+- `escalation_coo` - Critical escalation to COO (red alert icon)
+- `ticket_update` - Ticket status changed (blue icon)
+- `approval_required` - Needs approval (green checkmark icon)
+
+#### Background SLA Check Job:
+- API: `POST /notifications/run-sla-check`
+- Checks all open tickets against SLA configuration
+- Creates notifications for:
+  - SLA breaches → notifies assigned person
+  - Escalation threshold (X days) → notifies department directors
+  - COO threshold (Y days) → notifies COO and Chairman
+- Prevents duplicate notifications (1 per ticket per 24 hours)
+
+#### APIs Added:
+- `GET /notifications/{employee_id}` - Get notifications
+- `POST /notifications` - Create notification
+- `PUT /notifications/{notification_id}/read` - Mark as read
+- `PUT /notifications/{employee_id}/read-all` - Mark all as read
+- `DELETE /notifications/{notification_id}` - Delete notification
+- `POST /notifications/run-sla-check` - Run SLA check job
+- `GET /notifications/summary/{employee_id}` - Get summary by type
