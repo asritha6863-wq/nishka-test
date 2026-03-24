@@ -185,6 +185,36 @@ export default function HRHubPage() {
     return null;
   }
 
+  // Get contextual header button based on active tab
+  const getHeaderButton = () => {
+    if (!['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '')) {
+      return <View style={{ width: 40 }} />;
+    }
+
+    switch (activeTab) {
+      case 'employees':
+        return (
+          <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
+            <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
+          </TouchableOpacity>
+        );
+      case 'departments':
+        return (
+          <TouchableOpacity onPress={() => router.push('/hr/departments')} style={styles.addButton}>
+            <Ionicons name="add-circle-outline" size={22} color={Colors.primary} />
+          </TouchableOpacity>
+        );
+      case 'forms':
+        return (
+          <TouchableOpacity onPress={() => router.push('/hr/create-form')} style={styles.addButton}>
+            <Ionicons name="document-text-outline" size={22} color={Colors.primary} />
+          </TouchableOpacity>
+        );
+      default:
+        return <View style={{ width: 40 }} />;
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
@@ -193,13 +223,7 @@ export default function HRHubPage() {
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>HR & Team</Text>
-        {['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '') ? (
-          <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
-            <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
-          </TouchableOpacity>
-        ) : (
-          <View style={{ width: 40 }} />
-        )}
+        {getHeaderButton()}
       </View>
 
       {/* Sub-tabs */}
