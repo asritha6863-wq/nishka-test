@@ -9093,130 +9093,59 @@ async def serve_portal():
 
 # Ticket Categories and Types
 TICKET_CATEGORIES = {
-    "pos_billing": {
-        "name": "POS & Billing",
-        "icon": "card-outline",
-        "color": "#E91E63",
-        "types": [
-            {"code": "POS001", "name": "POS not starting", "priority": "critical", "sla_hours": 2},
-            {"code": "POS002", "name": "Invoice printing error", "priority": "high", "sla_hours": 6},
-            {"code": "POS003", "name": "Invoice editing request", "priority": "medium", "sla_hours": 24},
-            {"code": "POS004", "name": "Barcode scanning failure", "priority": "high", "sla_hours": 6},
-            {"code": "POS005", "name": "Cash drawer issue", "priority": "high", "sla_hours": 6},
-            {"code": "POS006", "name": "POS login issue", "priority": "high", "sla_hours": 6},
-            {"code": "POS007", "name": "POS slowdown", "priority": "medium", "sla_hours": 24},
-            {"code": "POS008", "name": "Payment terminal error", "priority": "critical", "sla_hours": 2},
-            {"code": "POS009", "name": "Card payment failure", "priority": "critical", "sla_hours": 2},
-            {"code": "POS010", "name": "Receipt not printing", "priority": "high", "sla_hours": 6},
-            {"code": "POS999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
-        ]
-    },
-    "hardware": {
-        "name": "Hardware",
+    "it_hardware": {
+        "name": "IT & Hardware",
         "icon": "hardware-chip-outline",
-        "color": "#FF9800",
-        "types": [
-            {"code": "HW001", "name": "Printer failure", "priority": "high", "sla_hours": 6},
-            {"code": "HW002", "name": "Scanner failure", "priority": "high", "sla_hours": 6},
-            {"code": "HW003", "name": "Weighing scale not responding", "priority": "high", "sla_hours": 6},
-            {"code": "HW004", "name": "Cash counter display issue", "priority": "medium", "sla_hours": 24},
-            {"code": "HW005", "name": "CCTV offline", "priority": "critical", "sla_hours": 2},
-            {"code": "HW006", "name": "Biometric machine error", "priority": "medium", "sla_hours": 24},
-            {"code": "HW007", "name": "Router/Network device issue", "priority": "critical", "sla_hours": 2},
-            {"code": "HW008", "name": "UPS/Power backup failure", "priority": "high", "sla_hours": 6},
-            {"code": "HW009", "name": "Monitor display issue", "priority": "medium", "sla_hours": 24},
-            {"code": "HW010", "name": "Keyboard/Mouse not working", "priority": "low", "sla_hours": 48},
-            {"code": "HW999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
-        ]
-    },
-    "software": {
-        "name": "Software & ERP",
-        "icon": "code-outline",
         "color": "#2196F3",
+        "description": "POS, Printers, Network, Computers, CCTV, ERP, Software issues",
+        "routes_to": "it",
         "types": [
-            {"code": "SW001", "name": "ERP login issue", "priority": "high", "sla_hours": 6},
-            {"code": "SW002", "name": "Stock mismatch in system", "priority": "high", "sla_hours": 6},
-            {"code": "SW003", "name": "Purchase entry error", "priority": "medium", "sla_hours": 24},
-            {"code": "SW004", "name": "Gold rate update issue", "priority": "high", "sla_hours": 6},
-            {"code": "SW005", "name": "Discount configuration issue", "priority": "medium", "sla_hours": 24},
-            {"code": "SW006", "name": "Report generation error", "priority": "medium", "sla_hours": 24},
-            {"code": "SW007", "name": "User account locked", "priority": "high", "sla_hours": 6},
-            {"code": "SW008", "name": "Permission/Access issue", "priority": "medium", "sla_hours": 24},
-            {"code": "SW009", "name": "Data sync failure", "priority": "high", "sla_hours": 6},
-            {"code": "SW010", "name": "Software update required", "priority": "low", "sla_hours": 48},
-            {"code": "SW999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
-        ]
-    },
-    "inventory": {
-        "name": "Inventory",
-        "icon": "cube-outline",
-        "color": "#4CAF50",
-        "types": [
-            {"code": "INV001", "name": "Stock correction request", "priority": "medium", "sla_hours": 24},
-            {"code": "INV002", "name": "Item tagging issue", "priority": "medium", "sla_hours": 24},
-            {"code": "INV003", "name": "Barcode label request", "priority": "low", "sla_hours": 48},
-            {"code": "INV004", "name": "Transfer mismatch", "priority": "high", "sla_hours": 6},
-            {"code": "INV005", "name": "Physical stock discrepancy", "priority": "high", "sla_hours": 6},
-            {"code": "INV006", "name": "Item not found in system", "priority": "medium", "sla_hours": 24},
-            {"code": "INV007", "name": "Duplicate item entry", "priority": "medium", "sla_hours": 24},
-            {"code": "INV008", "name": "Category mapping error", "priority": "low", "sla_hours": 48},
-            {"code": "INV999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
-        ]
-    },
-    "finance": {
-        "name": "Finance & Compliance",
-        "icon": "cash-outline",
-        "color": "#9C27B0",
-        "types": [
-            {"code": "FIN001", "name": "VAT invoice correction", "priority": "high", "sla_hours": 6},
-            {"code": "FIN002", "name": "Credit note request", "priority": "medium", "sla_hours": 24},
-            {"code": "FIN003", "name": "Audit data request", "priority": "medium", "sla_hours": 24},
-            {"code": "FIN004", "name": "GST export issue", "priority": "high", "sla_hours": 6},
-            {"code": "FIN005", "name": "Payment gateway issue", "priority": "critical", "sla_hours": 2},
-            {"code": "FIN006", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
-            {"code": "FIN007", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
-            {"code": "FIN008", "name": "Financial report discrepancy", "priority": "medium", "sla_hours": 24},
-            {"code": "FIN999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+            {"code": "ITH001", "name": "POS not starting", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH002", "name": "POS login/slowdown issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH003", "name": "Invoice/Receipt printing error", "priority": "high", "sla_hours": 6},
+            {"code": "ITH004", "name": "Barcode scanner failure", "priority": "high", "sla_hours": 6},
+            {"code": "ITH005", "name": "Payment terminal/Card error", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH006", "name": "Printer/Scanner hardware issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH007", "name": "CCTV offline", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH008", "name": "Network/Internet down", "priority": "critical", "sla_hours": 2},
+            {"code": "ITH009", "name": "Computer/Laptop issue", "priority": "medium", "sla_hours": 24},
+            {"code": "ITH010", "name": "ERP login/access issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH011", "name": "Software installation/update", "priority": "low", "sla_hours": 48},
+            {"code": "ITH012", "name": "Email/Communication issue", "priority": "medium", "sla_hours": 24},
+            {"code": "ITH013", "name": "Password reset/Account setup", "priority": "high", "sla_hours": 6},
+            {"code": "ITH014", "name": "Data sync/backup issue", "priority": "high", "sla_hours": 6},
+            {"code": "ITH015", "name": "Report generation error", "priority": "medium", "sla_hours": 24},
+            {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "operations": {
         "name": "Store Operations",
         "icon": "storefront-outline",
-        "color": "#795548",
+        "color": "#4CAF50",
+        "description": "Inventory, Stock, Display, AC, Security, Facility issues",
+        "routes_to": "operations",
         "types": [
-            {"code": "OPS001", "name": "Display light not working", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS002", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS003", "name": "Store internet down", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS004", "name": "Staff device setup", "priority": "low", "sla_hours": 48},
-            {"code": "OPS005", "name": "New POS setup request", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS006", "name": "Branch network installation", "priority": "high", "sla_hours": 6},
-            {"code": "OPS007", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS008", "name": "Telephone/Intercom issue", "priority": "low", "sla_hours": 48},
+            {"code": "OPS001", "name": "Stock correction request", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS002", "name": "Item tagging/Barcode issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS003", "name": "Transfer mismatch", "priority": "high", "sla_hours": 6},
+            {"code": "OPS004", "name": "Physical stock discrepancy", "priority": "high", "sla_hours": 6},
+            {"code": "OPS005", "name": "Item not found in system", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS006", "name": "Display/Lighting issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS007", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS008", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
             {"code": "OPS009", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS010", "name": "Fire alarm system issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+            {"code": "OPS010", "name": "Fire alarm issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS011", "name": "Weighing scale issue", "priority": "high", "sla_hours": 6},
+            {"code": "OPS012", "name": "Biometric machine issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS999", "name": "Other operations issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
-    "it_support": {
-        "name": "IT Support",
-        "icon": "desktop-classic",
-        "color": "#00BCD4",
-        "types": [
-            {"code": "IT001", "name": "Email issue", "priority": "medium", "sla_hours": 24},
-            {"code": "IT002", "name": "Password reset", "priority": "high", "sla_hours": 6},
-            {"code": "IT003", "name": "New user account setup", "priority": "medium", "sla_hours": 24},
-            {"code": "IT004", "name": "Software installation", "priority": "low", "sla_hours": 48},
-            {"code": "IT005", "name": "VPN/Remote access issue", "priority": "high", "sla_hours": 6},
-            {"code": "IT006", "name": "Laptop/Desktop issue", "priority": "medium", "sla_hours": 24},
-            {"code": "IT007", "name": "Data backup/recovery", "priority": "high", "sla_hours": 6},
-            {"code": "IT008", "name": "WhatsApp/Communication app", "priority": "medium", "sla_hours": 24},
-            {"code": "IT999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
-        ]
-    },
-    "hr": {
+    "hr_admin": {
         "name": "HR & Admin",
-        "icon": "account-group-outline",
+        "icon": "people-outline",
         "color": "#E91E63",
+        "description": "Leave, Salary, Documents, Insurance, Training, Grievances",
+        "routes_to": "hr",
         "types": [
             {"code": "HR001", "name": "Leave application issue", "priority": "medium", "sla_hours": 24},
             {"code": "HR002", "name": "Salary/Payslip query", "priority": "high", "sla_hours": 6},
@@ -9226,35 +9155,39 @@ TICKET_CATEGORIES = {
             {"code": "HR006", "name": "Visa/Labor card query", "priority": "high", "sla_hours": 6},
             {"code": "HR007", "name": "Training request", "priority": "low", "sla_hours": 48},
             {"code": "HR008", "name": "Grievance/Complaint", "priority": "high", "sla_hours": 6},
-            {"code": "HR999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+            {"code": "HR999", "name": "Other HR issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
-    "marketing": {
-        "name": "Marketing",
-        "icon": "bullhorn-outline",
-        "color": "#FF5722",
+    "finance": {
+        "name": "Finance",
+        "icon": "cash-outline",
+        "color": "#9C27B0",
+        "description": "VAT, Invoices, Credit notes, Payments, Bank issues",
+        "routes_to": "finance",
         "types": [
-            {"code": "MKT001", "name": "Social media content request", "priority": "medium", "sla_hours": 24},
-            {"code": "MKT002", "name": "Promotion/Offer setup", "priority": "high", "sla_hours": 6},
-            {"code": "MKT003", "name": "Signage/Banner request", "priority": "medium", "sla_hours": 24},
-            {"code": "MKT004", "name": "Customer feedback/Review", "priority": "medium", "sla_hours": 24},
-            {"code": "MKT005", "name": "Website update request", "priority": "medium", "sla_hours": 24},
-            {"code": "MKT006", "name": "Catalogue/Brochure request", "priority": "low", "sla_hours": 48},
-            {"code": "MKT007", "name": "Event/Campaign support", "priority": "high", "sla_hours": 6},
-            {"code": "MKT999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+            {"code": "FIN001", "name": "VAT invoice correction", "priority": "high", "sla_hours": 6},
+            {"code": "FIN002", "name": "Credit note request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN003", "name": "Invoice editing request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN004", "name": "Payment gateway issue", "priority": "critical", "sla_hours": 2},
+            {"code": "FIN005", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN006", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
+            {"code": "FIN007", "name": "Audit data request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN999", "name": "Other finance issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "general": {
         "name": "General",
         "icon": "help-circle-outline",
         "color": "#607D8B",
+        "description": "Marketing, Events, Customer feedback, Other requests",
+        "routes_to": "general",
         "types": [
-            {"code": "GEN001", "name": "General inquiry", "priority": "low", "sla_hours": 48},
-            {"code": "GEN002", "name": "Suggestion/Feedback", "priority": "low", "sla_hours": 48},
-            {"code": "GEN003", "name": "Inter-department request", "priority": "medium", "sla_hours": 24},
-            {"code": "GEN004", "name": "Facility/Maintenance", "priority": "medium", "sla_hours": 24},
-            {"code": "GEN005", "name": "Stationery/Supplies request", "priority": "low", "sla_hours": 48},
-            {"code": "GEN999", "name": "Other (specify in description)", "priority": "medium", "sla_hours": 24}
+            {"code": "GEN001", "name": "Marketing/Promotion request", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN002", "name": "Customer feedback/complaint", "priority": "high", "sla_hours": 6},
+            {"code": "GEN003", "name": "Event/Campaign support", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN004", "name": "Signage/Banner request", "priority": "low", "sla_hours": 48},
+            {"code": "GEN005", "name": "Website/Social media update", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN999", "name": "Other request (specify)", "priority": "medium", "sla_hours": 24}
         ]
     }
 }
@@ -9269,15 +9202,10 @@ TICKET_PRIORITIES = {
 
 # Department routing based on ticket category
 TICKET_DEPARTMENT_ROUTING = {
-    "pos_billing": "IT Department",
-    "hardware": "IT Department",
-    "software": "IT Department",
-    "it_support": "IT Department",
-    "inventory": "Inventory Department",
-    "finance": "Finance Department",
+    "it_hardware": "IT Department",
     "operations": "Operations Department",
-    "hr": "HR Department",
-    "marketing": "Marketing Department",
+    "hr_admin": "HR Department",
+    "finance": "Finance Department",
     "general": "General Support",
 }
 
@@ -9522,6 +9450,38 @@ async def get_ticket(ticket_id: str):
     activity = await db.ticket_activity.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
     
     return {"ticket": ticket, "comments": comments, "activity": activity}
+
+@api_router.get("/tickets/tab-counts/{employee_id}")
+async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
+    """Get counts for each ticket tab for badge display"""
+    counts = {}
+    
+    # My Tickets - tickets created by user or assigned to user
+    my_query = {"$or": [
+        {"created_by": employee_id},
+        {"assigned_to": employee_id}
+    ]}
+    # Count only open/active tickets
+    my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
+    counts["my-tickets"] = await db.tickets.count_documents(my_query)
+    
+    # Pending Approval - for directors/managers
+    if role in ["director", "coo", "chairman", "superadmin"]:
+        counts["pending"] = await db.tickets.count_documents({"status": "pending_approval"})
+    
+    # IT Queue - approved tickets waiting for IT
+    if role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
+        counts["it-queue"] = await db.tickets.count_documents({
+            "status": {"$in": ["approved", "assigned", "in_progress"]}
+        })
+    
+    # All Tickets - total open tickets
+    if role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
+        counts["all"] = await db.tickets.count_documents({
+            "status": {"$nin": ["closed", "resolved", "rejected"]}
+        })
+    
+    return counts
 
 @api_router.post("/tickets/{ticket_id}/approve")
 async def approve_ticket(ticket_id: str, approved_by: str = ""):

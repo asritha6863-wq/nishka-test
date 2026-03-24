@@ -78,6 +78,7 @@ export default function TicketsHubPage() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [categories, setCategories] = useState<any>({});
+  const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   
   // Create ticket modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -103,6 +104,14 @@ export default function TicketsHubPage() {
       if (Object.keys(categories).length === 0) {
         const catRes = await api.get('/ticket-categories');
         setCategories(catRes.data);
+      }
+      
+      // Load tab counts for badges
+      try {
+        const countsRes = await api.get(`/tickets/tab-counts/${user?.employee_id}?role=${user?.role}`);
+        setTabCounts(countsRes.data);
+      } catch (e) {
+        console.log('Tab counts not available');
       }
       
       let ticketData: Ticket[] = [];
@@ -301,26 +310,36 @@ export default function TicketsHubPage() {
         </TouchableOpacity>
       </View>
 
-      {/* Sub-tabs */}
+      {/* Sub-tabs with counts */}
       <View style={styles.tabContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
-          {visibleTabs.map((tab) => (
-            <TouchableOpacity
-              key={tab.key}
-              style={[styles.tab, activeTab === tab.key && styles.tabActive]}
-              onPress={() => setActiveTab(tab.key)}
-              data-testid={`ticket-tab-${tab.key}`}
-            >
-              <Ionicons 
-                name={tab.icon as any} 
-                size={18} 
-                color={activeTab === tab.key ? '#fff' : Colors.textSecondary} 
-              />
-              <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
+          {visibleTabs.map((tab) => {
+            const count = tabCounts[tab.key] || 0;
+            return (
+              <TouchableOpacity
+                key={tab.key}
+                style={[styles.tab, activeTab === tab.key && styles.tabActive]}
+                onPress={() => setActiveTab(tab.key)}
+                data-testid={`ticket-tab-${tab.key}`}
+              >
+                <Ionicons 
+                  name={tab.icon as any} 
+                  size={18} 
+                  color={activeTab === tab.key ? '#fff' : Colors.textSecondary} 
+                />
+                <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
+                  {tab.label}
+                </Text>
+                {count > 0 && (
+                  <View style={[styles.tabBadge, activeTab === tab.key && styles.tabBadgeActive]}>
+                    <Text style={[styles.tabBadgeText, activeTab === tab.key && styles.tabBadgeTextActive]}>
+                      {count > 99 ? '99+' : count}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
         </ScrollView>
       </View>
 
@@ -426,6 +445,26 @@ const styles = StyleSheet.create({
   },
   tabTextActive: {
     color: '#fff',
+  },
+  tabBadge: {
+    backgroundColor: Colors.primary,
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 4,
+  },
+  tabBadgeActive: {
+    backgroundColor: '#fff',
+  },
+  tabBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  tabBadgeTextActive: {
+    color: Colors.primary,
   },
   content: {
     flex: 1,
