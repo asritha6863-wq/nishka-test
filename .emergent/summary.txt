@@ -1,124 +1,127 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, a multi-tier assessment workflow, role-based dashboards, scheme incentive tracking, and an administrative Web Portal.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, a multi-tier assessment workflow, role-based dashboards, scheme incentive tracking, an administrative Web Portal, and a comprehensive Helpdesk/Ticketing system with SLA tracking, department routing, and automated notifications.
 
 **User's preferred language**: English
 *(INSTRUCT next agent to respond in the user's preferred language only)*
 
 **what currently exists?** 
-A full-stack React Native Web (Expo) / FastAPI / MongoDB platform. Features include multi-tier assessment forms with approval workflows, real-time backend RBAC, employee management, and form score tracking. The system recently added weighted scoring for final assessments, strict edit-locks on published forms, scrollable/searchable UI filters, and a separate HTML-based Web Admin Portal () for bulk management. 
+A full-stack React Native Web (Expo) / FastAPI / MongoDB platform. Core features include multi-tier assessment forms, HR management, automated scoring, and a Web Admin Portal. The application recently gained a heavily upgraded Helpdesk module with 9 distinct categories, department-based routing, SLA configuration UI, automated background notification generation, and auto-store selection for employees. 
 
 **Last working item**:
-- **Last item agent was working**: Adding Login and Role-Based Access Control (RBAC) to the static Web Admin Portal (). The user requested that this portal be strictly restricted to HR, Super Admin, COO, and IT roles. 
-- **Status**: IN PROGRESS (The agent added the HTML/JS login UI and role verification logic to the file, but the session ended before any testing could be performed).
+- **Last item agent was working**: Implementing the Store Confirmation Workflow UI in the frontend (). The agent successfully added the  status to the backend. In the frontend, the agent was updating the  function and adding a Reject Resolution modal so store employees can either confirm or reject an IT resolution before the ticket is officially closed.
+- **Status**: IN PROGRESS (The agent executed a  to add the reject modal and buttons, but the session ended before testing).
 - **Agent Testing Done**: N
-- **Which testing method agent to use?**: Manual testing by screenshot tool or browser interaction. (Navigate to , attempt to log in as  to ensure rejection, and as  or  to ensure access).
+- **Which testing method agent to use?**: Manual testing by screenshot tool. (Navigate to a ticket that is in  status and verify the Confirm Resolution and Reject buttons render and function correctly).
 - **User Testing Done**: N
 
 **All Pending/In progress Issue list**: 
-  - **Issue 1: Web Portal Auth & Security Verification (P0)**
-     - **Attempted fixes**: Added JS fetch logic in  to authenticate via  and verify user roles.
-     - **Next debug checklist**: Test the  file via the browser. Ensure the login function successfully retrieves a token, stores it, and correctly grants/denies access based on the user's role.
-     - **Why fix this issue and what will be achieved with the fix?**: Highly critical security request from the user to prevent standard employees/managers from accessing bulk data and reports via the web portal.
+  - **Issue 1: Store Confirmation UI Completion (P0)**
+     - **Attempted fixes**: Added state for Reject modal, updated , and modified  in .
+     - **Next debug checklist**: 
+       1. Verify  has no syntax errors from the last .
+       2. Log in as a Store Employee, create a ticket.
+       3. Log in as IT, resolve the ticket (moves to ).
+       4. Log in as Store Employee, check if Confirm/Reject buttons appear and the Reject modal works.
+     - **Why fix this issue and what will be achieved with the fix?**: Completes the user's requested workflow where IT cannot unilaterally close tickets without store verification.
      - **Status**: IN PROGRESS
      - **Is recurring issue?**: N
-     - **Should Test frontend/backend/both after fix?**: Frontend (Screenshot tool navigating the portal).
+     - **Should Test frontend/backend/both after fix?**: Frontend
      - **Blocked on other issue**: None
 
 **In progress Task List**:
   - **Task 1: Modularize  (Phase 2)**
-     - **Where to resume**: Extract the API endpoints out of the 10,000+ line  into a  directory. Pydantic models are already in .
-     - **What will be achieved with this?**: Resolves massive technical debt and makes the backend maintainable.
+     - **Where to resume**: Extract the API endpoints out of the 10,700+ line  into a  directory.
+     - **What will be achieved with this?**: Resolves critical technical debt and makes the backend maintainable.
      - **Status**: NOT STARTED (Carried over from previous sessions).
      - **Should Test frontend/backend/both after fix?**: Both (Full Regression required).
      - **Blocked on something**: None.
 
 **Upcoming and Future Tasks**:
-  - **P1: Admin UI for Score Weights**: The backend API for managing weighted scores () is complete, but it needs a visual UI in the Admin panel so users can adjust weights without using the backend.
+  - **P1: Run Testing Agent on Helpdesk Changes**: The entire Helpdesk, SLA, and Notifications logic was built in the latter half of the session and needs a full  regression run.
+  - **P1: Admin UI for Score Weights**: Needs a visual UI in the Admin panel so users can adjust weighted averages for performance forms.
   - **P2: HRMS Expansion**: Build out the Attendance and Leave management modules.
-  - **P2: Helpdesk Department-Specific Views**: Add UI tabs for IT/HR/Finance queues in the Helpdesk module.
-  *Note: The previously planned Document OCR Upload task was explicitly CANCELLED by the user. Do not implement it.*
 
 **Completed work in this session**:
-- **Review Form Bug Fixes (DONE)**: Fixed UI flex-wrap overflow for custom choices, made previous reviewer comments visible, and fixed routing logic so forms go to  if  is null. Verified by testing agent.
-- **Score Dashboard Overhaul (DONE)**: Replaced mock target APIs with actual form response data (). Converted horizontal chip filters into vertical, scrollable dropdowns. Added an Employee dropdown with a text search bar.
-- **Form Responses View (DONE)**: HR can now view read-only lists of individual form responses without being pushed into the Review Assessment screen.
-- **Weighted Score Logic (DONE)**: Implemented Option B (Weighted Average) for final score calculations (e.g., 20% Self, 30% Manager, 50% Director). Added backend configurable settings for these weights.
-- **Form Edit Locking (DONE)**: Added strict frontend and backend protections preventing the editing of any published form that has existing responses.
-- **Roles & Permissions UI (DONE)**: Added a Roles & Permissions visibility matrix tab to the HR & Team hub.
+- **Web Admin Portal Auth (DONE)**: Fully secured  with token verification and role restriction.
+- **Department Employee Counts (DONE)**: Linked departments to employees so counts > 0 render accurately in the HR hub.
+- **Quarterly Performance Reviews (DONE)**: Renamed from Qualitative reviews, fixed form creation API ( and  payloads), and fixed UI rendering filters.
+- **Contextual HR Hub Buttons (DONE)**: Add Employee button now dynamically changes to Add Department based on the active tab.
+- **Helpdesk Overhaul (DONE)**: Consolidated into 9 specific categories, added tab badge counts, set Dashboard as default tab, and implemented locked auto-store selection for employees.
+- **SLA Settings & Escalation (DONE)**: Added  UI, backend models, and specific department-head routing for escalations.
+- **Background Notification System (DONE)**: Created a background task in  to check SLA breaches and generate notifications. Added  to the top navigation.
 
 **Earlier issues found/mentioned but not fixed**:
-   - **Issue 1**: User viewing production caches instead of Preview changes.
-     - **Debug checklist**: User frequently complains that buttons/UI haven't updated because they view their Render production URL ().
-     - **Why to solve**: Reduces user frustration.
-     - **Should Test frontend/backend/both after fix**: NA
-     - **Is recurring issue?**: Y. Consistently remind the user to click Save to Github to deploy to production, or explicitly guide them to the Preview URL.
+  - None strictly pending, but pay close attention to Expo Caching (see below).
 
 **Known issue recurrence from previous fork**:
-  - **Issue recurrence in previous fork**: Metro Bundler / Frontend Caching issues.
-  - **Recurrence count**: High.
-  - **Status**: RESOLVED (Agent used  and cleared caches successfully during the session).
+  - **Issue recurrence in previous fork**: 
+    1. **Metro Bundler Caching (Very High Recurrence)**: The agent repeatedly encountered frontend bugs where code changes did not reflect in the UI. **Fix:** Frequently use [08:29:43] Starting project at /app/frontend or restart the supervisor expo process when UI changes don't appear.
+    2. **Default vs Named Imports**: Components were failing because  was used instead of . Be careful with imports.
+  - **Status**: RESOLVED locally, but highly likely to recur during development.
 
 **Code Architecture**:
 
 
 **Key Technical Concepts**:
 - Frontend: React Native (Expo Web), Zustand state management.
-- Backend: FastAPI, Pydantic models.
-- Database: MongoDB (Motor async driver).
-- Authentication: JWT tokens. Web portal auth relies on vanilla JS fetch API appending the Bearer token.
-- RBAC Workflow: Core functionality depends heavily on backend  enforcement.
+- Backend: FastAPI, Pydantic models. Background task loop for SLA/Escalation checks.
+- Authentication/RBAC: Deeply integrated across all ticket routing and approvals.
 
 **key DB schema**:
   - : 
-  - : Handles global configurations, such as the newly added .
+  - : Tracks workflow logs.
+  - : 
+  - : Holds SLA priorities, response/resolution hours, and escalation rules.
 
-**changes in tech stack**: None.
+**changes in tech stack**: 
+- Added an async background task loop in FastAPI () to periodically check and create notification documents.
 
 **All files of reference**:
-1.  (Requires immediate testing for the newly implemented login/RBAC system).
-2.  (Contains the new scoring endpoints and the web portal serving route).
-3.  (Contains the newly implemented dropdowns and search filters).
+1.  (Currently being edited for Store Confirmation).
+2.  (Contains the new SLA background task and Ticket endpoints).
+3.  (New component).
 
 **Areas that need refactoring**: 
--  MUST have its routes extracted. It is bloated.
+-  MUST have its routes extracted. It is unmanageably large.
 
 **key api endpoints**:
--  (Serves the Web Admin HTML portal).
--  (Fetches actual completed assessment scores).
--  (Configures the weighted average math).
+-  (Sets status to ).
+-  (Store user confirms fix, sets to ).
+-  (Store user rejects fix, sets back to ).
 
 **Critical Info for New Agent**: 
-- **User Tone:** The user gets highly frustrated if bugs regress or if they perceive credits are being wasted. Verify your changes thoroughly before confirming completion.
-- **Document OCR Upload is CANCELLED:** The user explicitly requested to drop this feature for the next 3 months. Remove it from your immediate plans.
-- **Data Integrity:** Published forms with >0 responses are strictly locked from editing to prevent array corruption. Maintain this logic.
-- **Deployment Confusion:** If the user shares screenshots missing your changes, they are likely looking at their Render production app. Advise them to use Save to Github to push changes.
+- **User Specifics**: The user has highly specific routing needs. For Helpdesk, an employee creates a ticket -> Director approves -> routes to specific Department Head (e.g., IT) -> IT resolves -> routes back to Store Employee for Confirmation -> Closed. 
+- **Production vs Preview**: The user frequently views their live Render deployment and gets confused when preview changes aren't there. Remind them gently about the environments if they post screenshots missing your changes.
+- **Expo Tunnel**: The Ngrok tunnel frequently fails or times out. Use expo: ERROR (not running)
+expo: started to fix it.
 
 **documents and test reports created in this job**:
-- 
+-  (Passed for Quarterly Reviews, but Helpdesk has NOT been run through testing agent yet).
 - 
 
 **Last 10 User Messages and any pending HUMAN messages**:
-1. User complained that the Store filter in Form Scores was horizontal while others were vertical. (Resolved).
-2. User noted they couldn't scroll past March in the Month dropdown. (Resolved - added ScrollView).
-3. User reported missing back buttons on some screens and UI overflow on View Details. (Resolved).
-4. User requested the Store dropdown to collapse and only show the selected value. (Resolved).
-5. User asked how the Final Score is calculated across Employee/Manager/Director. (Resolved - Agent implemented a configurable Weighted Average logic based on user's choice).
-6. User noticed Published forms with responses could still be edited. (Resolved - Agent added strict UI and Backend edit-locks).
-7. User uploaded a video showing the Edit button still existing (User was viewing production cache), and requested an Employee dropdown filter with a search bar. (Resolved - Search added).
-8. User asked how to view/determine user permissions. (Resolved - Agent added Roles & Permissions matrix to the HR Hub).
-9. **LATEST**: User uploaded a screenshot of the Web Admin Portal (), asked its purpose, and stated it MUST be restricted to HR, HACOMS (COO), Super Admin, and IT roles only. (STATUS: P0 IN PROGRESS - Agent implemented HTML login, but session ended before testing).
+1. User asked for the location of the Consolidated Report (Agent showed Annual Summary).
+2. User corrected agent that they wanted Helpdesk worked on next.
+3. User asked for explanation of Annual Summary data and requested contextual Add Employee vs Add Department buttons.
+4. User requested: Badge counts on Ticket tabs, centralized ticket numbering, and simplification of ticket categories.
+5. User detailed the ticket routing flow (Employee -> Director -> Specific Department).
+6. User asked to move Helpdesk Dashboard to the first tab, and to auto-select/hide the store dropdown for employees.
+7. User refined the requested ticket categories into 8 specific buckets (IT, Ops, Inventory, HR, Finance, Marketing, Investment, General).
+8. User asked what SLA Breached means and explained the desired Store Confirmation flow & Escalation settings.
+9. User asked to add a 9th category for Maintenance.
+10. User clarified that escalations should go to respective department heads, not all directors, and asked to build the Store Confirmation UI buttons. (STATUS: IN PROGRESS).
 
 **Project Health Check**:
-- **Broken**:  UI might be in an untested state after the injection of the vanilla JS login code.
+- **Broken**: Potential incomplete  syntax in . Needs immediate verification.
 - **Mocked**: None.
 
 **3rd Party Integrations**: 
-- None actively running.
+- None.
 
 **Testing status**:
-  - Testing agent used after significant changes: YES (iteration_35.json used for Review Form bug fixes).
+  - Testing agent used after significant changes: YES (iteration_36.json used for Quarterly Reviews, but **NOT YET** for Helpdesk/SLA/Notifications).
   - Troubleshoot agent used after agent stuck in loop: NO.
   - Test files created: None.
-  - Known regressions: None currently known, but Web Portal auth is untested.
+  - Known regressions: None currently known.
 
 **Credentials to test flow**:
 Use  as username and  as password for: 
@@ -130,4 +133,4 @@ Use  as username and  as password for:
 -  (Employee)
 
 **What agent forgot to execute**:
-The agent wrote the HTML and JavaScript for the Web Admin Portal () login overlay and role restrictions, but the session ended before the agent could verify if the static HTML page successfully connects to the FastAPI backend, retrieves the token, and correctly routes users based on their roles.</analysis>
+The agent implemented massive logic changes for Helpdesk routing, SLA tracking, and Notifications, but did not call the  to run regression tests on these specific backend features. Ensure  is complete, manually test the Reject modal, and then highly consider running the testing agent on the Helpdesk flow.</analysis>

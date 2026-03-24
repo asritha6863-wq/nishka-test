@@ -33,6 +33,7 @@ const STATUS_COLORS: Record<string, string> = {
   assigned: '#3B82F6',
   in_progress: '#8B5CF6',
   waiting_user: '#F59E0B',
+  pending_confirmation: '#F97316',
   resolved: '#22C55E',
   closed: '#6B7280',
   escalated: '#EF4444',
@@ -46,6 +47,7 @@ const STATUS_LABELS: Record<string, string> = {
   assigned: 'Assigned',
   in_progress: 'In Progress',
   waiting_user: 'Waiting on User',
+  pending_confirmation: 'Awaiting Store Confirmation',
   resolved: 'Resolved',
   closed: 'Closed',
   escalated: 'Escalated',
@@ -134,6 +136,7 @@ export default function TicketDetailPage() {
   const [showResolveModal, setShowResolveModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [showRejectResolutionModal, setShowRejectResolutionModal] = useState(false);
   
   // Form state
   const [newComment, setNewComment] = useState('');
@@ -141,6 +144,7 @@ export default function TicketDetailPage() {
   const [resolution, setResolution] = useState('');
   const [rootCause, setRootCause] = useState('');
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectionReason, setRejectionReason] = useState('');
   const [feedback, setFeedback] = useState('');
   const [rating, setRating] = useState(5);
   const [engineers, setEngineers] = useState<any[]>([]);
@@ -288,13 +292,32 @@ export default function TicketDetailPage() {
         feedback,
         rating
       });
-      Alert.alert('Success', 'Resolution confirmed');
+      Alert.alert('Success', 'Resolution confirmed. Ticket closed.');
       setShowConfirmModal(false);
       setFeedback('');
       setRating(5);
       loadTicket();
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to confirm resolution');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRejectResolution = async () => {
+    if (!rejectionReason.trim()) {
+      Alert.alert('Error', 'Please provide a reason why the issue is not resolved');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await api.post(`/tickets/${ticket_id}/reject-resolution?rejected_by=${user!.employee_id}&reason=${encodeURIComponent(rejectionReason)}`);
+      Alert.alert('Success', 'Resolution rejected. Ticket reopened for further work.');
+      setShowRejectResolutionModal(false);
+      setRejectionReason('');
+      loadTicket();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to reject resolution');
     } finally {
       setActionLoading(false);
     }
@@ -451,6 +474,34 @@ export default function TicketDetailPage() {
         >
           <Ionicons name="thumbs-up" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Confirm Resolution</Text>
+        </TouchableOpacity>
+      );
+    }
+    
+    // Store Confirmation buttons when pending_confirmation
+    if (ticket.status === 'pending_confirmation' && ticket.created_by === user.employee_id) {
+      buttons.push(
+        <TouchableOpacity
+          key="confirm-fixed"
+          style={[styles.actionButton, styles.confirmButton]}
+          onPress={() => setShowConfirmModal(true)}
+          disabled={actionLoading}
+          data-testid="confirm-fixed-btn"
+        >
+          <Ionicons name="checkmark-circle" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Yes, Issue Fixed</Text>
+        </TouchableOpacity>
+      );
+      buttons.push(
+        <TouchableOpacity
+          key="reject-resolution"
+          style={[styles.actionButton, styles.rejectButton]}
+          onPress={() => setShowRejectResolutionModal(true)}
+          disabled={actionLoading}
+          data-testid="reject-resolution-btn"
+        >
+          <Ionicons name="close-circle" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>No, Still Broken</Text>
         </TouchableOpacity>
       );
     }
