@@ -502,16 +502,27 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button></div></div>';
     
-    html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>#</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Manager</th><th>Actions</th></tr>';
+    html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>#</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
     users.forEach((u,i) => {
       const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
       const color = roleColors[u.role]||'#999';
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'"><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
+      const isActive = u.is_active !== false;
+      const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span></td>';
-      html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td><td style="font-size:12px">'+(u.manager_id||'-')+'</td>';
+      html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
+      html += '<td>'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+'</td>';
       html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
       html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
-      html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#EF4444;color:#fff" onclick="deleteEmployee(\''+u.employee_id+'\')">Delete</button></td></tr>';
+      const isActive = u.is_active !== false;
+      if(currentUser.role === 'superadmin') {
+        if(isActive) {
+          html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';
+        } else {
+          html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" onclick="toggleEmployee(\''+u.employee_id+'\',true)">Enable</button>';
+        }
+      }
+      html += '</td></tr>';
     });
     html += '</table></div></div>';
     html += '<div id="employee-modal-area"></div>';
@@ -681,12 +692,18 @@ async function submitEditEmployee(eid) {
   } catch(e) { alert('Error: '+e.message); }
 }
 
-async function deleteEmployee(eid) {
-  if(!confirm('Delete employee '+eid+'? This will deactivate the account.')) return;
+async function toggleEmployee(eid, enable) {
+  const action = enable ? 'enable' : 'disable';
+  if(!confirm((enable ? 'Enable' : 'Disable')+' employee '+eid+'?'+(enable?'':' They will not be able to login.'))) return;
   try {
-    const res = await fetch(API+'/users/'+eid+'?requested_by='+currentUser.employee_id, {method:'DELETE'});
-    if(res.ok) { alert('Employee deleted'); navigate('users'); }
-    else { const d=await res.json(); alert('Error: '+(d.detail||'Delete failed')); }
+    let res;
+    if(enable) {
+      res = await fetch(API+'/users/'+eid+'/reactivate?requested_by='+currentUser.employee_id, {method:'POST'});
+    } else {
+      res = await fetch(API+'/users/'+eid+'?requested_by='+currentUser.employee_id, {method:'DELETE'});
+    }
+    if(res.ok) { alert('Employee '+(enable?'enabled':'disabled')+'!'); navigate('users'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
   } catch(e) { alert('Error: '+e.message); }
 }
 

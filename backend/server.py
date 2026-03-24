@@ -1460,6 +1460,16 @@ async def login(credentials: UserLogin, request: Request = None):
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
+    # Block deactivated users
+    if user.get("is_active") == False:
+        await log_audit(
+            employee_id=credentials.employee_id,
+            action="login_blocked",
+            details="Account is disabled",
+            ip_address=real_ip,
+        )
+        raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
+    
     user["id"] = str(user["_id"])
     user.pop("_id")
     user.pop("password")
