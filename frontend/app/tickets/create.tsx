@@ -65,6 +65,8 @@ export default function CreateTicketPage() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [compressionQuality, setCompressionQuality] = useState<'high' | 'medium' | 'low'>('medium');
   const [showCompressionOptions, setShowCompressionOptions] = useState(false);
+  const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState('');
 
   // Compression quality mapping
   const compressionValues = {
@@ -329,28 +331,9 @@ export default function CreateTicketPage() {
           message += ` ${failedCount} attachment(s) failed to upload.`;
         }
         
-        Alert.alert(
-          'Ticket Created',
-          message,
-          [
-            {
-              text: 'View Ticket',
-              onPress: () => router.replace(`/tickets/${ticketId}`),
-            },
-            {
-              text: 'Create Another',
-              onPress: () => {
-                setStep(1);
-                setSelectedCategory(null);
-                setSelectedType(null);
-                setTitle('');
-                setDescription('');
-                setDeviceName('');
-                setAttachments([]);
-              },
-            },
-          ]
-        );
+        // Show success state instead of Alert
+        setCreatedTicketId(ticketId);
+        setSuccessMessage(message);
       }
     } catch (error: any) {
       console.error('Ticket creation error:', error);
@@ -409,6 +392,46 @@ export default function CreateTicketPage() {
       </View>
 
       <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 100 }}>
+        {/* Success Screen */}
+        {createdTicketId ? (
+          <View style={styles.stepContent}>
+            <View style={{ alignItems: 'center', paddingVertical: 40 }}>
+              <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: '#10B98120', alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
+                <Ionicons name="checkmark-circle" size={50} color="#10B981" />
+              </View>
+              <Text style={{ fontSize: 22, fontWeight: '700', color: Colors.textPrimary, marginBottom: 8 }}>Ticket Created!</Text>
+              <Text style={{ fontSize: 14, color: Colors.textSecondary, textAlign: 'center', lineHeight: 20, paddingHorizontal: 20 }}>{successMessage}</Text>
+              
+              <View style={{ flexDirection: 'row', gap: 12, marginTop: 30, width: '100%' }}>
+                <TouchableOpacity
+                  style={{ flex: 1, backgroundColor: Colors.primary, paddingVertical: 14, borderRadius: 10, alignItems: 'center' }}
+                  onPress={() => router.replace(`/tickets/${createdTicketId}`)}
+                  data-testid="view-created-ticket-btn"
+                >
+                  <Text style={{ color: '#fff', fontWeight: '600', fontSize: 15 }}>View Ticket</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ flex: 1, backgroundColor: '#F3F4F6', paddingVertical: 14, borderRadius: 10, alignItems: 'center' }}
+                  onPress={() => {
+                    setCreatedTicketId(null);
+                    setSuccessMessage('');
+                    setStep(1);
+                    setSelectedCategory(null);
+                    setSelectedType(null);
+                    setTitle('');
+                    setDescription('');
+                    setDeviceName('');
+                    setAttachments([]);
+                  }}
+                  data-testid="create-another-ticket-btn"
+                >
+                  <Text style={{ color: Colors.textPrimary, fontWeight: '600', fontSize: 15 }}>Create Another</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        ) : (
+        <>
         {/* Step 1: Category Selection */}
         {step === 1 && (
           <View style={styles.stepContent}>
@@ -658,6 +681,8 @@ export default function CreateTicketPage() {
               Your ticket will be sent to the Store Director for approval before being assigned to IT.
             </Text>
           </View>
+        )}
+        </>
         )}
       </ScrollView>
     </SafeAreaView>

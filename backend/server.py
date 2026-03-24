@@ -1436,12 +1436,37 @@ async def get_my_modules(employee_id: str):
             "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]
         }
     
-    # Check for custom permissions
+    # Start with module permissions (true/false visibility)
     permission = await db.module_permissions.find_one({"role": role})
     if permission:
-        modules = permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+        modules = dict(permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})))
     else:
-        modules = DEFAULT_MODULE_PERMISSIONS.get(role, {})
+        modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+    
+    # Also check RBAC permissions - if a module has no "view" in RBAC, hide it
+    rbac_saved = await db.rbac_permissions.find_one({"role": role})
+    if rbac_saved and rbac_saved.get("permissions"):
+        rbac_perms = rbac_saved["permissions"]
+        # Map RBAC keys to module keys
+        rbac_to_module = {
+            "forms": "forms",
+            "employees": "hr_team",
+            "attendance": "attendance",
+            "sales_dashboard": "sales",
+            "scheme_incentives": "incentives",
+            "sop": "sop",
+            "helpdesk": "tickets",
+            "appraisals": "appraisals",
+        }
+        for rbac_key, module_key in rbac_to_module.items():
+            if rbac_key in rbac_perms:
+                actions = rbac_perms[rbac_key]
+                # If no actions or "view" not in actions, hide the module
+                if not actions or "view" not in actions:
+                    modules[module_key] = False
+            else:
+                # Module not in RBAC at all = no access
+                modules[module_key] = False
     
     return {
         "employee_id": employee_id,
