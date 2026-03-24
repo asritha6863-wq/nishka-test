@@ -151,7 +151,7 @@ tr:hover{background:#FDF5F7}
   <div class="nav-item active" onclick="navigate('dashboard')">Dashboard</div>
   <div class="nav-item" onclick="navigate('upload')">Data Upload</div>
   <div class="nav-item" onclick="navigate('reports')">Reports & Download</div>
-  <div class="nav-item" onclick="navigate('users')">App User List</div>
+  <div class="nav-item" onclick="navigate('users')">Employee Management</div>
   <div class="nav-item" onclick="navigate('forms')">Form Management</div>
   <div class="nav-item" onclick="navigate('scores')">Score Dashboard</div>
   <div class="nav-item" onclick="navigate('store-ranking')">Store Ranking</div>
@@ -294,7 +294,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'App User List',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','audit-log':'Audit Log'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','audit-log':'Audit Log'};
   return titles[page] || page;
 }
 
@@ -538,14 +538,123 @@ async function viewEmployee(eid) {
   try {
     const res = await fetch(API+'/users/'+eid);
     const u = await res.json();
-    let info = '=== '+u.name+' ('+u.employee_id+') ===\n\n';
-    info += 'Role: '+u.role+'\nDesignation: '+(u.designation||'-')+'\nDepartment: '+(u.department||'-')+'\nBranch: '+(u.branch_id||'-')+'\nEmail: '+(u.email||'-')+'\n';
-    info += '\n--- Hierarchy ---\nManager: '+(u.manager_id||'-')+'\nDirector: '+(u.director_id||'-')+'\nHOD: '+(u.hod_id||'-')+'\nReviewer 1: '+(u.reviewer_1||'-')+'\nReviewer 2: '+(u.reviewer_2||'-')+'\nReviewer 3: '+(u.reviewer_3||'-')+'\n';
-    // Personal details
-    const fields = ['date_of_birth','gender','nationality','mobile_number','emirates_id','passport_number','visa_number','date_of_joining','employment_type','basic_salary','bank_name','iban'];
-    fields.forEach(f => { if(u[f]) info += f.replace(/_/g,' ')+': '+u[f]+'\n'; });
-    alert(info);
-  } catch(e) { alert('Error: '+e.message); }
+    const branches = window._portalBranches || [];
+    const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
+    const isActive = u.is_active !== false;
+    const roleColors = {superadmin:'#7C3AED',hr:'#EC4899',coo:'#F59E0B',chairman:'#6366F1',director:'#3B82F6',hod:'#06B6D4',manager:'#10B981',employee:'#6B7280'};
+    const color = roleColors[u.role]||'#6B7280';
+
+    let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
+    html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:0;overflow:hidden">';
+
+    // Profile Header
+    html += '<div style="background:linear-gradient(135deg,#C04365,#8B1A3A);padding:28px 32px;color:#fff">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:flex-start">';
+    html += '<div><div style="display:flex;align-items:center;gap:14px">';
+    html += '<div style="width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#fff">'+(u.name?u.name.charAt(0).toUpperCase():'?')+'</div>';
+    html += '<div><h2 style="margin:0;font-size:22px;font-weight:700">'+u.name+'</h2>';
+    html += '<div style="margin-top:4px;opacity:0.9;font-size:13px">'+u.employee_id+'</div></div></div>';
+    html += '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">';
+    html += '<span style="background:rgba(255,255,255,0.2);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">'+u.role.toUpperCase()+'</span>';
+    if(u.designation) html += '<span style="background:rgba(255,255,255,0.15);padding:4px 12px;border-radius:20px;font-size:12px">'+u.designation+'</span>';
+    html += '<span style="background:'+(isActive?'rgba(16,185,129,0.3)':'rgba(239,68,68,0.3)')+';padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">'+(isActive?'Active':'Disabled')+'</span>';
+    html += '</div></div>';
+    html += '<div style="display:flex;gap:8px"><button class="btn" style="background:rgba(255,255,255,0.2);color:#fff;border:none;padding:6px 14px;font-size:12px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button>';
+    html += '<button style="background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:0 4px" onclick="closeEmployeeModal()">&times;</button></div>';
+    html += '</div></div>';
+
+    // Body content
+    html += '<div style="padding:24px 32px">';
+
+    // Section helper
+    function section(title, rows) {
+      let s = '<div style="margin-bottom:24px"><h4 style="color:#C04365;margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:0.5px;border-bottom:2px solid #F8E8EC;padding-bottom:6px">'+title+'</h4>';
+      s += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">';
+      rows.forEach(function(r){
+        s += '<div style="padding:8px 0"><div style="font-size:11px;color:#999;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:2px">'+r[0]+'</div><div style="font-size:14px;color:#1F2937;font-weight:500">'+(r[1]||'<span style=color:#CCC>—</span>')+'</div></div>';
+      });
+      s += '</div></div>';
+      return s;
+    }
+
+    // Contact
+    html += section('Contact Information', [
+      ['Email', u.email||u.work_email],
+      ['Personal Email', u.personal_email],
+      ['Mobile', u.mobile_number],
+    ]);
+
+    // Employment
+    html += section('Employment Details', [
+      ['Department', u.department],
+      ['Branch', brName],
+      ['Date of Joining', u.date_of_joining],
+      ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
+      ['Designation', u.designation],
+      ['Role', u.role ? u.role.charAt(0).toUpperCase()+u.role.slice(1) : null],
+    ]);
+
+    // Reporting Hierarchy
+    html += section('Reporting Hierarchy', [
+      ['Manager', u.manager_id],
+      ['Director', u.director_id],
+      ['HOD', u.hod_id],
+      ['Reviewer 1', u.reviewer_1],
+      ['Reviewer 2', u.reviewer_2],
+      ['Reviewer 3', u.reviewer_3],
+    ]);
+
+    // Personal Details
+    html += section('Personal Details', [
+      ['Date of Birth', u.date_of_birth],
+      ['Gender', u.gender],
+      ['Nationality', u.nationality],
+    ]);
+
+    // Identity Documents
+    html += section('Identity Documents (UAE)', [
+      ['Passport Number', u.passport_number],
+      ['Passport Expiry', u.passport_expiry],
+      ['Emirates ID', u.emirates_id],
+      ['Emirates ID Expiry', u.emirates_id_expiry],
+      ['Visa Number', u.visa_number],
+      ['Visa Expiry', u.visa_expiry],
+    ]);
+
+    // Salary
+    html += section('Salary & Compensation', [
+      ['Basic Salary', u.basic_salary ? 'AED '+Number(u.basic_salary).toLocaleString() : null],
+      ['Housing Allowance', u.housing_allowance ? 'AED '+Number(u.housing_allowance).toLocaleString() : null],
+      ['Transport Allowance', u.transport_allowance ? 'AED '+Number(u.transport_allowance).toLocaleString() : null],
+      ['Food Allowance', u.food_allowance ? 'AED '+Number(u.food_allowance).toLocaleString() : null],
+      ['Phone Allowance', u.phone_allowance ? 'AED '+Number(u.phone_allowance).toLocaleString() : null],
+      ['Payment Mode', u.payment_mode ? u.payment_mode.replace(/_/g,' ') : null],
+    ]);
+
+    // Bank
+    html += section('Bank Details', [
+      ['Bank Name', u.bank_name],
+      ['Account Number', u.bank_account_number],
+      ['IBAN', u.iban],
+    ]);
+
+    // Emergency Contact
+    html += section('Emergency Contact', [
+      ['Name', u.emergency_contact_name],
+      ['Relationship', u.emergency_contact_relationship],
+      ['Phone', u.emergency_contact_phone],
+    ]);
+
+    // Account Info
+    html += section('Account Information', [
+      ['Created At', u.created_at ? new Date(u.created_at).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : null],
+      ['Last Login', u.last_login ? new Date(u.last_login).toLocaleString('en-GB') : null],
+      ['Password Changed', u.password_changed_at ? new Date(u.password_changed_at).toLocaleString('en-GB') : 'Never'],
+    ]);
+
+    html += '</div></div></div>';
+    document.getElementById('employee-modal-area').innerHTML = html;
+  } catch(e) { alert('Error loading profile: '+e.message); }
 }
 
 function showCreateEmployeeForm() {
