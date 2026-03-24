@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
-import api from '../../services/api';
+import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BarChart } from 'react-native-gifted-charts';
 
