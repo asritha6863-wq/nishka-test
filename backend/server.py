@@ -9097,7 +9097,7 @@ TICKET_CATEGORIES = {
         "name": "IT & Hardware",
         "icon": "hardware-chip-outline",
         "color": "#2196F3",
-        "description": "POS, Printers, Network, Computers, CCTV, ERP, Software issues",
+        "description": "POS, Network, Printers, ERP, Software issues",
         "routes_to": "it",
         "types": [
             {"code": "ITH001", "name": "POS not starting", "priority": "critical", "sla_hours": 2},
@@ -9113,8 +9113,6 @@ TICKET_CATEGORIES = {
             {"code": "ITH011", "name": "Software installation/update", "priority": "low", "sla_hours": 48},
             {"code": "ITH012", "name": "Email/Communication issue", "priority": "medium", "sla_hours": 24},
             {"code": "ITH013", "name": "Password reset/Account setup", "priority": "high", "sla_hours": 6},
-            {"code": "ITH014", "name": "Data sync/backup issue", "priority": "high", "sla_hours": 6},
-            {"code": "ITH015", "name": "Report generation error", "priority": "medium", "sla_hours": 24},
             {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
@@ -9122,29 +9120,44 @@ TICKET_CATEGORIES = {
         "name": "Store Operations",
         "icon": "storefront-outline",
         "color": "#4CAF50",
-        "description": "Inventory, Stock, Display, AC, Security, Facility issues",
+        "description": "Security, Facility, AC, Maintenance issues",
         "routes_to": "operations",
         "types": [
-            {"code": "OPS001", "name": "Stock correction request", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS002", "name": "Item tagging/Barcode issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS003", "name": "Transfer mismatch", "priority": "high", "sla_hours": 6},
-            {"code": "OPS004", "name": "Physical stock discrepancy", "priority": "high", "sla_hours": 6},
-            {"code": "OPS005", "name": "Item not found in system", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS006", "name": "Display/Lighting issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS007", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
-            {"code": "OPS008", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS009", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS010", "name": "Fire alarm issue", "priority": "critical", "sla_hours": 2},
-            {"code": "OPS011", "name": "Weighing scale issue", "priority": "high", "sla_hours": 6},
-            {"code": "OPS012", "name": "Biometric machine issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS001", "name": "Display/Lighting issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS002", "name": "AC/HVAC issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS003", "name": "Security system issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS004", "name": "Safe/Vault issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS005", "name": "Fire alarm issue", "priority": "critical", "sla_hours": 2},
+            {"code": "OPS006", "name": "Biometric machine issue", "priority": "medium", "sla_hours": 24},
+            {"code": "OPS007", "name": "Electrical issue", "priority": "high", "sla_hours": 6},
+            {"code": "OPS008", "name": "Cleaning/Housekeeping", "priority": "low", "sla_hours": 48},
+            {"code": "OPS009", "name": "Furniture/Fixture repair", "priority": "low", "sla_hours": 48},
             {"code": "OPS999", "name": "Other operations issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "inventory": {
+        "name": "Inventory",
+        "icon": "cube-outline",
+        "color": "#FF9800",
+        "description": "Stock, Requirements, Transfer, Tagging issues",
+        "routes_to": "inventory",
+        "types": [
+            {"code": "INV001", "name": "Stock correction request", "priority": "medium", "sla_hours": 24},
+            {"code": "INV002", "name": "Item tagging/Barcode issue", "priority": "medium", "sla_hours": 24},
+            {"code": "INV003", "name": "Transfer mismatch", "priority": "high", "sla_hours": 6},
+            {"code": "INV004", "name": "Physical stock discrepancy", "priority": "high", "sla_hours": 6},
+            {"code": "INV005", "name": "Item not found in system", "priority": "medium", "sla_hours": 24},
+            {"code": "INV006", "name": "New item requirement", "priority": "medium", "sla_hours": 24},
+            {"code": "INV007", "name": "Stock replenishment request", "priority": "medium", "sla_hours": 24},
+            {"code": "INV008", "name": "Weighing scale issue", "priority": "high", "sla_hours": 6},
+            {"code": "INV999", "name": "Other inventory issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "hr_admin": {
         "name": "HR & Admin",
         "icon": "people-outline",
         "color": "#E91E63",
-        "description": "Leave, Salary, Documents, Insurance, Training, Grievances",
+        "description": "Leave, Salary, Documents, Training, Grievances",
         "routes_to": "hr",
         "types": [
             {"code": "HR001", "name": "Leave application issue", "priority": "medium", "sla_hours": 24},
@@ -9155,6 +9168,7 @@ TICKET_CATEGORIES = {
             {"code": "HR006", "name": "Visa/Labor card query", "priority": "high", "sla_hours": 6},
             {"code": "HR007", "name": "Training request", "priority": "low", "sla_hours": 48},
             {"code": "HR008", "name": "Grievance/Complaint", "priority": "high", "sla_hours": 6},
+            {"code": "HR009", "name": "Attendance correction", "priority": "medium", "sla_hours": 24},
             {"code": "HR999", "name": "Other HR issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
@@ -9162,31 +9176,65 @@ TICKET_CATEGORIES = {
         "name": "Finance",
         "icon": "cash-outline",
         "color": "#9C27B0",
-        "description": "VAT, Invoices, Credit notes, Payments, Bank issues",
+        "description": "VAT, Invoices, Payments, Card swiping issues",
         "routes_to": "finance",
         "types": [
             {"code": "FIN001", "name": "VAT invoice correction", "priority": "high", "sla_hours": 6},
             {"code": "FIN002", "name": "Credit note request", "priority": "medium", "sla_hours": 24},
             {"code": "FIN003", "name": "Invoice editing request", "priority": "medium", "sla_hours": 24},
             {"code": "FIN004", "name": "Payment gateway issue", "priority": "critical", "sla_hours": 2},
-            {"code": "FIN005", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
-            {"code": "FIN006", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
-            {"code": "FIN007", "name": "Audit data request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN005", "name": "Card swiping machine error", "priority": "critical", "sla_hours": 2},
+            {"code": "FIN006", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN007", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
+            {"code": "FIN008", "name": "Petty cash request", "priority": "medium", "sla_hours": 24},
             {"code": "FIN999", "name": "Other finance issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "marketing": {
+        "name": "Marketing",
+        "icon": "megaphone-outline",
+        "color": "#FF5722",
+        "description": "Promotions, Standee, Flex, Creative requirements, Events",
+        "routes_to": "marketing",
+        "types": [
+            {"code": "MKT001", "name": "Promotion/Offer setup", "priority": "high", "sla_hours": 6},
+            {"code": "MKT002", "name": "Standee/Banner request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT003", "name": "Flex/Signage change", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT004", "name": "Creative design requirement", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT005", "name": "Social media content request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT006", "name": "Website update request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT007", "name": "Event/Campaign support", "priority": "high", "sla_hours": 6},
+            {"code": "MKT008", "name": "Photography/Video request", "priority": "medium", "sla_hours": 24},
+            {"code": "MKT999", "name": "Other marketing request (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "investment": {
+        "name": "Investment Support",
+        "icon": "briefcase-outline",
+        "color": "#00BCD4",
+        "description": "Agreements, Legal, Documentation",
+        "routes_to": "investment",
+        "types": [
+            {"code": "INS001", "name": "Agreement preparation", "priority": "medium", "sla_hours": 24},
+            {"code": "INS002", "name": "Agreement renewal", "priority": "high", "sla_hours": 6},
+            {"code": "INS003", "name": "Legal documentation", "priority": "medium", "sla_hours": 24},
+            {"code": "INS004", "name": "Investor query", "priority": "high", "sla_hours": 6},
+            {"code": "INS005", "name": "Scheme/Plan clarification", "priority": "medium", "sla_hours": 24},
+            {"code": "INS006", "name": "Payout/Settlement query", "priority": "high", "sla_hours": 6},
+            {"code": "INS999", "name": "Other investment issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
     "general": {
         "name": "General",
         "icon": "help-circle-outline",
         "color": "#607D8B",
-        "description": "Marketing, Events, Customer feedback, Other requests",
+        "description": "Feedback, Suggestions, Other issues",
         "routes_to": "general",
         "types": [
-            {"code": "GEN001", "name": "Marketing/Promotion request", "priority": "medium", "sla_hours": 24},
-            {"code": "GEN002", "name": "Customer feedback/complaint", "priority": "high", "sla_hours": 6},
-            {"code": "GEN003", "name": "Event/Campaign support", "priority": "medium", "sla_hours": 24},
-            {"code": "GEN004", "name": "Signage/Banner request", "priority": "low", "sla_hours": 48},
-            {"code": "GEN005", "name": "Website/Social media update", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN001", "name": "Customer feedback/complaint", "priority": "high", "sla_hours": 6},
+            {"code": "GEN002", "name": "Suggestion/Improvement idea", "priority": "low", "sla_hours": 48},
+            {"code": "GEN003", "name": "Inter-department request", "priority": "medium", "sla_hours": 24},
+            {"code": "GEN004", "name": "Stationery/Supplies request", "priority": "low", "sla_hours": 48},
             {"code": "GEN999", "name": "Other request (specify)", "priority": "medium", "sla_hours": 24}
         ]
     }
@@ -9204,8 +9252,11 @@ TICKET_PRIORITIES = {
 TICKET_DEPARTMENT_ROUTING = {
     "it_hardware": "IT Department",
     "operations": "Operations Department",
+    "inventory": "Inventory Department",
     "hr_admin": "HR Department",
     "finance": "Finance Department",
+    "marketing": "Marketing Department",
+    "investment": "Investment Department",
     "general": "General Support",
 }
 
