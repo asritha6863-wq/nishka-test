@@ -908,6 +908,13 @@ PUT /api/settings/score-weights
 - **Backend APIs**: `GET/PUT /api/settings/score-weights`, `POST /api/settings/score-weights/reset`
 - **Validation**: Weights must sum to 100% before saving; real-time total indicator shows valid/invalid state
 
+### Audit Log & Login Reports - Backend Only (COMPLETED - March 24, 2026)
+- **Server-side login tracking**: Every login (success + failed) automatically logged with IP address
+- **Screenshot attempt reporting**: `POST /api/audit-log/screenshot-attempt` endpoint
+- **Login Report API**: `GET /api/audit-log/login-report?days=30` with per-employee stats
+- **Portal Audit Log page**: Summary cards (logins, failures, screenshots, active users), employee login table, screenshot attempts section, full activity log
+- **No frontend changes** - all tracking is server-side via the backend
+
 ### Pending Tasks:
 - **P2: HRMS Expansion** - Attendance and Leave management modules
 - **Backlog: Modularize server.py** - Extract 10,800+ line monolith into /app/backend/routes/

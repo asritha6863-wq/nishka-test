@@ -18,7 +18,6 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
-import { logAudit } from '../../services/auditService';
 import { api } from '../../services/api';
 
 interface TicketType {
@@ -335,9 +334,6 @@ export default function CreateTicketPage() {
         // Show success state instead of Alert
         setCreatedTicketId(ticketId);
         setSuccessMessage(message);
-        
-        // Audit log: ticket creation
-        logAudit(user?.employee_id || '', 'ticket_created', `Created ticket ${ticketId}`);
       }
     } catch (error: any) {
       console.error('Ticket creation error:', error);

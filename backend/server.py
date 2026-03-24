@@ -1352,18 +1352,91 @@ async def get_audit_log(employee_id: str = None, action: str = None, limit: int 
     logs = await db.audit_log.find(query, {"_id": 0}).sort("timestamp", -1).limit(limit).to_list(limit)
     return logs
 
+@api_router.post("/audit-log/screenshot-attempt")
+async def report_screenshot_attempt(request: Request):
+    """Log when a user attempts to take a screenshot (reported from mobile app)"""
+    data = await request.json()
+    await log_audit(
+        employee_id=data.get("employee_id", "unknown"),
+        action="screenshot_attempt",
+        details=data.get("details", "User attempted to capture screen"),
+        ip_address=request.client.host if request.client else "",
+    )
+    return {"success": True}
+
+@api_router.get("/audit-log/login-report")
+async def get_login_report(days: int = 30):
+    """Get aggregated login report for the admin portal"""
+    from_date = datetime.utcnow() - timedelta(days=days)
+    logs = await db.audit_log.find(
+        {"action": {"$in": ["login", "login_failed"]}, "timestamp": {"$gte": from_date}},
+        {"_id": 0}
+    ).sort("timestamp", -1).to_list(5000)
+    
+    # Aggregate per employee
+    employee_stats = {}
+    for log in logs:
+        eid = log.get("employee_id", "unknown")
+        if eid not in employee_stats:
+            employee_stats[eid] = {"logins": 0, "failed": 0, "last_login": None, "ips": set()}
+        if log["action"] == "login":
+            employee_stats[eid]["logins"] += 1
+            if not employee_stats[eid]["last_login"]:
+                employee_stats[eid]["last_login"] = log.get("timestamp")
+        else:
+            employee_stats[eid]["failed"] += 1
+        if log.get("ip_address"):
+            employee_stats[eid]["ips"].add(log["ip_address"])
+    
+    # Convert sets to lists for JSON
+    for eid in employee_stats:
+        employee_stats[eid]["ips"] = list(employee_stats[eid]["ips"])
+        if employee_stats[eid]["last_login"]:
+            employee_stats[eid]["last_login"] = str(employee_stats[eid]["last_login"])
+    
+    # Get screenshot attempts
+    screenshots = await db.audit_log.find(
+        {"action": "screenshot_attempt", "timestamp": {"$gte": from_date}},
+        {"_id": 0}
+    ).sort("timestamp", -1).to_list(500)
+    
+    return {
+        "period_days": days,
+        "total_logins": sum(s["logins"] for s in employee_stats.values()),
+        "total_failed": sum(s["failed"] for s in employee_stats.values()),
+        "total_screenshot_attempts": len(screenshots),
+        "employee_stats": employee_stats,
+        "recent_logs": logs[:50],
+        "screenshot_attempts": screenshots[:50],
+    }
+
 # ============ API Routes ============
 
 # Auth Routes
 @api_router.post("/login")
-async def login(credentials: UserLogin):
+async def login(credentials: UserLogin, request: Request = None):
     user = await db.users.find_one({"employee_id": credentials.employee_id})
     if not user or not verify_password(credentials.password, user["password"]):
+        # Log failed login attempt
+        await log_audit(
+            employee_id=credentials.employee_id,
+            action="login_failed",
+            details="Invalid credentials",
+            ip_address=request.client.host if request and request.client else "",
+        )
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
     user["id"] = str(user["_id"])
     user.pop("_id")
     user.pop("password")
+    
+    # Log successful login
+    await log_audit(
+        employee_id=credentials.employee_id,
+        action="login",
+        details=f"Login successful - {user.get('name', '')} ({user.get('role', '')})",
+        ip_address=request.client.host if request and request.client else "",
+    )
     
     # Include must_change_password flag in response
     must_change = user.get("must_change_password", False)
