@@ -143,37 +143,13 @@ tr:hover{background:#FDF5F7}
 <div id="main-app" style="display:none;width:100%;height:100%">
 
 <!-- Sidebar -->
-<div class="sidebar">
+<div class="sidebar" id="sidebar-nav">
   <div class="sidebar-logo">
     <h2>NISHKA</h2>
     <span>MOMENTOUS JEWELLERY</span>
   </div>
-  <div class="nav-item active" onclick="navigate('dashboard')">Dashboard</div>
-  <div class="nav-item" onclick="navigate('upload')">Data Upload</div>
-  <div class="nav-item" onclick="navigate('reports')">Reports & Download</div>
-  <div class="nav-item" onclick="navigate('users')">Employee Management</div>
-  <div class="nav-item" onclick="navigate('forms')">Form Management</div>
-  <div class="nav-item" onclick="navigate('scores')">Score Dashboard</div>
-  <div class="nav-item" onclick="navigate('store-ranking')">Store Ranking</div>
-  <div class="nav-item" onclick="navigate('employee-positions')">Employee Positions</div>
-  <div class="nav-item" onclick="navigate('hr-completed')">Completed Reviews</div>
-  <div class="nav-item" onclick="toggleMenu('masters')">Masters <span class="arrow">›</span></div>
-  <div class="sub-menu" id="menu-masters">
-    <div class="sub-item" onclick="navigate('branches')">Branches</div>
-    <div class="sub-item" onclick="navigate('departments')">Departments</div>
-    <div class="sub-item" onclick="navigate('categories')">Categories</div>
-  </div>
-  <div class="nav-item" onclick="toggleMenu('integration')">External Integration <span class="arrow">›</span></div>
-  <div class="sub-menu" id="menu-integration">
-    <div class="sub-item" onclick="navigate('api-config')">API Configuration</div>
-    <div class="sub-item" onclick="navigate('api-docs')">API Documentation</div>
-  </div>
-  <div class="nav-item" onclick="navigate('settings')">System Settings</div>
-  <div class="nav-item" onclick="navigate('helpdesk-settings')">Helpdesk / SLA</div>
-  <div class="nav-item" onclick="navigate('sop-management')">SOP Management</div>
-  <div class="nav-item" onclick="navigate('rbac')">Roles & Permissions</div>
-  <div class="nav-item" onclick="navigate('module-perms')">Module Permissions</div>
-  <div class="nav-item" onclick="navigate('audit-log')">Audit Log</div>
+  <!-- Nav items rendered dynamically by renderSidebar() after login -->
+  <div id="sidebar-items"></div>
   <div style="margin-top:auto;padding:16px;border-top:1px solid #F0D4DB">
     <button class="btn btn-outline" style="width:100%" onclick="logout()">Logout</button>
   </div>
@@ -205,7 +181,41 @@ let currentPage = 'dashboard';
 let currentUser = null;
 
 // Allowed roles for portal access
-const ALLOWED_ROLES = ['hr', 'coo', 'chairman', 'superadmin', 'it'];
+const ALLOWED_ROLES = ['hr', 'coo', 'chairman', 'superadmin', 'it', 'md', 'director'];
+
+// Render sidebar based on user's is_admin flag
+function renderSidebar() {
+  const isAdmin = currentUser && currentUser.is_admin;
+  let html = '<div class="nav-item active" onclick="navigate(\'dashboard\')">Dashboard</div>';
+  html += '<div class="nav-item" onclick="navigate(\'users\')">Employee Management</div>';
+  html += '<div class="nav-item" onclick="navigate(\'scores\')">Score Dashboard</div>';
+  html += '<div class="nav-item" onclick="navigate(\'store-ranking\')">Store Ranking</div>';
+  html += '<div class="nav-item" onclick="navigate(\'employee-positions\')">Employee Positions</div>';
+  html += '<div class="nav-item" onclick="navigate(\'hr-completed\')">Completed Reviews</div>';
+  if(isAdmin) {
+    html += '<div class="nav-item" onclick="navigate(\'upload\')">Data Upload</div>';
+    html += '<div class="nav-item" onclick="navigate(\'reports\')">Reports & Download</div>';
+    html += '<div class="nav-item" onclick="navigate(\'forms\')">Form Management</div>';
+    html += '<div class="nav-item" onclick="toggleMenu(\'masters\')">Masters <span class="arrow">&#8250;</span></div>';
+    html += '<div class="sub-menu" id="menu-masters">';
+    html += '<div class="sub-item" onclick="navigate(\'branches\')">Branches</div>';
+    html += '<div class="sub-item" onclick="navigate(\'departments\')">Departments</div>';
+    html += '<div class="sub-item" onclick="navigate(\'categories\')">Categories</div>';
+    html += '</div>';
+    html += '<div class="nav-item" onclick="toggleMenu(\'integration\')">External Integration <span class="arrow">&#8250;</span></div>';
+    html += '<div class="sub-menu" id="menu-integration">';
+    html += '<div class="sub-item" onclick="navigate(\'api-config\')">API Configuration</div>';
+    html += '<div class="sub-item" onclick="navigate(\'api-docs\')">API Documentation</div>';
+    html += '</div>';
+    html += '<div class="nav-item" onclick="navigate(\'settings\')">System Settings</div>';
+    html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
+    html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
+    html += '<div class="nav-item" onclick="navigate(\'rbac\')">Roles & Permissions</div>';
+    html += '<div class="nav-item" onclick="navigate(\'module-perms\')">Module Permissions</div>';
+    html += '<div class="nav-item" onclick="navigate(\'audit-log\')">Audit Log</div>';
+  }
+  document.getElementById('sidebar-items').innerHTML = html;
+}
 
 // Check if user is logged in
 function checkAuth() {
@@ -221,6 +231,7 @@ function checkAuth() {
     document.getElementById('main-app').style.display = 'flex';
     document.getElementById('user-name').textContent = currentUser.name;
     document.getElementById('user-role').textContent = currentUser.role.toUpperCase();
+    renderSidebar();
     return true;
   }
   document.getElementById('login-screen').style.display = 'flex';
@@ -562,7 +573,8 @@ async function renderUsers(c) {
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     html += '<button class="btn btn-success" onclick="downloadEmployeeExcel()" style="font-size:12px">Export Excel</button>';
-    html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button></div></div>';
+    if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
+    html += '</div></div>';
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
     users.forEach((u,i) => {
@@ -571,12 +583,16 @@ async function renderUsers(c) {
       const isActive = u.is_active !== false;
       const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
       html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
-      html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span></td>';
+      html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
+      if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
+      html += '</td>';
       html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
       html += '<td>'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+'</td>';
       html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
-      html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
-      if(currentUser.role === 'superadmin') {
+      if(currentUser.is_admin) {
+        html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
+      }
+      if(currentUser.is_admin) {
         if(isActive) {
           html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';
         } else {

@@ -199,6 +199,9 @@ class User(BaseModel):
     reviewer_1: Optional[str] = None
     reviewer_2: Optional[str] = None
     reviewer_3: Optional[str] = None
+    is_admin: Optional[bool] = False
+    is_active: Optional[bool] = True
+    status: Optional[str] = "active"
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class UserLogin(BaseModel):
