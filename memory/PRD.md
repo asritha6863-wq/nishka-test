@@ -169,6 +169,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Every grant/revoke action logged to audit_log collection with timestamp, performer, details, IP, location
   - Audit trail table displayed on Admin Management page with GRANTED/REVOKED badges
   - Uses existing audit infrastructure (helpers/audit.py)
+- [x] Login Audit Report Page (Feb 2026):
+  - Dedicated page showing login activity for last 30 days
+  - Summary stats: total logins, failed attempts, unique users, screenshot attempts
+  - Per-employee login summary table with login count, failures, last login, location, IPs
+  - Recent login activity log (last 50) with SUCCESS/FAILED badges, timestamps, IP, geo-location
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
