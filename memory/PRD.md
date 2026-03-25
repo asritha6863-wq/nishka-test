@@ -112,6 +112,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Backend UserUpdate model accepts 'role' field
 - [x] Hierarchy validation relaxed during user updates (admin can assign hierarchy later)
 - [x] Database cleanup: removed 10 test users, 11 duplicate departments (113 users, 15 departments remain)
+- [x] Fixed stat card navigation bug: Overview stat cards now switch tabs correctly instead of all going to Forms
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
