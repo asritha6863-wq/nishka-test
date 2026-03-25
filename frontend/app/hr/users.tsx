@@ -64,6 +64,7 @@ export default function ManageUsers() {
   const [editForm, setEditForm] = useState({
     name: '',
     email: '',
+    role: '',
     department: '',
     profile_picture: null as string | null,
     reviewer_1: '',
@@ -124,9 +125,9 @@ export default function ManageUsers() {
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
       filtered = filtered.filter(u =>
-        u.name.toLowerCase().includes(query) ||
-        u.employee_id.toLowerCase().includes(query) ||
-        u.email.toLowerCase().includes(query)
+        (u.name || '').toLowerCase().includes(query) ||
+        (u.employee_id || '').toLowerCase().includes(query) ||
+        (u.email || '').toLowerCase().includes(query)
       );
     }
     
@@ -148,6 +149,7 @@ export default function ManageUsers() {
     setEditForm({
       name: user.name,
       email: user.email,
+      role: user.role || 'employee',
       department: user.department || '',
       profile_picture: user.profile_picture || null,
       reviewer_1: user.reviewer_1 || '',
@@ -328,8 +330,8 @@ export default function ManageUsers() {
   const handleSaveUser = async () => {
     if (!editingUser) return;
     
-    if (!editForm.name.trim() || !editForm.email.trim()) {
-      Alert.alert('Error', 'Name and email are required');
+    if (!(editForm.name || '').trim()) {
+      Alert.alert('Error', 'Name is required');
       return;
     }
 
@@ -338,6 +340,7 @@ export default function ManageUsers() {
       await userAPI.updateUser(editingUser.employee_id, {
         name: editForm.name,
         email: editForm.email,
+        role: editForm.role || undefined,
         department: editForm.department || undefined,
         profile_picture: editForm.profile_picture || undefined,
         reviewer_1: editForm.reviewer_1 || undefined,
@@ -650,6 +653,31 @@ export default function ManageUsers() {
                 keyboardType="email-address"
                 autoCapitalize="none"
               />
+              
+              {/* Role */}
+              <Text style={styles.label}>Role</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.departmentPicker}>
+                  {['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'chairman', 'superadmin'].map(role => (
+                    <TouchableOpacity
+                      key={role}
+                      style={[
+                        styles.deptChip,
+                        editForm.role === role && { backgroundColor: getRoleColor(role) }
+                      ]}
+                      onPress={() => setEditForm({ ...editForm, role })}
+                      data-testid={`role-chip-${role}`}
+                    >
+                      <Text style={[
+                        styles.deptChipText,
+                        editForm.role === role && { color: '#fff', fontWeight: '700' }
+                      ]}>
+                        {role.toUpperCase()}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
               
               {/* Department */}
               <Text style={styles.label}>Department</Text>

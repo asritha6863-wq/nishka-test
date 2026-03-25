@@ -182,6 +182,7 @@ class UserLogin(BaseModel):
 class UserUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
+    role: Optional[str] = None  # employee, manager, hod, director, hr, coo, chairman, superadmin
     designation: Optional[str] = None  # Job title
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
@@ -236,7 +237,7 @@ def _is_head_office_user(user_dict: Dict[str, Any]) -> bool:
     # Only HEAD_OFFICE branch users are considered Head Office users
     return branch == HEAD_OFFICE_BRANCH_ID.upper()
 
-async def _validate_user_hierarchy(user_dict: Dict[str, Any]):
+async def _validate_user_hierarchy(user_dict: Dict[str, Any], is_update: bool = False):
     """Validate hierarchy based on department/branch.
 
     Retail:
@@ -247,6 +248,8 @@ async def _validate_user_hierarchy(user_dict: Dict[str, Any]):
       - role=hod: no hod_id required
       - role=manager: hod_id required
       - role=employee: hod_id + manager_id required
+    
+    When is_update=True, missing hierarchy fields are allowed (admin can set them later).
     """
 
     role = user_dict.get("role")
@@ -255,6 +258,10 @@ async def _validate_user_hierarchy(user_dict: Dict[str, Any]):
     # Ensure Head Office users are consistently tagged to HEAD_OFFICE branch
     if is_ho:
         user_dict["branch_id"] = HEAD_OFFICE_BRANCH_ID
+
+    # Skip strict hierarchy checks during updates - admin can assign later
+    if is_update:
+        return
 
     if not is_ho:
         # Retail rules (existing behavior but with extra validation)
@@ -778,7 +785,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     # remove Mongo _id and password before validation
     merged.pop("_id", None)
     merged.pop("password", None)
-    await _validate_user_hierarchy(merged)
+    await _validate_user_hierarchy(merged, is_update=True)
 
     # Ensure we persist any normalization changes from validation (e.g., HO branch_id)
     update_dict = {k: merged.get(k) for k in merged.keys() if k in {"branch_id", "director_id", "hod_id", "manager_id", "department"}} | {
