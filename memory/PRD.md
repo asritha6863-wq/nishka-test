@@ -102,6 +102,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - `MGR001/test123` - Manager
 - `EMP001/test123` - Employee
 
+## Recent Changes (March 2026)
+- [x] Employee Import UI added to portal Data Upload page (Import Employee Profiles card)
+- [x] `uploadEmployees()` JS function calls `POST /api/excel/upload-employees`
+- [x] Deleted one-time scripts: `import_employees.py`, `server_original.py`, `extract_routes.py`
+- [x] `requirements.txt` verified with xlrd, pandas, msoffcrypto-tool
+
 ## Backlog (Priority Order)
 ### P1 - Upcoming
 - [ ] HRMS Expansion: Attendance & Leave management
@@ -113,5 +119,4 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [ ] Incident Reporting System
 
 ### Refactoring
-- [ ] Remove `server_original.py` backup after production deployment confirmed
 - [ ] Consolidate legacy `models/` directory with actual Pydantic models in routes
