@@ -146,7 +146,7 @@ export default function HRHubPage() {
   const renderTabContent = () => {
     switch (activeTab) {
       case 'overview':
-        return <OverviewContent data={dashboardData} router={router} />;
+        return <OverviewContent data={dashboardData} router={router} onTabChange={setActiveTab} />;
       case 'employees':
         return <EmployeesContent employees={employees} router={router} />;
       case 'forms':
@@ -262,7 +262,7 @@ export default function HRHubPage() {
 }
 
 // ==================== Overview Tab ====================
-const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = ({ data, router }) => {
+const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTabChange: (tab: string) => void }> = ({ data, router, onTabChange }) => {
   const stats = [
     { label: 'Employees', value: data?.total_employees || 0, icon: 'people', color: '#C04365', tab: 'employees' },
     { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548', tab: 'departments' },
@@ -302,11 +302,10 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any }> = (
           <TouchableOpacity 
             key={index} 
             style={styles.statCard}
+            data-testid={`stat-card-${stat.label.toLowerCase()}`}
             onPress={() => {
               if (stat.tab) {
-                // Switch to tab within HR Hub
-                // This would need parent state, for now navigate to forms page
-                router.push('/hr/forms');
+                onTabChange(stat.tab);
               } else if (stat.route) {
                 router.push(stat.route);
               }
