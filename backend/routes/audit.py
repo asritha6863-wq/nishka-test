@@ -98,3 +98,59 @@ async def get_login_report(days: int = 30):
         "recent_logs": logs[:50],
         "screenshot_attempts": screenshots[:50],
     }
+
+@router.get("/security-alerts")
+async def get_security_alerts(threshold: int = 5, hours: int = 24):
+    """Get security alerts: users with failed login attempts >= threshold in the last N hours"""
+    from_time = datetime.utcnow() - timedelta(hours=hours)
+    
+    # Get failed logins in the time window
+    failed_logs = await db.audit_log.find(
+        {"action": "login_failed", "timestamp": {"$gte": from_time}},
+        {"_id": 0}
+    ).sort("timestamp", -1).to_list(5000)
+    
+    # Aggregate by employee_id
+    user_fails = {}
+    for log in failed_logs:
+        eid = log.get("employee_id", "unknown")
+        if eid not in user_fails:
+            user_fails[eid] = {"count": 0, "ips": set(), "last_attempt": None, "last_city": "", "last_country": ""}
+        user_fails[eid]["count"] += 1
+        if log.get("ip_address"):
+            user_fails[eid]["ips"].add(log["ip_address"])
+        if not user_fails[eid]["last_attempt"]:
+            user_fails[eid]["last_attempt"] = str(log.get("timestamp", ""))
+            user_fails[eid]["last_city"] = log.get("city", "")
+            user_fails[eid]["last_country"] = log.get("country", "")
+    
+    # Filter to threshold
+    alerts = []
+    for eid, data in user_fails.items():
+        if data["count"] >= threshold:
+            # Check if user exists
+            user = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1, "role": 1, "is_active": 1})
+            alerts.append({
+                "employee_id": eid,
+                "name": user.get("name", "Unknown") if user else "Unknown User",
+                "role": user.get("role", "unknown") if user else "unknown",
+                "is_active": user.get("is_active", True) if user else None,
+                "user_exists": user is not None,
+                "failed_attempts": data["count"],
+                "unique_ips": list(data["ips"]),
+                "last_attempt": data["last_attempt"],
+                "last_city": data["last_city"],
+                "last_country": data["last_country"],
+                "severity": "critical" if data["count"] >= 10 else "high" if data["count"] >= threshold else "medium"
+            })
+    
+    alerts.sort(key=lambda x: x["failed_attempts"], reverse=True)
+    
+    return {
+        "period_hours": hours,
+        "threshold": threshold,
+        "total_alerts": len(alerts),
+        "total_failed_attempts": sum(a["failed_attempts"] for a in alerts),
+        "alerts": alerts
+    }
+

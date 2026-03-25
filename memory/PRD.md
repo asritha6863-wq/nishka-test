@@ -174,6 +174,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Summary stats: total logins, failed attempts, unique users, screenshot attempts
   - Per-employee login summary table with login count, failures, last login, location, IPs
   - Recent login activity log (last 50) with SUCCESS/FAILED badges, timestamps, IP, geo-location
+- [x] Real-Time Security Alerts (Feb 2026):
+  - Backend: GET /api/security-alerts endpoint (configurable threshold and time window)
+  - Dashboard: Security Alerts stat card (red, only shown when alerts exist)
+  - Dashboard: Security Alerts table with employee details, failed attempts count, severity (critical/high/medium), IPs, user existence check
+  - Flags users with 5+ failed login attempts in the last 24 hours
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming

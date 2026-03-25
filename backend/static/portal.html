@@ -344,10 +344,12 @@ async function renderPage(page) {
 async function dashboardPage() {
   let stats = {users:0,forms:0,branches:0,responses:0};
   let expiringDocs = {summary:{total_expiring:0,expired:0,critical:0,warning:0},documents:[]};
+  let securityAlerts = {total_alerts:0,alerts:[]};
   try {
-    const [u,f,b,ed] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring')]);
+    const [u,f,b,ed,sa] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24')]);
     const users=await u.json(), forms=await f.json(), branches=await b.json();
     expiringDocs = await ed.json();
+    securityAlerts = await sa.json();
     stats = {users:users.length,forms:forms.length,branches:branches.length,responses:0};
   } catch(e) {}
   
@@ -373,13 +375,36 @@ async function dashboardPage() {
     expiryHtml += '</table></div>';
   }
   
+  // Security alerts HTML
+  let securityHtml = '';
+  if(securityAlerts.total_alerts > 0) {
+    securityHtml = '<div class="card" style="border-left:4px solid #DC3545;margin-top:16px"><h3 style="color:#DC3545;margin:0 0 12px">Security Alerts (Last 24 Hours)</h3>';
+    securityHtml += '<p style="color:#666;font-size:13px;margin-bottom:12px">'+securityAlerts.total_failed_attempts+' failed login attempts detected across '+securityAlerts.total_alerts+' user(s). Threshold: '+securityAlerts.threshold+'+ failed attempts.</p>';
+    securityHtml += '<table style="width:100%;font-size:13px"><tr style="background:#FEF2F2"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Failed Attempts</th><th style="padding:8px;text-align:left">Severity</th><th style="padding:8px;text-align:left">Last Attempt</th><th style="padding:8px;text-align:left">IPs Used</th><th style="padding:8px;text-align:left">User Exists?</th></tr>';
+    securityAlerts.alerts.forEach(a => {
+      const sevColor = a.severity==='critical'?'#DC3545':a.severity==='high'?'#F97316':'#EAB308';
+      const sevBg = a.severity==='critical'?'#FEE2E2':a.severity==='high'?'#FFF7ED':'#FEF9C3';
+      const ts = a.last_attempt ? new Date(a.last_attempt).toLocaleString() : '-';
+      const loc = [a.last_city, a.last_country].filter(Boolean).join(', ') || '-';
+      securityHtml += '<tr><td style="padding:8px"><strong>'+a.employee_id+'</strong><br><span style="font-size:11px;color:#666">'+(a.name||'Unknown')+(a.role?' ('+a.role+')':'')+'</span></td>';
+      securityHtml += '<td style="padding:8px;font-weight:700;color:#DC3545;font-size:18px">'+a.failed_attempts+'</td>';
+      securityHtml += '<td style="padding:8px"><span style="background:'+sevBg+';color:'+sevColor+';padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase">'+a.severity+'</span></td>';
+      securityHtml += '<td style="padding:8px;color:#666;font-size:12px">'+ts+'<br>'+loc+'</td>';
+      securityHtml += '<td style="padding:8px;font-size:11px;color:#999">'+(a.unique_ips||[]).join(', ')+'</td>';
+      securityHtml += '<td style="padding:8px">'+(a.user_exists?'<span style="color:#22C55E">Yes</span>':'<span style="color:#DC3545;font-weight:700">No - Suspicious</span>')+'</td></tr>';
+    });
+    securityHtml += '</table></div>';
+  }
+  
   return `
     <div class="stats-grid">
       <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Total Users</div></div>
       <div class="stat-box"><div class="num">${stats.forms}</div><div class="label">Forms</div></div>
       <div class="stat-box"><div class="num">${stats.branches}</div><div class="label">Branches</div></div>
       <div class="stat-box" style="${expiringDocs.summary.total_expiring > 0 ? 'border:2px solid #EF4444;background:#FFF5F5' : ''}"><div class="num" style="${expiringDocs.summary.total_expiring > 0 ? 'color:#EF4444' : ''}">${expiringDocs.summary.total_expiring}</div><div class="label">Expiring Documents</div></div>
+      ${securityAlerts.total_alerts > 0 ? '<div class="stat-box" style="border:2px solid #DC3545;background:#FEF2F2"><div class="num" style="color:#DC3545">'+securityAlerts.total_alerts+'</div><div class="label">Security Alerts</div></div>' : ''}
     </div>
+    ${securityHtml}
     ${expiryHtml}
     <div class="card"><h3>Quick Actions</h3>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
