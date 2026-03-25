@@ -19,6 +19,7 @@ import { userAPI, branchAPI, departmentsAPI, api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
 import { Picker } from '@react-native-picker/picker';
+import { SearchableDropdown } from '../../components/SearchableDropdown';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 
@@ -691,51 +692,33 @@ export default function ManageUsers() {
               />
               
               {/* Role */}
-              <Text style={styles.label}>Role</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker
-                  selectedValue={editForm.role}
-                  onValueChange={(val: string) => setEditForm({ ...editForm, role: val })}
-                  style={styles.picker}
-                  data-testid="role-dropdown"
-                >
-                  {['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(role => (
-                    <Picker.Item key={role} label={role.toUpperCase()} value={role} />
-                  ))}
-                </Picker>
-              </View>
+              <SearchableDropdown
+                label="Role"
+                options={['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(r => ({ label: r.toUpperCase(), value: r }))}
+                selectedValue={editForm.role}
+                onSelect={(val) => setEditForm({ ...editForm, role: val })}
+                testID="role-dropdown"
+              />
               
               {/* Department */}
-              <Text style={styles.label}>Department</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker
-                  selectedValue={editForm.department}
-                  onValueChange={(val: string) => setEditForm({ ...editForm, department: val })}
-                  style={styles.picker}
-                  data-testid="department-dropdown"
-                >
-                  <Picker.Item label="-- Select Department --" value="" />
-                  {departments.map((dept, idx) => (
-                    <Picker.Item key={`dept-${idx}`} label={dept} value={dept} />
-                  ))}
-                </Picker>
-              </View>
+              <SearchableDropdown
+                label="Department"
+                options={departments.map(d => ({ label: d, value: d }))}
+                selectedValue={editForm.department}
+                onSelect={(val) => setEditForm({ ...editForm, department: val })}
+                placeholder="-- Select Department --"
+                testID="department-dropdown"
+              />
               
               {/* Branch / Location */}
-              <Text style={styles.label}>Branch / Location</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker
-                  selectedValue={editForm.branch_id}
-                  onValueChange={(val: string) => setEditForm({ ...editForm, branch_id: val })}
-                  style={styles.picker}
-                  data-testid="branch-dropdown"
-                >
-                  <Picker.Item label="-- Select Branch --" value="" />
-                  {branches.map(branch => (
-                    <Picker.Item key={branch.branch_id} label={branch.name} value={branch.branch_id} />
-                  ))}
-                </Picker>
-              </View>
+              <SearchableDropdown
+                label="Branch / Location"
+                options={branches.map(b => ({ label: b.name, value: b.branch_id }))}
+                selectedValue={editForm.branch_id}
+                onSelect={(val) => setEditForm({ ...editForm, branch_id: val })}
+                placeholder="-- Select Branch --"
+                testID="branch-dropdown"
+              />
               
               {/* Approval Chain Section */}
               <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
@@ -759,58 +742,40 @@ export default function ManageUsers() {
               )}
               
               {/* Reviewer 1 */}
-              <Text style={styles.label}>Reviewer 1 (First Level)</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker
-                  selectedValue={editForm.reviewer_1}
-                  onValueChange={(val: string) => setEditForm({ ...editForm, reviewer_1: val })}
-                  style={styles.picker}
-                  data-testid="reviewer1-dropdown"
-                >
-                  <Picker.Item label="-- None --" value="" />
-                  {allUsers
-                    .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
-                    .map(u => (
-                      <Picker.Item key={u.employee_id} label={`${u.employee_id} - ${u.name} (${u.role})`} value={u.employee_id} />
-                    ))}
-                </Picker>
-              </View>
+              <SearchableDropdown
+                label="Reviewer 1 (First Level)"
+                options={allUsers
+                  .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
+                  .map(u => ({ label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id }))}
+                selectedValue={editForm.reviewer_1}
+                onSelect={(val) => setEditForm({ ...editForm, reviewer_1: val })}
+                placeholder="-- None --"
+                testID="reviewer1-dropdown"
+              />
               
               {/* Reviewer 2 */}
-              <Text style={styles.label}>Reviewer 2 (Second Level)</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker
-                  selectedValue={editForm.reviewer_2}
-                  onValueChange={(val: string) => setEditForm({ ...editForm, reviewer_2: val })}
-                  style={styles.picker}
-                  data-testid="reviewer2-dropdown"
-                >
-                  <Picker.Item label="-- None --" value="" />
-                  {allUsers
-                    .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
-                    .map(u => (
-                      <Picker.Item key={u.employee_id} label={`${u.employee_id} - ${u.name} (${u.role})`} value={u.employee_id} />
-                    ))}
-                </Picker>
-              </View>
+              <SearchableDropdown
+                label="Reviewer 2 (Second Level)"
+                options={allUsers
+                  .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
+                  .map(u => ({ label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id }))}
+                selectedValue={editForm.reviewer_2}
+                onSelect={(val) => setEditForm({ ...editForm, reviewer_2: val })}
+                placeholder="-- None --"
+                testID="reviewer2-dropdown"
+              />
               
               {/* Reviewer 3 */}
-              <Text style={styles.label}>Reviewer 3 (Final Level - Optional)</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker
-                  selectedValue={editForm.reviewer_3}
-                  onValueChange={(val: string) => setEditForm({ ...editForm, reviewer_3: val })}
-                  style={styles.picker}
-                  data-testid="reviewer3-dropdown"
-                >
-                  <Picker.Item label="-- None --" value="" />
-                  {allUsers
-                    .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
-                    .map(u => (
-                      <Picker.Item key={u.employee_id} label={`${u.employee_id} - ${u.name} (${u.role})`} value={u.employee_id} />
-                    ))}
-                </Picker>
-              </View>
+              <SearchableDropdown
+                label="Reviewer 3 (Final Level - Optional)"
+                options={allUsers
+                  .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
+                  .map(u => ({ label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id }))}
+                selectedValue={editForm.reviewer_3}
+                onSelect={(val) => setEditForm({ ...editForm, reviewer_3: val })}
+                placeholder="-- None --"
+                testID="reviewer3-dropdown"
+              />
               
               {/* Preview Approval Chain */}
               {(editForm.reviewer_1 || editForm.reviewer_2 || editForm.reviewer_3) && (

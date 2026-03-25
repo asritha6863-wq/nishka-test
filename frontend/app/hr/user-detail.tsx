@@ -8,12 +8,15 @@ import {
   ActivityIndicator,
   Alert,
   SafeAreaView,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
+import { SearchableDropdown } from '../../components/SearchableDropdown';
 
 interface UserDetails {
   employee_id: string;
@@ -81,6 +84,44 @@ export default function UserDetailPage() {
   }, [loadUserDetails]);
 
   const canEditUser = ['hr', 'superadmin', 'coo', 'md', 'chairman'].includes(user?.role || '');
+  
+  // Inline edit modal
+  const [editVisible, setEditVisible] = useState(false);
+  const [editForm, setEditForm] = useState({ name: '', email: '', role: '', department: '', branch_id: '', designation: '', reviewer_1: '', reviewer_2: '', reviewer_3: '' });
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [branches, setBranches] = useState<{branch_id: string; name: string}[]>([]);
+  const [allUsers, setAllUsers] = useState<{employee_id: string; name: string; role: string}[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  const openEdit = async () => {
+    if (!userDetails) return;
+    setEditForm({
+      name: userDetails.name || '', email: userDetails.email || '', role: userDetails.role || 'employee',
+      department: userDetails.department || '', branch_id: userDetails.branch_id || '',
+      designation: userDetails.designation || '',
+      reviewer_1: userDetails.reviewer_1 || '', reviewer_2: userDetails.reviewer_2 || '', reviewer_3: userDetails.reviewer_3 || '',
+    });
+    try {
+      const [dRes, bRes, uRes] = await Promise.all([api.get('/departments'), api.get('/branches'), api.get('/users')]);
+      setDepartments((dRes.data || []).map((d: any) => d.name));
+      setBranches(bRes.data || []);
+      setAllUsers((uRes.data || []).map((u: any) => ({ employee_id: u.employee_id, name: u.name, role: u.role })));
+    } catch (e) { console.error(e); }
+    setEditVisible(true);
+  };
+
+  const saveEdit = async () => {
+    setSaving(true);
+    try {
+      await api.put(`/users/${employeeId}`, editForm);
+      Alert.alert('Success', 'Profile updated');
+      setEditVisible(false);
+      loadUserDetails();
+    } catch (e: any) {
+      Alert.alert('Error', e.response?.data?.detail || 'Update failed');
+    }
+    setSaving(false);
+  };
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '-';
@@ -171,8 +212,9 @@ export default function UserDetailPage() {
         <Text style={styles.headerTitle}>Employee Profile</Text>
         {canEditUser && (
           <TouchableOpacity 
-            onPress={() => router.push(`/hr/users?edit=${employeeId}`)}
+            onPress={openEdit}
             style={styles.editButton}
+            data-testid="edit-profile-btn"
           >
             <Ionicons name="create-outline" size={24} color={Colors.primary} />
           </TouchableOpacity>
@@ -253,6 +295,45 @@ export default function UserDetailPage() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Inline Edit Modal */}
+      <Modal visible={editVisible} transparent animationType="slide">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '85%' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
+              <Text style={{ fontSize: 18, fontWeight: '700', color: '#111' }}>Edit Profile</Text>
+              <TouchableOpacity onPress={() => setEditVisible(false)}>
+                <Ionicons name="close" size={24} color="#333" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ paddingHorizontal: 20 }} contentContainerStyle={{ paddingBottom: 30 }}>
+              <Text style={styles.editLabel}>Full Name</Text>
+              <TextInput style={styles.editInput} value={editForm.name} onChangeText={v => setEditForm({...editForm, name: v})} />
+
+              <Text style={styles.editLabel}>Email</Text>
+              <TextInput style={styles.editInput} value={editForm.email} onChangeText={v => setEditForm({...editForm, email: v})} keyboardType="email-address" autoCapitalize="none" />
+
+              <Text style={styles.editLabel}>Designation</Text>
+              <TextInput style={styles.editInput} value={editForm.designation} onChangeText={v => setEditForm({...editForm, designation: v})} placeholder="e.g. COO-Operations" />
+
+              <SearchableDropdown label="Role" options={['employee','manager','hod','director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase(), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
+              <SearchableDropdown label="Department" options={departments.map(d => ({label: d, value: d}))} selectedValue={editForm.department} onSelect={v => setEditForm({...editForm, department: v})} placeholder="-- Select --" testID="edit-dept" />
+              <SearchableDropdown label="Branch / Location" options={branches.map(b => ({label: b.name, value: b.branch_id}))} selectedValue={editForm.branch_id} onSelect={v => setEditForm({...editForm, branch_id: v})} placeholder="-- Select --" testID="edit-branch" />
+              <SearchableDropdown label="Reviewer 1" options={allUsers.filter(u => u.employee_id !== employeeId && u.role !== 'employee').map(u => ({label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id}))} selectedValue={editForm.reviewer_1} onSelect={v => setEditForm({...editForm, reviewer_1: v})} placeholder="-- None --" testID="edit-rev1" />
+              <SearchableDropdown label="Reviewer 2" options={allUsers.filter(u => u.employee_id !== employeeId && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee').map(u => ({label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id}))} selectedValue={editForm.reviewer_2} onSelect={v => setEditForm({...editForm, reviewer_2: v})} placeholder="-- None --" testID="edit-rev2" />
+              <SearchableDropdown label="Reviewer 3" options={allUsers.filter(u => u.employee_id !== employeeId && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee').map(u => ({label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id}))} selectedValue={editForm.reviewer_3} onSelect={v => setEditForm({...editForm, reviewer_3: v})} placeholder="-- None --" testID="edit-rev3" />
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 20, paddingBottom: 20, paddingTop: 8 }}>
+              <TouchableOpacity onPress={() => setEditVisible(false)} style={{ flex: 1, paddingVertical: 14, borderRadius: 12, borderWidth: 2, borderColor: '#e2e8f0', alignItems: 'center' }}>
+                <Text style={{ fontSize: 15, fontWeight: '600', color: '#666' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={saveEdit} disabled={saving} style={{ flex: 1, paddingVertical: 14, borderRadius: 12, backgroundColor: Colors.primary, alignItems: 'center' }}>
+                <Text style={{ fontSize: 15, fontWeight: '600', color: '#fff' }}>{saving ? 'Saving...' : 'Save Changes'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -282,6 +363,13 @@ const styles = StyleSheet.create({
   },
   editButton: {
     padding: 8,
+  },
+  editLabel: {
+    fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6, marginTop: 12,
+  },
+  editInput: {
+    borderWidth: 2, borderColor: '#e2e8f0', borderRadius: 10, padding: 12,
+    fontSize: 14, color: '#111', backgroundColor: '#fff',
   },
   content: {
     flex: 1,
