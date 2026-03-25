@@ -274,7 +274,7 @@ class EmergencyResetRequest(BaseModel):
 
 @router.post("/emergency-reset")
 async def emergency_reset(req: EmergencyResetRequest, request: Request):
-    """Emergency endpoint to unlock all admin accounts and reset passwords. Requires secret key."""
+    """Emergency endpoint to unlock all admin accounts, reset passwords, and set admin permissions. Requires secret key."""
     if req.secret_key != "nishka2026reset":
         raise HTTPException(status_code=403, detail="Invalid secret key")
     
@@ -287,7 +287,14 @@ async def emergency_reset(req: EmergencyResetRequest, request: Request):
         if user:
             await db.users.update_one(
                 {"employee_id": emp_id},
-                {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
+                {"$set": {
+                    "password": hashed,
+                    "is_locked": False,
+                    "failed_login_attempts": 0,
+                    "is_admin": True,
+                    "is_active": True,
+                    "status": "active"
+                }}
             )
             await db.audit_log.delete_many({
                 "employee_id": emp_id,
@@ -296,9 +303,81 @@ async def emergency_reset(req: EmergencyResetRequest, request: Request):
             unlocked.append(emp_id)
     
     real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
-    await log_audit(employee_id="superadmin", action="emergency_reset", details=f"Accounts unlocked and password reset: {', '.join(unlocked)}", ip_address=real_ip)
+    await log_audit(employee_id="superadmin", action="emergency_reset", details=f"Accounts unlocked, password reset, admin granted: {', '.join(unlocked)}", ip_address=real_ip)
     
     return {
         "success": True,
-        "message": f"Accounts unlocked and password set to '{req.new_password}': {', '.join(unlocked)}"
+        "message": f"Accounts unlocked, admin granted, password set to '{req.new_password}': {', '.join(unlocked)}"
+    }
+
+
+
+@router.post("/migrate-data")
+async def migrate_data(req: EmergencyResetRequest, request: Request):
+    """Migrate all data (users, departments, branches, forms) from bundled export. Requires secret key."""
+    if req.secret_key != "nishka2026reset":
+        raise HTTPException(status_code=403, detail="Invalid secret key")
+    
+    import json, os
+    
+    # Load migration data
+    data_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "migration_data.json")
+    if not os.path.exists(data_path):
+        raise HTTPException(status_code=404, detail="Migration data file not found")
+    
+    with open(data_path, 'r') as f:
+        data = json.load(f)
+    
+    results = {}
+    
+    # Migrate users - replace all existing
+    if data.get("users"):
+        await db.users.delete_many({})
+        # Hash password for all users
+        for u in data["users"]:
+            if not u.get("password") or not u["password"].startswith("$2"):
+                u["password"] = hash_password(req.new_password)
+        await db.users.insert_many(data["users"])
+        results["users"] = len(data["users"])
+    
+    # Migrate departments
+    if data.get("departments"):
+        await db.departments.delete_many({})
+        await db.departments.insert_many(data["departments"])
+        results["departments"] = len(data["departments"])
+    
+    # Migrate branches
+    if data.get("branches"):
+        await db.branches.delete_many({})
+        await db.branches.insert_many(data["branches"])
+        results["branches"] = len(data["branches"])
+    
+    # Migrate forms
+    if data.get("forms"):
+        await db.forms.delete_many({})
+        await db.forms.insert_many(data["forms"])
+        results["forms"] = len(data["forms"])
+    
+    # Migrate settings
+    if data.get("settings"):
+        for s in data["settings"]:
+            setting_type = s.get("setting_type")
+            if setting_type:
+                await db.settings.update_one({"setting_type": setting_type}, {"$set": s}, upsert=True)
+        results["settings"] = len(data["settings"])
+    
+    # Ensure admin flags are set
+    for emp_id in ["superadmin", "007", "110"]:
+        await db.users.update_one(
+            {"employee_id": emp_id},
+            {"$set": {"is_admin": True, "is_active": True, "status": "active", "is_locked": False, "failed_login_attempts": 0}}
+        )
+    
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    await log_audit(employee_id="superadmin", action="data_migration", details=f"Full data migration: {results}", ip_address=real_ip)
+    
+    return {
+        "success": True,
+        "message": "Data migration complete",
+        "migrated": results
     }
