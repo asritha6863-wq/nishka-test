@@ -38,10 +38,13 @@ interface UserDetails {
   status?: string;
   // Document info
   passport_number?: string;
+  passport_issue_date?: string;
   passport_expiry?: string;
   emirates_id?: string;
+  emirates_id_issue_date?: string;
   emirates_id_expiry?: string;
   visa_number?: string;
+  visa_issue_date?: string;
   visa_expiry?: string;
   // Salary info
   basic_salary?: number;
@@ -272,12 +275,15 @@ export default function UserDetailPage() {
         {renderSection('Documents', 'document-outline', (
           <>
             {renderField('Passport Number', userDetails.passport_number)}
+            {renderField('Passport Issue Date', formatDate(userDetails.passport_issue_date))}
             {renderField('Passport Expiry', formatDate(userDetails.passport_expiry), 
               getExpiryStatus(userDetails.passport_expiry) || undefined)}
             {renderField('Emirates ID', userDetails.emirates_id)}
+            {renderField('Emirates ID Issue Date', formatDate(userDetails.emirates_id_issue_date))}
             {renderField('Emirates ID Expiry', formatDate(userDetails.emirates_id_expiry),
               getExpiryStatus(userDetails.emirates_id_expiry) || undefined)}
             {renderField('Visa Number', userDetails.visa_number)}
+            {renderField('Visa Issue Date', formatDate(userDetails.visa_issue_date))}
             {renderField('Visa Expiry', formatDate(userDetails.visa_expiry),
               getExpiryStatus(userDetails.visa_expiry) || undefined)}
           </>

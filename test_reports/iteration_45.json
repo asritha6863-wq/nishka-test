@@ -1,0 +1,52 @@
+{
+  "summary": "Tested Document Expiry Settings feature. All backend APIs pass (7/7 tests). Portal UI shows Dashboard expiry alerts, System Settings with editable fields, Create Employee form with 3 rows for identity docs, and View Employee modal with issue dates. Save/Reset functionality works correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {
+        "screen": "Dashboard - Document Expiry Alerts",
+        "issues": ["Many documents show 1900-01-01 as expiry date (placeholder data from import) - these are not real expiry dates"]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_document_expiry_settings.py",
+    "/app/test_reports/pytest/pytest_document_expiry.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "The 1900-01-01 expiry dates in the data are placeholder values from the original employee import - these trigger false alerts. Consider filtering out dates before 2000 or adding a data cleanup task."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_document_expiry_settings.py"
+  ],
+  "success_rate": {
+    "backend": "100%",
+    "frontend": "100%"
+  },
+  "test_credentials": "superadmin / test123",
+  "seed_data_creation": "",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Document Expiry Settings feature is fully implemented and working. Backend APIs: GET/PUT/POST /api/settings/document-expiry all work. Portal shows: 1) Dashboard stat card with expiring docs count, 2) Document Expiry Alerts table on dashboard, 3) System Settings page with editable threshold fields for all 5 doc types, 4) Create Employee form has 3 rows for identity docs (Passport/Emirates ID/Visa with Number, Issue Date, Expiry), 5) View Employee modal shows issue dates. Mobile app dashboard also shows expiring docs alert for admin users.",
+  "features_tested": {
+    "GET /api/settings/document-expiry": "PASS - Returns default settings with all 5 doc types (Passport=120, Emirates ID=60, Visa=60, Labour Card=60, Insurance=60)",
+    "PUT /api/settings/document-expiry": "PASS - Updates threshold values and persists to database",
+    "POST /api/settings/document-expiry/reset": "PASS - Resets to default values",
+    "GET /api/documents/expiring": "PASS - Returns expiring documents with correct thresholds from settings",
+    "Portal Dashboard - Expiring Documents stat card": "PASS - Shows count of expiring documents",
+    "Portal Dashboard - Document Expiry Alerts table": "PASS - Shows table with employee, document type, expiry date, days left, status",
+    "Portal System Settings - Document Expiry Notification Settings card": "PASS - Shows editable fields for all 5 doc types",
+    "Portal System Settings - Save Expiry Settings button": "PASS - Saves values to backend",
+    "Portal System Settings - Reset to Defaults button": "PASS - Resets values to defaults",
+    "Portal Create Employee form - Identity Documents section": "PASS - Has 3 rows: Passport (Number, Issue Date, Expiry), Emirates ID (Number, Issue Date, Expiry), Visa (Number, Issue Date, Expiry)",
+    "Portal View Employee modal - Issue dates": "PASS - Shows Passport Issue Date, Emirates ID Issue Date, Visa Issue Date",
+    "Portal Employee table - SI No header": "PASS - Table has SI No column",
+    "Portal Employee table - Export Excel button": "PASS - Export Excel button present"
+  }
+}

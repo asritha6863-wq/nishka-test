@@ -66,12 +66,15 @@ class EmployeeCreateFull(BaseModel):
     
     # === IDENTITY DOCUMENTS (UAE) ===
     passport_number: Optional[str] = None
+    passport_issue_date: Optional[str] = None
     passport_expiry: Optional[str] = None
     passport_issue_country: Optional[str] = None
     emirates_id: Optional[str] = None
+    emirates_id_issue_date: Optional[str] = None
     emirates_id_expiry: Optional[str] = None
     visa_number: Optional[str] = None
     visa_type: Optional[str] = None  # Employment, Visit, Residence
+    visa_issue_date: Optional[str] = None
     visa_expiry: Optional[str] = None
     labour_card_number: Optional[str] = None
     labour_card_expiry: Optional[str] = None
@@ -361,11 +364,16 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     employee_dict["updated_at"] = datetime.utcnow().isoformat()
     employee_dict["status"] = "active"
     
-    # Calculate document expiry alerts with configurable days
+    # Calculate document expiry alerts with configurable days from settings
     expiry_alerts = []
     today = datetime.utcnow().date()
     
-    def check_expiry(date_str, doc_name, alert_days):
+    # Fetch dynamic expiry settings
+    doc_expiry_settings = await db.settings.find_one({"setting_type": "document_expiry"}, {"_id": 0})
+    doc_thresholds = doc_expiry_settings.get("config", {}) if doc_expiry_settings else {}
+    
+    def check_expiry(date_str, doc_name, doc_key):
+        alert_days = doc_thresholds.get(doc_key, {}).get("due_days", 60)
         if date_str:
             try:
                 exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
@@ -381,12 +389,11 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
             except:
                 pass
     
-    # Different alert thresholds: Passport=120 days, Emirates ID=60, Visa=60, Labour Card=60, Insurance=60
-    check_expiry(employee_data.passport_expiry, "Passport", 120)
-    check_expiry(employee_data.emirates_id_expiry, "Emirates ID", 60)
-    check_expiry(employee_data.visa_expiry, "Visa", 60)
-    check_expiry(employee_data.labour_card_expiry, "Labour Card", 60)
-    check_expiry(employee_data.insurance_card_expiry, "Medical Insurance", 60)
+    check_expiry(employee_data.passport_expiry, "Passport", "passport")
+    check_expiry(employee_data.emirates_id_expiry, "Emirates ID", "emirates_id")
+    check_expiry(employee_data.visa_expiry, "Visa", "visa")
+    check_expiry(employee_data.labour_card_expiry, "Labour Card", "labour_card")
+    check_expiry(employee_data.insurance_card_expiry, "Medical Insurance", "insurance")
     
     employee_dict["document_expiry_alerts"] = expiry_alerts
     
@@ -572,13 +579,17 @@ async def get_expiring_documents():
     """Get all documents expiring soon across all employees"""
     today = datetime.utcnow().date()
     
-    # Threshold days for each document type
+    # Fetch dynamic expiry settings from DB
+    doc_expiry_settings = await db.settings.find_one({"setting_type": "document_expiry"}, {"_id": 0})
+    doc_config = doc_expiry_settings.get("config", {}) if doc_expiry_settings else {}
+    
+    # Threshold days for each document type (from settings or defaults)
     thresholds = {
-        "passport_expiry": {"name": "Passport", "days": 120},
-        "emirates_id_expiry": {"name": "Emirates ID", "days": 60},
-        "visa_expiry": {"name": "Visa", "days": 60},
-        "labour_card_expiry": {"name": "Labour Card", "days": 60},
-        "insurance_card_expiry": {"name": "Medical Insurance", "days": 60}
+        "passport_expiry": {"name": "Passport", "days": doc_config.get("passport", {}).get("due_days", 120)},
+        "emirates_id_expiry": {"name": "Emirates ID", "days": doc_config.get("emirates_id", {}).get("due_days", 60)},
+        "visa_expiry": {"name": "Visa", "days": doc_config.get("visa", {}).get("due_days", 60)},
+        "labour_card_expiry": {"name": "Labour Card", "days": doc_config.get("labour_card", {}).get("due_days", 60)},
+        "insurance_card_expiry": {"name": "Medical Insurance", "days": doc_config.get("insurance", {}).get("due_days", 60)}
     }
     
     employees = await db.users.find(
@@ -649,30 +660,37 @@ async def get_employee_full(employee_id: str):
     employee.pop("_id", None)
     employee.pop("password", None)
     
-    # Recalculate document expiry alerts
+    # Recalculate document expiry alerts with dynamic settings
     expiry_alerts = []
     today = datetime.utcnow().date()
     
-    def check_expiry(date_str, doc_name):
+    # Fetch dynamic expiry settings
+    doc_expiry_settings = await db.settings.find_one({"setting_type": "document_expiry"}, {"_id": 0})
+    doc_config = doc_expiry_settings.get("config", {}) if doc_expiry_settings else {}
+    
+    def check_expiry(date_str, doc_name, doc_key):
+        default_days = 120 if doc_key == "passport" else 60
+        alert_days = doc_config.get(doc_key, {}).get("due_days", default_days)
         if date_str:
             try:
                 exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
                 days_until = (exp_date - today).days
-                if days_until <= 90:
+                if days_until <= alert_days:
                     expiry_alerts.append({
                         "document": doc_name,
                         "expiry_date": date_str,
                         "days_until_expiry": days_until,
+                        "alert_threshold_days": alert_days,
                         "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
                     })
             except:
                 pass
     
-    check_expiry(employee.get("passport_expiry"), "Passport")
-    check_expiry(employee.get("emirates_id_expiry"), "Emirates ID")
-    check_expiry(employee.get("visa_expiry"), "Visa")
-    check_expiry(employee.get("labour_card_expiry"), "Labour Card")
-    check_expiry(employee.get("insurance_card_expiry"), "Medical Insurance")
+    check_expiry(employee.get("passport_expiry"), "Passport", "passport")
+    check_expiry(employee.get("emirates_id_expiry"), "Emirates ID", "emirates_id")
+    check_expiry(employee.get("visa_expiry"), "Visa", "visa")
+    check_expiry(employee.get("labour_card_expiry"), "Labour Card", "labour_card")
+    check_expiry(employee.get("insurance_card_expiry"), "Medical Insurance", "insurance")
     
     employee["document_expiry_alerts"] = expiry_alerts
     
@@ -722,9 +740,13 @@ async def update_employee_full(employee_id: str, update_data: dict):
     return {"success": True, "message": "Employee updated successfully"}
 
 @router.get("/employees/expiring-documents")
-async def get_expiring_documents(days: int = 90):
-    """Get list of employees with expiring documents"""
+async def get_expiring_documents_list(days: int = None):
+    """Get list of employees with expiring documents (uses settings-based thresholds)"""
     employees = await db.users.find({"status": {"$ne": "inactive"}}).to_list(1000)
+    
+    # Fetch dynamic expiry settings
+    doc_expiry_settings = await db.settings.find_one({"setting_type": "document_expiry"}, {"_id": 0})
+    doc_config = doc_expiry_settings.get("config", {}) if doc_expiry_settings else {}
     
     expiring = []
     today = datetime.utcnow().date()
@@ -732,26 +754,29 @@ async def get_expiring_documents(days: int = 90):
     for emp in employees:
         alerts = []
         
-        def check_expiry(date_str, doc_name):
+        def check_expiry(date_str, doc_name, doc_key):
+            default_days = 120 if doc_key == "passport" else 60
+            threshold = days if days else doc_config.get(doc_key, {}).get("due_days", default_days)
             if date_str:
                 try:
                     exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
                     days_until = (exp_date - today).days
-                    if days_until <= days:
+                    if days_until <= threshold:
                         alerts.append({
                             "document": doc_name,
                             "expiry_date": date_str,
                             "days_until_expiry": days_until,
+                            "threshold_days": threshold,
                             "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
                         })
                 except:
                     pass
         
-        check_expiry(emp.get("passport_expiry"), "Passport")
-        check_expiry(emp.get("emirates_id_expiry"), "Emirates ID")
-        check_expiry(emp.get("visa_expiry"), "Visa")
-        check_expiry(emp.get("labour_card_expiry"), "Labour Card")
-        check_expiry(emp.get("insurance_card_expiry"), "Medical Insurance")
+        check_expiry(emp.get("passport_expiry"), "Passport", "passport")
+        check_expiry(emp.get("emirates_id_expiry"), "Emirates ID", "emirates_id")
+        check_expiry(emp.get("visa_expiry"), "Visa", "visa")
+        check_expiry(emp.get("labour_card_expiry"), "Labour Card", "labour_card")
+        check_expiry(emp.get("insurance_card_expiry"), "Medical Insurance", "insurance")
         
         if alerts:
             expiring.append({

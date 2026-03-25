@@ -140,6 +140,40 @@ async def reset_sla_settings():
     await db.settings.delete_one({"setting_type": "sla_settings"})
     return {"message": "SLA settings reset to defaults", "config": DEFAULT_SLA_SETTINGS}
 
+# ============ Document Expiry Settings APIs ============
+
+DEFAULT_DOC_EXPIRY_SETTINGS = {
+    "passport": {"label": "Passport", "due_days": 120},
+    "emirates_id": {"label": "Emirates ID", "due_days": 60},
+    "visa": {"label": "Visa", "due_days": 60},
+    "labour_card": {"label": "Labour Card", "due_days": 60},
+    "insurance": {"label": "Medical Insurance", "due_days": 60}
+}
+
+@router.get("/settings/document-expiry")
+async def get_document_expiry_settings():
+    """Get current document expiry notification thresholds"""
+    settings = await db.settings.find_one({"setting_type": "document_expiry"}, {"_id": 0})
+    if settings:
+        return settings.get("config", DEFAULT_DOC_EXPIRY_SETTINGS)
+    return DEFAULT_DOC_EXPIRY_SETTINGS
+
+@router.put("/settings/document-expiry")
+async def update_document_expiry_settings(config: dict):
+    """Update document expiry notification thresholds (due_days per document type)"""
+    await db.settings.update_one(
+        {"setting_type": "document_expiry"},
+        {"$set": {"setting_type": "document_expiry", "config": config, "updated_at": datetime.utcnow()}},
+        upsert=True
+    )
+    return {"message": "Document expiry settings updated successfully", "config": config}
+
+@router.post("/settings/document-expiry/reset")
+async def reset_document_expiry_settings():
+    """Reset document expiry settings to defaults"""
+    await db.settings.delete_one({"setting_type": "document_expiry"})
+    return {"message": "Document expiry settings reset to defaults", "config": DEFAULT_DOC_EXPIRY_SETTINGS}
+
 @router.get("/tickets/overdue")
 async def get_overdue_tickets():
     """Get all tickets that have breached SLA"""

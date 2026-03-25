@@ -328,24 +328,50 @@ async function renderPage(page) {
 
 async function dashboardPage() {
   let stats = {users:0,forms:0,branches:0,responses:0};
+  let expiringDocs = {summary:{total_expiring:0,expired:0,critical:0,warning:0},documents:[]};
   try {
-    const [u,f,b] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches')]);
+    const [u,f,b,ed] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring')]);
     const users=await u.json(), forms=await f.json(), branches=await b.json();
+    expiringDocs = await ed.json();
     stats = {users:users.length,forms:forms.length,branches:branches.length,responses:0};
   } catch(e) {}
+  
+  let expiryHtml = '';
+  if(expiringDocs.summary.total_expiring > 0) {
+    expiryHtml = '<div class="card" style="border-left:4px solid #EF4444;margin-top:16px"><h3 style="color:#C04365;margin:0 0 12px">Document Expiry Alerts</h3>';
+    expiryHtml += '<div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap">';
+    if(expiringDocs.summary.expired > 0) expiryHtml += '<div style="background:#FEE2E2;color:#991B1B;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.expired+' Expired</div>';
+    if(expiringDocs.summary.critical > 0) expiryHtml += '<div style="background:#FFF3CD;color:#856404;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.critical+' Critical (&le;30 days)</div>';
+    if(expiringDocs.summary.warning > 0) expiryHtml += '<div style="background:#D1ECF1;color:#0C5460;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.warning+' Warning</div>';
+    expiryHtml += '</div>';
+    expiryHtml += '<table style="width:100%;font-size:13px"><tr style="background:#f8f8f8"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Document</th><th style="padding:8px;text-align:left">Expiry Date</th><th style="padding:8px;text-align:left">Days Left</th><th style="padding:8px;text-align:left">Status</th></tr>';
+    expiringDocs.documents.slice(0,15).forEach(d => {
+      const statusColor = d.status==='expired'?'#DC3545':d.status==='critical'?'#FFC107':'#17A2B8';
+      const statusBg = d.status==='expired'?'#FEE2E2':d.status==='critical'?'#FFF3CD':'#D1ECF1';
+      expiryHtml += '<tr><td style="padding:8px">'+d.employee_name+' <span style="color:#999">('+d.employee_id+')</span></td>';
+      expiryHtml += '<td style="padding:8px;font-weight:500">'+d.document_type+'</td>';
+      expiryHtml += '<td style="padding:8px">'+d.expiry_date+'</td>';
+      expiryHtml += '<td style="padding:8px;font-weight:600;color:'+statusColor+'">'+d.days_until_expiry+'</td>';
+      expiryHtml += '<td style="padding:8px"><span style="background:'+statusBg+';color:'+statusColor+';padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase">'+d.status+'</span></td></tr>';
+    });
+    if(expiringDocs.documents.length > 15) expiryHtml += '<tr><td colspan="5" style="padding:8px;color:#999;text-align:center">...and '+(expiringDocs.documents.length-15)+' more</td></tr>';
+    expiryHtml += '</table></div>';
+  }
+  
   return `
     <div class="stats-grid">
       <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Total Users</div></div>
       <div class="stat-box"><div class="num">${stats.forms}</div><div class="label">Forms</div></div>
       <div class="stat-box"><div class="num">${stats.branches}</div><div class="label">Branches</div></div>
-      <div class="stat-box"><div class="num">—</div><div class="label">Pending Reviews</div></div>
+      <div class="stat-box" style="${expiringDocs.summary.total_expiring > 0 ? 'border:2px solid #EF4444;background:#FFF5F5' : ''}"><div class="num" style="${expiringDocs.summary.total_expiring > 0 ? 'color:#EF4444' : ''}">${expiringDocs.summary.total_expiring}</div><div class="label">Expiring Documents</div></div>
     </div>
+    ${expiryHtml}
     <div class="card"><h3>Quick Actions</h3>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <button class="btn btn-primary" onclick="navigate('upload')">📤 Upload Data</button>
-        <button class="btn btn-success" onclick="navigate('reports')">📊 Download Reports</button>
-        <button class="btn btn-info" onclick="navigate('users')">👥 View Users</button>
-        <button class="btn btn-outline" onclick="navigate('api-docs')">📖 API Docs</button>
+        <button class="btn btn-primary" onclick="navigate('upload')">Upload Data</button>
+        <button class="btn btn-success" onclick="navigate('reports')">Download Reports</button>
+        <button class="btn btn-info" onclick="navigate('users')">View Users</button>
+        <button class="btn btn-outline" onclick="navigate('api-docs')">API Docs</button>
       </div>
     </div>
     <div class="card"><h3>Recent Activity</h3><p style="color:#999">Activity log will appear here once data is uploaded.</p></div>`;
@@ -661,12 +687,15 @@ async function viewEmployee(eid) {
     // Identity Documents
     html += section('Identity Documents (UAE)', [
       ['Passport Number', u.passport_number],
+      ['Passport Issue Date', u.passport_issue_date],
       ['Passport Expiry', u.passport_expiry],
       ['Emirates ID', u.emirates_id],
+      ['Emirates ID Issue Date', u.emirates_id_issue_date],
       ['Emirates ID Expiry', u.emirates_id_expiry],
       ['Visa Type', u.visa_type],
       ['Visa Company', u.visa_company],
       ['Visa Number', u.visa_number],
+      ['Visa Issue Date', u.visa_issue_date],
       ['Visa Expiry', u.visa_expiry],
     ]);
 
@@ -752,8 +781,9 @@ function showCreateEmployeeForm() {
   
   // Identity Documents (UAE)
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Identity Documents (UAE)</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="emp-passport_number"></div><div class="form-group"><label>Passport Expiry</label><input id="emp-passport_expiry" type="date"></div><div class="form-group"><label>Emirates ID</label><input id="emp-emirates_id"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Emirates ID Expiry</label><input id="emp-emirates_id_expiry" type="date"></div><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Expiry</label><input id="emp-visa_expiry" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="emp-passport_number"></div><div class="form-group"><label>Passport Issue Date</label><input id="emp-passport_issue_date" type="date"></div><div class="form-group"><label>Passport Expiry</label><input id="emp-passport_expiry" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirates ID</label><input id="emp-emirates_id"></div><div class="form-group"><label>Emirates ID Issue Date</label><input id="emp-emirates_id_issue_date" type="date"></div><div class="form-group"><label>Emirates ID Expiry</label><input id="emp-emirates_id_expiry" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Issue Date</label><input id="emp-visa_issue_date" type="date"></div><div class="form-group"><label>Visa Expiry</label><input id="emp-visa_expiry" type="date"></div></div>';
   
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Salary & Compensation</h4>';
@@ -791,7 +821,7 @@ function handleDocUpload(input, field) {
 }
 
 async function submitCreateEmployee() {
-  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','date_of_birth','gender','nationality','role','designation','date_of_joining','branch_id','department','employment_type','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_expiry','emirates_id','emirates_id_expiry','visa_number','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','date_of_birth','gender','nationality','role','designation','date_of_joining','branch_id','department','employment_type','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
@@ -1438,6 +1468,10 @@ async function renderSettings(c) {
       html += '</div></div>';
     });
     html += '</div>';
+    // Document Expiry Notification Settings card
+    html += '<div class="card" style="margin-top:20px;border-left:4px solid #C04365" id="doc-expiry-settings-card"><h3 style="color:#C04365;margin:0 0 8px">Document Expiry Notification Settings</h3>';
+    html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure how many days before expiry the system should trigger alerts for each document type. These thresholds apply to Dashboard alerts and Employee Profile warnings.</p>';
+    html += '<div id="doc-expiry-fields"><p style="color:#999">Loading...</p></div></div>';
     // General settings card
     html += `<div class="card" style="margin-top:20px"><h3>General Settings</h3>
       <div class="form-row"><div class="form-group"><label>Company Name</label><input value="Nishka Jewellery"></div><div class="form-group"><label>Default Currency</label><input value="AED (Dirham)"></div></div>
@@ -1445,6 +1479,8 @@ async function renderSettings(c) {
       <button class="btn btn-outline" disabled>Save (Coming Soon)</button>
     </div>`;
     c.innerHTML = html;
+    // Load doc expiry settings after render
+    loadDocExpirySettings();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
@@ -1494,6 +1530,50 @@ async function resetWeights() {
     else alert('Error resetting weights');
   } catch(e) { alert('Error: '+e.message); }
 }
+
+async function loadDocExpirySettings() {
+  try {
+    const res = await fetch(API+'/settings/document-expiry');
+    const config = await res.json();
+    let html = '<table style="width:100%"><tr style="background:#f8f8f8"><th style="padding:10px;text-align:left">Document Type</th><th style="padding:10px;text-align:left">Alert Days Before Expiry</th><th style="padding:10px;text-align:left">Preview</th></tr>';
+    Object.keys(config).forEach(key => {
+      const item = config[key];
+      html += '<tr><td style="padding:10px;font-weight:600">'+item.label+'</td>';
+      html += '<td style="padding:10px"><input type="number" id="doc-exp-'+key+'" value="'+item.due_days+'" min="1" max="365" style="width:80px;padding:6px 8px;border:1px solid #F0D4DB;border-radius:6px;font-size:14px;font-weight:600;text-align:right"> days</td>';
+      html += '<td style="padding:10px;color:#666;font-size:12px">Alert when expiry is within <strong>'+item.due_days+'</strong> days</td></tr>';
+    });
+    html += '</table>';
+    html += '<div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">';
+    html += '<button class="btn btn-outline" onclick="resetDocExpirySettings()">Reset to Defaults</button>';
+    html += '<button class="btn btn-primary" onclick="saveDocExpirySettings()">Save Expiry Settings</button></div>';
+    document.getElementById('doc-expiry-fields').innerHTML = html;
+  } catch(e) { document.getElementById('doc-expiry-fields').innerHTML = '<p style="color:red">Error loading: '+e.message+'</p>'; }
+}
+
+async function saveDocExpirySettings() {
+  const keys = ['passport','emirates_id','visa','labour_card','insurance'];
+  const labels = {'passport':'Passport','emirates_id':'Emirates ID','visa':'Visa','labour_card':'Labour Card','insurance':'Medical Insurance'};
+  const config = {};
+  keys.forEach(k => {
+    const el = document.getElementById('doc-exp-'+k);
+    if(el) config[k] = {label: labels[k], due_days: parseInt(el.value) || 60};
+  });
+  try {
+    const res = await fetch(API+'/settings/document-expiry',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
+    if(res.ok) { alert('Document expiry settings saved!'); loadDocExpirySettings(); }
+    else alert('Error saving settings');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function resetDocExpirySettings() {
+  if(!confirm('Reset document expiry settings to defaults?')) return;
+  try {
+    const res = await fetch(API+'/settings/document-expiry/reset',{method:'POST'});
+    if(res.ok) { alert('Document expiry settings reset!'); loadDocExpirySettings(); }
+    else alert('Error resetting settings');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
 
 // Upload helpers
 function dl(type) {
