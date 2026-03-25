@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any, Union
 from datetime import datetime, timedelta
 from bson import ObjectId
@@ -47,6 +47,7 @@ class FormCreate(BaseModel):
     year: Optional[int] = None  # Year for quarterly forms
 
 class Form(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: Optional[str] = None
     form_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     title: str
@@ -118,7 +119,7 @@ async def create_form(form_data: FormCreate, created_by: str):
     form_dict["id"] = str(result.inserted_id)
     form_dict.pop("_id", None)
     
-    return Form(**form_dict)
+    form_dict.pop("_id", None); return form_dict
 
 @router.get("/forms", response_model=List[Form])
 async def get_forms(status: Optional[str] = None, form_type: Optional[str] = None, year: Optional[int] = None):
@@ -155,7 +156,7 @@ async def get_forms(status: Optional[str] = None, form_type: Optional[str] = Non
         form.setdefault("form_type", "assessment")
         form.setdefault("created_by", "system")
         form.setdefault("status", "draft")
-        result.append(Form(**form))
+        form.pop("_id", None); result.append(form)
     return result
 
 # Get forms pending COO approval (MUST be before /forms/{form_id})
@@ -181,7 +182,7 @@ async def get_form(form_id: str):
     
     form["id"] = str(form["_id"])
     form.pop("_id")
-    return Form(**form)
+    form.pop("_id", None); return form
 
 @router.put("/forms/{form_id}")
 async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optional[str] = None):
@@ -227,7 +228,7 @@ async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optiona
     updated = await db.forms.find_one({"form_id": form_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
-    return Form(**updated)
+    updated.pop("_id", None); return updated
 
 @router.delete("/forms/{form_id}")
 async def delete_form(form_id: str, deleted_by: Optional[str] = None):

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
 from bson import ObjectId
@@ -21,6 +21,7 @@ class DepartmentUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 class Department(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: Optional[str] = None
     department_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
@@ -88,7 +89,7 @@ async def list_departments(include_inactive: bool = False):
         d.pop("_id")
         # Add employee count - match by department name
         d["employee_count"] = dept_counts.get(d["name"], 0)
-        result.append(Department(**d))
+        d.pop("_id", None); result.append(d)
     return result
 
 @router.post("/departments", response_model=Department)
@@ -126,7 +127,7 @@ async def create_department(data: DepartmentCreate, created_by: str):
                 entity_id=updated["department_id"],
                 details={"name": updated["name"]},
             )
-            return Department(**updated)
+            updated.pop("_id", None); return updated
 
         raise HTTPException(status_code=400, detail="Department already exists")
 
@@ -149,7 +150,7 @@ async def create_department(data: DepartmentCreate, created_by: str):
         details={"name": name},
     )
 
-    return Department(**doc)
+    doc.pop("_id", None); return doc
 
 @router.put("/departments/{department_id}", response_model=Department)
 async def update_department(department_id: str, data: DepartmentUpdate, updated_by: str):
@@ -198,7 +199,7 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
         details=update,
     )
 
-    return Department(**updated)
+    updated.pop("_id", None); return updated
 
 @router.post("/departments/{department_id}/deactivate", response_model=Department)
 async def deactivate_department(department_id: str, updated_by: str):
@@ -228,7 +229,7 @@ async def deactivate_department(department_id: str, updated_by: str):
         details={"name": updated["name"]},
     )
 
-    return Department(**updated)
+    updated.pop("_id", None); return updated
 
 @router.get("/audit-logs", response_model=List[AuditLog])
 async def list_audit_logs(entity_type: Optional[str] = None, limit: int = 50):

@@ -608,11 +608,17 @@ async function viewEmployee(eid) {
     // Employment
     html += section('Employment Details', [
       ['Department', u.department],
+      ['Section', u.section],
+      ['Division', u.division],
       ['Branch', brName],
-      ['Date of Joining', u.date_of_joining],
-      ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
+      ['Grade', u.grade],
       ['Designation', u.designation],
       ['Role', u.role ? u.role.charAt(0).toUpperCase()+u.role.slice(1) : null],
+      ['Date of Joining', u.date_of_joining],
+      ['Employment Category', u.employment_category],
+      ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
+      ['Years of Service', u.years_service],
+      ['Payroll Group', u.payroll_group],
     ]);
 
     // Reporting Hierarchy
@@ -629,7 +635,12 @@ async function viewEmployee(eid) {
     html += section('Personal Details', [
       ['Date of Birth', u.date_of_birth],
       ['Gender', u.gender],
+      ['Age', u.age],
       ['Nationality', u.nationality],
+      ['Country', u.country],
+      ['Mother Tongue', u.mother_tongue],
+      ['Blood Group', u.blood_group],
+      ['Religion', u.religion],
     ]);
 
     // Identity Documents
@@ -638,8 +649,18 @@ async function viewEmployee(eid) {
       ['Passport Expiry', u.passport_expiry],
       ['Emirates ID', u.emirates_id],
       ['Emirates ID Expiry', u.emirates_id_expiry],
+      ['Visa Type', u.visa_type],
+      ['Visa Company', u.visa_company],
       ['Visa Number', u.visa_number],
       ['Visa Expiry', u.visa_expiry],
+    ]);
+
+    // Labour Card
+    html += section('Labour Card Details', [
+      ['Labour ID', u.labour_id],
+      ['Labour Card Issue Date', u.labour_card_issue],
+      ['Labour Card Expiry Date', u.labour_card_expiry],
+      ['MOL Number', u.mol_number],
     ]);
 
     // Salary

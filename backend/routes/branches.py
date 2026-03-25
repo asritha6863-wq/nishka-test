@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
 from bson import ObjectId
@@ -13,12 +13,16 @@ from helpers.serialize import serialize_doc
 router = APIRouter(prefix="/api", tags=["Branches"])
 
 class Branch(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: Optional[str] = None
     branch_id: str
     name: str
-    location: str
+    location: Optional[str] = None
+    city: Optional[str] = None
+    country: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
+    is_active: Optional[bool] = True
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class BranchCreate(BaseModel):
@@ -45,18 +49,13 @@ async def create_branch(branch_data: BranchCreate):
     branch_dict["created_at"] = datetime.utcnow()
     
     result = await db.branches.insert_one(branch_dict)
-    branch_dict["id"] = str(result.inserted_id)
     branch_dict.pop("_id", None)
-    
-    return Branch(**branch_dict)
+    return branch_dict
 
-@router.get("/branches", response_model=List[Branch])
+@router.get("/branches")
 async def get_branches():
-    branches = await db.branches.find().to_list(1000)
-    for branch in branches:
-        branch["id"] = str(branch["_id"])
-        branch.pop("_id")
-    return [Branch(**branch) for branch in branches]
+    branches = await db.branches.find({}, {"_id": 0}).to_list(1000)
+    return branches
 
 @router.put("/branches/{branch_id}")
 async def update_branch(branch_id: str, update_data: Dict):

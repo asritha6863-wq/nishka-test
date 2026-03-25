@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
 from bson import ObjectId
@@ -157,21 +157,22 @@ class EmployeeCreateFull(BaseModel):
     training_records: Optional[List[dict]] = None  # [{name, date, provider}]
 
 class User(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: Optional[str] = None
     employee_id: str
     name: str
-    email: str
+    email: Optional[str] = None
     role: str
-    designation: Optional[str] = None  # Job title
+    designation: Optional[str] = None
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
     hod_id: Optional[str] = None
     department: Optional[str] = None
-    profile_picture: Optional[str] = None  # Base64 encoded image
-    reviewer_1: Optional[str] = None  # First level approver employee_id
-    reviewer_2: Optional[str] = None  # Second level approver employee_id
-    reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
+    profile_picture: Optional[str] = None
+    reviewer_1: Optional[str] = None
+    reviewer_2: Optional[str] = None
+    reviewer_3: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class UserLogin(BaseModel):
@@ -315,7 +316,7 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
     user_dict.pop("_id", None)
     user_dict.pop("password")
 
-    return User(**user_dict)
+    user_dict.pop("_id", None); user_dict.pop("password", None); return user_dict
 
 @router.post("/employees/full")
 async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: Optional[str] = None):
@@ -750,23 +751,15 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
     if branch_id:
         query["branch_id"] = branch_id
     
-    users = await db.users.find(query).to_list(1000)
-    for user in users:
-        user["id"] = str(user["_id"])
-        user.pop("_id")
-        user.pop("password", None)
-    return [User(**user) for user in users]
+    users = await db.users.find(query, {"_id": 0, "password": 0}).to_list(1000)
+    return users
 
-@router.get("/users/{employee_id}", response_model=User)
+@router.get("/users/{employee_id}")
 async def get_user(employee_id: str):
-    user = await db.users.find_one({"employee_id": employee_id})
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    
-    user["id"] = str(user["_id"])
-    user.pop("_id")
-    user.pop("password", None)
-    return User(**user)
+    return user
 
 @router.put("/users/{employee_id}")
 async def update_user(employee_id: str, update_data: UserUpdate, requested_by: Optional[str] = None):
@@ -804,7 +797,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
     updated.pop("password", None)
-    return User(**updated)
+    updated.pop("_id", None); updated.pop("password", None); return updated
 
 @router.delete("/users/{employee_id}")
 async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
@@ -843,7 +836,7 @@ async def get_branch_users(branch_id: str):
         user["id"] = str(user["_id"])
         user.pop("_id")
         user.pop("password", None)
-    return [User(**user) for user in users]
+    return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in users]
 
 @router.get("/users/manager/{manager_id}/team")
 async def get_manager_team(manager_id: str):
@@ -852,7 +845,7 @@ async def get_manager_team(manager_id: str):
         user["id"] = str(user["_id"])
         user.pop("_id")
         user.pop("password", None)
-    return [User(**user) for user in team]
+    return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team]
 
 @router.get("/users/director/{director_id}/team")
 async def get_director_team(director_id: str):
@@ -867,5 +860,5 @@ async def get_director_team(director_id: str):
         user["id"] = str(user["_id"])
         user.pop("_id")
         user.pop("password", None)
-    return [User(**user) for user in team]
+    return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team]
 
