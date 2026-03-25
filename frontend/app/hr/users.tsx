@@ -690,7 +690,7 @@ export default function ManageUsers() {
                   style={styles.picker}
                   data-testid="role-dropdown"
                 >
-                  {['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'chairman', 'superadmin'].map(role => (
+                  {['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(role => (
                     <Picker.Item key={role} label={role.toUpperCase()} value={role} />
                   ))}
                 </Picker>

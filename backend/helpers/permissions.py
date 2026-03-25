@@ -9,7 +9,7 @@ MIN_INSTALLMENTS_REQUIRED = 3
 MIN_DAYS_REQUIRED = 90
 
 # System roles that cannot be deleted
-SYSTEM_ROLES = ['superadmin', 'hr', 'coo', 'director', 'manager', 'employee', 'chairman', 'hod']
+SYSTEM_ROLES = ['superadmin', 'hr', 'coo', 'md', 'director', 'manager', 'employee', 'chairman', 'hod']
 
 # Default CRUD permissions per role for each module
 DEFAULT_RBAC_PERMISSIONS = {
@@ -50,6 +50,24 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sales_reports": [],
     },
     "coo": {
+        "user_management": ["view"],
+        "roles_permissions": ["view"],
+        "employees": ["view"],
+        "departments": ["view"],
+        "branches": ["view"],
+        "attendance": ["view"],
+        "forms": ["view", "approve"],
+        "form_assignments": ["view"],
+        "responses": ["view", "export"],
+        "appraisals": ["view", "approve"],
+        "scheme_incentives": ["view", "approve"],
+        "incentive_reports": ["view", "export"],
+        "helpdesk": ["view"],
+        "sop": ["view"],
+        "sales_dashboard": ["view"],
+        "sales_reports": ["view", "export"],
+    },
+    "md": {
         "user_management": ["view"],
         "roles_permissions": ["view"],
         "employees": ["view"],
@@ -172,6 +190,12 @@ DEFAULT_MODULE_PERMISSIONS = {
         "reports": True, "incidents": True,
     },
     "coo": {
+        "sales": True, "forms": True, "hr_team": True, "sop": True,
+        "incentives": True, "attendance": True, "tasks": True, "tickets": True,
+        "appraisals": True, "quarterly": True, "workflows": True,
+        "reports": True, "incidents": True,
+    },
+    "md": {
         "sales": True, "forms": True, "hr_team": True, "sop": True,
         "incentives": True, "attendance": True, "tasks": True, "tickets": True,
         "appraisals": True, "quarterly": True, "workflows": True,

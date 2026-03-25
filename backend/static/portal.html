@@ -1996,7 +1996,7 @@ async function renderModulePermissions(c) {
     {key:'tasks',label:'Tasks'},{key:'tickets',label:'Helpdesk'},{key:'appraisals',label:'Appraisals'},
     {key:'quarterly',label:'Quarterly'},{key:'workflows',label:'Workflows'},{key:'reports',label:'Reports'},{key:'incidents',label:'Incidents'}
   ];
-  const ROLES = ['chairman','coo','director','hod','manager','hr','employee'];
+  const ROLES = ['chairman','md','coo','director','hod','manager','hr','employee'];
   try {
     const [permRes, usersRes] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/users')]);
     const permMap = await permRes.json();

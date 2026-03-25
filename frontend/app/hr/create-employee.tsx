@@ -42,7 +42,7 @@ const PAYMENT_MODES = ['bank_transfer', 'cash', 'wps'];
 const PAY_FREQUENCIES = ['monthly', 'weekly', 'bi-weekly'];
 const WORK_SCHEDULES = ['5-day', '6-day', 'rotational', 'flexible'];
 const RELATIONSHIPS = ['Spouse', 'Parent', 'Sibling', 'Child', 'Friend', 'Other'];
-const ROLES = ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'chairman'];
+const ROLES = ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'md', 'chairman'];
 
 const RELIGIONS = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Sikhism', 'Judaism', 'Other'];
 
@@ -1154,7 +1154,7 @@ export default function CreateEmployeePage() {
       </TouchableOpacity>
       {renderPicker('Reviewer 1 (Manager Level)', 'reviewer_1', allUsers.filter(u => ['manager', 'hod'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
       {renderPicker('Reviewer 2 (Director Level)', 'reviewer_2', allUsers.filter(u => ['director', 'coo'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
-      {renderPicker('Reviewer 3 (Executive Level)', 'reviewer_3', allUsers.filter(u => ['coo', 'chairman'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
+      {renderPicker('Reviewer 3 (Executive Level)', 'reviewer_3', allUsers.filter(u => ['coo', 'md', 'chairman'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
     </View>
   );
 
