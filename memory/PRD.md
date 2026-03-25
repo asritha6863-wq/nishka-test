@@ -197,6 +197,9 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
     - Auto-Unlock After hours (default 0 = manual only)
   - Login endpoint reads settings dynamically from DB on each attempt
 
+## Recent Bug Fixes (March 2026)
+- [x] Fixed HR Hub Overview stat mismatch: Was showing 26 employees instead of 113. Root cause: `/dashboard/hr` endpoint in `routes/responses.py` only counted 6 hardcoded roles (employee, manager, director, hod, hr, coo), missing staff (84), chairman (1), md (1), superadmin (1). Fixed by dynamically counting all users from DB.
+
 ## Backlog (Priority Order)
 ### P1 - Upcoming
 - [ ] HRMS Expansion: Attendance & Leave management

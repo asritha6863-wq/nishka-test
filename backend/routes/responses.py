@@ -869,13 +869,14 @@ async def get_pending_responses(employee_id: str):
 # Dashboard Routes
 @router.get("/dashboard/hr")
 async def get_hr_dashboard():
-    # Count by role
-    total_employees = await db.users.count_documents({"role": "employee"})
-    total_managers = await db.users.count_documents({"role": "manager"})
-    total_directors = await db.users.count_documents({"role": "director"})
-    total_hod = await db.users.count_documents({"role": "hod"})
-    total_hr = await db.users.count_documents({"role": "hr"})
-    total_coo = await db.users.count_documents({"role": "coo"})
+    # Count all users and group by role dynamically
+    all_users = await db.users.find({}, {"role": 1, "_id": 0}).to_list(5000)
+    role_counts = {}
+    for u in all_users:
+        role = u.get("role", "unknown")
+        role_counts[role] = role_counts.get(role, 0) + 1
+    
+    grand_total = len(all_users)
     
     # Organization stats
     total_branches = await db.branches.count_documents({})
@@ -888,20 +889,10 @@ async def get_hr_dashboard():
     total_responses = await db.responses.count_documents({})
     pending_responses = await db.responses.count_documents({"status": {"$in": ["pending_manager_review", "pending_director_review", "pending_coo_review"]}})
     
-    # Grand total of all users
-    grand_total = total_employees + total_managers + total_directors + total_hod + total_hr + total_coo
-    
     return {
         "employee_stats": {
             "total": grand_total,
-            "by_role": {
-                "employee": total_employees,
-                "manager": total_managers,
-                "director": total_directors,
-                "hod": total_hod,
-                "hr": total_hr,
-                "coo": total_coo
-            }
+            "by_role": role_counts
         },
         "organization": {
             "branches": total_branches,
