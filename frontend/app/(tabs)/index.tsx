@@ -270,21 +270,8 @@ export default function Home() {
   const [sopStatus, setSopStatus] = useState<any>(null);
   const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
   const [celebrations, setCelebrations] = useState<any>(null);
-  const [expiringDocs, setExpiringDocs] = useState<any>(null);
-
-  // Check if user is HR/Admin level (can see expiring docs)
+  // Check if user is HR/Admin level
   const isAdminLevel = ['hr', 'coo', 'chairman', 'superadmin', 'md'].includes(user?.role || '');
-
-  // Load expiring documents (for HR/Admin)
-  const loadExpiringDocs = useCallback(async () => {
-    if (!isAdminLevel) return;
-    try {
-      const response = await api.get('/documents/expiring');
-      setExpiringDocs(response.data);
-    } catch (error) {
-      console.error('Failed to load expiring documents:', error);
-    }
-  }, [isAdminLevel]);
 
   // Load celebrations (birthdays, anniversaries)
   const loadCelebrations = useCallback(async () => {
@@ -359,8 +346,7 @@ export default function Home() {
     loadSopStatus();
     loadDailyTaskStats();
     loadCelebrations();
-    loadExpiringDocs();
-  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats, loadCelebrations, loadExpiringDocs]);
+  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats, loadCelebrations]);
 
   // Filter modules based on permissions
   const getFilteredModules = () => {
@@ -680,71 +666,7 @@ export default function Home() {
           </View>
         )}
 
-        {/* Document Expiry Alerts - Only visible to HR/Admin */}
-        {isAdminLevel && expiringDocs && expiringDocs.summary?.total_expiring > 0 && (
-          <View style={{
-            backgroundColor: '#FFF5F5',
-            borderRadius: 12,
-            padding: 16,
-            marginHorizontal: 16,
-            marginBottom: 16,
-            borderLeftWidth: 4,
-            borderLeftColor: '#EF4444',
-          }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-              <Ionicons name="alert-circle" size={20} color="#EF4444" />
-              <Text style={{ fontSize: 16, fontWeight: '700', color: '#991B1B', marginLeft: 8 }}>
-                Document Expiry Alerts
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-              {expiringDocs.summary.expired > 0 && (
-                <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 }}>
-                  <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '600' }}>{expiringDocs.summary.expired} Expired</Text>
-                </View>
-              )}
-              {expiringDocs.summary.critical > 0 && (
-                <View style={{ backgroundColor: '#FFF3CD', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 }}>
-                  <Text style={{ color: '#856404', fontSize: 12, fontWeight: '600' }}>{expiringDocs.summary.critical} Critical</Text>
-                </View>
-              )}
-              {expiringDocs.summary.warning > 0 && (
-                <View style={{ backgroundColor: '#D1ECF1', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 }}>
-                  <Text style={{ color: '#0C5460', fontSize: 12, fontWeight: '600' }}>{expiringDocs.summary.warning} Warning</Text>
-                </View>
-              )}
-            </View>
-            {expiringDocs.documents?.slice(0, 5).map((doc: any, idx: number) => (
-              <View key={idx} style={{
-                flexDirection: 'row',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                paddingVertical: 6,
-                borderTopWidth: idx > 0 ? 1 : 0,
-                borderTopColor: '#FFE0E0',
-              }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#333' }}>{doc.employee_name}</Text>
-                  <Text style={{ fontSize: 11, color: '#666' }}>{doc.document_type} - {doc.expiry_date}</Text>
-                </View>
-                <View style={{
-                  backgroundColor: doc.status === 'expired' ? '#FEE2E2' : doc.status === 'critical' ? '#FFF3CD' : '#D1ECF1',
-                  paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8,
-                }}>
-                  <Text style={{
-                    fontSize: 11, fontWeight: '700',
-                    color: doc.status === 'expired' ? '#DC3545' : doc.status === 'critical' ? '#856404' : '#0C5460',
-                  }}>{doc.days_until_expiry}d</Text>
-                </View>
-              </View>
-            ))}
-            {expiringDocs.documents?.length > 5 && (
-              <Text style={{ fontSize: 11, color: '#999', textAlign: 'center', marginTop: 8 }}>
-                +{expiringDocs.documents.length - 5} more documents expiring
-              </Text>
-            )}
-          </View>
-        )}
+        {/* Document Expiry Alerts moved to HR Hub & Team sections */}
 
         {/* Platform Modules Grid */}
         <View style={styles.platformModulesSection}>
