@@ -38,6 +38,37 @@ async def login(credentials: UserLogin, request: Request = None):
     if request:
         real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     
+    MAX_ATTEMPTS = 3
+    LOCKOUT_WINDOW_HOURS = 1
+    
+    # Check if account is locked (too many failed attempts in the last hour)
+    from_time = datetime.utcnow() - timedelta(hours=LOCKOUT_WINDOW_HOURS)
+    recent_fails = await db.audit_log.count_documents({
+        "employee_id": credentials.employee_id,
+        "action": "login_failed",
+        "timestamp": {"$gte": from_time}
+    })
+    
+    if recent_fails >= MAX_ATTEMPTS:
+        # Check if there's been a successful login or admin unlock after the lockout
+        last_unlock = await db.audit_log.find_one(
+            {"employee_id": credentials.employee_id, "action": {"$in": ["login", "account_unlocked"]}, "timestamp": {"$gte": from_time}},
+            sort=[("timestamp", -1)]
+        )
+        # Count fails AFTER the last unlock
+        if last_unlock:
+            fails_after_unlock = await db.audit_log.count_documents({
+                "employee_id": credentials.employee_id,
+                "action": "login_failed",
+                "timestamp": {"$gte": last_unlock["timestamp"]}
+            })
+            if fails_after_unlock >= MAX_ATTEMPTS:
+                await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account temporarily locked - too many failed attempts", ip_address=real_ip)
+                raise HTTPException(status_code=423, detail="Account temporarily locked due to too many failed attempts. Please contact your administrator to unlock your account.")
+        else:
+            await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account temporarily locked - too many failed attempts", ip_address=real_ip)
+            raise HTTPException(status_code=423, detail="Account temporarily locked due to too many failed attempts. Please contact your administrator to unlock your account.")
+    
     user = await db.users.find_one({"employee_id": credentials.employee_id})
     if not user or not verify_password(credentials.password, user["password"]):
         # Log failed login attempt
@@ -47,7 +78,15 @@ async def login(credentials: UserLogin, request: Request = None):
             details="Invalid credentials",
             ip_address=real_ip,
         )
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+        # Calculate remaining attempts
+        current_fails = recent_fails + 1
+        remaining = MAX_ATTEMPTS - current_fails
+        if remaining <= 0:
+            raise HTTPException(status_code=423, detail="Account temporarily locked due to too many failed attempts. Please contact your administrator to unlock your account.")
+        elif remaining == 1:
+            raise HTTPException(status_code=401, detail=f"Invalid credentials. WARNING: 1 attempt remaining before your account is temporarily locked.")
+        else:
+            raise HTTPException(status_code=401, detail=f"Invalid credentials. {remaining} attempts remaining.")
     
     # Block deactivated users
     if user.get("is_active") == False:
@@ -79,6 +118,27 @@ async def login(credentials: UserLogin, request: Request = None):
         "message": "Login successful",
         "must_change_password": must_change
     }
+
+
+@router.post("/unlock-account/{employee_id}")
+async def unlock_account(employee_id: str, request: Request = None):
+    """Admin unlock: logs an account_unlocked event which resets the lockout counter"""
+    real_ip = ""
+    if request:
+        real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    await log_audit(
+        employee_id=employee_id,
+        action="account_unlocked",
+        details=f"Account unlocked by admin",
+        ip_address=real_ip,
+    )
+    return {"message": f"Account {employee_id} has been unlocked successfully"}
+
 
 @router.post("/password/validate")
 async def validate_password(request: PasswordValidateRequest):

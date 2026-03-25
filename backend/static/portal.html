@@ -134,7 +134,7 @@ tr:hover{background:#FDF5F7}
     </div>
     <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
     <div class="allowed-roles">
-      <strong>Allowed Roles:</strong> HR, COO, Chairman, Super Admin, IT
+      <strong>Allowed Roles:</strong> HR, COO, Chairman, MD, Director, Super Admin, IT
     </div>
   </div>
 </div>
@@ -274,7 +274,14 @@ async function portalLogin() {
       checkAuth();
       renderPage('dashboard');
     } else {
-      error.textContent = data.detail || 'Invalid credentials';
+      const msg = data.detail || 'Invalid credentials';
+      const isLockout = res.status === 423;
+      const isWarning = msg.includes('WARNING') || msg.includes('remaining');
+      error.innerHTML = isLockout 
+        ? '<div style="background:#FEE2E2;border:1px solid #FCA5A5;padding:12px;border-radius:8px;color:#991B1B"><strong>Account Locked</strong><br>'+msg+'</div>'
+        : isWarning
+        ? '<div style="background:#FFF3CD;border:1px solid #FBBF24;padding:12px;border-radius:8px;color:#92400E"><strong>Warning</strong><br>'+msg+'</div>'
+        : msg;
       error.style.display = 'block';
     }
   } catch (e) {
@@ -380,7 +387,9 @@ async function dashboardPage() {
   if(securityAlerts.total_alerts > 0) {
     securityHtml = '<div class="card" style="border-left:4px solid #DC3545;margin-top:16px"><h3 style="color:#DC3545;margin:0 0 12px">Security Alerts (Last 24 Hours)</h3>';
     securityHtml += '<p style="color:#666;font-size:13px;margin-bottom:12px">'+securityAlerts.total_failed_attempts+' failed login attempts detected across '+securityAlerts.total_alerts+' user(s). Threshold: '+securityAlerts.threshold+'+ failed attempts.</p>';
-    securityHtml += '<table style="width:100%;font-size:13px"><tr style="background:#FEF2F2"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Failed Attempts</th><th style="padding:8px;text-align:left">Severity</th><th style="padding:8px;text-align:left">Last Attempt</th><th style="padding:8px;text-align:left">IPs Used</th><th style="padding:8px;text-align:left">User Exists?</th></tr>';
+    securityHtml += '<table style="width:100%;font-size:13px"><tr style="background:#FEF2F2"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Failed Attempts</th><th style="padding:8px;text-align:left">Severity</th><th style="padding:8px;text-align:left">Last Attempt</th><th style="padding:8px;text-align:left">IPs Used</th><th style="padding:8px;text-align:left">User Exists?</th>';
+    if(currentUser.is_admin) securityHtml += '<th style="padding:8px;text-align:left">Action</th>';
+    securityHtml += '</tr>';
     securityAlerts.alerts.forEach(a => {
       const sevColor = a.severity==='critical'?'#DC3545':a.severity==='high'?'#F97316':'#EAB308';
       const sevBg = a.severity==='critical'?'#FEE2E2':a.severity==='high'?'#FFF7ED':'#FEF9C3';
@@ -391,7 +400,9 @@ async function dashboardPage() {
       securityHtml += '<td style="padding:8px"><span style="background:'+sevBg+';color:'+sevColor+';padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase">'+a.severity+'</span></td>';
       securityHtml += '<td style="padding:8px;color:#666;font-size:12px">'+ts+'<br>'+loc+'</td>';
       securityHtml += '<td style="padding:8px;font-size:11px;color:#999">'+(a.unique_ips||[]).join(', ')+'</td>';
-      securityHtml += '<td style="padding:8px">'+(a.user_exists?'<span style="color:#22C55E">Yes</span>':'<span style="color:#DC3545;font-weight:700">No - Suspicious</span>')+'</td></tr>';
+      securityHtml += '<td style="padding:8px">'+(a.user_exists?'<span style="color:#22C55E">Yes</span>':'<span style="color:#DC3545;font-weight:700">No - Suspicious</span>')+'</td>';
+      if(currentUser.is_admin) securityHtml += '<td style="padding:8px"><button class="btn btn-success" style="padding:4px 10px;font-size:11px" onclick="unlockAccount(\''+a.employee_id+'\')">Unlock</button></td>';
+      securityHtml += '</tr>';
     });
     securityHtml += '</table></div>';
   }
@@ -974,6 +985,21 @@ async function toggleAdminAccess(eid, makeAdmin) {
     }
   } catch(e) { alert('Error: '+e.message); }
 }
+
+async function unlockAccount(eid) {
+  if(!confirm('Unlock account for employee '+eid+'? This will reset their failed login counter and allow them to login again.')) return;
+  try {
+    const res = await fetch(API+'/unlock-account/'+eid, {method:'POST'});
+    if(res.ok) {
+      alert('Account '+eid+' has been unlocked!');
+      navigate('dashboard');
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
 
 
 function closeEmployeeModal() { document.getElementById('employee-modal-area').innerHTML = ''; window._docUploads = {}; }

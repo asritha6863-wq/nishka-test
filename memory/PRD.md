@@ -179,6 +179,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Dashboard: Security Alerts stat card (red, only shown when alerts exist)
   - Dashboard: Security Alerts table with employee details, failed attempts count, severity (critical/high/medium), IPs, user existence check
   - Flags users with 5+ failed login attempts in the last 24 hours
+- [x] Automatic Account Lockout (Feb 2026):
+  - Account locks after 3 failed login attempts within 1 hour
+  - Progressive warnings: "2 attempts remaining" → "WARNING: 1 attempt remaining" → "Account locked"
+  - Locked accounts show HTTP 423 with "Contact your administrator" message
+  - Even correct password is rejected while locked
+  - Admin unlock endpoint: POST /api/unlock-account/{employee_id}
+  - Portal login shows styled warnings: yellow for remaining attempts, red for lockout
+  - Dashboard Security Alerts table includes "Unlock" button for admins
+  - Unlock action logged to audit trail
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
