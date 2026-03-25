@@ -971,7 +971,6 @@ export default function ManageUsers() {
                   Role: {editingUser?.role?.toUpperCase()} • Branch: {getBranchName(editingUser?.branch_id)}
                 </Text>
               </View>
-            </ScrollView>
             
             {/* Module Permissions Section */}
             <View style={{ paddingHorizontal: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#f0f0f0' }}>
@@ -1048,6 +1047,7 @@ export default function ManageUsers() {
                 </TouchableOpacity>
               )}
             </View>
+            </ScrollView>
             
             {/* Modal Actions */}
             <View style={styles.modalActions}>

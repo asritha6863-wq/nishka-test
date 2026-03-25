@@ -117,6 +117,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Fixed "User not found" bug on user-detail page (wrong import: default vs named export)
 - [x] Added Branch/Location chip selector to Edit Employee modal
 - [x] Reduced dashboard greeting name font (fontSize 18, fontWeight 600)
+- [x] Module Permissions system: role-based defaults + employee-specific overrides
+  - Backend: GET/PUT/DELETE /api/employee-permissions/{employee_id}, modified /api/my-modules to merge overrides
+  - Mobile App: Module Permissions toggles in Edit Employee modal with CUSTOM badges
+  - Web Portal: New "Module Permissions" page with role×module grid + employee override dropdown
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
