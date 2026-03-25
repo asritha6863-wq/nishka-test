@@ -199,6 +199,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 ## Recent Bug Fixes (March 2026)
 - [x] Fixed HR Hub Overview stat mismatch: Was showing 26 employees instead of 113. Root cause: `/dashboard/hr` endpoint in `routes/responses.py` only counted 6 hardcoded roles (employee, manager, director, hod, hr, coo), missing staff (84), chairman (1), md (1), superadmin (1). Fixed by dynamically counting all users from DB.
+- [x] Removed Document Expiry Alerts from Home page (kept only in HR Hub & Team sections)
+- [x] Added Emergency Reset endpoint (`POST /api/emergency-reset`) with secret key protection to unlock superadmin + reset password on Render production
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
