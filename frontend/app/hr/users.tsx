@@ -14,7 +14,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useNavigation } from 'expo-router';
+import { useRouter, useNavigation, useLocalSearchParams } from 'expo-router';
 import { userAPI, branchAPI, departmentsAPI, api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
@@ -41,6 +41,7 @@ interface User {
 
 export default function ManageUsers() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ edit?: string }>();
   const navigation = useNavigation();
   const currentUser = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
@@ -98,6 +99,14 @@ export default function ManageUsers() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Auto-open edit modal when navigated with ?edit=employee_id
+  useEffect(() => {
+    if (params.edit && allUsers.length > 0) {
+      const userToEdit = allUsers.find(u => u.employee_id === params.edit);
+      if (userToEdit) openEditModal(userToEdit);
+    }
+  }, [params.edit, allUsers]);
 
   useEffect(() => {
     filterUsers();

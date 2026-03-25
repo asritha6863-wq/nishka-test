@@ -80,7 +80,7 @@ export default function UserDetailPage() {
     loadUserDetails();
   }, [loadUserDetails]);
 
-  const canEditUser = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '');
+  const canEditUser = ['hr', 'superadmin', 'coo', 'md', 'chairman'].includes(user?.role || '');
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '-';
@@ -171,7 +171,7 @@ export default function UserDetailPage() {
         <Text style={styles.headerTitle}>Employee Profile</Text>
         {canEditUser && (
           <TouchableOpacity 
-            onPress={() => router.push(`/hr/create-user?employee_id=${employeeId}&edit=true`)}
+            onPress={() => router.push(`/hr/users?edit=${employeeId}`)}
             style={styles.editButton}
           >
             <Ionicons name="create-outline" size={24} color={Colors.primary} />

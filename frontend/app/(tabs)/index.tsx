@@ -571,7 +571,7 @@ export default function Home() {
               <Text style={styles.platformUserName}>{user?.name}</Text>
               <View style={styles.platformRoleBadge}>
                 <Ionicons name="shield-checkmark" size={12} color={Colors.white} />
-                <Text style={styles.platformRoleText}>{user?.role?.toUpperCase()}</Text>
+                <Text style={styles.platformRoleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
               </View>
             </View>
             <View style={styles.platformHeaderRight}>
@@ -1052,7 +1052,7 @@ export default function Home() {
                       <Text style={[styles.storeRankNum, { color: emp.rank <= 3 ? '#4CAF50' : Colors.textSecondary }]}>#{emp.rank}</Text>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.storeRankName}>{emp.name}</Text>
-                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{emp.role.toUpperCase()}</Text>
+                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{emp.designation || emp.role.toUpperCase()}</Text>
                       </View>
                       <Text style={styles.storeRankScore}>{emp.avg_score}</Text>
                     </View>
