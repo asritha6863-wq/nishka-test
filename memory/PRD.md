@@ -128,6 +128,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Portal: Changed "#" column header to "SI No" in Employee table (Feb 2026)
 - [x] Portal: Added "Export Excel" button for full employee details download as CSV (Feb 2026)
 - [x] Portal: Fixed JS crash in navigate() when saving employee edits (event.target undefined) (Feb 2026)
+- [x] Document Expiry Notification System (Feb 2026):
+  - Backend: Configurable expiry thresholds per document type (GET/PUT/POST /api/settings/document-expiry)
+  - Default thresholds: Passport=120 days, Emirates ID=60, Visa=60, Labour Card=60, Insurance=60
+  - Added passport_issue_date, emirates_id_issue_date, visa_issue_date fields to employee model
+  - Portal Dashboard: Expiring Documents stat card + Document Expiry Alerts table
+  - Portal System Settings: Document Expiry Notification Settings card with editable fields
+  - Portal Create Employee: Reorganized Identity Docs into 3 rows (Number | Issue Date | Expiry per doc)
+  - Portal View Employee: Added issue dates to Identity Documents section
+  - Mobile Dashboard: Document Expiry Alerts card for HR/Admin users
+  - Mobile Employee Profile: Issue dates shown in Documents section
+  - Dynamic thresholds loaded from DB settings across all expiry check functions
+  - Filtered placeholder dates (before 2000) from expiry alerts
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming

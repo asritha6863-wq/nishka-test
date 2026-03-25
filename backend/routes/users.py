@@ -610,6 +610,9 @@ async def get_expiring_documents():
             if date_str:
                 try:
                     exp_date = datetime.fromisoformat(date_str.replace('Z', '')).date()
+                    # Skip placeholder/invalid dates (before year 2000)
+                    if exp_date.year < 2000:
+                        continue
                     days_until = (exp_date - today).days
                     if days_until <= info["days"]:
                         expiring_docs.append({
