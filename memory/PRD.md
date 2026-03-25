@@ -121,6 +121,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Backend: GET/PUT/DELETE /api/employee-permissions/{employee_id}, modified /api/my-modules to merge overrides
   - Mobile App: Module Permissions toggles in Edit Employee modal with CUSTOM badges
   - Web Portal: New "Module Permissions" page with role×module grid + employee override dropdown
+- [x] Replaced all chip selectors with Picker dropdowns in Edit Employee modal (Role, Department, Branch, Reviewer 1/2/3)
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming

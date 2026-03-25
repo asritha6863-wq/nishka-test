@@ -18,6 +18,7 @@ import { useRouter, useNavigation } from 'expo-router';
 import { userAPI, branchAPI, departmentsAPI, api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
+import { Picker } from '@react-native-picker/picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 
@@ -682,75 +683,50 @@ export default function ManageUsers() {
               
               {/* Role */}
               <Text style={styles.label}>Role</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.departmentPicker}>
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={editForm.role}
+                  onValueChange={(val: string) => setEditForm({ ...editForm, role: val })}
+                  style={styles.picker}
+                  data-testid="role-dropdown"
+                >
                   {['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'chairman', 'superadmin'].map(role => (
-                    <TouchableOpacity
-                      key={role}
-                      style={[
-                        styles.deptChip,
-                        editForm.role === role && { backgroundColor: getRoleColor(role) }
-                      ]}
-                      onPress={() => setEditForm({ ...editForm, role })}
-                      data-testid={`role-chip-${role}`}
-                    >
-                      <Text style={[
-                        styles.deptChipText,
-                        editForm.role === role && { color: '#fff', fontWeight: '700' }
-                      ]}>
-                        {role.toUpperCase()}
-                      </Text>
-                    </TouchableOpacity>
+                    <Picker.Item key={role} label={role.toUpperCase()} value={role} />
                   ))}
-                </View>
-              </ScrollView>
+                </Picker>
+              </View>
               
               {/* Department */}
               <Text style={styles.label}>Department</Text>
-              <View style={styles.departmentPicker}>
-                {departments.map((dept, idx) => (
-                  <TouchableOpacity
-                    key={`dept-${idx}-${dept}`}
-                    style={[
-                      styles.deptChip,
-                      editForm.department === dept && styles.deptChipActive
-                    ]}
-                    onPress={() => setEditForm({ ...editForm, department: dept })}
-                  >
-                    <Text style={[
-                      styles.deptChipText,
-                      editForm.department === dept && styles.deptChipTextActive
-                    ]}>
-                      {dept}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={editForm.department}
+                  onValueChange={(val: string) => setEditForm({ ...editForm, department: val })}
+                  style={styles.picker}
+                  data-testid="department-dropdown"
+                >
+                  <Picker.Item label="-- Select Department --" value="" />
+                  {departments.map((dept, idx) => (
+                    <Picker.Item key={`dept-${idx}`} label={dept} value={dept} />
+                  ))}
+                </Picker>
               </View>
               
               {/* Branch / Location */}
               <Text style={styles.label}>Branch / Location</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.departmentPicker}>
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={editForm.branch_id}
+                  onValueChange={(val: string) => setEditForm({ ...editForm, branch_id: val })}
+                  style={styles.picker}
+                  data-testid="branch-dropdown"
+                >
+                  <Picker.Item label="-- Select Branch --" value="" />
                   {branches.map(branch => (
-                    <TouchableOpacity
-                      key={branch.branch_id}
-                      style={[
-                        styles.deptChip,
-                        editForm.branch_id === branch.branch_id && { backgroundColor: '#0D47A1' }
-                      ]}
-                      onPress={() => setEditForm({ ...editForm, branch_id: branch.branch_id })}
-                      data-testid={`branch-chip-${branch.branch_id}`}
-                    >
-                      <Text style={[
-                        styles.deptChipText,
-                        editForm.branch_id === branch.branch_id && { color: '#fff', fontWeight: '700' }
-                      ]}>
-                        {branch.name}
-                      </Text>
-                    </TouchableOpacity>
+                    <Picker.Item key={branch.branch_id} label={branch.name} value={branch.branch_id} />
                   ))}
-                </View>
-              </ScrollView>
+                </Picker>
+              </View>
               
               {/* Approval Chain Section */}
               <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
@@ -775,105 +751,57 @@ export default function ManageUsers() {
               
               {/* Reviewer 1 */}
               <Text style={styles.label}>Reviewer 1 (First Level)</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewerScrollView}>
-                <View style={styles.reviewerPicker}>
-                  <TouchableOpacity
-                    style={[styles.reviewerChip, !editForm.reviewer_1 && styles.reviewerChipActive]}
-                    onPress={() => setEditForm({ ...editForm, reviewer_1: '' })}
-                  >
-                    <Text style={[styles.reviewerChipText, !editForm.reviewer_1 && styles.reviewerChipTextActive]}>
-                      None
-                    </Text>
-                  </TouchableOpacity>
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={editForm.reviewer_1}
+                  onValueChange={(val: string) => setEditForm({ ...editForm, reviewer_1: val })}
+                  style={styles.picker}
+                  data-testid="reviewer1-dropdown"
+                >
+                  <Picker.Item label="-- None --" value="" />
                   {allUsers
                     .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
-                    .map(user => (
-                      <TouchableOpacity
-                        key={user.employee_id}
-                        style={[
-                          styles.reviewerChip,
-                          editForm.reviewer_1 === user.employee_id && styles.reviewerChipActive
-                        ]}
-                        onPress={() => setEditForm({ ...editForm, reviewer_1: user.employee_id })}
-                      >
-                        <Text style={[
-                          styles.reviewerChipText,
-                          editForm.reviewer_1 === user.employee_id && styles.reviewerChipTextActive
-                        ]}>
-                          {user.name} ({user.role})
-                        </Text>
-                      </TouchableOpacity>
+                    .map(u => (
+                      <Picker.Item key={u.employee_id} label={`${u.employee_id} - ${u.name} (${u.role})`} value={u.employee_id} />
                     ))}
-                </View>
-              </ScrollView>
+                </Picker>
+              </View>
               
               {/* Reviewer 2 */}
               <Text style={styles.label}>Reviewer 2 (Second Level)</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewerScrollView}>
-                <View style={styles.reviewerPicker}>
-                  <TouchableOpacity
-                    style={[styles.reviewerChip, !editForm.reviewer_2 && styles.reviewerChipActive]}
-                    onPress={() => setEditForm({ ...editForm, reviewer_2: '' })}
-                  >
-                    <Text style={[styles.reviewerChipText, !editForm.reviewer_2 && styles.reviewerChipTextActive]}>
-                      None
-                    </Text>
-                  </TouchableOpacity>
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={editForm.reviewer_2}
+                  onValueChange={(val: string) => setEditForm({ ...editForm, reviewer_2: val })}
+                  style={styles.picker}
+                  data-testid="reviewer2-dropdown"
+                >
+                  <Picker.Item label="-- None --" value="" />
                   {allUsers
                     .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
-                    .map(user => (
-                      <TouchableOpacity
-                        key={user.employee_id}
-                        style={[
-                          styles.reviewerChip,
-                          editForm.reviewer_2 === user.employee_id && styles.reviewerChipActive
-                        ]}
-                        onPress={() => setEditForm({ ...editForm, reviewer_2: user.employee_id })}
-                      >
-                        <Text style={[
-                          styles.reviewerChipText,
-                          editForm.reviewer_2 === user.employee_id && styles.reviewerChipTextActive
-                        ]}>
-                          {user.name} ({user.role})
-                        </Text>
-                      </TouchableOpacity>
+                    .map(u => (
+                      <Picker.Item key={u.employee_id} label={`${u.employee_id} - ${u.name} (${u.role})`} value={u.employee_id} />
                     ))}
-                </View>
-              </ScrollView>
+                </Picker>
+              </View>
               
               {/* Reviewer 3 */}
               <Text style={styles.label}>Reviewer 3 (Final Level - Optional)</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewerScrollView}>
-                <View style={styles.reviewerPicker}>
-                  <TouchableOpacity
-                    style={[styles.reviewerChip, !editForm.reviewer_3 && styles.reviewerChipActive]}
-                    onPress={() => setEditForm({ ...editForm, reviewer_3: '' })}
-                  >
-                    <Text style={[styles.reviewerChipText, !editForm.reviewer_3 && styles.reviewerChipTextActive]}>
-                      None
-                    </Text>
-                  </TouchableOpacity>
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={editForm.reviewer_3}
+                  onValueChange={(val: string) => setEditForm({ ...editForm, reviewer_3: val })}
+                  style={styles.picker}
+                  data-testid="reviewer3-dropdown"
+                >
+                  <Picker.Item label="-- None --" value="" />
                   {allUsers
                     .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
-                    .map(user => (
-                      <TouchableOpacity
-                        key={user.employee_id}
-                        style={[
-                          styles.reviewerChip,
-                          editForm.reviewer_3 === user.employee_id && styles.reviewerChipActive
-                        ]}
-                        onPress={() => setEditForm({ ...editForm, reviewer_3: user.employee_id })}
-                      >
-                        <Text style={[
-                          styles.reviewerChipText,
-                          editForm.reviewer_3 === user.employee_id && styles.reviewerChipTextActive
-                        ]}>
-                          {user.name} ({user.role})
-                        </Text>
-                      </TouchableOpacity>
+                    .map(u => (
+                      <Picker.Item key={u.employee_id} label={`${u.employee_id} - ${u.name} (${u.role})`} value={u.employee_id} />
                     ))}
-                </View>
-              </ScrollView>
+                </Picker>
+              </View>
               
               {/* Preview Approval Chain */}
               {(editForm.reviewer_1 || editForm.reviewer_2 || editForm.reviewer_3) && (
@@ -1570,6 +1498,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  dropdownContainer: {
+    marginBottom: 4,
+  },
+  pickerWrapper: {
+    borderWidth: 2,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    marginBottom: 4,
+    overflow: 'hidden',
+  },
+  picker: {
+    height: 48,
+    width: '100%',
+    fontSize: 14,
+    color: '#111',
   },
   deptChip: {
     paddingHorizontal: 12,
