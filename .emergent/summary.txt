@@ -3,136 +3,320 @@
 **User's preferred language**: English
 *(INSTRUCT next agent to respond in the user's preferred language only)*
 
-**what currently exists?** 
-A full-stack React Native Web (Expo) / FastAPI / MongoDB platform. Core features include performance assessments, Helpdesk with SLA management and store confirmation workflows, and a heavily upgraded Web Admin Portal (). The Web Admin Portal now has full parity with mobile settings, including Score Weights, Helpdesk/SLA Settings, SOP Management, Employee/Branch/Department CRUD, and a backend-only Audit Log with IP geolocation tracking.
+**what currently exists?**
+The project is a full-stack React Native (Expo Web)/FastAPI/MongoDB application.
+
+A massive refactoring of the backend was just completed, splitting an 11,000-line  monolith into a modular architecture with 21 route files under  and 7 helper modules. The new  is now a slim 81-line entry point. This change was verified by a full testing agent run, with all 35 tested API endpoints passing.
+
+The Web Admin Portal () has been significantly enhanced with:
+- Full CRUD functionality for Employee Management, Branches, and Departments, replacing basic pop-ups with detailed modals.
+- Advanced form creation capabilities, allowing question types like , , and  to have specific configurations (e.g., rating scales, product categories).
+- A branch filter on the Data Upload page to allow for branch-specific data uploads and template downloads.
+- A new endpoint  was created to allow the user to bulk-import employee data from a password-protected Excel file.
+
+The agent also resolved a persistent frontend bug where the app would incorrectly show Server offline due to a cached backend URL from a previous session.
+
+The database has been cleaned of old test data and populated with 112 real employee records imported from a user-provided Excel file.
 
 **Last working item**:
-- **Last item agent was working**: Building proper creation forms for **SOP Management** and **Form Management** inside the Web Admin Portal (). The agent executed  to add the Create New SOP and Create Form modals but the session ended before testing.
-- **Status**: USER VERIFICATION PENDING
+- **Last item agent was working**: The agent just finished creating the backend endpoint () to allow importing employees from an Excel file. The task was to provide a full-stack solution, but only the backend part is complete. The next step is to add the corresponding UI to the frontend portal.
+- **Status**: IN PROGRESS
 - **Agent Testing Done**: N
-- **Which testing method agent to use?**: Manual testing by screenshot tool and backend API testing via curl. (Take a screenshot of the new modals in , and submit a test SOP and Form to ensure the frontend JS maps correctly to the FastAPI backend).
+- **Which testing method agent to use?**: Manual testing by screenshot tool.
 - **User Testing Done**: N
 
-**All Pending/In progress Issue list**: 
-  - **Issue 1: Verify Form and SOP Creation in Portal (P0)**
-     - **Attempted fixes**: Added HTML modals and JS functions (, ) to .
-     - **Next debug checklist**: 
-       1. Open the Web Admin portal ().
-       2. Navigate to Forms Management -> Click Create Form. Verify UI and submit.
-       3. Navigate to SOP Management -> Click Create New SOP. Verify UI and submit.
-       4. Check backend logs and DB to ensure they save correctly.
-     - **Why fix this issue and what will be achieved with the fix?**: The user specifically requested the ability to create Forms and SOPs directly from the backend portal.
-     - **Status**: TESTING PENDING
+**All Pending/In progress Issue list**:
+  - **Issue 1: Frontend for Employee Import Endpoint (P0)**
+     - **Attempted fixes**: The backend endpoint  was created in .
+     - **Next debug checklist**:
+       1.  Edit .
+       2.  On the Data Upload page, add a new card for Import Employee Profiles.
+       3.  This card should contain a file input for the Excel sheet, a text input for the file password, and an Upload Employees button.
+       4.  Create a new JavaScript function to handle the upload, which will read the file and password, create a  object, and  the  endpoint.
+       5.  Display success or error messages from the API response to the user.
+       6.  Take a screenshot to verify the new UI on the Data Upload page.
+       7.  Perform a test upload using the  file and password 1 to confirm the end-to-end flow works.
+     - **Why fix this issue and what will be achieved with the fix?**: This will empower the user to self-manage their employee data on the production server by uploading an Excel file, which was a direct user request.
+     - **Status**: IN PROGRESS
      - **Is recurring issue?**: N
      - **Should Test frontend/backend/both after fix?**: Both
      - **Blocked on other issue**: None
 
 **In progress Task List**:
-  - **Task 1: Modularize  (Phase 2)**
-     - **Where to resume**: Extract the API endpoints out of the 11,000+ line  into a  directory.
-     - **What will be achieved with this?**: Resolves critical technical debt. The file is becoming unmanageable.
-     - **Status**: NOT STARTED (Carried over from previous sessions).
-     - **Should Test frontend/backend/both after fix?**: Both (Full Regression required).
-     - **Blocked on something**: None.
+  - None
 
-**Upcoming and Future Tasks**:
-  - **P2: HRMS Expansion**: Build out the Attendance and Leave management modules.
+**Upcoming and Future Tasks**
+- **Upcoming Tasks:**
+    - **P1: Clean up one-time scripts and backups:** Delete , , and  as they are no longer needed.
+    - **P1: Verify and update :** The agent installed , , and  to process the Excel file but did not add them to . This needs to be done to ensure the production deployment doesn't fail.
+- **Future Tasks:**
+    - **P2: HRMS Expansion**: Build out the Attendance and Leave management modules.
+    - **P2: Email Integration**: For notifications and alerts.
+    - **P2: Workflow Builder**: A visual tool for creating custom approval workflows.
+    - **P2: Reports & Analytics Dashboard**: A more comprehensive reporting system.
+    - **P2: Incident Reporting System**: A dedicated module for tracking incidents.
 
-**Completed work in this session**:
-- **Helpdesk Store Confirmation UI (DONE)**: Finished  Reject/Confirm modals. Backend endpoints tested and passed testing agent.
-- **Render Deployment Fix (DONE)**: Removed  and  from  to allow Render production builds to pass.
-- **Admin Score Weights UI (DONE)**: Added visual sliders to adjust calculation weights in mobile  and Web Admin .
-- **RBAC Permissions Fix (DONE)**: Fixed a bug where default module permissions overrode RBAC settings. Employee dashboard now correctly hides Forms and Sales when restricted.
-- **Ticket Submission UX (DONE)**: Replaced unreliable  in Expo with a visual success screen in .
-- **Web Admin Portal Overhaul (DONE)**: Added Helpdesk/SLA Settings, Roles & Permissions Matrix, and SOP Management list to .
-- **Backend-Only Audit Logging & IP Geolocation (DONE)**: Implemented server-side tracking for logins and screenshot attempts. Uses  and  to get City/Country and GPS coordinates. Added an Audit Dashboard to .
-- **Employee CRUD & Soft-Delete (DONE)**: Added full Employee creation modal (with document uploads) to the portal. Replaced Employee Delete with Disable/Enable (soft delete) which blocks user login.
+**Completed work in this session**
+- **Massive Backend Modularization (DONE)**: Refactored the 11,000-line  into a clean architecture with 21 route files () and 7 helper modules (). Tested with testing agent.
+- **API Documentation (DONE)**: Implemented and exposed FastAPI's interactive Swagger UI at , with endpoints grouped by tags.
+- **Portal CRUD and Feature Verification (DONE)**:
+    - Verified and fixed the Create SOP and Create Form modals in .
+    - Implemented a full Employee Profile modal, replacing a basic .
+    - Added advanced question type configurations to the Create Form modal.
+    - Added a branch filter to the Data Upload page.
+- **Server Offline Bug Fix (DONE)**: Resolved a frontend issue caused by a stale, cached backend URL in the Expo Metro bundler.
+- **Real Employee Data Import (DONE)**:
+    - Successfully decrypted a password-protected  file and parsed its contents.
+    - Imported 112 employee records with 38 distinct fields each into the database.
+    - Fixed numerous Pydantic validation errors by making models more flexible ().
+    - Updated the portal's Employee Profile modal to display all new data fields.
+- **Database Cleanup (DONE)**: Removed 51 old test users and several unused branches, leaving a clean dataset of 113 users (112 real + superadmin).
+- **Employee Import Endpoint (Backend DONE)**: Created  to facilitate future bulk data imports.
 
-**Earlier issues found/mentioned but not fixed**:
-  - None explicitly pending, but ensure you remind the user to Save to GitHub and Deploy for any portal/backend changes to appear on their live Render environment.
+**Earlier issues found/mentioned but not fixed**
+  - None.
 
-**Known issue recurrence from previous fork**:
-  - **Issue recurrence in previous fork**: 
-    1. **Metro Bundler Caching**: Changes to Expo mobile frontend sometimes don't reflect immediately. **Fix:** Use [12:00:23] Starting project at /app/frontend or clear cache.
-    2. **Production vs Preview Confusion**: The user frequently tests on their live Render deployment () and complains features are missing. Remind them gently that changes exist in the preview environment and must be deployed via GitHub to reach production.
-  - **Recurrence count**: 3
-  - **Status**: RESOLVED
+**Known issue recurrence from previous fork**
+  - **Issue recurrence in previous fork**:
+    1.  **Metro Bundler Caching**: This recurred, causing the frontend to hit an old backend URL. The agent fixed it by clearing the Metro cache and restarting the Expo server.
+    2.  **Production vs. Preview Confusion**: This was a major point of interaction. The user repeatedly checked their live Render URL and reported features as missing. The agent had to consistently explain that changes are made in the preview environment and require a Save to GitHub and subsequent Render deployment to go live.
+  - **Recurrence count**: 4+
+  - **Status**: RESOLVED (but requires vigilant communication).
 
-**Code Architecture**:
+**Code Architecture**
 
 
-**Key Technical Concepts**:
-- Frontend: React Native (Expo Web), Zustand state management.
-- Backend: FastAPI, Pydantic models. 
-- Web Admin Portal: Vanilla JS/HTML/CSS inside  communicating via fetch API.
-- Geolocation: Internal backend calls to  for audit tracking.
+**Key Technical Concepts**
+- **Backend**: FastAPI modular routing with , Pydantic model configuration (), Background tasks.
+- **Frontend**: Vanilla JavaScript for extensive DOM manipulation within .
+- **File Processing**: Decrypting password-protected Office OLE files () using  and parsing them with  and .
+- **DevOps**: Understanding the difference between preview and production environments, Render cold starts, and the need for hard refreshes () to clear browser cache after deployments.
 
-**key DB schema**:
-  - : Added  (boolean) for soft-deleting/disabling employees.
-  - : Added , , , , .
-  -  vs : RBAC controls CRUD; modules controls tab visibility.
+**key DB schema**
+- : Collection now contains 113 documents (112 real employees, 1 superadmin). Each document has ~38 fields imported from Excel, including , , , , , , etc.  is now an optional field.
+- : Cleaned up to 6 core branches.
+- : Cleaned and expanded based on imported data.
 
-**changes in tech stack**: 
--  and  removed from .
-- Added  for internal API calls (IP geolocation).
+**changes in tech stack**
+- The agent installed , , and  via 
+Usage:   
+  pip <command> [options]
 
-**All files of reference**:
-1.  (Primary focus of latest updates: Forms, SOPs, Users, Audit Log).
-2.  (Contains the new User soft-delete and IP tracking logic).
-3.  (Contains new success UI).
-4.  (Updated).
+Commands:
+  install                     Install packages.
+  lock                        Generate a lock file.
+  download                    Download packages.
+  uninstall                   Uninstall packages.
+  freeze                      Output installed packages in requirements format.
+  inspect                     Inspect the python environment.
+  list                        List installed packages.
+  show                        Show information about installed packages.
+  check                       Verify installed packages have compatible 
+dependencies.
+  config                      Manage local and global configuration.
+  search                      Search PyPI for packages.
+  cache                       Inspect and manage pip's wheel cache.
+  index                       Inspect information available from package 
+indexes.
+  wheel                       Build wheels from your requirements.
+  hash                        Compute hashes of package archives.
+  completion                  A helper command used for command completion.
+  debug                       Show information useful for debugging.
+  help                        Show help for commands.
 
-**Areas that need refactoring**: 
--  MUST be modularized. It contains all API routes, DB logic, and background tasks.
+General Options:
+  -h, --help                  Show help.
+  --debug                     Let unhandled exceptions propagate outside the
+                              main subroutine, instead of logging them to
+                              stderr.
+  --isolated                  Run pip in an isolated mode, ignoring
+                              environment variables and user configuration.
+  --require-virtualenv        Allow pip to only run in a virtual environment;
+                              exit with an error otherwise.
+  --python <python>           Run pip with the specified Python interpreter.
+  -v, --verbose               Give more output. Option is additive, and can be
+                              used up to 3 times.
+  -V, --version               Show version and exit.
+  -q, --quiet                 Give less output. Option is additive, and can be
+                              used up to 3 times (corresponding to WARNING,
+                              ERROR, and CRITICAL logging levels).
+  --log <path>                Path to a verbose appending log.
+  --no-input                  Disable prompting for input.
+  --keyring-provider <keyring_provider>
+                              Enable the credential lookup via the keyring
+                              library if user input is allowed. Specify which
+                              mechanism to use [auto, disabled, import,
+                              subprocess]. (default: auto)
+  --proxy <proxy>             Specify a proxy in the form
+                              scheme://[user:passwd@]proxy.server:port.
+  --retries <retries>         Maximum attempts to establish a new HTTP
+                              connection. (default: 5)
+  --timeout <sec>             Set the socket timeout (default 15 seconds).
+  --exists-action <action>    Default action when a path already exists:
+                              (s)witch, (i)gnore, (w)ipe, (b)ackup, (a)bort.
+  --trusted-host <hostname>   Mark this host or host:port pair as trusted,
+                              even though it does not have valid or any HTTPS.
+  --cert <path>               Path to PEM-encoded CA certificate bundle. If
+                              provided, overrides the default. See 'SSL
+                              Certificate Verification' in pip documentation
+                              for more information.
+  --client-cert <path>        Path to SSL client certificate, a single file
+                              containing the private key and the certificate
+                              in PEM format.
+  --cache-dir <dir>           Store the cache data in <dir>.
+  --no-cache-dir              Disable the cache.
+  --disable-pip-version-check
+                              Don't periodically check PyPI to determine
+                              whether a new version of pip is available for
+                              download. Implied with --no-
+                              index.
+  --no-color                  Suppress colored output.
+  --use-feature <feature>     Enable new functionality, that may be backward
+                              incompatible.
+  --use-deprecated <feature>  Enable deprecated functionality, that will be
+                              removed in the future.
+  --resume-retries <resume_retries>
+                              Maximum attempts to resume or restart an
+                              incomplete download. (default: 5). These dependencies **must be added to ** to avoid breaking the next deployment.
 
-**key api endpoints**:
--  (Now checks  flag and auto-logs IP).
--  (Now performs a soft-deactivate).
--  (Restores access).
--  (Fetches full activity/location logs).
+**All files of reference**
+- : The main file for all recent feature additions and fixes.
+- : The refactored, slim server entry point.
+- : Directory containing all new API route modules.
+- : Contains the new employee import endpoint.
+- : Models and endpoints were updated to handle new employee data.
+- : Models and endpoints were updated.
+- : Models and endpoints were updated.
+- : **Needs to be updated.**
+- : New file for tracking high-level changes.
 
-**Critical Info for New Agent**: 
-- **No Frontend Tracking**: The user explicitly requested that location tracking and audit logging happen *strictly* on the backend. Do not add Location permission prompts or blocking screens to the Expo app. It is handled silently via IP extraction on backend routes.
-- **Admin Parity**: The user expects the Web Admin Portal () to have 100% feature parity with mobile settings. If you create a backend API, ensure there is a UI for it in .
+**Areas that need refactoring**:
+-  is now a 2000+ line monolith of mixed HTML, CSS, and JavaScript. It is functional but becoming difficult to maintain. Future work could involve splitting the JS into separate files or componentizing the views.
+- The one-time helper scripts (, ) and the backup file () should be deleted.
 
-**documents and test reports created in this job**:
--  (Passed for Helpdesk Ticket Confirmation Flow).
--  (Updated).
+**key api endpoints**
+- : New endpoint that accepts a password-protected Excel file to bulk create/update employee records.
+- : The new interactive API documentation page.
 
-**Last 10 User Messages and any pending HUMAN messages**:
-1. User asked where the backend options are and reported a ticket submission UI error.
-2. User provided screenshots showing they were testing on Render, not preview.
-3. User asked to add Helpdesk, SOP, and General Settings to the backend portal.
-4. User reported a permissions bug (Employee seeing Forms), requested location tracking (blocking screen), and reported a camera button issue.
-5. User asked to bring RBAC permissions to the backend portal.
-6. User reported ticket submission was still erroring.
-7. User requested that location/screenshot tracking be backend-only, without affecting the mobile UI.
-8. User asked to include city/country data in the audit logs.
-9. User asked for Employee/Branch/Department CRUD functionality in the backend portal.
-10. User requested that employees be Disabled instead of Deleted, and asked for working Form and SOP creation in the backend portal. (STATUS: Modals added to code, NEEDS VERIFICATION).
+**Critical Info for New Agent**
+- **User Environment Confusion**: The user frequently checks their live production URL () and reports features as missing. You must proactively remind them that all work is done in the preview environment first and requires them to **Save to GitHub** to trigger a production deployment.
+- **Browser Cache**: After a production deployment, the user may need to perform a **hard refresh (Ctrl+Shift+R)** on the portal page to see the latest changes, as the browser may cache the old .
+- **Missing Dependencies**: The packages , , and  are required for the new employee import functionality but were not added to . This should be done before any other work to prevent deployment failures.
 
-**Project Health Check**:
-- **Broken**: None currently, but  latest JS changes for Forms/SOPs need verification.
+**documents and test reports created in this job**
+-  (verification of server modularization)
+-  (updated)
+-  (created and updated)
+
+**Last 10 User Messages and any pending HUMAN messages**
+1.  **User**: Asks to clean up 52 test employees and create a production import endpoint. (Agent completed this).
+2.  **User**: Uploads an Excel file with real employee data to be imported. (Agent imported this).
+3.  **User**: Reports that their production deployment is now live.
+4.  **User**: Reports that the production deployment is happening, sharing a screenshot.
+5.  **User**: Confirms they have clicked Save to GitHub.
+6.  **User**: Asks for deployment to be done and also asks for a definition of modal. (Agent explained and clarified deployment process).
+7.  **User**: Asks why they can't add/edit Branches/Departments. (Agent explained it was a prod vs. preview issue).
+8.  **User**: Confirms they want the Employee Profile view improved.
+9.  **User**: Reports missing employee management features on their live site. (Agent identified it as prod vs preview).
+10. **User**: Asks agent to check their production deployment, which is taking a long time to load. (Agent identified a Render cold start).
+
+**Project Health Check:**
+- **Broken**: None. The production environment is live but may experience cold starts.
 - **Mocked**: None.
 
-**3rd Party Integrations**: 
-- OpenAI (Required for PDF parsing in backend) - Requires User Key.
--  (Used for IP Geolocation) - Free, no key required.
+**3rd Party Integrations**
+- **OpenAI**: Required for PDF parsing, uses a User-provided key.
+- **ip-api.com**: Used for IP Geolocation, no key required.
+- **msoffcrypto-tool, pandas, xlrd**: Used for processing password-protected Excel files. Not yet added to .
 
-**Testing status**:
-  - Testing agent used after significant changes: YES (iteration_37.json for Helpdesk Confirmation).
+**Testing status**
+  - Testing agent used after significant changes: YES (after server modularization).
   - Troubleshoot agent used after agent stuck in loop: NO.
   - Test files created: None.
   - Known regressions: None.
 
-**Credentials to test flow**:
-Use  as username and  as password for: 
-- 
--  (HR)
--  (COO)
--  (Director)
--  (Manager)
--  (Employee)
+**Credentials to test flow:**
+Use  as username and  as password for . Most other test users have been deleted. You can find real employee IDs in the database.
 
-**What agent forgot to execute**:
-The agent implemented the Create SOP and Create Form HTML/JS in  via  at the very end of the session but did not take a screenshot or test if the modals render and submit data successfully to the backend endpoints. This needs to be the immediate next step.</analysis>
+**What agent forgot to execute**
+- The agent installed , , and  using 
+Usage:   
+  pip <command> [options]
+
+Commands:
+  install                     Install packages.
+  lock                        Generate a lock file.
+  download                    Download packages.
+  uninstall                   Uninstall packages.
+  freeze                      Output installed packages in requirements format.
+  inspect                     Inspect the python environment.
+  list                        List installed packages.
+  show                        Show information about installed packages.
+  check                       Verify installed packages have compatible 
+dependencies.
+  config                      Manage local and global configuration.
+  search                      Search PyPI for packages.
+  cache                       Inspect and manage pip's wheel cache.
+  index                       Inspect information available from package 
+indexes.
+  wheel                       Build wheels from your requirements.
+  hash                        Compute hashes of package archives.
+  completion                  A helper command used for command completion.
+  debug                       Show information useful for debugging.
+  help                        Show help for commands.
+
+General Options:
+  -h, --help                  Show help.
+  --debug                     Let unhandled exceptions propagate outside the
+                              main subroutine, instead of logging them to
+                              stderr.
+  --isolated                  Run pip in an isolated mode, ignoring
+                              environment variables and user configuration.
+  --require-virtualenv        Allow pip to only run in a virtual environment;
+                              exit with an error otherwise.
+  --python <python>           Run pip with the specified Python interpreter.
+  -v, --verbose               Give more output. Option is additive, and can be
+                              used up to 3 times.
+  -V, --version               Show version and exit.
+  -q, --quiet                 Give less output. Option is additive, and can be
+                              used up to 3 times (corresponding to WARNING,
+                              ERROR, and CRITICAL logging levels).
+  --log <path>                Path to a verbose appending log.
+  --no-input                  Disable prompting for input.
+  --keyring-provider <keyring_provider>
+                              Enable the credential lookup via the keyring
+                              library if user input is allowed. Specify which
+                              mechanism to use [auto, disabled, import,
+                              subprocess]. (default: auto)
+  --proxy <proxy>             Specify a proxy in the form
+                              scheme://[user:passwd@]proxy.server:port.
+  --retries <retries>         Maximum attempts to establish a new HTTP
+                              connection. (default: 5)
+  --timeout <sec>             Set the socket timeout (default 15 seconds).
+  --exists-action <action>    Default action when a path already exists:
+                              (s)witch, (i)gnore, (w)ipe, (b)ackup, (a)bort.
+  --trusted-host <hostname>   Mark this host or host:port pair as trusted,
+                              even though it does not have valid or any HTTPS.
+  --cert <path>               Path to PEM-encoded CA certificate bundle. If
+                              provided, overrides the default. See 'SSL
+                              Certificate Verification' in pip documentation
+                              for more information.
+  --client-cert <path>        Path to SSL client certificate, a single file
+                              containing the private key and the certificate
+                              in PEM format.
+  --cache-dir <dir>           Store the cache data in <dir>.
+  --no-cache-dir              Disable the cache.
+  --disable-pip-version-check
+                              Don't periodically check PyPI to determine
+                              whether a new version of pip is available for
+                              download. Implied with --no-
+                              index.
+  --no-color                  Suppress colored output.
+  --use-feature <feature>     Enable new functionality, that may be backward
+                              incompatible.
+  --use-deprecated <feature>  Enable deprecated functionality, that will be
+                              removed in the future.
+  --resume-retries <resume_retries>
+                              Maximum attempts to resume or restart an
+                              incomplete download. (default: 5) but forgot to run  to persist these critical dependencies for future deployments. This is the most critical pending action.
+- The agent created the backend part of the employee import feature but did not implement the frontend UI in  to allow the user to access it.</analysis>

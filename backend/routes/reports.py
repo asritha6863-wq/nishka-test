@@ -10,7 +10,9 @@ import logging
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.scoring import generate_ai_summary
+from helpers.auth import hash_password
 import io
+import bcrypt
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -61,6 +63,203 @@ async def reset_database():
             await db[coll].delete_many({})
     
     return {"message": "Database reset successfully. Users preserved."}
+
+
+
+# ============ Employee Excel Import ============
+
+BRANCH_MAP = {
+    'HO': 'HEADOFFICE', 'Al Barsha': 'ALBARSHA', 'Al Karama': 'ALKARAMA',
+    'Hamdan': 'HAMDAN', 'Meena Bazar': 'MEENABAZAR', 'Mussafah': 'MUSSAFAH',
+    'HQ': 'HEADOFFICE',
+}
+
+def _determine_role(designation, emp_id):
+    d = (designation or '').lower()
+    if emp_id == '001': return 'chairman'
+    if 'managing director' in d: return 'superadmin'
+    if d.startswith('coo'): return 'coo'
+    if 'director' in d: return 'director'
+    if d.startswith('head-') or d.startswith('head '): return 'hod'
+    if 'store manager' in d or d.startswith('manager'): return 'manager'
+    if 'hr' in d or 'human resource' in d: return 'hr'
+    return 'employee'
+
+def _safe(val):
+    if val is None: return None
+    s = str(val).strip()
+    return s if s else None
+
+def _parse_date(val):
+    if val is None: return None
+    if isinstance(val, datetime): return val.strftime('%Y-%m-%d')
+    s = str(val).strip()
+    if not s: return None
+    for fmt in ['%d-%b-%Y', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d/%m/%Y']:
+        try: return datetime.strptime(s, fmt).strftime('%Y-%m-%d')
+        except: continue
+    return s
+
+# Column name mapping: Excel header → DB field
+COLUMN_MAP = {
+    'Employee ID': 'employee_id', 'Employee Name': 'name', 'Designation': 'designation',
+    'Grade': 'grade', 'DOJ': 'date_of_joining', 'Division': 'division',
+    'Department': 'department', 'Section': 'section', 'Location': '_location',
+    'Status': '_status', 'Country': 'country', 'PayrollGroup': 'payroll_group',
+    'Nationality': 'nationality', 'Y/S': 'years_service', 'Gender': 'gender',
+    'Age': 'age', 'Employment Category': 'employment_category',
+    'EmploymentType': 'employment_type', 'VisaType': 'visa_type',
+    'VisaCompany': 'visa_company', 'PassportNo': 'passport_number',
+    'PassportExpiryDate': 'passport_expiry', 'EmiratesID': 'emirates_id',
+    'IdExpiryDate': 'emirates_id_expiry', 'Bank': 'bank_name', 'Iban No': 'iban',
+    'MotherTongue': 'mother_tongue', 'Bussiness Contact': 'mobile_number',
+    'Bussiness Email': 'email', 'BloodGroup': 'blood_group',
+    'Personal Email': 'personal_email', 'Personal Mobile': 'personal_mobile',
+    'Labour ID': 'labour_id', 'Labour Card Issue Date': 'labour_card_issue',
+    'Labour Card Expiry Date': 'labour_card_expiry', 'Mol No': 'mol_number',
+    'Religion': 'religion',
+}
+
+DATE_FIELDS = {'date_of_joining', 'passport_expiry', 'emirates_id_expiry', 'labour_card_issue', 'labour_card_expiry'}
+
+@router.post("/excel/upload-employees")
+async def upload_employees_excel(file: UploadFile = File(...), file_password: str = "", default_password: str = "test123"):
+    """
+    Import employees from Excel file (supports password-protected files).
+    Accepts the Nishka 'Employee Profile Active List' format.
+    Creates new employees or updates existing ones.
+    """
+    contents = await file.read()
+    
+    try:
+        # Try to decrypt if password-protected
+        file_bytes = io.BytesIO(contents)
+        try:
+            import msoffcrypto
+            ms = msoffcrypto.OfficeFile(file_bytes)
+            if ms.is_encrypted():
+                if not file_password:
+                    raise HTTPException(status_code=400, detail="File is password-protected. Provide file_password parameter.")
+                ms.load_key(password=file_password)
+                decrypted = io.BytesIO()
+                ms.decrypt(decrypted)
+                decrypted.seek(0)
+                wb = load_workbook(decrypted, read_only=True)
+            else:
+                file_bytes.seek(0)
+                wb = load_workbook(file_bytes, read_only=True)
+        except ImportError:
+            file_bytes.seek(0)
+            wb = load_workbook(file_bytes, read_only=True)
+        except Exception as decrypt_err:
+            if 'password' in str(decrypt_err).lower() or 'encrypted' in str(decrypt_err).lower():
+                raise HTTPException(status_code=400, detail=f"Could not decrypt file. Check password. Error: {str(decrypt_err)}")
+            file_bytes.seek(0)
+            wb = load_workbook(file_bytes, read_only=True)
+        
+        ws = wb.active
+        
+        # Find header row (row with 'Employee ID' column)
+        header_row = None
+        headers = []
+        for r in range(1, min(ws.max_row+1, 10)):
+            for c in range(1, ws.max_column+1):
+                v = ws.cell(r, c).value
+                if v and str(v).strip() == 'Employee ID':
+                    header_row = r
+                    break
+            if header_row:
+                break
+        
+        if not header_row:
+            raise HTTPException(status_code=400, detail="Could not find 'Employee ID' column header in the Excel file")
+        
+        # Read headers
+        headers = [ws.cell(header_row, c).value for c in range(1, ws.max_column+1)]
+        
+        # Map columns
+        col_mapping = {}
+        for i, h in enumerate(headers):
+            if h and str(h).strip() in COLUMN_MAP:
+                col_mapping[i] = COLUMN_MAP[str(h).strip()]
+        
+        # Read data rows
+        hashed_default = hash_password(default_password)
+        created = 0
+        updated = 0
+        errors = []
+        
+        for r in range(header_row+1, ws.max_row+1):
+            row_data = {}
+            for c_idx, db_field in col_mapping.items():
+                val = ws.cell(r, c_idx+1).value
+                if db_field in DATE_FIELDS:
+                    row_data[db_field] = _parse_date(val)
+                else:
+                    row_data[db_field] = _safe(val)
+            
+            emp_id = row_data.get('employee_id')
+            if not emp_id:
+                continue
+            
+            emp_id = emp_id.zfill(3) if emp_id.isdigit() else emp_id
+            row_data['employee_id'] = emp_id
+            
+            # Handle location → branch_id
+            location = row_data.pop('_location', None)
+            if location:
+                row_data['branch_id'] = BRANCH_MAP.get(location, 'HEADOFFICE')
+            
+            # Handle status → is_active
+            status = row_data.pop('_status', None)
+            row_data['is_active'] = (status == 'Y') if status else True
+            
+            # Set work_email same as email
+            if row_data.get('email'):
+                row_data['work_email'] = row_data['email']
+            
+            # Determine role
+            row_data['role'] = _determine_role(row_data.get('designation'), emp_id)
+            
+            # Remove None values
+            row_data = {k: v for k, v in row_data.items() if v is not None}
+            row_data['updated_at'] = datetime.utcnow()
+            
+            try:
+                existing = await db.users.find_one({"employee_id": emp_id})
+                if existing:
+                    await db.users.update_one({"employee_id": emp_id}, {"$set": row_data})
+                    updated += 1
+                else:
+                    row_data['password'] = hashed_default
+                    row_data['created_at'] = datetime.utcnow()
+                    row_data['must_change_password'] = True
+                    await db.users.insert_one(row_data)
+                    created += 1
+            except Exception as e:
+                errors.append(f"Employee {emp_id}: {str(e)}")
+        
+        # Auto-create branches for any new locations
+        branch_ids = await db.users.distinct("branch_id")
+        for bid in branch_ids:
+            if bid and not await db.branches.find_one({"branch_id": bid}):
+                await db.branches.insert_one({
+                    "branch_id": bid, "name": bid.replace('_',' ').title(),
+                    "city": "UAE", "country": "UAE", "is_active": True
+                })
+        
+        return {
+            "message": f"Import complete. Created: {created}, Updated: {updated}",
+            "created": created,
+            "updated": updated,
+            "errors": errors[:10] if errors else [],
+            "total_processed": created + updated
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
 
 
 # ============ Excel Upload APIs ============

@@ -406,6 +406,18 @@ function uploadPage() {
       <input type="file" id="i-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('i')">
       <button class="btn btn-primary" id="i-btn" onclick="upload('incentive','i')" disabled style="background:#E91E63">Upload Incentive</button>
       <div class="result" id="i-result"></div>
+    </div>
+    <div class="card" style="border:2px solid #7C3AED;background:linear-gradient(135deg,#F3E8FF,#fff)">
+      <h3 style="color:#7C3AED">Import Employee Profiles</h3>
+      <p style="color:#666;font-size:13px;margin-bottom:12px">Bulk import employee data from the Nishka "Employee Profile Active List" Excel file. Supports password-protected files (.xls / .xlsx).</p>
+      <div class="form-row">
+        <div class="form-group"><label>File Password</label><input type="password" id="emp-password" placeholder="Enter file password (if any)" autocomplete="off"></div>
+        <div class="form-group"><label>Default Login Password</label><input type="text" id="emp-default-pwd" value="test123" placeholder="Password for new employees"></div>
+      </div>
+      <div class="file-drop" id="emp-drop" onclick="document.getElementById('emp-file').click()" data-testid="emp-import-drop">Click to select Employee Profile Excel</div>
+      <input type="file" id="emp-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('emp')">
+      <button class="btn btn-primary" id="emp-btn" onclick="uploadEmployees()" disabled style="background:#7C3AED" data-testid="emp-import-btn">Upload Employees</button>
+      <div class="result" id="emp-result"></div>
     </div>`;
 }
 
@@ -1490,6 +1502,34 @@ async function upload(type, prefix) {
     result.textContent=(res.ok?'Success: ':'Error: ')+(data.message||data.detail||'Done');
   } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
   btn.disabled=false; btn.textContent='Upload';
+}
+
+async function uploadEmployees() {
+  const input = document.getElementById('emp-file');
+  const pwd = document.getElementById('emp-password').value;
+  const defPwd = document.getElementById('emp-default-pwd').value || 'test123';
+  const result = document.getElementById('emp-result');
+  const btn = document.getElementById('emp-btn');
+  if(!input.files.length) return;
+  btn.disabled=true; btn.innerHTML='<span class="loading"></span> Importing...';
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
+  try {
+    let url = API+'/excel/upload-employees?default_password='+encodeURIComponent(defPwd);
+    if(pwd) url += '&file_password='+encodeURIComponent(pwd);
+    const res = await fetch(url, {method:'POST', body:fd});
+    const data = await res.json();
+    if(res.ok) {
+      let msg = data.message || 'Import complete';
+      if(data.errors && data.errors.length) msg += ' | Errors: '+data.errors.join('; ');
+      result.className='result show success';
+      result.innerHTML='<strong>'+msg+'</strong><br>Created: '+(data.created||0)+' | Updated: '+(data.updated||0)+' | Total: '+(data.total_processed||0);
+    } else {
+      result.className='result show error';
+      result.textContent='Error: '+(data.detail||data.message||'Upload failed');
+    }
+  } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
+  btn.disabled=false; btn.innerHTML='Upload Employees';
 }
 
 async function loadConsolidated() {
