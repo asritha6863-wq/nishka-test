@@ -104,9 +104,32 @@ class EmployeeCreateFull(BaseModel):
     transport_allowance: Optional[float] = None
     food_allowance: Optional[float] = None
     phone_allowance: Optional[float] = None
+    other_allowance: Optional[float] = None
     other_allowances: Optional[float] = None
+    gross_pay: Optional[float] = None
+    monthly_ctc: Optional[float] = None
+    yearly_ctc: Optional[float] = None
+    salary_structure: Optional[str] = None
     payment_mode: Optional[str] = None  # bank_transfer, cash, wps
     pay_frequency: Optional[str] = "monthly"  # monthly, weekly, bi-weekly
+    
+    # === ADDITIONAL PERSONAL ===
+    division: Optional[str] = None
+    section: Optional[str] = None
+    grade: Optional[str] = None
+    religion: Optional[str] = None
+    blood_group: Optional[str] = None
+    mother_tongue: Optional[str] = None
+    payroll_group: Optional[str] = None
+    employment_category: Optional[str] = None
+    country: Optional[str] = None
+    work_phone: Optional[str] = None
+    
+    # === LABOUR CARD ===
+    labour_id: Optional[str] = None
+    labour_card_issue_date: Optional[str] = None
+    labour_card_expiry: Optional[str] = None
+    mol_number: Optional[str] = None
     
     # === BANK DETAILS ===
     bank_name: Optional[str] = None

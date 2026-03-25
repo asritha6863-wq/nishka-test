@@ -86,7 +86,7 @@ export default function UserDetailPage() {
     loadUserDetails();
   }, [loadUserDetails]);
 
-  const canEditUser = ['hr', 'superadmin', 'coo', 'md', 'chairman'].includes(user?.role || '');
+  const canEditUser = ['hr', 'superadmin', 'coo'].includes(user?.role || '');
   
   // Inline edit modal
   const [editVisible, setEditVisible] = useState(false);

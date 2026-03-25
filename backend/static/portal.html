@@ -658,7 +658,7 @@ async function viewEmployee(eid) {
       ['Date of Joining', u.date_of_joining],
       ['Employment Category', u.employment_category],
       ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
-      ['Years of Service', u.years_service],
+      ['Years of Service', u.years_of_service],
       ['Payroll Group', u.payroll_group],
     ]);
 
@@ -709,9 +709,14 @@ async function viewEmployee(eid) {
 
     // Salary
     html += section('Salary & Compensation', [
+      ['Salary Structure', u.salary_structure],
       ['Basic Salary', u.basic_salary ? 'AED '+Number(u.basic_salary).toLocaleString() : null],
-      ['Housing Allowance', u.housing_allowance ? 'AED '+Number(u.housing_allowance).toLocaleString() : null],
+      ['Housing Allowance (HRA)', u.housing_allowance ? 'AED '+Number(u.housing_allowance).toLocaleString() : null],
       ['Transport Allowance', u.transport_allowance ? 'AED '+Number(u.transport_allowance).toLocaleString() : null],
+      ['Other Allowance', u.other_allowance ? 'AED '+Number(u.other_allowance).toLocaleString() : null],
+      ['Gross Pay', u.gross_pay ? 'AED '+Number(u.gross_pay).toLocaleString() : null],
+      ['Monthly CTC', u.monthly_ctc ? 'AED '+Number(u.monthly_ctc).toLocaleString() : null],
+      ['Yearly CTC', u.yearly_ctc ? 'AED '+Number(u.yearly_ctc).toLocaleString() : null],
       ['Food Allowance', u.food_allowance ? 'AED '+Number(u.food_allowance).toLocaleString() : null],
       ['Phone Allowance', u.phone_allowance ? 'AED '+Number(u.phone_allowance).toLocaleString() : null],
       ['Payment Mode', u.payment_mode ? u.payment_mode.replace(/_/g,' ') : null],
