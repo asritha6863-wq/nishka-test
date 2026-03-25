@@ -125,6 +125,9 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Edit pencil on Employee Profile opens inline edit modal (no page navigation)
 - [x] Edit pencil restricted to HR, COO, MD, Chairman, SuperAdmin roles only
 - [x] Added MD (Managing Director) role across the entire system
+- [x] Portal: Changed "#" column header to "SI No" in Employee table (Feb 2026)
+- [x] Portal: Added "Export Excel" button for full employee details download as CSV (Feb 2026)
+- [x] Portal: Fixed JS crash in navigate() when saving employee edits (event.target undefined) (Feb 2026)
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
