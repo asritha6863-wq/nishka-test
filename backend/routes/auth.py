@@ -274,32 +274,31 @@ class EmergencyResetRequest(BaseModel):
 
 @router.post("/emergency-reset")
 async def emergency_reset(req: EmergencyResetRequest, request: Request):
-    """Emergency endpoint to unlock superadmin and reset password. Requires secret key."""
+    """Emergency endpoint to unlock all admin accounts and reset passwords. Requires secret key."""
     if req.secret_key != "nishka2026reset":
         raise HTTPException(status_code=403, detail="Invalid secret key")
     
-    user = await db.users.find_one({"employee_id": "superadmin"})
-    if not user:
-        raise HTTPException(status_code=404, detail="Superadmin not found")
-    
     hashed = hash_password(req.new_password)
+    admin_ids = ["superadmin", "007", "110"]
+    unlocked = []
     
-    # Unlock account + reset password
-    await db.users.update_one(
-        {"employee_id": "superadmin"},
-        {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
-    )
-    
-    # Clear failed login audit logs for superadmin
-    await db.audit_log.delete_many({
-        "employee_id": "superadmin",
-        "action": {"$in": ["login_failed", "login_blocked"]}
-    })
+    for emp_id in admin_ids:
+        user = await db.users.find_one({"employee_id": emp_id})
+        if user:
+            await db.users.update_one(
+                {"employee_id": emp_id},
+                {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
+            )
+            await db.audit_log.delete_many({
+                "employee_id": emp_id,
+                "action": {"$in": ["login_failed", "login_blocked"]}
+            })
+            unlocked.append(emp_id)
     
     real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
-    await log_audit(employee_id="superadmin", action="emergency_reset", details="Account unlocked and password reset via emergency endpoint", ip_address=real_ip)
+    await log_audit(employee_id="superadmin", action="emergency_reset", details=f"Accounts unlocked and password reset: {', '.join(unlocked)}", ip_address=real_ip)
     
     return {
         "success": True,
-        "message": f"Superadmin account unlocked and password reset to '{req.new_password}'"
+        "message": f"Accounts unlocked and password set to '{req.new_password}': {', '.join(unlocked)}"
     }
