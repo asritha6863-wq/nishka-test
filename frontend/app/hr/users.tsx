@@ -685,9 +685,9 @@ export default function ManageUsers() {
               {/* Department */}
               <Text style={styles.label}>Department</Text>
               <View style={styles.departmentPicker}>
-                {departments.map(dept => (
+                {departments.map((dept, idx) => (
                   <TouchableOpacity
-                    key={dept}
+                    key={`dept-${idx}-${dept}`}
                     style={[
                       styles.deptChip,
                       editForm.department === dept && styles.deptChipActive

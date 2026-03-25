@@ -113,6 +113,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Hierarchy validation relaxed during user updates (admin can assign hierarchy later)
 - [x] Database cleanup: removed 10 test users, 11 duplicate departments (113 users, 15 departments remain)
 - [x] Fixed stat card navigation bug: Overview stat cards now switch tabs correctly instead of all going to Forms
+- [x] Auto-generate Employee ID: GET /api/employees/next-id returns next sequential numeric ID (e.g., 165), pre-fills create form
+- [x] Fixed "User not found" bug on user-detail page (wrong import: default vs named export)
+- [x] Added Branch/Location chip selector to Edit Employee modal
+- [x] Reduced dashboard greeting name font (fontSize 18, fontWeight 600)
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
