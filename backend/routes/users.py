@@ -405,6 +405,25 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
         "document_alerts": expiry_alerts if expiry_alerts else None
     }
 
+
+@router.get("/employees/next-id")
+async def get_next_numeric_employee_id():
+    """Get next sequential numeric employee ID (e.g., if max is 164, returns 165)"""
+    all_users = await db.users.find({}, {"employee_id": 1, "_id": 0}).to_list(None)
+    max_num = 0
+    for emp in all_users:
+        try:
+            num = int(emp.get("employee_id", ""))
+            if num > max_num:
+                max_num = num
+        except (ValueError, TypeError):
+            continue
+    next_num = max_num + 1
+    return {
+        "next_number": next_num,
+        "next_id": str(next_num).zfill(3)
+    }
+
 @router.get("/employees/next-id/{prefix}")
 async def get_next_employee_id(prefix: str = "EMP"):
     """Get next sequential employee ID based on prefix (EMP, MGR, DIR, HR, HOD)"""

@@ -12,7 +12,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import api from '../../services/api';
+import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
 
 interface UserDetails {

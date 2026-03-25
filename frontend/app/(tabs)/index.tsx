@@ -1233,8 +1233,8 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   userName: {
-    fontSize: 22,
-    fontWeight: 'bold',
+    fontSize: 18,
+    fontWeight: '600',
     color: Colors.textPrimary,
   },
   notificationBtn: {

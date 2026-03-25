@@ -375,6 +375,7 @@ export default function CreateEmployeePage() {
   useEffect(() => {
     if (!authLoading && user) {
       loadDropdownData();
+      generateEmployeeId();
     }
   }, [authLoading, user]);
 
@@ -471,19 +472,10 @@ export default function CreateEmployeePage() {
 
   const generateEmployeeId = async () => {
     try {
-      const prefix = formData.role === 'manager' ? 'MGR' : 
-                     formData.role === 'director' ? 'DIR' :
-                     formData.role === 'hr' ? 'HR' :
-                     formData.role === 'hod' ? 'HOD' : 'EMP';
-      const response = await api.get(`/employees/next-id/${prefix}`);
+      const response = await api.get('/employees/next-id');
       updateField('employee_id', response.data.next_id);
     } catch (error) {
-      const prefix = formData.role === 'manager' ? 'MGR' : 
-                     formData.role === 'director' ? 'DIR' :
-                     formData.role === 'hr' ? 'HR' :
-                     formData.role === 'hod' ? 'HOD' : 'EMP';
-      const random = Math.floor(Math.random() * 900) + 100;
-      updateField('employee_id', `${prefix}${random}`);
+      console.error('Error generating employee ID:', error);
     }
   };
 
@@ -808,7 +800,7 @@ export default function CreateEmployeePage() {
         }
         
         Alert.alert('Success', message, [
-          { text: 'Create Another', onPress: () => setFormData(initialFormData) },
+          { text: 'Create Another', onPress: () => { setFormData(initialFormData); generateEmployeeId(); } },
           { text: 'View Employee', onPress: () => router.back() },
         ]);
       }

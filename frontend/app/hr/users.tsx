@@ -66,6 +66,7 @@ export default function ManageUsers() {
     email: '',
     role: '',
     department: '',
+    branch_id: '',
     profile_picture: null as string | null,
     reviewer_1: '',
     reviewer_2: '',
@@ -151,6 +152,7 @@ export default function ManageUsers() {
       email: user.email,
       role: user.role || 'employee',
       department: user.department || '',
+      branch_id: user.branch_id || '',
       profile_picture: user.profile_picture || null,
       reviewer_1: user.reviewer_1 || '',
       reviewer_2: user.reviewer_2 || '',
@@ -342,6 +344,7 @@ export default function ManageUsers() {
         email: editForm.email,
         role: editForm.role || undefined,
         department: editForm.department || undefined,
+        branch_id: editForm.branch_id || undefined,
         profile_picture: editForm.profile_picture || undefined,
         reviewer_1: editForm.reviewer_1 || undefined,
         reviewer_2: editForm.reviewer_2 || undefined,
@@ -700,6 +703,31 @@ export default function ManageUsers() {
                   </TouchableOpacity>
                 ))}
               </View>
+              
+              {/* Branch / Location */}
+              <Text style={styles.label}>Branch / Location</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.departmentPicker}>
+                  {branches.map(branch => (
+                    <TouchableOpacity
+                      key={branch.branch_id}
+                      style={[
+                        styles.deptChip,
+                        editForm.branch_id === branch.branch_id && { backgroundColor: '#0D47A1' }
+                      ]}
+                      onPress={() => setEditForm({ ...editForm, branch_id: branch.branch_id })}
+                      data-testid={`branch-chip-${branch.branch_id}`}
+                    >
+                      <Text style={[
+                        styles.deptChipText,
+                        editForm.branch_id === branch.branch_id && { color: '#fff', fontWeight: '700' }
+                      ]}>
+                        {branch.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
               
               {/* Approval Chain Section */}
               <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
