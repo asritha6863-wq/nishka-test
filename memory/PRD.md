@@ -148,6 +148,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Password "1" set for all users using bcrypt (matching auth.py hashing)
   - Role mapping: Chairman→chairman, MD→md, COO→coo, Directors/Heads→director, Managers→manager, HR→hr, Others→staff
   - Edit permission restricted to: superadmin, 007 (COO), 110 (HR) only
+- [x] Employee-Level Admin Permission System (is_admin flag) (Feb 2026):
+  - Added `is_admin` boolean field to user documents (only 007, 110, superadmin have true)
+  - Portal sidebar rendered dynamically: admins see 22 menu items, non-admins see only 6 (Dashboard, Employee Mgmt, Score Dashboard, Store Ranking, Employee Positions, Completed Reviews)
+  - Portal Employee table: Edit, Disable, +Add Employee buttons hidden for non-admin users
+  - Portal ADMIN badge displayed next to admin users in employee table
+  - Mobile app: canEditUser checks `user.is_admin === true` instead of role-based check
+  - Backend User model updated to include `is_admin`, `is_active`, `status` fields
+  - Admin actions controlled: form creation/editing, employee CRUD, department/branch management, SOP publishing, system settings, module permissions — all restricted to is_admin users
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
