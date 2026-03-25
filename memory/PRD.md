@@ -140,6 +140,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Mobile Employee Profile: Issue dates shown in Documents section
   - Dynamic thresholds loaded from DB settings across all expiry check functions
   - Filtered placeholder dates (before 2000) from expiry alerts
+- [x] Full Data Import from Excel files (Feb 2026):
+  - Imported 112 employees + superadmin (113 total) from "nishka employees list.xlsx" 
+  - Merged salary data from "Salary Structure Report ACTIVE List.xlsx" (encrypted, password-protected)
+  - Created 11 departments and 6 branches from Excel data
+  - All fields mapped: personal, employment, identity docs, labour card, salary, bank details
+  - Password "1" set for all users using bcrypt (matching auth.py hashing)
+  - Role mapping: Chairman→chairman, MD→md, COO→coo, Directors/Heads→director, Managers→manager, HR→hr, Others→staff
+  - Edit permission restricted to: superadmin, 007 (COO), 110 (HR) only
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
