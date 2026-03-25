@@ -74,6 +74,10 @@ export default function ManageUsers() {
   });
   const [saving, setSaving] = useState(false);
   
+  // Module permissions state
+  const [moduleOverrides, setModuleOverrides] = useState<Record<string, boolean>>({});
+  const [roleModules, setRoleModules] = useState<Record<string, boolean>>({});
+  
   // Quick Branch Assignment Modal State
   const [branchModalVisible, setBranchModalVisible] = useState(false);
   const [branchAssignUser, setBranchAssignUser] = useState<User | null>(null);
@@ -145,7 +149,7 @@ export default function ManageUsers() {
     loadData();
   };
 
-  const openEditModal = (user: User) => {
+  const openEditModal = async (user: User) => {
     setEditingUser(user);
     setEditForm({
       name: user.name,
@@ -158,6 +162,15 @@ export default function ManageUsers() {
       reviewer_2: user.reviewer_2 || '',
       reviewer_3: user.reviewer_3 || '',
     });
+    // Load module permissions
+    try {
+      const [myModRes, overrideRes] = await Promise.all([
+        api.get(`/my-modules/${user.employee_id}`),
+        api.get(`/employee-permissions/${user.employee_id}`)
+      ]);
+      setRoleModules(myModRes.data?.modules || {});
+      setModuleOverrides(overrideRes.data?.modules || {});
+    } catch (e) { console.error('Failed to load permissions:', e); }
     setEditModalVisible(true);
   };
 
@@ -350,6 +363,16 @@ export default function ManageUsers() {
         reviewer_2: editForm.reviewer_2 || undefined,
         reviewer_3: editForm.reviewer_3 || undefined,
       });
+      
+      // Save module permission overrides if any were changed
+      if (Object.keys(moduleOverrides).length > 0) {
+        await api.put(`/employee-permissions/${editingUser.employee_id}?updated_by=${currentUser?.employee_id || 'system'}`, {
+          modules: moduleOverrides
+        });
+      } else {
+        // Clear overrides if all were removed
+        await api.delete(`/employee-permissions/${editingUser.employee_id}`).catch(() => {});
+      }
       
       Alert.alert('Success', 'User updated successfully');
       setEditModalVisible(false);
@@ -949,6 +972,82 @@ export default function ManageUsers() {
                 </Text>
               </View>
             </ScrollView>
+            
+            {/* Module Permissions Section */}
+            <View style={{ paddingHorizontal: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#f0f0f0' }}>
+              <Text style={[styles.label, { fontSize: 16, fontWeight: '600', color: '#7C3AED', marginBottom: 4 }]}>
+                Module Permissions
+              </Text>
+              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 12 }}>
+                Toggle ON/OFF to override role defaults for this employee
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {[
+                  { key: 'sales', label: 'Sales Dashboard' },
+                  { key: 'forms', label: 'Forms & Approvals' },
+                  { key: 'hr_team', label: 'HR & Team' },
+                  { key: 'sop', label: 'SOP' },
+                  { key: 'incentives', label: 'Incentives' },
+                  { key: 'attendance', label: 'Attendance' },
+                  { key: 'tasks', label: 'Tasks' },
+                  { key: 'tickets', label: 'Helpdesk' },
+                  { key: 'appraisals', label: 'Appraisals' },
+                  { key: 'quarterly', label: 'Quarterly' },
+                  { key: 'workflows', label: 'Workflows' },
+                  { key: 'reports', label: 'Reports' },
+                  { key: 'incidents', label: 'Incidents' },
+                ].map(mod => {
+                  const hasOverride = mod.key in moduleOverrides;
+                  const isEnabled = hasOverride ? moduleOverrides[mod.key] : (roleModules[mod.key] ?? false);
+                  return (
+                    <TouchableOpacity
+                      key={mod.key}
+                      data-testid={`module-toggle-${mod.key}`}
+                      style={{
+                        flexDirection: 'row', alignItems: 'center',
+                        paddingHorizontal: 12, paddingVertical: 8,
+                        borderRadius: 20, borderWidth: 1.5,
+                        borderColor: hasOverride ? '#7C3AED' : '#ddd',
+                        backgroundColor: isEnabled ? (hasOverride ? '#F3E8FF' : '#f0fdf0') : '#fff',
+                        minWidth: '45%',
+                      }}
+                      onPress={() => {
+                        const newOverrides = { ...moduleOverrides };
+                        if (hasOverride && newOverrides[mod.key] === !roleModules[mod.key]) {
+                          // Toggling back to role default - remove override
+                          delete newOverrides[mod.key];
+                        } else {
+                          newOverrides[mod.key] = !isEnabled;
+                        }
+                        setModuleOverrides(newOverrides);
+                      }}
+                    >
+                      <View style={{
+                        width: 18, height: 18, borderRadius: 4,
+                        backgroundColor: isEnabled ? '#22c55e' : '#e5e7eb',
+                        marginRight: 8, alignItems: 'center', justifyContent: 'center',
+                      }}>
+                        {isEnabled && <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>✓</Text>}
+                      </View>
+                      <Text style={{ fontSize: 13, color: isEnabled ? '#111' : '#888', fontWeight: hasOverride ? '700' : '400' }}>
+                        {mod.label}
+                      </Text>
+                      {hasOverride && <Text style={{ fontSize: 9, color: '#7C3AED', marginLeft: 4 }}>CUSTOM</Text>}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {Object.keys(moduleOverrides).length > 0 && (
+                <TouchableOpacity
+                  style={{ marginTop: 8, alignSelf: 'flex-start' }}
+                  onPress={() => setModuleOverrides({})}
+                >
+                  <Text style={{ fontSize: 12, color: '#7C3AED', textDecorationLine: 'underline' }}>
+                    Reset to role defaults
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
             
             {/* Modal Actions */}
             <View style={styles.modalActions}>

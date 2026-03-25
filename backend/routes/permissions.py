@@ -30,6 +30,48 @@ class RoleUpdate(BaseModel):
 class PermissionsUpdate(BaseModel):
     permissions: Dict[str, Dict[str, List[str]]]
 
+class EmployeeModuleOverride(BaseModel):
+    modules: Dict[str, bool]
+
+@router.get("/employee-permissions/{employee_id}")
+async def get_employee_permissions(employee_id: str):
+    """Get employee-specific module permission overrides"""
+    override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
+    if override:
+        return {
+            "employee_id": employee_id,
+            "modules": override.get("modules", {}),
+            "updated_by": override.get("updated_by"),
+            "updated_at": override.get("updated_at")
+        }
+    return {"employee_id": employee_id, "modules": {}, "updated_by": None, "updated_at": None}
+
+@router.put("/employee-permissions/{employee_id}")
+async def update_employee_permissions(employee_id: str, update: EmployeeModuleOverride, updated_by: str = "system"):
+    """Set employee-specific module permission overrides (overrides role defaults)"""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if user.get("role") == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be overridden")
+    await db.employee_module_overrides.update_one(
+        {"employee_id": employee_id},
+        {"$set": {
+            "employee_id": employee_id,
+            "modules": update.modules,
+            "updated_by": updated_by,
+            "updated_at": datetime.utcnow().isoformat()
+        }},
+        upsert=True
+    )
+    return {"message": f"Permissions overridden for {employee_id}", "employee_id": employee_id, "modules": update.modules}
+
+@router.delete("/employee-permissions/{employee_id}")
+async def delete_employee_permissions(employee_id: str):
+    """Remove employee-specific overrides, revert to role defaults"""
+    await db.employee_module_overrides.delete_one({"employee_id": employee_id})
+    return {"message": f"Overrides removed for {employee_id}, reverted to role defaults"}
+
 @router.get("/module-permissions")
 async def get_all_module_permissions():
     """Get module permissions for all roles (HR/COO/SuperAdmin only)"""
@@ -114,7 +156,7 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
 
 @router.get("/my-modules/{employee_id}")
 async def get_my_modules(employee_id: str):
-    """Get accessible modules for the current user based on their role"""
+    """Get accessible modules for the current user based on their role + employee overrides"""
     user = await db.users.find_one({"employee_id": employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -129,18 +171,17 @@ async def get_my_modules(employee_id: str):
             "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]
         }
     
-    # Start with module permissions (true/false visibility)
+    # Start with role-based module permissions
     permission = await db.module_permissions.find_one({"role": role})
     if permission:
         modules = dict(permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})))
     else:
         modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
     
-    # Also check RBAC permissions - if a module has no "view" in RBAC, hide it
+    # Apply RBAC restrictions
     rbac_saved = await db.rbac_permissions.find_one({"role": role})
     if rbac_saved and rbac_saved.get("permissions"):
         rbac_perms = rbac_saved["permissions"]
-        # Map RBAC keys to module keys
         rbac_to_module = {
             "forms": "forms",
             "employees": "hr_team",
@@ -154,17 +195,22 @@ async def get_my_modules(employee_id: str):
         for rbac_key, module_key in rbac_to_module.items():
             if rbac_key in rbac_perms:
                 actions = rbac_perms[rbac_key]
-                # If no actions or "view" not in actions, hide the module
                 if not actions or "view" not in actions:
                     modules[module_key] = False
             else:
-                # Module not in RBAC at all = no access
                 modules[module_key] = False
+    
+    # Apply employee-specific overrides (these take priority)
+    emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
+    if emp_override and emp_override.get("modules"):
+        for mod_key, enabled in emp_override["modules"].items():
+            modules[mod_key] = enabled
     
     return {
         "employee_id": employee_id,
         "role": role,
-        "modules": modules
+        "modules": modules,
+        "has_overrides": bool(emp_override and emp_override.get("modules"))
     }
 
 @router.post("/module-permissions/reset/{role}")
