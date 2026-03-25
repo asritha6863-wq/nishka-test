@@ -1,322 +1,145 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, a multi-tier assessment workflow, role-based dashboards, scheme incentive tracking, an administrative Web Portal, and a comprehensive Helpdesk/Ticketing system with SLA tracking.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, and specific employee-level admin controls bypassing standard role definitions.
 
 **User's preferred language**: English
 *(INSTRUCT next agent to respond in the user's preferred language only)*
 
-**what currently exists?**
-The project is a full-stack React Native (Expo Web)/FastAPI/MongoDB application.
+**what currently exists?** 
+A full-stack application. The backend is modular FastAPI (MongoDB), the frontend is Expo React Native (Mobile/Web), and the Admin Portal is a monolithic vanilla HTML/JS file (). The database is fully populated with 113 employees, 11 departments, and 6 branches. A robust security layer exists, including automated account lockouts, login audit trails, admin privilege tracking, and real-time security alerts. Granular access is controlled via an  boolean flag on the user object, rather than relying solely on job titles (roles).
 
-A massive refactoring of the backend was just completed, splitting an 11,000-line  monolith into a modular architecture with 21 route files under  and 7 helper modules. The new  is now a slim 81-line entry point. This change was verified by a full testing agent run, with all 35 tested API endpoints passing.
-
-The Web Admin Portal () has been significantly enhanced with:
-- Full CRUD functionality for Employee Management, Branches, and Departments, replacing basic pop-ups with detailed modals.
-- Advanced form creation capabilities, allowing question types like , , and  to have specific configurations (e.g., rating scales, product categories).
-- A branch filter on the Data Upload page to allow for branch-specific data uploads and template downloads.
-- A new endpoint  was created to allow the user to bulk-import employee data from a password-protected Excel file.
-
-The agent also resolved a persistent frontend bug where the app would incorrectly show Server offline due to a cached backend URL from a previous session.
-
-The database has been cleaned of old test data and populated with 112 real employee records imported from a user-provided Excel file.
-
-**Last working item**:
-- **Last item agent was working**: The agent just finished creating the backend endpoint () to allow importing employees from an Excel file. The task was to provide a full-stack solution, but only the backend part is complete. The next step is to add the corresponding UI to the frontend portal.
+**Last working item**: 
+- **Last item agent was working**: Fixing a statistical data mismatch on the Mobile App/Frontend. The HR Hub Overview shows 26 Employees, but the actual database and Employees tab show 113 Employees. The agent had just executed a grep command to find the logic calculating .
 - **Status**: IN PROGRESS
 - **Agent Testing Done**: N
-- **Which testing method agent to use?**: Manual testing by screenshot tool.
+- **Which testing method agent to use?**: manual testing by curl/python -c to verify the backend response, followed by screenshot tool for the frontend.
 - **User Testing Done**: N
 
 **All Pending/In progress Issue list**:
-  - **Issue 1: Frontend for Employee Import Endpoint (P0)**
-     - **Attempted fixes**: The backend endpoint  was created in .
-     - **Next debug checklist**:
-       1.  Edit .
-       2.  On the Data Upload page, add a new card for Import Employee Profiles.
-       3.  This card should contain a file input for the Excel sheet, a text input for the file password, and an Upload Employees button.
-       4.  Create a new JavaScript function to handle the upload, which will read the file and password, create a  object, and  the  endpoint.
-       5.  Display success or error messages from the API response to the user.
-       6.  Take a screenshot to verify the new UI on the Data Upload page.
-       7.  Perform a test upload using the  file and password 1 to confirm the end-to-end flow works.
-     - **Why fix this issue and what will be achieved with the fix?**: This will empower the user to self-manage their employee data on the production server by uploading an Excel file, which was a direct user request.
+  - **Issue 1: HR Hub Overview stat mismatch (P0)**
+     - **Attempted fixes**: Agent used grep to search for  and  to locate the calculation logic but hasn't edited code yet.
+     - **Next debug checklist**: Find the specific endpoint serving the HR Hub Overview stats (likely in , , or similar). Ensure the query counts all active users in the  collection rather than a restricted subset, and verify the frontend maps it correctly.
+     - **Why fix this issue and what will be achieved with the fix?**: Ensures data consistency across the application.
      - **Status**: IN PROGRESS
      - **Is recurring issue?**: N
      - **Should Test frontend/backend/both after fix?**: Both
      - **Blocked on other issue**: None
 
+  - **Issue 2: Production vs. Preview Database Confusion (P1)**
+     - **Attempted fixes**: Agent explained to the user that the Render production database is separate from the Emergent preview database, which is why the newly imported 112 employees and new passwords don't exist on Render yet.
+     - **Next debug checklist**: No code fix required, but requires continuous user education. May need to provide the user with a DB export/import script if they wish to migrate the preview data to their production Render cluster.
+     - **Why fix this issue and what will be achieved with the fix?**: Prevents user frustration regarding missing work.
+     - **Status**: USER VERIFICATION PENDING
+     - **Is recurring issue?**: Y
+     - **Should Test frontend/backend/both after fix?**: NA
+
 **In progress Task List**:
-  - None
+  None
 
 **Upcoming and Future Tasks**
-- **Upcoming Tasks:**
-    - **P1: Clean up one-time scripts and backups:** Delete , , and  as they are no longer needed.
-    - **P1: Verify and update :** The agent installed , , and  to process the Excel file but did not add them to . This needs to be done to ensure the production deployment doesn't fail.
-- **Future Tasks:**
-    - **P2: HRMS Expansion**: Build out the Attendance and Leave management modules.
-    - **P2: Email Integration**: For notifications and alerts.
-    - **P2: Workflow Builder**: A visual tool for creating custom approval workflows.
-    - **P2: Reports & Analytics Dashboard**: A more comprehensive reporting system.
-    - **P2: Incident Reporting System**: A dedicated module for tracking incidents.
+  - **P1: Attendance & Leave Management Module**: Implement check-in/check-out tracking, leave requests with approval workflows, leave balance tracking, and attendance reports. *(Suggested by agent, pending user confirmation).*
+  - **P2: Email Integration**: For notifications and alerts (e.g., Outlook).
+  - **P2: Workflow Builder**: A visual tool for creating custom approval workflows.
+  - **P2: Reports & Analytics Dashboard**: A more comprehensive reporting system.
+  - **P2: Incident Reporting System**: A dedicated module for tracking incidents.
 
 **Completed work in this session**
-- **Massive Backend Modularization (DONE)**: Refactored the 11,000-line  into a clean architecture with 21 route files () and 7 helper modules (). Tested with testing agent.
-- **API Documentation (DONE)**: Implemented and exposed FastAPI's interactive Swagger UI at , with endpoints grouped by tags.
-- **Portal CRUD and Feature Verification (DONE)**:
-    - Verified and fixed the Create SOP and Create Form modals in .
-    - Implemented a full Employee Profile modal, replacing a basic .
-    - Added advanced question type configurations to the Create Form modal.
-    - Added a branch filter to the Data Upload page.
-- **Server Offline Bug Fix (DONE)**: Resolved a frontend issue caused by a stale, cached backend URL in the Expo Metro bundler.
-- **Real Employee Data Import (DONE)**:
-    - Successfully decrypted a password-protected  file and parsed its contents.
-    - Imported 112 employee records with 38 distinct fields each into the database.
-    - Fixed numerous Pydantic validation errors by making models more flexible ().
-    - Updated the portal's Employee Profile modal to display all new data fields.
-- **Database Cleanup (DONE)**: Removed 51 old test users and several unused branches, leaving a clean dataset of 113 users (112 real + superadmin).
-- **Employee Import Endpoint (Backend DONE)**: Created  to facilitate future bulk data imports.
+- Verified previous session's  bugs (SI No header, Export Excel button, Save Changes JS crash) (DONE)
+- Document Expiry Notification System: Added issue dates, dynamic threshold settings, and dashboard alerts (DONE)
+- Full Data Import: Parsed two Excel files to import 112 employees + superadmin, 11 departments, 6 branches (DONE)
+- Migrated password hashing from  to pure  for deployment compatibility (DONE)
+- Employee-Level Admin Permissions: Implemented  flag to grant specific users (like 007 and 110) full portal access regardless of their role (DONE)
+- Admin Management UI: Added toggle buttons in employee tables and a dedicated settings page to grant/revoke admin access (DONE)
+- Audit Trails: Added logging and UI for Admin Access changes and Login History (DONE)
+- Real-Time Security Alerts: Dashboard UI showing users with 5+ failed logins (DONE)
+- Automatic Account Lockout: Implemented 3-strike configurable lockout system with admin unlock capability (DONE)
+- Fixed Server Offline mobile app bug caused by stale Metro cache (DONE)
+- Fixed Render deployment crash by removing  from  (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-  - None.
+  None
 
 **Known issue recurrence from previous fork**
-  - **Issue recurrence in previous fork**:
-    1.  **Metro Bundler Caching**: This recurred, causing the frontend to hit an old backend URL. The agent fixed it by clearing the Metro cache and restarting the Expo server.
-    2.  **Production vs. Preview Confusion**: This was a major point of interaction. The user repeatedly checked their live Render URL and reported features as missing. The agent had to consistently explain that changes are made in the preview environment and require a Save to GitHub and subsequent Render deployment to go live.
+  - **Issue recurrence in previous fork**: Mobile App Server offline network error.
+  - **Recurrence count**: 1 (in this session)
+  - **Status**: RESOLVED. Note for next agent: This was caused by the  holding onto a stale  from a previous project. If it happens again, run  and restart Expo.
+  
+  - **Issue recurrence in previous fork**: User expects Preview DB data to magically appear on Render Production URL.
   - **Recurrence count**: 4+
-  - **Status**: RESOLVED (but requires vigilant communication).
+  - **Status**: ONGOING. Requires active communication.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Backend**: FastAPI modular routing with , Pydantic model configuration (), Background tasks.
-- **Frontend**: Vanilla JavaScript for extensive DOM manipulation within .
-- **File Processing**: Decrypting password-protected Office OLE files () using  and parsing them with  and .
-- **DevOps**: Understanding the difference between preview and production environments, Render cold starts, and the need for hard refreshes () to clear browser cache after deployments.
+- **Authentication**: Uses pure  (not passlib) and implements strict 3-strike configurable lockouts.
+- **Authorization**: Now relies heavily on the  boolean flag in the user object to expose admin portal routes, overriding basic  checks.
+- **Frontend (Portal)**: Vanilla JavaScript with manual DOM manipulation. Getting very large (~2600 lines).
 
 **key DB schema**
-- : Collection now contains 113 documents (112 real employees, 1 superadmin). Each document has ~38 fields imported from Excel, including , , , , , , etc.  is now an optional field.
-- : Cleaned up to 6 core branches.
-- : Cleaned and expanded based on imported data.
+- : Added fields:  (bool), document issue/expiry dates, salary structure data.
+- : Tracks , , , , .
+- : Stores dynamic configurations for  and .
 
 **changes in tech stack**
-- The agent installed , , and  via 
-Usage:   
-  pip <command> [options]
-
-Commands:
-  install                     Install packages.
-  lock                        Generate a lock file.
-  download                    Download packages.
-  uninstall                   Uninstall packages.
-  freeze                      Output installed packages in requirements format.
-  inspect                     Inspect the python environment.
-  list                        List installed packages.
-  show                        Show information about installed packages.
-  check                       Verify installed packages have compatible 
-dependencies.
-  config                      Manage local and global configuration.
-  search                      Search PyPI for packages.
-  cache                       Inspect and manage pip's wheel cache.
-  index                       Inspect information available from package 
-indexes.
-  wheel                       Build wheels from your requirements.
-  hash                        Compute hashes of package archives.
-  completion                  A helper command used for command completion.
-  debug                       Show information useful for debugging.
-  help                        Show help for commands.
-
-General Options:
-  -h, --help                  Show help.
-  --debug                     Let unhandled exceptions propagate outside the
-                              main subroutine, instead of logging them to
-                              stderr.
-  --isolated                  Run pip in an isolated mode, ignoring
-                              environment variables and user configuration.
-  --require-virtualenv        Allow pip to only run in a virtual environment;
-                              exit with an error otherwise.
-  --python <python>           Run pip with the specified Python interpreter.
-  -v, --verbose               Give more output. Option is additive, and can be
-                              used up to 3 times.
-  -V, --version               Show version and exit.
-  -q, --quiet                 Give less output. Option is additive, and can be
-                              used up to 3 times (corresponding to WARNING,
-                              ERROR, and CRITICAL logging levels).
-  --log <path>                Path to a verbose appending log.
-  --no-input                  Disable prompting for input.
-  --keyring-provider <keyring_provider>
-                              Enable the credential lookup via the keyring
-                              library if user input is allowed. Specify which
-                              mechanism to use [auto, disabled, import,
-                              subprocess]. (default: auto)
-  --proxy <proxy>             Specify a proxy in the form
-                              scheme://[user:passwd@]proxy.server:port.
-  --retries <retries>         Maximum attempts to establish a new HTTP
-                              connection. (default: 5)
-  --timeout <sec>             Set the socket timeout (default 15 seconds).
-  --exists-action <action>    Default action when a path already exists:
-                              (s)witch, (i)gnore, (w)ipe, (b)ackup, (a)bort.
-  --trusted-host <hostname>   Mark this host or host:port pair as trusted,
-                              even though it does not have valid or any HTTPS.
-  --cert <path>               Path to PEM-encoded CA certificate bundle. If
-                              provided, overrides the default. See 'SSL
-                              Certificate Verification' in pip documentation
-                              for more information.
-  --client-cert <path>        Path to SSL client certificate, a single file
-                              containing the private key and the certificate
-                              in PEM format.
-  --cache-dir <dir>           Store the cache data in <dir>.
-  --no-cache-dir              Disable the cache.
-  --disable-pip-version-check
-                              Don't periodically check PyPI to determine
-                              whether a new version of pip is available for
-                              download. Implied with --no-
-                              index.
-  --no-color                  Suppress colored output.
-  --use-feature <feature>     Enable new functionality, that may be backward
-                              incompatible.
-  --use-deprecated <feature>  Enable deprecated functionality, that will be
-                              removed in the future.
-  --resume-retries <resume_retries>
-                              Maximum attempts to resume or restart an
-                              incomplete download. (default: 5). These dependencies **must be added to ** to avoid breaking the next deployment.
+- Removed  in favor of pure  to prevent dependency errors.
+- Removed  from  to fix Render CI/CD pipeline crashes.
 
 **All files of reference**
-- : The main file for all recent feature additions and fixes.
-- : The refactored, slim server entry point.
-- : Directory containing all new API route modules.
-- : Contains the new employee import endpoint.
-- : Models and endpoints were updated to handle new employee data.
-- : Models and endpoints were updated.
-- : Models and endpoints were updated.
-- : **Needs to be updated.**
-- : New file for tracking high-level changes.
+- : Heavily modified; handles Admin Management, settings, and lockouts.
+- : Updated with lockout logic and security checks.
+- : Updated with new user model fields (, document dates).
+-  & : New/updated routes for configurations and security logs.
+- : Modified to handle lockout UI warnings.
 
 **Areas that need refactoring**:
--  is now a 2000+ line monolith of mixed HTML, CSS, and JavaScript. It is functional but becoming difficult to maintain. Future work could involve splitting the JS into separate files or componentizing the views.
-- The one-time helper scripts (, ) and the backup file () should be deleted.
+- : Over 2500 lines. The manual DOM string concatenation () is highly error-prone. Should be broken into modular JS files eventually.
 
 **key api endpoints**
-- : New endpoint that accepts a password-protected Excel file to bulk create/update employee records.
-- : The new interactive API documentation page.
+- : Handles auth and triggers lockouts on consecutive failures.
+- : Superadmin endpoint to grant/revoke admin rights.
+- : Fetches users exceeding failed login thresholds.
+- : Unlocks accounts locked by security rules.
 
 **Critical Info for New Agent**
-- **User Environment Confusion**: The user frequently checks their live production URL () and reports features as missing. You must proactively remind them that all work is done in the preview environment first and requires them to **Save to GitHub** to trigger a production deployment.
-- **Browser Cache**: After a production deployment, the user may need to perform a **hard refresh (Ctrl+Shift+R)** on the portal page to see the latest changes, as the browser may cache the old .
-- **Missing Dependencies**: The packages , , and  are required for the new employee import functionality but were not added to . This should be done before any other work to prevent deployment failures.
+- **Database Target**: Always explicitly target  if writing backend scripts (e.g., ). A previous script mistakenly targeted .
+- **Requirements.txt**: DO NOT use  as it introduces conflicts on Render (e.g., grpcio). Edit  manually to include only necessary libraries. DO NOT add  to requirements.txt.
 
 **documents and test reports created in this job**
--  (verification of server modularization)
--  (updated)
--  (created and updated)
+-  (Doc Expiry)
+-  (Data Import)
+-  (Admin Perms)
+-  (Used for initial DB seeding)
 
-**Last 10 User Messages and any pending HUMAN messages**
-1.  **User**: Asks to clean up 52 test employees and create a production import endpoint. (Agent completed this).
-2.  **User**: Uploads an Excel file with real employee data to be imported. (Agent imported this).
-3.  **User**: Reports that their production deployment is now live.
-4.  **User**: Reports that the production deployment is happening, sharing a screenshot.
-5.  **User**: Confirms they have clicked Save to GitHub.
-6.  **User**: Asks for deployment to be done and also asks for a definition of modal. (Agent explained and clarified deployment process).
-7.  **User**: Asks why they can't add/edit Branches/Departments. (Agent explained it was a prod vs. preview issue).
-8.  **User**: Confirms they want the Employee Profile view improved.
-9.  **User**: Reports missing employee management features on their live site. (Agent identified it as prod vs preview).
-10. **User**: Asks agent to check their production deployment, which is taking a long time to load. (Agent identified a Render cold start).
+**Last 10 User Messages and any pending HUMAN messages** 
+1. **User**: Asked for the portal URL.
+2. **User**: Clarified that only *specific* COOs (like 007) should have admin edit/creation rights, not all COOs.
+3. **User**: Approved adding a quick Admin Toggle UI to the portal.
+4. **User**: Approved adding a dedicated Admin Management Page.
+5. **User**: Approved adding an Admin Audit Trail.
+6. **User**: Approved adding a Login Audit Report.
+7. **User**: Approved adding Real-Time Security Alerts for failed logins.
+8. **User**: Approved adding an Automatic Account Lockout system.
+9. **User**: Reported a Server Offline bug in the mobile app preview. *(Agent fixed via Metro cache clear).*
+10. **User**: Reported Render deployment failures. *(Agent fixed dependencies, user successfully deployed). User then noticed the HR Hub 26 Employees vs 113 Employees stat mismatch, which is the current pending item.*
 
 **Project Health Check:**
-- **Broken**: None. The production environment is live but may experience cold starts.
-- **Mocked**: None.
+- Broken: HR Hub total employee statistical count.
+- Mocked: None.
 
 **3rd Party Integrations**
-- **OpenAI**: Required for PDF parsing, uses a User-provided key.
-- **ip-api.com**: Used for IP Geolocation, no key required.
-- **msoffcrypto-tool, pandas, xlrd**: Used for processing password-protected Excel files. Not yet added to .
+- OpenAI — uses User-provided key (Not modified this session).
+- Render — External deployment pipeline.
 
 **Testing status**
-  - Testing agent used after significant changes: YES (after server modularization).
-  - Troubleshoot agent used after agent stuck in loop: NO.
-  - Test files created: None.
-  - Known regressions: None.
+  - Testing agent used after significant changes: YES (Iterations 45, 46, 47)
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: None explicitly.
+  - Known regressions: None currently known.
 
 **Credentials to test flow:**
-Use  as username and  as password for . Most other test users have been deleted. You can find real employee IDs in the database.
+Login:  / 
+Login:  / 
+Login:  / 
+(Note: the password for the local/preview environment was changed to  during the Excel import).
 
 **What agent forgot to execute**
-- The agent installed , , and  using 
-Usage:   
-  pip <command> [options]
-
-Commands:
-  install                     Install packages.
-  lock                        Generate a lock file.
-  download                    Download packages.
-  uninstall                   Uninstall packages.
-  freeze                      Output installed packages in requirements format.
-  inspect                     Inspect the python environment.
-  list                        List installed packages.
-  show                        Show information about installed packages.
-  check                       Verify installed packages have compatible 
-dependencies.
-  config                      Manage local and global configuration.
-  search                      Search PyPI for packages.
-  cache                       Inspect and manage pip's wheel cache.
-  index                       Inspect information available from package 
-indexes.
-  wheel                       Build wheels from your requirements.
-  hash                        Compute hashes of package archives.
-  completion                  A helper command used for command completion.
-  debug                       Show information useful for debugging.
-  help                        Show help for commands.
-
-General Options:
-  -h, --help                  Show help.
-  --debug                     Let unhandled exceptions propagate outside the
-                              main subroutine, instead of logging them to
-                              stderr.
-  --isolated                  Run pip in an isolated mode, ignoring
-                              environment variables and user configuration.
-  --require-virtualenv        Allow pip to only run in a virtual environment;
-                              exit with an error otherwise.
-  --python <python>           Run pip with the specified Python interpreter.
-  -v, --verbose               Give more output. Option is additive, and can be
-                              used up to 3 times.
-  -V, --version               Show version and exit.
-  -q, --quiet                 Give less output. Option is additive, and can be
-                              used up to 3 times (corresponding to WARNING,
-                              ERROR, and CRITICAL logging levels).
-  --log <path>                Path to a verbose appending log.
-  --no-input                  Disable prompting for input.
-  --keyring-provider <keyring_provider>
-                              Enable the credential lookup via the keyring
-                              library if user input is allowed. Specify which
-                              mechanism to use [auto, disabled, import,
-                              subprocess]. (default: auto)
-  --proxy <proxy>             Specify a proxy in the form
-                              scheme://[user:passwd@]proxy.server:port.
-  --retries <retries>         Maximum attempts to establish a new HTTP
-                              connection. (default: 5)
-  --timeout <sec>             Set the socket timeout (default 15 seconds).
-  --exists-action <action>    Default action when a path already exists:
-                              (s)witch, (i)gnore, (w)ipe, (b)ackup, (a)bort.
-  --trusted-host <hostname>   Mark this host or host:port pair as trusted,
-                              even though it does not have valid or any HTTPS.
-  --cert <path>               Path to PEM-encoded CA certificate bundle. If
-                              provided, overrides the default. See 'SSL
-                              Certificate Verification' in pip documentation
-                              for more information.
-  --client-cert <path>        Path to SSL client certificate, a single file
-                              containing the private key and the certificate
-                              in PEM format.
-  --cache-dir <dir>           Store the cache data in <dir>.
-  --no-cache-dir              Disable the cache.
-  --disable-pip-version-check
-                              Don't periodically check PyPI to determine
-                              whether a new version of pip is available for
-                              download. Implied with --no-
-                              index.
-  --no-color                  Suppress colored output.
-  --use-feature <feature>     Enable new functionality, that may be backward
-                              incompatible.
-  --use-deprecated <feature>  Enable deprecated functionality, that will be
-                              removed in the future.
-  --resume-retries <resume_retries>
-                              Maximum attempts to resume or restart an
-                              incomplete download. (default: 5) but forgot to run  to persist these critical dependencies for future deployments. This is the most critical pending action.
-- The agent created the backend part of the employee import feature but did not implement the frontend UI in  to allow the user to access it.</analysis>
+The agent was in the middle of diagnosing why the HR Hub shows 26 Employees instead of 113 Employees. They executed a grep command to find  but did not implement the fix before handoff. This is the immediate next step.</analysis>
