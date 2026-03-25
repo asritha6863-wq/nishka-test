@@ -188,6 +188,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Portal login shows styled warnings: yellow for remaining attempts, red for lockout
   - Dashboard Security Alerts table includes "Unlock" button for admins
   - Unlock action logged to audit trail
+- [x] Configurable Lockout Settings (Feb 2026):
+  - Backend: GET/PUT /api/settings/lockout endpoints
+  - Portal: "Account Lockout Settings" card in System Settings with 4 fields:
+    - Max Failed Attempts (default 3)
+    - Lockout Time Window in hours (default 1)
+    - Security Alert Threshold (default 5)
+    - Auto-Unlock After hours (default 0 = manual only)
+  - Login endpoint reads settings dynamically from DB on each attempt
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming

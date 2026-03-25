@@ -41,6 +41,13 @@ async def login(credentials: UserLogin, request: Request = None):
     MAX_ATTEMPTS = 3
     LOCKOUT_WINDOW_HOURS = 1
     
+    # Fetch configurable lockout settings from DB
+    lockout_settings = await db.settings.find_one({"setting_type": "lockout"}, {"_id": 0})
+    if lockout_settings and lockout_settings.get("config"):
+        lc = lockout_settings["config"]
+        MAX_ATTEMPTS = lc.get("max_attempts", 3)
+        LOCKOUT_WINDOW_HOURS = lc.get("lockout_window_hours", 1)
+    
     # Check if account is locked (too many failed attempts in the last hour)
     from_time = datetime.utcnow() - timedelta(hours=LOCKOUT_WINDOW_HOURS)
     recent_fails = await db.audit_log.count_documents({

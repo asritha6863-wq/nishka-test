@@ -1568,6 +1568,10 @@ async function renderSettings(c) {
       html += '</div></div>';
     });
     html += '</div>';
+    // Account Lockout Settings card
+    html += '<div class="card" style="margin-top:20px;border-left:4px solid #DC3545" id="lockout-settings-card"><h3 style="color:#DC3545;margin:0 0 8px">Account Lockout Settings</h3>';
+    html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure automatic account lockout to protect against brute-force login attacks. Accounts are temporarily locked after exceeding the maximum failed attempts within the time window.</p>';
+    html += '<div id="lockout-fields"><p style="color:#999">Loading...</p></div></div>';
     // Document Expiry Notification Settings card
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #C04365" id="doc-expiry-settings-card"><h3 style="color:#C04365;margin:0 0 8px">Document Expiry Notification Settings</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure how many days before expiry the system should trigger alerts for each document type. These thresholds apply to Dashboard alerts and Employee Profile warnings.</p>';
@@ -1581,6 +1585,7 @@ async function renderSettings(c) {
     c.innerHTML = html;
     // Load doc expiry settings after render
     loadDocExpirySettings();
+    loadLockoutSettings();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
@@ -1673,6 +1678,46 @@ async function resetDocExpirySettings() {
     else alert('Error resetting settings');
   } catch(e) { alert('Error: '+e.message); }
 }
+
+
+async function loadLockoutSettings() {
+  try {
+    const res = await fetch(API+'/settings/lockout');
+    const config = await res.json();
+    let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Max Failed Attempts</label>';
+    html += '<input type="number" id="lockout-max-attempts" value="'+config.max_attempts+'" min="1" max="20" style="width:100%;padding:8px;border:1px solid #FCA5A5;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">Lock account after this many failed attempts</span></div>';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Lockout Time Window (hours)</label>';
+    html += '<input type="number" id="lockout-window-hours" value="'+config.lockout_window_hours+'" min="1" max="72" style="width:100%;padding:8px;border:1px solid #FCA5A5;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">Failed attempts are counted within this window</span></div>';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Security Alert Threshold</label>';
+    html += '<input type="number" id="lockout-alert-threshold" value="'+config.security_alert_threshold+'" min="1" max="50" style="width:100%;padding:8px;border:1px solid #FCA5A5;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">Show on dashboard when fails exceed this</span></div>';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Auto-Unlock After (hours, 0=disabled)</label>';
+    html += '<input type="number" id="lockout-auto-unlock" value="'+(config.auto_unlock_hours||0)+'" min="0" max="72" style="width:100%;padding:8px;border:1px solid #FCA5A5;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">0 = manual unlock only by admin</span></div>';
+    html += '</div>';
+    html += '<div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">';
+    html += '<button class="btn btn-primary" onclick="saveLockoutSettings()">Save Lockout Settings</button></div>';
+    document.getElementById('lockout-fields').innerHTML = html;
+  } catch(e) { document.getElementById('lockout-fields').innerHTML = '<p style="color:red">Error: '+e.message+'</p>'; }
+}
+
+async function saveLockoutSettings() {
+  const config = {
+    max_attempts: parseInt(document.getElementById('lockout-max-attempts').value) || 3,
+    lockout_window_hours: parseInt(document.getElementById('lockout-window-hours').value) || 1,
+    security_alert_threshold: parseInt(document.getElementById('lockout-alert-threshold').value) || 5,
+    auto_unlock_hours: parseInt(document.getElementById('lockout-auto-unlock').value) || 0
+  };
+  try {
+    const res = await fetch(API+'/settings/lockout',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
+    if(res.ok) { alert('Lockout settings saved!'); loadLockoutSettings(); }
+    else alert('Error saving settings');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
 
 
 // Upload helpers

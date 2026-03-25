@@ -140,6 +140,33 @@ async def reset_sla_settings():
     await db.settings.delete_one({"setting_type": "sla_settings"})
     return {"message": "SLA settings reset to defaults", "config": DEFAULT_SLA_SETTINGS}
 
+# ============ Lockout Settings APIs ============
+
+DEFAULT_LOCKOUT_SETTINGS = {
+    "max_attempts": 3,
+    "lockout_window_hours": 1,
+    "auto_unlock_hours": 0,
+    "security_alert_threshold": 5
+}
+
+@router.get("/settings/lockout")
+async def get_lockout_settings():
+    """Get current account lockout settings"""
+    settings = await db.settings.find_one({"setting_type": "lockout"}, {"_id": 0})
+    if settings:
+        return settings.get("config", DEFAULT_LOCKOUT_SETTINGS)
+    return DEFAULT_LOCKOUT_SETTINGS
+
+@router.put("/settings/lockout")
+async def update_lockout_settings(config: dict):
+    """Update account lockout settings"""
+    await db.settings.update_one(
+        {"setting_type": "lockout"},
+        {"$set": {"setting_type": "lockout", "config": config, "updated_at": datetime.utcnow()}},
+        upsert=True
+    )
+    return {"message": "Lockout settings updated successfully", "config": config}
+
 # ============ Document Expiry Settings APIs ============
 
 DEFAULT_DOC_EXPIRY_SETTINGS = {
