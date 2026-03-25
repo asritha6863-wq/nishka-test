@@ -108,6 +108,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Deleted one-time scripts: `import_employees.py`, `server_original.py`, `extract_routes.py`
 - [x] `requirements.txt` verified with xlrd, pandas, msoffcrypto-tool
 - [x] Added eye toggle (show/hide password) to Change Password modal fields
+- [x] Role selector (8 roles) added to Edit Employee modal in mobile app
+- [x] Backend UserUpdate model accepts 'role' field
+- [x] Hierarchy validation relaxed during user updates (admin can assign hierarchy later)
+- [x] Database cleanup: removed 10 test users, 11 duplicate departments (113 users, 15 departments remain)
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
