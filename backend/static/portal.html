@@ -208,6 +208,7 @@ function renderSidebar() {
     html += '<div class="sub-item" onclick="navigate(\'api-docs\')">API Documentation</div>';
     html += '</div>';
     html += '<div class="nav-item" onclick="navigate(\'settings\')">System Settings</div>';
+    html += '<div class="nav-item" onclick="navigate(\'admin-management\')">Admin Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
     html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'rbac\')">Roles & Permissions</div>';
@@ -328,6 +329,7 @@ async function renderPage(page) {
     case 'employee-positions': await renderEmployeePositions(c); break;
     case 'hr-completed': await renderHRCompleted(c); break;
     case 'settings': await renderSettings(c); break;
+    case 'admin-management': await renderAdminManagement(c); break;
     case 'helpdesk-settings': await renderHelpdeskSettings(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
     case 'rbac': await renderRBAC(c); break;
@@ -1726,6 +1728,75 @@ async function loadReport() {
 }
 
 // ==================== HELPDESK / SLA SETTINGS ====================
+async function renderAdminManagement(c) {
+  if(currentUser.employee_id !== 'superadmin') {
+    c.innerHTML = '<div class="card"><h3>Access Denied</h3><p>Only Super Admin can manage admin access.</p></div>';
+    return;
+  }
+  try {
+    const res = await fetch(API+'/users');
+    const users = await res.json();
+    const admins = users.filter(u => u.is_admin);
+    const nonAdmins = users.filter(u => !u.is_admin && u.employee_id !== 'superadmin');
+    
+    let html = '<div class="card" style="border-left:4px solid #C04365"><h3 style="color:#C04365;margin:0 0 4px">Admin Management</h3>';
+    html += '<p style="color:#666;font-size:13px;margin-bottom:20px">Control who has full admin access across the platform. Admins can create/edit forms, manage employees, departments, branches, publish SOPs, and access all system settings.</p>';
+    
+    // Current Admins section
+    html += '<h4 style="margin:0 0 12px;color:#333">Current Admins ('+admins.length+')</h4>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px">';
+    admins.forEach(u => {
+      const isSuperadmin = u.employee_id === 'superadmin';
+      html += '<div style="background:#FFF5F7;border:1px solid #F0D4DB;border-radius:10px;padding:16px;width:280px;position:relative">';
+      html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">';
+      html += '<div style="width:40px;height:40px;border-radius:50%;background:#C04365;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px">'+u.employee_id+'</div>';
+      html += '<div><div style="font-weight:600;font-size:14px">'+u.name+'</div>';
+      html += '<div style="font-size:11px;color:#666">'+u.designation+'</div></div></div>';
+      html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
+      html += '<span style="background:#C0436520;color:#C04365;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:600">'+u.role.toUpperCase()+'</span>';
+      html += '<span style="background:#C04365;color:#fff;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:600">ADMIN</span>';
+      if(u.department) html += '<span style="background:#E5E7EB;color:#666;padding:2px 8px;border-radius:12px;font-size:10px">'+u.department+'</span>';
+      html += '</div>';
+      if(!isSuperadmin) {
+        html += '<button class="btn" style="width:100%;padding:6px;font-size:12px;background:#FEE2E2;color:#DC3545;border:1px solid #FCA5A5" onclick="toggleAdminAccess(\''+u.employee_id+'\',false)">Revoke Admin Access</button>';
+      } else {
+        html += '<div style="text-align:center;padding:6px;font-size:11px;color:#999;background:#f8f8f8;border-radius:6px">System Super Admin (cannot revoke)</div>';
+      }
+      html += '</div>';
+    });
+    html += '</div>';
+    
+    // Add New Admin section
+    html += '<h4 style="margin:0 0 12px;color:#333">Grant Admin Access</h4>';
+    html += '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">';
+    html += '<select id="admin-grant-select" style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:350px;font-size:13px">';
+    html += '<option value="">-- Select employee to grant admin access --</option>';
+    nonAdmins.sort((a,b) => a.name.localeCompare(b.name)).forEach(u => {
+      html += '<option value="'+u.employee_id+'">'+u.employee_id+' - '+u.name+' ('+u.role+' / '+u.designation+')</option>';
+    });
+    html += '</select>';
+    html += '<button class="btn btn-primary" onclick="grantAdminFromDropdown()" style="white-space:nowrap">Grant Admin</button>';
+    html += '</div>';
+    
+    // Permissions summary
+    html += '<div style="background:#f8f8f8;padding:16px;border-radius:8px;margin-top:16px">';
+    html += '<h4 style="margin:0 0 8px;color:#333;font-size:14px">What Admin Access Includes</h4>';
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:#555">';
+    const perms = ['Create & Edit Employees','Create & Manage Forms','Publish & Recall SOPs','Manage Departments & Branches','System Settings & Configuration','Module Permissions','Data Upload & Import','Reports & Download','Helpdesk / SLA Settings','Roles & Permissions'];
+    perms.forEach(p => { html += '<div style="display:flex;align-items:center;gap:4px"><span style="color:#22C55E">&#10003;</span> '+p+'</div>'; });
+    html += '</div></div>';
+    
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+function grantAdminFromDropdown() {
+  const sel = document.getElementById('admin-grant-select');
+  if(!sel || !sel.value) { alert('Please select an employee'); return; }
+  toggleAdminAccess(sel.value, true);
+}
+
 async function renderHelpdeskSettings(c) {
   c.innerHTML = '<div class="card"><h3>Loading SLA Settings...</h3></div>';
   try {

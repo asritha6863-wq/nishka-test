@@ -160,6 +160,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Backend: PUT /api/users/{employee_id}/toggle-admin endpoint
   - Portal: Superadmin sees "Admin ON/OFF" toggle button per employee in the table
   - One-click grant/revoke admin access with confirmation dialog
+- [x] Admin Management Page (Feb 2026):
+  - Dedicated page under System Settings showing current admins as cards
+  - Dropdown to grant admin access to any non-admin employee
+  - Revoke button per admin (superadmin cannot be revoked)
+  - "What Admin Access Includes" summary with 10 listed capabilities
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
