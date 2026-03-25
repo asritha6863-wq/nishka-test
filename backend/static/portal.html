@@ -936,11 +936,11 @@ async function toggleAdminAccess(eid, makeAdmin) {
     const res = await fetch(API+'/users/'+eid+'/toggle-admin', {
       method: 'PUT',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({is_admin: makeAdmin})
+      body: JSON.stringify({is_admin: makeAdmin, performed_by: currentUser.employee_id})
     });
     if(res.ok) {
       alert('Admin access '+(makeAdmin?'granted':'revoked')+' for '+eid+'!');
-      navigate('users');
+      navigate(currentPage);
     } else {
       const d = await res.json();
       alert('Error: '+(d.detail||'Failed'));
@@ -1786,9 +1786,48 @@ async function renderAdminManagement(c) {
     perms.forEach(p => { html += '<div style="display:flex;align-items:center;gap:4px"><span style="color:#22C55E">&#10003;</span> '+p+'</div>'; });
     html += '</div></div>';
     
+    // Audit Trail section
+    html += '<div class="card" style="margin-top:20px;border-left:4px solid #6366F1"><h4 style="color:#6366F1;margin:0 0 12px">Admin Access Audit Trail</h4>';
+    html += '<div id="admin-audit-trail"><p style="color:#999">Loading audit trail...</p></div></div>';
+    
     html += '</div>';
     c.innerHTML = html;
+    loadAdminAuditTrail();
   } catch(e) { c.innerHTML = '<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+async function loadAdminAuditTrail() {
+  try {
+    const [grantRes, revokeRes] = await Promise.all([
+      fetch(API+'/audit-log?action=admin_granted&limit=50'),
+      fetch(API+'/audit-log?action=admin_revoked&limit=50')
+    ]);
+    const grants = await grantRes.json();
+    const revokes = await revokeRes.json();
+    const logs = [...grants, ...revokes].sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp));
+    
+    let html = '';
+    if(logs.length === 0) {
+      html = '<p style="color:#999;font-size:13px">No admin access changes recorded yet. Changes will appear here once you grant or revoke admin access.</p>';
+    } else {
+      html = '<table style="width:100%;font-size:13px"><tr style="background:#f8f8f8"><th style="padding:8px;text-align:left">Date & Time</th><th style="padding:8px;text-align:left">Action</th><th style="padding:8px;text-align:left">Details</th><th style="padding:8px;text-align:left">Performed By</th><th style="padding:8px;text-align:left">Location</th></tr>';
+      logs.forEach(log => {
+        const isGrant = log.action === 'admin_granted';
+        const actionBadge = isGrant 
+          ? '<span style="background:#DCFCE7;color:#166534;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">GRANTED</span>' 
+          : '<span style="background:#FEE2E2;color:#991B1B;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">REVOKED</span>';
+        const ts = log.timestamp ? new Date(log.timestamp).toLocaleString() : '-';
+        const location = [log.city, log.country].filter(Boolean).join(', ') || '-';
+        html += '<tr><td style="padding:8px;color:#666">'+ts+'</td>';
+        html += '<td style="padding:8px">'+actionBadge+'</td>';
+        html += '<td style="padding:8px">'+log.details+'</td>';
+        html += '<td style="padding:8px;font-weight:600">'+log.employee_id+'</td>';
+        html += '<td style="padding:8px;color:#666">'+location+'</td></tr>';
+      });
+      html += '</table>';
+    }
+    document.getElementById('admin-audit-trail').innerHTML = html;
+  } catch(e) { document.getElementById('admin-audit-trail').innerHTML = '<p style="color:red">Error loading: '+e.message+'</p>'; }
 }
 
 function grantAdminFromDropdown() {

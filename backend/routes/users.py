@@ -911,15 +911,30 @@ async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):
 
 
 @router.put("/users/{employee_id}/toggle-admin")
-async def toggle_admin(employee_id: str, body: dict):
+async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     """Toggle is_admin flag for a user. Only superadmin can do this."""
     is_admin = body.get("is_admin", False)
+    performed_by = body.get("performed_by", "superadmin")
     result = await db.users.update_one(
         {"employee_id": employee_id},
         {"$set": {"is_admin": is_admin}}
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    
+    # Log to audit trail
+    from helpers.audit import log_audit
+    ip = request.client.host if request and request.client else ""
+    action = "admin_granted" if is_admin else "admin_revoked"
+    target_user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    target_name = target_user.get("name", employee_id) if target_user else employee_id
+    await log_audit(
+        employee_id=performed_by,
+        action=action,
+        details=f"{'Granted' if is_admin else 'Revoked'} admin access for {employee_id} ({target_name})",
+        ip_address=ip
+    )
+    
     return {"message": f"Admin access {'granted' if is_admin else 'revoked'} for {employee_id}", "is_admin": is_admin}
 
 @router.get("/users/branch/{branch_id}")

@@ -165,6 +165,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Dropdown to grant admin access to any non-admin employee
   - Revoke button per admin (superadmin cannot be revoked)
   - "What Admin Access Includes" summary with 10 listed capabilities
+- [x] Admin Audit Trail (Feb 2026):
+  - Every grant/revoke action logged to audit_log collection with timestamp, performer, details, IP, location
+  - Audit trail table displayed on Admin Management page with GRANTED/REVOKED badges
+  - Uses existing audit infrastructure (helpers/audit.py)
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
