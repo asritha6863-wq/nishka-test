@@ -92,6 +92,8 @@ export default function Login() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // Check server status on mount with retry
   useEffect(() => {
@@ -399,9 +401,12 @@ export default function Login() {
                   placeholderTextColor={Colors.textDisabled}
                   value={newPassword}
                   onChangeText={setNewPassword}
-                  secureTextEntry
+                  secureTextEntry={!showNewPassword}
                   editable={!changingPassword}
                 />
+                <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)} data-testid="toggle-new-password">
+                  <Text style={{ fontSize: 18 }}>{showNewPassword ? '🙈' : '👁️'}</Text>
+                </TouchableOpacity>
               </View>
               
               {newPassword.length > 0 && (
@@ -417,9 +422,12 @@ export default function Login() {
                   placeholderTextColor={Colors.textDisabled}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
-                  secureTextEntry
+                  secureTextEntry={!showConfirmPassword}
                   editable={!changingPassword}
                 />
+                <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} data-testid="toggle-confirm-password">
+                  <Text style={{ fontSize: 18 }}>{showConfirmPassword ? '🙈' : '👁️'}</Text>
+                </TouchableOpacity>
               </View>
               
               {confirmPassword.length > 0 && newPassword !== confirmPassword && (

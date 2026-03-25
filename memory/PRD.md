@@ -107,6 +107,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] `uploadEmployees()` JS function calls `POST /api/excel/upload-employees`
 - [x] Deleted one-time scripts: `import_employees.py`, `server_original.py`, `extract_routes.py`
 - [x] `requirements.txt` verified with xlrd, pandas, msoffcrypto-tool
+- [x] Added eye toggle (show/hide password) to Change Password modal fields
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming
