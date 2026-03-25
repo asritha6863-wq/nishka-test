@@ -156,6 +156,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
   - Mobile app: canEditUser checks `user.is_admin === true` instead of role-based check
   - Backend User model updated to include `is_admin`, `is_active`, `status` fields
   - Admin actions controlled: form creation/editing, employee CRUD, department/branch management, SOP publishing, system settings, module permissions — all restricted to is_admin users
+- [x] Admin Toggle Feature (Feb 2026):
+  - Backend: PUT /api/users/{employee_id}/toggle-admin endpoint
+  - Portal: Superadmin sees "Admin ON/OFF" toggle button per employee in the table
+  - One-click grant/revoke admin access with confirmation dialog
 
 ## Backlog (Priority Order)
 ### P1 - Upcoming

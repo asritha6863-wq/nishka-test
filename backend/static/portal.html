@@ -599,6 +599,10 @@ async function renderUsers(c) {
           html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" onclick="toggleEmployee(\''+u.employee_id+'\',true)">Enable</button>';
         }
       }
+      if(currentUser.employee_id === 'superadmin') {
+        const adminBtnStyle = u.is_admin ? 'background:#C04365;color:#fff' : 'background:#E5E7EB;color:#666';
+        html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+adminBtnStyle+'" onclick="toggleAdminAccess(\''+u.employee_id+'\','+(!u.is_admin)+')" title="'+(u.is_admin?'Revoke':'Grant')+' Admin Access">'+(u.is_admin?'Admin ON':'Admin OFF')+'</button>';
+      }
       html += '</td></tr>';
     });
     html += '</table></div></div>';
@@ -922,6 +926,26 @@ async function toggleEmployee(eid, enable) {
     else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
   } catch(e) { alert('Error: '+e.message); }
 }
+
+async function toggleAdminAccess(eid, makeAdmin) {
+  const action = makeAdmin ? 'Grant admin access to' : 'Revoke admin access from';
+  if(!confirm(action+' employee '+eid+'? This controls their ability to create forms, edit employees, manage settings, and all other admin actions.')) return;
+  try {
+    const res = await fetch(API+'/users/'+eid+'/toggle-admin', {
+      method: 'PUT',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({is_admin: makeAdmin})
+    });
+    if(res.ok) {
+      alert('Admin access '+(makeAdmin?'granted':'revoked')+' for '+eid+'!');
+      navigate('users');
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
 
 function closeEmployeeModal() { document.getElementById('employee-modal-area').innerHTML = ''; window._docUploads = {}; }
 

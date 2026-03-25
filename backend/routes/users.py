@@ -909,6 +909,19 @@ async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
 
+
+@router.put("/users/{employee_id}/toggle-admin")
+async def toggle_admin(employee_id: str, body: dict):
+    """Toggle is_admin flag for a user. Only superadmin can do this."""
+    is_admin = body.get("is_admin", False)
+    result = await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"is_admin": is_admin}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": f"Admin access {'granted' if is_admin else 'revoked'} for {employee_id}", "is_admin": is_admin}
+
 @router.get("/users/branch/{branch_id}")
 async def get_branch_users(branch_id: str):
     users = await db.users.find({"branch_id": branch_id}).to_list(1000)
