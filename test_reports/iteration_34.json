@@ -11,7 +11,7 @@
         "flow": "Create Custom Role",
         "issue": "Frontend using cached backend URL (employee-assess-1) instead of correct URL (emp-assessment-hub), causing 404 errors on POST /api/roles",
         "affected_selectors": ["Add New Role modal", "Add Role button"],
-        "root_cause": "Frontend metro cache has old backend URL. Console shows 'API Backend URL: https://employee-bulk-import.preview.emergentagent.com' but correct URL is 'https://employee-bulk-import.preview.emergentagent.com'"
+        "root_cause": "Frontend metro cache has old backend URL. Console shows 'API Backend URL: https://nishka-perf.preview.emergentagent.com' but correct URL is 'https://nishka-perf.preview.emergentagent.com'"
       }
     ],
     "design_issues": [
