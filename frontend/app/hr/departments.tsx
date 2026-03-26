@@ -38,6 +38,9 @@ export default function DepartmentsScreen() {
   const [editingName, setEditingName] = useState('');
 
   const user = useAuthStore((s) => s.user);
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canAdd = hasPermission('departments', 'add');
+  const canEdit = hasPermission('departments', 'update');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -153,9 +156,7 @@ export default function DepartmentsScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Departments</Text>
       </View>
 
@@ -227,6 +228,7 @@ export default function DepartmentsScreen() {
               </Pressable>
             </Pressable>
           </Modal>
+          {canAdd && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Add Department</Text>
             <TextInput
@@ -253,6 +255,7 @@ export default function DepartmentsScreen() {
               <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Add'}</Text>
             </Pressable>
           </View>
+          )}
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Active ({activeItems.length})</Text>
@@ -263,12 +266,16 @@ export default function DepartmentsScreen() {
                   <Text style={styles.rowSub}>Active</Text>
                 </View>
 
+                {canEdit && (
                 <TouchableOpacity style={styles.iconBtn} onPress={() => rename(d)} disabled={saving}>
                   <Text style={{ fontSize: 20, color: Colors.textPrimary }}>📝</Text>
                 </TouchableOpacity>
+                )}
+                {canEdit && (
                 <TouchableOpacity style={styles.iconBtn} onPress={() => deactivate(d)} disabled={saving}>
                   <Text style={{ fontSize: 20, color: Colors.error }}>•</Text>
                 </TouchableOpacity>
+                )}
               </View>
             ))}
           </View>
@@ -379,6 +386,7 @@ const styles = StyleSheet.create({
     color: Colors.white,
     fontSize: 16,
     fontWeight: '700',
+  },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
@@ -417,8 +425,6 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     fontSize: 16,
     fontWeight: '700',
-  },
-
   },
   section: {
     gap: 10,

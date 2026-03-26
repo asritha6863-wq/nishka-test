@@ -77,6 +77,7 @@ const strengthStyles = StyleSheet.create({
 export default function Login() {
   const router = useRouter();
   const setUser = useAuthStore((state) => state.setUser);
+  const setPermissions = useAuthStore((state) => state.setPermissions);
   const resetLogoutFlag = useAuthStore((state) => state.resetLogoutFlag);
   const [employeeId, setEmployeeId] = useState('');
   const [password, setPassword] = useState('');
@@ -169,6 +170,17 @@ export default function Login() {
       }
       
       await setUser(response.data.user);
+      
+      // Fetch user's RBAC permissions
+      try {
+        const rbacRes = await api.get(`/user-rbac/${response.data.user.employee_id}`);
+        if (rbacRes.data?.effective_permissions) {
+          setPermissions(rbacRes.data.effective_permissions);
+        }
+      } catch (e) {
+        console.log('Could not fetch RBAC permissions:', e);
+      }
+      
       console.log('Login: Success, navigating to tabs...');
       
       router.replace('/(tabs)');

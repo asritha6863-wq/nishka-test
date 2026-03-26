@@ -360,6 +360,17 @@ export default function Home() {
     loadCelebrations();
   }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats, loadCelebrations]);
 
+  // Fetch RBAC granular permissions when user is available
+  useEffect(() => {
+    if (user?.employee_id) {
+      api.get(`/user-rbac/${user.employee_id}`).then(res => {
+        if (res.data?.effective_permissions) {
+          useAuthStore.getState().setPermissions(res.data.effective_permissions);
+        }
+      }).catch(() => {});
+    }
+  }, [user?.employee_id]);
+
   // Filter modules based on permissions
   const getFilteredModules = () => {
     // If no permissions loaded yet, show all by default for the role

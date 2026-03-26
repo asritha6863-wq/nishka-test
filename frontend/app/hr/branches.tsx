@@ -131,6 +131,10 @@ interface User {
 export default function BranchesScreen() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canAdd = hasPermission('branches', 'add');
+  const canEdit = hasPermission('branches', 'update');
+  const canDelete = hasPermission('branches', 'delete');
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -275,9 +279,11 @@ export default function BranchesScreen() {
           <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Branch Management</Text>
-        <TouchableOpacity onPress={() => setShowAddForm(!showAddForm)} style={styles.addBtn}>
-          <Ionicons name={showAddForm ? "close" : "add"} size={24} color={Colors.white} />
-        </TouchableOpacity>
+        {canAdd && (
+          <TouchableOpacity onPress={() => setShowAddForm(!showAddForm)} style={styles.addBtn}>
+            <Ionicons name={showAddForm ? "close" : "add"} size={24} color={Colors.white} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Info Card */}
@@ -341,7 +347,7 @@ export default function BranchesScreen() {
             <TouchableOpacity 
               key={branch.branch_id} 
               style={styles.branchCard}
-              onPress={() => openEditModal(branch)}
+              onPress={() => canEdit && openEditModal(branch)}
             >
               <View style={styles.branchHeader}>
                 <View style={styles.branchIcon}>
@@ -351,9 +357,11 @@ export default function BranchesScreen() {
                   <Text style={styles.branchName}>{branch.name}</Text>
                   <Text style={styles.branchId}>{branch.branch_id} • {branch.location}</Text>
                 </View>
-                <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(branch)}>
-                  <Ionicons name="pencil" size={18} color={Colors.warning} />
-                </TouchableOpacity>
+                {canEdit && (
+                  <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(branch)}>
+                    <Ionicons name="pencil" size={18} color={Colors.warning} />
+                  </TouchableOpacity>
+                )}
               </View>
               
               <View style={styles.branchApprovers}>

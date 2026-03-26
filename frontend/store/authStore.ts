@@ -15,9 +15,12 @@ interface User {
 
 interface AuthState {
   user: User | null;
+  permissions: Record<string, string[]>;
   isLoading: boolean;
-  isLoggedOut: boolean; // Flag to track logout state
+  isLoggedOut: boolean;
   setUser: (user: User | null) => Promise<void>;
+  setPermissions: (perms: Record<string, string[]>) => void;
+  hasPermission: (module: string, action: string) => boolean;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
   resetLogoutFlag: () => void;
@@ -25,8 +28,21 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
+  permissions: {},
   isLoading: true,
   isLoggedOut: false,
+  
+  setPermissions: (perms) => {
+    set({ permissions: perms });
+  },
+
+  hasPermission: (module: string, action: string) => {
+    const { user, permissions } = get();
+    if (!user) return false;
+    if (user.role === 'superadmin') return true;
+    const modulePerms = permissions[module] || [];
+    return modulePerms.includes(action);
+  },
   
   setUser: async (user) => {
     set({ user, isLoggedOut: false });

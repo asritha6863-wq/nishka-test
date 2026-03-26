@@ -628,6 +628,7 @@ export default function CreateTicketPage() {
                   <Text style={styles.attachmentButtonText}>PDF</Text>
                 </TouchableOpacity>
               </View>
+            </View>
 
             {/* Submit Button */}
             <TouchableOpacity

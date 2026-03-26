@@ -18,6 +18,43 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 router = APIRouter(prefix="/api", tags=["Reports"])
 
+
+def _build_date_filter(start_date: str = None, end_date: str = None, period: str = None):
+    """Build a MongoDB date filter dict from start/end dates or period preset."""
+    now = datetime.utcnow()
+
+    if period:
+        if period == "weekly":
+            start = now - timedelta(days=7)
+        elif period == "monthly":
+            start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        elif period == "quarterly":
+            quarter_month = ((now.month - 1) // 3) * 3 + 1
+            start = now.replace(month=quarter_month, day=1, hour=0, minute=0, second=0, microsecond=0)
+        elif period == "yearly":
+            start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        else:
+            return None
+        return {"$gte": start, "$lte": now}
+
+    date_filter = {}
+    if start_date:
+        try:
+            sd = datetime.fromisoformat(start_date.replace('Z', ''))
+            date_filter["$gte"] = sd
+        except ValueError:
+            pass
+    if end_date:
+        try:
+            ed = datetime.fromisoformat(end_date.replace('Z', ''))
+            # Set to end of day
+            ed = ed.replace(hour=23, minute=59, second=59)
+            date_filter["$lte"] = ed
+        except ValueError:
+            pass
+
+    return date_filter if date_filter else None
+
 # ============ Admin Endpoints ============
 
 @router.get("/admin/stats")
@@ -506,11 +543,22 @@ async def upload_incentive_excel(file: UploadFile = File(...), month: int = 1, y
 
 
 @router.get("/reports/consolidated")
-async def get_consolidated_report(form_id: str = None):
-    """Get consolidated report - all submissions with employee, manager, director scores"""
+async def get_consolidated_report(
+    form_id: str = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    period: Optional[str] = None  # weekly, monthly, quarterly, yearly
+):
+    """Get consolidated report - all submissions with employee, manager, director scores.
+    Supports date filtering via start_date/end_date (YYYY-MM-DD) or period preset."""
     query = {}
     if form_id:
         query["form_id"] = form_id
+    
+    # Date filtering
+    date_filter = _build_date_filter(start_date, end_date, period)
+    if date_filter:
+        query["submitted_at"] = date_filter
     
     responses = await db.responses.find(query).to_list(1000)
     report = []
@@ -750,22 +798,32 @@ async def download_submissions_excel(form_id: str):
 
 
 @router.get("/reports/store-ranking")
-async def get_store_ranking():
-    """Get all stores ranked by average employee score"""
-    branches = await db.branches.find({}, {"_id": 0}).to_list(100)
+async def get_store_ranking(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    period: Optional[str] = None
+):
+    """Get all stores ranked by average employee score (excludes Head Office).
+    Supports date filtering via start_date/end_date (YYYY-MM-DD) or period preset."""
+    branches = await db.branches.find({"branch_id": {"$ne": "HO"}}, {"_id": 0}).to_list(100)
+    date_filter = _build_date_filter(start_date, end_date, period)
     ranking = []
     for branch in branches:
         bid = branch.get("branch_id")
-        # Get all responses for this branch's employees
-        employees = await db.users.find({"branch_id": bid, "role": {"$in": ["employee", "manager"]}}, {"_id": 0, "employee_id": 1}).to_list(500)
+        employees = await db.users.find({"branch_id": bid, "role": {"$nin": ["superadmin"]}}, {"_id": 0, "employee_id": 1}).to_list(500)
         emp_ids = [e["employee_id"] for e in employees]
-        if not emp_ids:
-            continue
-        responses = await db.responses.find({"employee_id": {"$in": emp_ids}, "status": {"$in": ["approved", "pending_director_review", "pending_coo_review"]}}).to_list(1000)
+        responses = []
+        if emp_ids:
+            resp_query = {"employee_id": {"$in": emp_ids}, "status": {"$in": ["approved", "pending_director_review", "pending_coo_review"]}}
+            if date_filter:
+                resp_query["submitted_at"] = date_filter
+            responses = await db.responses.find(resp_query).to_list(1000)
         scores = [r.get("total_score", 0) for r in responses if r.get("total_score")]
         avg_score = sum(scores) / len(scores) if scores else 0
-        # Get director
+        # Get director/manager for this branch
         director = await db.users.find_one({"branch_id": bid, "role": "director"}, {"_id": 0, "name": 1, "employee_id": 1})
+        if not director:
+            director = await db.users.find_one({"branch_id": bid, "role": "manager"}, {"_id": 0, "name": 1, "employee_id": 1})
         ranking.append({
             "branch_id": bid,
             "branch_name": branch.get("name", bid),
@@ -805,9 +863,18 @@ async def get_employee_positions(branch_id: str):
     return positions
 
 @router.get("/reports/hr-completed")
-async def get_hr_completed_reviews():
-    """Get all completed/approved reviews for HR report"""
-    responses = await db.responses.find({"status": "approved"}).to_list(1000)
+async def get_hr_completed_reviews(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    period: Optional[str] = None
+):
+    """Get all completed/approved reviews for HR report.
+    Supports date filtering via start_date/end_date (YYYY-MM-DD) or period preset."""
+    query = {"status": "approved"}
+    date_filter = _build_date_filter(start_date, end_date, period)
+    if date_filter:
+        query["approved_at"] = date_filter
+    responses = await db.responses.find(query).to_list(1000)
     results = []
     for r in responses:
         emp = await db.users.find_one({"employee_id": r.get("employee_id")}, {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "department": 1})

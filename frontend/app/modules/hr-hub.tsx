@@ -58,7 +58,7 @@ interface DashboardData {
 export default function HRHubPage() {
   const router = useRouter();
   const params = useLocalSearchParams();
-  const { user, isLoading: authLoading } = useAuthStore();
+  const { user, isLoading: authLoading, hasPermission, permissions } = useAuthStore();
   // Set initial tab based on user role
   const getInitialTab = (role: string) => {
     if (['employee'].includes(role)) return 'my-forms';
@@ -83,7 +83,6 @@ export default function HRHubPage() {
   // Set initial tab when user loads
   useEffect(() => {
     if (user?.role) {
-      // If coming from form submission, go to my-forms tab
       if (params.refresh) {
         setActiveTab('my-forms');
       } else {
@@ -91,6 +90,17 @@ export default function HRHubPage() {
       }
     }
   }, [user?.role, params.refresh]);
+
+  // Fetch RBAC permissions if not loaded
+  useEffect(() => {
+    if (user?.employee_id && Object.keys(permissions).length === 0) {
+      api.get(`/user-rbac/${user.employee_id}`).then(res => {
+        if (res.data?.effective_permissions) {
+          useAuthStore.getState().setPermissions(res.data.effective_permissions);
+        }
+      }).catch(() => {});
+    }
+  }, [user?.employee_id]);
 
   // Listen for refresh parameter to reload data
   useEffect(() => {
@@ -195,23 +205,23 @@ export default function HRHubPage() {
 
     switch (activeTab) {
       case 'employees':
-        return (
+        return hasPermission('employees', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
             <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
-        );
+        ) : <View style={{ width: 40 }} />;
       case 'departments':
-        return (
+        return hasPermission('departments', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/departments')} style={styles.addButton}>
             <Ionicons name="add-circle-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
-        );
+        ) : <View style={{ width: 40 }} />;
       case 'forms':
-        return (
+        return hasPermission('forms', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-form')} style={styles.addButton}>
             <Ionicons name="document-text-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
-        );
+        ) : <View style={{ width: 40 }} />;
       default:
         return <View style={{ width: 40 }} />;
     }

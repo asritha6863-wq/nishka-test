@@ -95,6 +95,17 @@ class DailyTaskComplete(BaseModel):
     step_no: int
     notes: Optional[str] = None
 
+class SOPTimeWindowConfig(BaseModel):
+    sop_code: str
+    step_no: int
+    start_time: str  # HH:MM format (24h, UAE time)
+    end_time: str    # HH:MM format (24h, UAE time)
+    is_strict: bool = True  # If strict, task is flagged if completed outside window
+
+class SOPTimeWindowBulk(BaseModel):
+    sop_code: str
+    time_windows: List[Dict[str, Any]]  # [{step_no, start_time, end_time, is_strict}]
+
 
 # ===========================================
 # SOP (Standard Operating Procedure) Endpoints
@@ -925,12 +936,61 @@ async def get_daily_tasks(employee_id: str):
     
     completion_keys = {f"{c['sop_code']}_{c['step_no']}" for c in completions}
     
+    # Get time windows for all daily SOPs
+    sop_codes = [sop["sop_code"] for sop in daily_sops]
+    time_windows = await db.sop_time_windows.find(
+        {"sop_code": {"$in": sop_codes}},
+        {"_id": 0}
+    ).to_list(500)
+    tw_map = {f"{tw['sop_code']}_{tw['step_no']}": tw for tw in time_windows}
+    
+    # Current UAE time for window status calculation
+    now_utc = datetime.utcnow()
+    uae_now_minutes = ((now_utc.hour + 4) % 24) * 60 + now_utc.minute
+    
     # Build task list
     tasks = []
     for sop in daily_sops:
         for step in sop.get("steps", []):
             task_key = f"{sop['sop_code']}_{step['step_no']}"
             completion = next((c for c in completions if f"{c['sop_code']}_{c['step_no']}" == task_key), None)
+            
+            # Time window info
+            tw = tw_map.get(task_key)
+            time_window = None
+            window_status = "no_window"
+            if tw:
+                start_parts = tw["start_time"].split(":")
+                end_parts = tw["end_time"].split(":")
+                start_minutes = int(start_parts[0]) * 60 + int(start_parts[1])
+                end_minutes = int(end_parts[0]) * 60 + int(end_parts[1])
+                
+                if task_key in completion_keys:
+                    # Check if completed within window
+                    if completion and completion.get("completed_at"):
+                        comp_utc = completion["completed_at"]
+                        comp_uae_minutes = ((comp_utc.hour + 4) % 24) * 60 + comp_utc.minute
+                        if start_minutes <= comp_uae_minutes <= end_minutes:
+                            window_status = "on_time"
+                        else:
+                            window_status = "late"
+                    else:
+                        window_status = "completed"
+                else:
+                    if uae_now_minutes < start_minutes:
+                        window_status = "upcoming"
+                    elif start_minutes <= uae_now_minutes <= end_minutes:
+                        window_status = "active"
+                    else:
+                        window_status = "overdue"
+                
+                time_window = {
+                    "start_time": tw["start_time"],
+                    "end_time": tw["end_time"],
+                    "is_strict": tw.get("is_strict", True),
+                    "status": window_status
+                }
+            
             tasks.append({
                 "sop_code": sop["sop_code"],
                 "sop_title": sop["title"],
@@ -940,7 +1000,8 @@ async def get_daily_tasks(employee_id: str):
                 "is_completed": task_key in completion_keys,
                 "completed_at": completion["completed_at"].isoformat() if completion else None,
                 "completed_by": completion["employee_id"] if completion else None,
-                "notes": completion.get("notes") if completion else None
+                "notes": completion.get("notes") if completion else None,
+                "time_window": time_window
             })
     
     return {
@@ -1138,6 +1199,109 @@ async def toggle_daily_checklist(sop_code: str, enable: bool = True):
         raise HTTPException(status_code=404, detail="SOP not found")
     
     return {"message": f"Daily checklist {'enabled' if enable else 'disabled'} for {sop_code}"}
+
+
+# ==================== SOP TIME WINDOWS ====================
+
+@router.post("/sops/time-windows")
+async def set_time_window(config: SOPTimeWindowConfig):
+    """Set a time window for a specific SOP step"""
+    # Validate SOP exists
+    sop = await db.sops.find_one({"sop_code": config.sop_code})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+
+    # Validate time format
+    for t in [config.start_time, config.end_time]:
+        try:
+            parts = t.split(":")
+            h, m = int(parts[0]), int(parts[1])
+            if not (0 <= h <= 23 and 0 <= m <= 59):
+                raise ValueError
+        except (ValueError, IndexError):
+            raise HTTPException(status_code=400, detail=f"Invalid time format: {t}. Use HH:MM (24h)")
+
+    # Upsert time window
+    await db.sop_time_windows.update_one(
+        {"sop_code": config.sop_code, "step_no": config.step_no},
+        {"$set": {
+            "sop_code": config.sop_code,
+            "step_no": config.step_no,
+            "start_time": config.start_time,
+            "end_time": config.end_time,
+            "is_strict": config.is_strict,
+            "updated_at": datetime.utcnow()
+        }},
+        upsert=True
+    )
+
+    return {"message": "Time window configured", "sop_code": config.sop_code, "step_no": config.step_no}
+
+@router.post("/sops/time-windows/bulk")
+async def set_time_windows_bulk(data: SOPTimeWindowBulk):
+    """Set time windows for multiple steps of an SOP at once"""
+    sop = await db.sops.find_one({"sop_code": data.sop_code})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+
+    updated = 0
+    for tw in data.time_windows:
+        step_no = tw.get("step_no")
+        start_time = tw.get("start_time", "")
+        end_time = tw.get("end_time", "")
+        is_strict = tw.get("is_strict", True)
+
+        if not start_time or not end_time:
+            # Remove time window if times are empty
+            await db.sop_time_windows.delete_one({"sop_code": data.sop_code, "step_no": step_no})
+            updated += 1
+            continue
+
+        await db.sop_time_windows.update_one(
+            {"sop_code": data.sop_code, "step_no": step_no},
+            {"$set": {
+                "sop_code": data.sop_code,
+                "step_no": step_no,
+                "start_time": start_time,
+                "end_time": end_time,
+                "is_strict": is_strict,
+                "updated_at": datetime.utcnow()
+            }},
+            upsert=True
+        )
+        updated += 1
+
+    return {"message": f"Updated {updated} time windows for {data.sop_code}", "count": updated}
+
+@router.get("/sops/{sop_code}/time-windows")
+async def get_time_windows(sop_code: str):
+    """Get all time windows configured for an SOP"""
+    windows = await db.sop_time_windows.find(
+        {"sop_code": sop_code},
+        {"_id": 0}
+    ).to_list(100)
+    return {"sop_code": sop_code, "time_windows": windows}
+
+@router.delete("/sops/{sop_code}/time-windows/{step_no}")
+async def delete_time_window(sop_code: str, step_no: int):
+    """Remove a time window for a specific SOP step"""
+    result = await db.sop_time_windows.delete_one({"sop_code": sop_code, "step_no": step_no})
+    if result.deleted_count == 0:
+        return {"message": "No time window found", "deleted": False}
+    return {"message": "Time window removed", "deleted": True}
+
+@router.get("/sops/time-windows/all")
+async def get_all_time_windows():
+    """Get all configured time windows across all SOPs"""
+    windows = await db.sop_time_windows.find({}, {"_id": 0}).to_list(1000)
+    # Group by sop_code
+    grouped = {}
+    for w in windows:
+        code = w["sop_code"]
+        if code not in grouped:
+            grouped[code] = []
+        grouped[code].append(w)
+    return {"time_windows": grouped, "total": len(windows)}
 
 
 # ==================== AI-POWERED PDF TO SOP ====================

@@ -1539,12 +1539,48 @@ function apiDocsPage() {
 async function renderStoreRanking(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading store rankings...</p>';
   try {
-    const res = await fetch(API+'/reports/store-ranking');
+    // Date filter UI
+    let filterHtml = '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
+    filterHtml += '<strong style="color:#C04365">Filter:</strong>';
+    filterHtml += '<select id="sr-period" onchange="if(this.value!==\'custom\'){loadStoreRanking()}" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">All Time</option><option value="weekly">This Week</option><option value="monthly">This Month</option><option value="quarterly">This Quarter</option><option value="yearly">This Year</option><option value="custom">Custom Range</option></select>';
+    filterHtml += '<input type="date" id="sr-start" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadStoreRanking()">';
+    filterHtml += '<input type="date" id="sr-end" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadStoreRanking()">';
+    filterHtml += '</div></div>';
+    filterHtml += '<div id="sr-data"></div>';
+    c.innerHTML = filterHtml;
+
+    // Show/hide custom date inputs
+    document.getElementById('sr-period').addEventListener('change', function() {
+      const isCustom = this.value === 'custom';
+      document.getElementById('sr-start').style.display = isCustom ? 'inline' : 'none';
+      document.getElementById('sr-end').style.display = isCustom ? 'inline' : 'none';
+    });
+
+    loadStoreRanking();
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+}
+
+async function loadStoreRanking() {
+  const dataDiv = document.getElementById('sr-data');
+  dataDiv.innerHTML = '<p style="text-align:center;padding:20px;color:#999">Loading...</p>';
+  try {
+    let url = API+'/reports/store-ranking';
+    const period = document.getElementById('sr-period')?.value;
+    const params = [];
+    if(period && period !== 'custom') params.push('period='+period);
+    if(period === 'custom') {
+      const s = document.getElementById('sr-start')?.value;
+      const e = document.getElementById('sr-end')?.value;
+      if(s) params.push('start_date='+s);
+      if(e) params.push('end_date='+e);
+    }
+    if(params.length) url += '?' + params.join('&');
+
+    const res = await fetch(url);
     const data = await res.json();
-    if(!data.length) { c.innerHTML = '<div class="card"><p style="text-align:center;color:#999">No data yet. Upload sales data or complete assessments first.</p></div>'; return; }
+    if(!data.length) { dataDiv.innerHTML = '<div class="card"><p style="text-align:center;color:#999">No data for selected period.</p></div>'; return; }
     const maxScore = Math.max(...data.map(d=>d.avg_score), 1);
     let html = '<div class="card"><h3>All Stores Ranking - Performance Comparison</h3>';
-    // Visual bar chart
     html += '<div style="margin:20px 0">';
     data.forEach((s,i) => {
       const pct = (s.avg_score/maxScore)*100;
@@ -1558,14 +1594,13 @@ async function renderStoreRanking(c) {
       html += '</div>';
     });
     html += '</div>';
-    // Table
     html += '<table><tr><th>Rank</th><th>Store</th><th>Director</th><th>Employees</th><th>Submissions</th><th>Avg Score</th></tr>';
     data.forEach(s => {
       html += '<tr><td style="text-align:center;font-weight:bold">#'+s.rank+'</td><td><strong>'+s.branch_name+'</strong></td><td>'+s.director_name+'</td><td>'+s.total_employees+'</td><td>'+s.submissions+'</td><td style="font-weight:bold;color:#C04365">'+s.avg_score+'</td></tr>';
     });
     html += '</table></div>';
-    c.innerHTML = html;
-  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+    dataDiv.innerHTML = html;
+  } catch(e) { dataDiv.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
 
 async function renderEmployeePositions(c) {
@@ -1601,12 +1636,44 @@ async function loadPositions() {
 }
 
 async function renderHRCompleted(c) {
-  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading completed reviews...</p>';
+  let filterHtml = '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
+  filterHtml += '<strong style="color:#C04365">Filter:</strong>';
+  filterHtml += '<select id="hrc-period" onchange="if(this.value!==\'custom\'){loadHRCompleted()}" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">All Time</option><option value="weekly">This Week</option><option value="monthly">This Month</option><option value="quarterly">This Quarter</option><option value="yearly">This Year</option><option value="custom">Custom Range</option></select>';
+  filterHtml += '<input type="date" id="hrc-start" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadHRCompleted()">';
+  filterHtml += '<input type="date" id="hrc-end" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadHRCompleted()">';
+  filterHtml += '</div></div>';
+  filterHtml += '<div id="hrc-data"></div>';
+  c.innerHTML = filterHtml;
+
+  document.getElementById('hrc-period').addEventListener('change', function() {
+    const isCustom = this.value === 'custom';
+    document.getElementById('hrc-start').style.display = isCustom ? 'inline' : 'none';
+    document.getElementById('hrc-end').style.display = isCustom ? 'inline' : 'none';
+  });
+
+  loadHRCompleted();
+}
+
+async function loadHRCompleted() {
+  const dataDiv = document.getElementById('hrc-data');
+  dataDiv.innerHTML = '<p style="text-align:center;padding:20px;color:#999">Loading...</p>';
   try {
-    const res = await fetch(API+'/reports/hr-completed');
+    let url = API+'/reports/hr-completed';
+    const period = document.getElementById('hrc-period')?.value;
+    const params = [];
+    if(period && period !== 'custom') params.push('period='+period);
+    if(period === 'custom') {
+      const s = document.getElementById('hrc-start')?.value;
+      const e = document.getElementById('hrc-end')?.value;
+      if(s) params.push('start_date='+s);
+      if(e) params.push('end_date='+e);
+    }
+    if(params.length) url += '?' + params.join('&');
+
+    const res = await fetch(url);
     const data = await res.json();
     let html = '<div class="card"><h3>Completed & Approved Reviews ('+data.length+')</h3>';
-    if(!data.length) { html += '<p style="color:#999;text-align:center">No completed reviews yet</p>'; }
+    if(!data.length) { html += '<p style="color:#999;text-align:center">No completed reviews for selected period</p>'; }
     else {
       html += '<div style="overflow-x:auto"><table><tr><th>#</th><th>Employee</th><th>Branch</th><th>Form</th><th>Self</th><th>Manager</th><th>Director</th><th>Final</th><th>Approved</th></tr>';
       data.forEach((r,i) => {
@@ -1615,8 +1682,8 @@ async function renderHRCompleted(c) {
       html += '</table></div>';
     }
     html += '</div>';
-    c.innerHTML = html;
-  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+    dataDiv.innerHTML = html;
+  } catch(e) { dataDiv.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
 
 
@@ -2228,7 +2295,7 @@ async function renderSOPManagement(c) {
     if(sops.length === 0) {
       html += '<p style="text-align:center;padding:30px;color:#999">No SOPs created yet. Click "Create New SOP" to get started.</p>';
     } else {
-      html += '<table><tr><th>SOP Code</th><th>Title</th><th>Department</th><th>Version</th><th>Status</th><th>Steps</th><th>Actions</th></tr>';
+      html += '<table><tr><th>SOP Code</th><th>Title</th><th>Department</th><th>Version</th><th>Status</th><th>Steps</th><th>Daily?</th><th>Actions</th></tr>';
       sops.forEach(s => {
         const st = (s.status||'draft').replace(/_/g,' ').toUpperCase();
         const stColor = statusColors[s.status]||'#999';
@@ -2238,7 +2305,9 @@ async function renderSOPManagement(c) {
         html += '<td style="text-align:center">'+(s.version||1)+'</td>';
         html += '<td><span style="background:'+stColor+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">'+st+'</span></td>';
         html += '<td style="text-align:center">'+(s.steps?s.steps.length:0)+'</td>';
+        html += '<td style="text-align:center">'+(s.requires_daily_checklist?'<span style="color:#4CAF50;font-weight:bold">Yes</span>':'<span style="color:#999">No</span>')+'</td>';
         html += '<td><button class="btn btn-info" style="padding:4px 10px;font-size:11px" onclick="viewSOP(\''+s.sop_code+'\')">View</button> ';
+        if(s.requires_daily_checklist) html += '<button class="btn" style="padding:4px 10px;font-size:11px;background:#6366F1;color:#fff" onclick="showTimeWindowModal(\''+s.sop_code+'\')">Time Windows</button> ';
         if(s.status==='draft') html += '<button class="btn btn-success" style="padding:4px 10px;font-size:11px" onclick="submitSOPApproval(\''+s.sop_code+'\')">Submit</button> ';
         html += '<button class="btn" style="padding:4px 10px;font-size:11px;background:#EF4444;color:#fff" onclick="deleteSOP(\''+s.sop_code+'\')">Delete</button>';
         html += '</td></tr>';
@@ -2404,6 +2473,90 @@ async function submitSOP(status) {
 }
 
 function closeSOPModal() { const a=document.getElementById('sop-modal-area'); if(a) a.innerHTML=''; window._sopSteps=[]; }
+
+// ==================== TIME WINDOWS CONFIGURATION ====================
+async function showTimeWindowModal(sopCode) {
+  let area = document.getElementById('sop-modal-area');
+  if(!area) { area = document.createElement('div'); area.id='sop-modal-area'; document.body.appendChild(area); }
+  area.innerHTML = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px"><div style="background:#fff;border-radius:12px;padding:24px;max-width:800px;width:100%;max-height:80vh;overflow-y:auto"><p style="text-align:center;color:#999">Loading SOP steps...</p></div></div>';
+
+  try {
+    const [sopRes, twRes] = await Promise.all([
+      fetch(API+'/sops/'+sopCode),
+      fetch(API+'/sops/'+sopCode+'/time-windows')
+    ]);
+    const sop = await sopRes.json();
+    const twData = await twRes.json();
+    const windows = twData.time_windows || [];
+    const twMap = {};
+    windows.forEach(w => { twMap[w.step_no] = w; });
+
+    let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px">';
+    html += '<div style="max-width:800px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><h3 style="margin:0;color:#C04365">Time Windows - '+sop.title+'</h3><button onclick="closeSOPModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
+    html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure when each step must be completed (UAE Time, 24h format). Tasks completed outside the window will be flagged.</p>';
+
+    if(!sop.steps || sop.steps.length === 0) {
+      html += '<p style="color:#999;text-align:center;padding:20px">No steps defined for this SOP.</p>';
+    } else {
+      html += '<table style="width:100%"><tr><th>Step</th><th>Title</th><th>Start Time</th><th>End Time</th><th>Strict?</th></tr>';
+      sop.steps.forEach((step, idx) => {
+        const tw = twMap[step.step_no] || {};
+        html += '<tr>';
+        html += '<td style="text-align:center;font-weight:bold;color:#C04365">'+step.step_no+'</td>';
+        html += '<td>'+step.step_title+'<br><span style="font-size:11px;color:#999">'+step.step_description.substring(0,60)+'...</span></td>';
+        html += '<td><input type="time" id="tw-start-'+step.step_no+'" value="'+(tw.start_time||'')+'" style="padding:6px;border:1px solid #F0D4DB;border-radius:6px;width:100%"></td>';
+        html += '<td><input type="time" id="tw-end-'+step.step_no+'" value="'+(tw.end_time||'')+'" style="padding:6px;border:1px solid #F0D4DB;border-radius:6px;width:100%"></td>';
+        html += '<td style="text-align:center"><input type="checkbox" id="tw-strict-'+step.step_no+'" '+(tw.is_strict !== false ? 'checked' : '')+'></td>';
+        html += '</tr>';
+      });
+      html += '</table>';
+    }
+
+    html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid #F0D4DB">';
+    html += '<button class="btn btn-outline" onclick="closeSOPModal()">Cancel</button>';
+    html += '<button class="btn btn-primary" onclick="saveTimeWindows(\''+sopCode+'\','+(sop.steps?sop.steps.length:0)+')">Save Time Windows</button>';
+    html += '</div></div></div>';
+
+    area.innerHTML = html;
+  } catch(e) {
+    area.innerHTML = '';
+    alert('Error loading SOP: '+e.message);
+  }
+}
+
+async function saveTimeWindows(sopCode, stepCount) {
+  const timeWindows = [];
+  for(let i = 1; i <= stepCount; i++) {
+    const startEl = document.getElementById('tw-start-'+i);
+    const endEl = document.getElementById('tw-end-'+i);
+    const strictEl = document.getElementById('tw-strict-'+i);
+    if(startEl && endEl) {
+      timeWindows.push({
+        step_no: i,
+        start_time: startEl.value || '',
+        end_time: endEl.value || '',
+        is_strict: strictEl ? strictEl.checked : true
+      });
+    }
+  }
+
+  try {
+    const res = await fetch(API+'/sops/time-windows/bulk', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({sop_code: sopCode, time_windows: timeWindows})
+    });
+    if(res.ok) {
+      const data = await res.json();
+      alert('Time windows saved! ('+data.count+' steps updated)');
+      closeSOPModal();
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Save failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
 
 // ==================== ROLES & PERMISSIONS ====================
 async function renderRBAC(c) {
