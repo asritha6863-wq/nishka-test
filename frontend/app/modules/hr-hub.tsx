@@ -287,7 +287,7 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
   const { hasPermission } = useAuthStore();
   const stats = [
     { label: 'Employees', value: data?.total_employees || 0, icon: 'people', color: '#C04365', tab: 'employees' },
-    { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548', tab: 'departments' },
+    { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548', route: '/hr/branches' },
     { label: 'Departments', value: data?.total_departments || 0, icon: 'grid', color: '#3F51B5', tab: 'departments' },
     { label: 'Forms', value: data?.active_forms || 0, icon: 'document-text', color: '#4CAF50', tab: 'forms' },
   ];
