@@ -172,6 +172,20 @@ export default function ManageUsers() {
       reviewer_1: user.reviewer_1 || '',
       reviewer_2: user.reviewer_2 || '',
       reviewer_3: user.reviewer_3 || '',
+      designation: user.designation || '',
+      mobile_number: user.mobile_number || '',
+      date_of_birth: user.date_of_birth || '',
+      gender: user.gender || '',
+      nationality: user.nationality || '',
+      emergency_contact_name: user.emergency_contact_name || '',
+      emergency_contact_number: user.emergency_contact_number || '',
+      passport_number: user.passport_number || '',
+      passport_expiry: user.passport_expiry || '',
+      visa_number: user.visa_number || '',
+      visa_expiry: user.visa_expiry || '',
+      emirates_id: user.emirates_id || '',
+      emirates_id_expiry: user.emirates_id_expiry || '',
+      date_of_joining: user.date_of_joining || '',
     });
     // Load module permissions
     try {
@@ -373,6 +387,20 @@ export default function ManageUsers() {
         reviewer_1: editForm.reviewer_1 || undefined,
         reviewer_2: editForm.reviewer_2 || undefined,
         reviewer_3: editForm.reviewer_3 || undefined,
+        designation: editForm.designation || undefined,
+        mobile_number: editForm.mobile_number || undefined,
+        date_of_birth: editForm.date_of_birth || undefined,
+        gender: editForm.gender || undefined,
+        nationality: editForm.nationality || undefined,
+        emergency_contact_name: editForm.emergency_contact_name || undefined,
+        emergency_contact_number: editForm.emergency_contact_number || undefined,
+        passport_number: editForm.passport_number || undefined,
+        passport_expiry: editForm.passport_expiry || undefined,
+        visa_number: editForm.visa_number || undefined,
+        visa_expiry: editForm.visa_expiry || undefined,
+        emirates_id: editForm.emirates_id || undefined,
+        emirates_id_expiry: editForm.emirates_id_expiry || undefined,
+        date_of_joining: editForm.date_of_joining || undefined,
       });
       
       // Save module permission overrides if any were changed
@@ -573,7 +601,10 @@ export default function ManageUsers() {
             
             {/* User Info */}
             <View style={styles.userInfo}>
-              <Text style={styles.userName}>{user.name}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.userName}>{user.name}</Text>
+                <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '700' }}>#{user.employee_id}</Text>
+              </View>
               <Text style={styles.userEmail}>{user.email}</Text>
               <View style={styles.userMeta}>
                 <View style={[styles.roleBadge, { backgroundColor: getRoleColor(user.role) }]}>
@@ -691,10 +722,163 @@ export default function ManageUsers() {
                 autoCapitalize="none"
               />
               
+              {/* Designation */}
+              <Text style={styles.label}>Designation</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.designation || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, designation: text })}
+                placeholder="e.g. Assistant Manager-Retail Sales"
+                placeholderTextColor="#666"
+              />
+              
+              {/* Personal Information Section */}
+              <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
+                Personal Information
+              </Text>
+              
+              {/* Mobile Number */}
+              <Text style={styles.label}>Mobile Number</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.mobile_number || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, mobile_number: text })}
+                placeholder="Mobile number"
+                placeholderTextColor="#666"
+                keyboardType="phone-pad"
+              />
+              
+              {/* Date of Birth */}
+              <Text style={styles.label}>Date of Birth</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.date_of_birth || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, date_of_birth: text })}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#666"
+              />
+              
+              {/* Gender */}
+              <SearchableDropdown
+                label="Gender"
+                options={[{ label: 'Male', value: 'male' }, { label: 'Female', value: 'female' }]}
+                selectedValue={editForm.gender || ''}
+                onSelect={(val) => setEditForm({ ...editForm, gender: val })}
+                placeholder="-- Select Gender --"
+                testID="gender-dropdown"
+              />
+              
+              {/* Nationality */}
+              <Text style={styles.label}>Nationality</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.nationality || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, nationality: text })}
+                placeholder="e.g. Indian, UAE"
+                placeholderTextColor="#666"
+              />
+              
+              {/* Emergency Contact */}
+              <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
+                Emergency Contact
+              </Text>
+              
+              <Text style={styles.label}>Emergency Contact Name</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.emergency_contact_name || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, emergency_contact_name: text })}
+                placeholder="Emergency contact name"
+                placeholderTextColor="#666"
+              />
+              
+              <Text style={styles.label}>Emergency Contact Number</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.emergency_contact_number || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, emergency_contact_number: text })}
+                placeholder="Emergency contact number"
+                placeholderTextColor="#666"
+                keyboardType="phone-pad"
+              />
+              
+              {/* Documents Section */}
+              <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
+                Documents & Visa
+              </Text>
+              
+              <Text style={styles.label}>Passport Number</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.passport_number || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, passport_number: text })}
+                placeholder="Passport number"
+                placeholderTextColor="#666"
+              />
+              
+              <Text style={styles.label}>Passport Expiry</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.passport_expiry || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, passport_expiry: text })}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#666"
+              />
+              
+              <Text style={styles.label}>Visa Number</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.visa_number || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, visa_number: text })}
+                placeholder="Visa number"
+                placeholderTextColor="#666"
+              />
+              
+              <Text style={styles.label}>Visa Expiry</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.visa_expiry || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, visa_expiry: text })}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#666"
+              />
+              
+              <Text style={styles.label}>Emirates ID</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.emirates_id || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, emirates_id: text })}
+                placeholder="Emirates ID number"
+                placeholderTextColor="#666"
+              />
+              
+              <Text style={styles.label}>Emirates ID Expiry</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.emirates_id_expiry || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, emirates_id_expiry: text })}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#666"
+              />
+              
+              {/* Employment Section */}
+              <Text style={[styles.label, { marginTop: 24, fontSize: 16, fontWeight: '600', color: Colors.primary }]}>
+                Employment Details
+              </Text>
+              
+              <Text style={styles.label}>Date of Joining</Text>
+              <TextInput
+                style={styles.input}
+                value={editForm.date_of_joining || ''}
+                onChangeText={(text) => setEditForm({ ...editForm, date_of_joining: text })}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#666"
+              />
+              
               {/* Role */}
               <SearchableDropdown
                 label="Role"
-                options={['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(r => ({ label: r.toUpperCase(), value: r }))}
+                options={['staff', 'employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(r => ({ label: r.toUpperCase(), value: r }))}
                 selectedValue={editForm.role}
                 onSelect={(val) => setEditForm({ ...editForm, role: val })}
                 testID="role-dropdown"
@@ -1334,7 +1518,7 @@ const styles = StyleSheet.create({
   userName: {
     color: Colors.textPrimary,
     fontWeight: '600',
-    fontSize: 15,
+    fontSize: 13,
   },
   userEmail: {
     color: Colors.textSecondary,

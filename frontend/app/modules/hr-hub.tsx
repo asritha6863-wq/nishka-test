@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -400,18 +401,37 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   
-  const roles = ['all', 'employee', 'manager', 'director', 'hr', 'coo'];
+  const roles = ['all', 'staff', 'employee', 'manager', 'director', 'hr', 'coo', 'md', 'chairman'];
   
   const filteredEmployees = employees.filter(emp => {
     const matchesSearch = searchQuery === '' || 
       emp.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      emp.employee_id?.toLowerCase().includes(searchQuery.toLowerCase());
+      emp.employee_id?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      emp.designation?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      emp.department?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesRole = roleFilter === 'all' || emp.role === roleFilter;
     return matchesSearch && matchesRole;
   });
 
   return (
     <View style={styles.tabContent}>
+      {/* Search Bar */}
+      <View style={{ marginBottom: 12, backgroundColor: Colors.cardBackground, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 }}>
+        <Ionicons name="search" size={18} color={Colors.textSecondary} />
+        <TextInput
+          style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 8, fontSize: 14, color: Colors.textPrimary }}
+          placeholder="Search by name, ID, designation..."
+          placeholderTextColor={Colors.textDisabled || '#999'}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <Ionicons name="close-circle" size={18} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+      </View>
+
       {/* Role Filter */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
         {roles.map((role) => (
@@ -446,9 +466,11 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
             </Text>
           </View>
           <View style={styles.employeeInfo}>
-            <Text style={styles.employeeName}>{emp.name}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={[styles.employeeName, { fontSize: 14 }]}>{emp.name}</Text>
+              <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '600' }}>#{emp.employee_id}</Text>
+            </View>
             <Text style={styles.employeeRole}>{emp.designation || emp.role}</Text>
-            <Text style={styles.employeeId}>{emp.employee_id}</Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
         </TouchableOpacity>
