@@ -63,17 +63,11 @@ export default function CreateTicketPage() {
   const [storeId, setStoreId] = useState(user?.branch_id || '');
   const [deviceName, setDeviceName] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [compressionQuality, setCompressionQuality] = useState<'high' | 'medium' | 'low'>('medium');
-  const [showCompressionOptions, setShowCompressionOptions] = useState(false);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Compression quality mapping
-  const compressionValues = {
-    high: 0.9,
-    medium: 0.6,
-    low: 0.3,
-  };
+  // Fixed compression quality
+  const compressionValue = 0.6;
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -129,7 +123,7 @@ export default function CreateTicketPage() {
         const result = await ImagePicker.launchCameraAsync({
           mediaTypes: ImagePicker.MediaTypeOptions.Images,
           allowsEditing: false, // Disable editing for faster multi-capture
-          quality: compressionValues[compressionQuality],
+          quality: compressionValue,
           base64: true, // Get base64 for web compatibility
         });
 
@@ -636,31 +630,6 @@ export default function CreateTicketPage() {
                 </TouchableOpacity>
               </View>
 
-              {/* Compression Quality Selector */}
-              <View style={styles.compressionSection}>
-                <Text style={styles.compressionLabel}>Image Quality:</Text>
-                <View style={styles.compressionOptions}>
-                  {(['high', 'medium', 'low'] as const).map((quality) => (
-                    <TouchableOpacity
-                      key={quality}
-                      style={[
-                        styles.compressionOption,
-                        compressionQuality === quality && styles.compressionOptionActive
-                      ]}
-                      onPress={() => setCompressionQuality(quality)}
-                    >
-                      <Text style={[
-                        styles.compressionOptionText,
-                        compressionQuality === quality && styles.compressionOptionTextActive
-                      ]}>
-                        {quality === 'high' ? 'High (Best)' : quality === 'medium' ? 'Medium' : 'Low (Smallest)'}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-            </View>
-
             {/* Submit Button */}
             <TouchableOpacity
               style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
@@ -1051,43 +1020,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Colors.textPrimary,
     fontWeight: '500',
-  },
-  compressionSection: {
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-  },
-  compressionLabel: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginBottom: 8,
-  },
-  compressionOptions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  compressionOption: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: Colors.cardBackground,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-  },
-  compressionOptionActive: {
-    backgroundColor: `${Colors.primary}15`,
-    borderColor: Colors.primary,
-  },
-  compressionOptionText: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-    fontWeight: '500',
-  },
-  compressionOptionTextActive: {
-    color: Colors.primary,
-    fontWeight: '600',
   },
 });
