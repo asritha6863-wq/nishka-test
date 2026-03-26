@@ -49,6 +49,29 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Updated 15+ pages to use the unified BackButton component
 - [x] Task Management module tile (Coming Soon)
 
+### RBAC UI Enforcement (Completed 2026-03-26)
+- [x] Frontend fetches RBAC permissions on login, stores in Zustand (authStore.ts)
+- [x] Branch Management: Add/Edit buttons hidden for view-only users
+- [x] Departments: Add/Rename/Deactivate buttons hidden for view-only users
+- [x] HR Hub header buttons ("+") hidden per module permission
+- [x] HR Hub Quick Actions filtered by permissions (Add Employee, Create Form, etc.)
+- [x] Fixed JSX compilation errors in departments.tsx, BackButton.tsx, create.tsx
+
+### SOP Time Windows Configuration (Completed 2026-03-26)
+- [x] Backend APIs: POST /api/sops/time-windows, POST /api/sops/time-windows/bulk, GET /api/sops/{code}/time-windows, DELETE /api/sops/{code}/time-windows/{step_no}, GET /api/sops/time-windows/all
+- [x] Admin Portal: "Time Windows" button on SOPs with daily checklist enabled
+- [x] Admin Portal: Modal to configure start/end times (24h UAE format) per SOP step
+- [x] Daily tasks API response now includes time_window field with status (upcoming/active/overdue/on_time/late)
+- [x] MongoDB collection: sop_time_windows
+
+### Custom Date Filtering for Reports (Completed 2026-03-26)
+- [x] Backend: _build_date_filter() helper supports weekly/monthly/quarterly/yearly presets + custom date range
+- [x] /api/reports/consolidated - added start_date, end_date, period params
+- [x] /api/reports/store-ranking - added start_date, end_date, period params
+- [x] /api/reports/hr-completed - added start_date, end_date, period params
+- [x] Admin Portal: Store Ranking page has date filter dropdown (All Time, This Week, This Month, This Quarter, This Year, Custom Range)
+- [x] Admin Portal: Completed Reviews page has same date filter dropdown
+
 ### Mobile App Features
 - [x] Profile with full designation, department, branch
 - [x] Employee Feedback -> COO 007
@@ -69,7 +92,8 @@ IT & Hardware, Store Operations, Maintenance, Inventory-Gold, Inventory-Diamond,
 ### P2
 - [ ] Email Integration (Outlook)
 - [ ] Workflow Builder
-- [ ] Reports & Analytics Dashboard
+- [ ] Reports & Analytics Dashboard (advanced visualizations)
+- [ ] Production Password Policy (DOB-based, forced change on first login)
 
 ### P3
 - [ ] UAE Timezone (GMT+4) display fix
@@ -78,3 +102,4 @@ IT & Hardware, Store Operations, Maintenance, Inventory-Gold, Inventory-Diamond,
 
 ### Refactoring
 - [ ] portal.html modularization (3000+ lines)
+- [ ] Frontend RBAC stabilization (router guards vs in-component checks)

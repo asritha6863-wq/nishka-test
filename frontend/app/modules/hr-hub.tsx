@@ -284,6 +284,7 @@ export default function HRHubPage() {
 
 // ==================== Overview Tab ====================
 const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTabChange: (tab: string) => void }> = ({ data, router, onTabChange }) => {
+  const { hasPermission } = useAuthStore();
   const stats = [
     { label: 'Employees', value: data?.total_employees || 0, icon: 'people', color: '#C04365', tab: 'employees' },
     { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548', tab: 'departments' },
@@ -291,13 +292,14 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
     { label: 'Forms', value: data?.active_forms || 0, icon: 'document-text', color: '#4CAF50', tab: 'forms' },
   ];
 
-  // Redesigned Quick Actions - More purposeful and non-redundant
-  const quickActions = [
-    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff' },
-    { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment' },
-    { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign' },
-    { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve' },
+  // Redesigned Quick Actions - filtered by permissions
+  const allQuickActions = [
+    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff', permission: ['employees', 'add'] },
+    { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment', permission: ['forms', 'add'] },
+    { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign', permission: ['forms', 'view'] },
+    { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve', permission: ['forms', 'view'] },
   ];
+  const quickActions = allQuickActions.filter(a => hasPermission(a.permission[0], a.permission[1]));
 
   // Get role color helper
   const getRoleColor = (role: string) => {
@@ -391,27 +393,31 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
         </>
       )}
 
-      {/* Quick Actions - Simplified & Purposeful */}
-      <Text style={styles.sectionTitle}>Quick Actions</Text>
-      <View style={styles.actionsGrid}>
-        {quickActions.map((action, index) => (
-          <TouchableOpacity
-            key={index}
-            style={styles.actionCard}
-            onPress={() => router.push(action.route)}
-          >
-            <View style={[styles.actionIcon, { backgroundColor: `${action.color}20` }]}>
-              <Ionicons name={action.icon as any} size={22} color={action.color} />
-            </View>
-            <Text style={styles.actionLabel}>{action.label}</Text>
-            {action.description && (
-              <Text style={{ fontSize: 10, color: Colors.textSecondary, marginTop: 2, textAlign: 'center' }}>
-                {action.description}
-              </Text>
-            )}
-          </TouchableOpacity>
-        ))}
-      </View>
+      {/* Quick Actions - Simplified & Purposeful - Only show if user has any actions */}
+      {quickActions.length > 0 && (
+        <>
+          <Text style={styles.sectionTitle}>Quick Actions</Text>
+          <View style={styles.actionsGrid}>
+            {quickActions.map((action, index) => (
+              <TouchableOpacity
+                key={index}
+                style={styles.actionCard}
+                onPress={() => router.push(action.route)}
+              >
+                <View style={[styles.actionIcon, { backgroundColor: `${action.color}20` }]}>
+                  <Ionicons name={action.icon as any} size={22} color={action.color} />
+                </View>
+                <Text style={styles.actionLabel}>{action.label}</Text>
+                {action.description && (
+                  <Text style={{ fontSize: 10, color: Colors.textSecondary, marginTop: 2, textAlign: 'center' }}>
+                    {action.description}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ))}
+          </View>
+        </>
+      )}
     </View>
   );
 };
