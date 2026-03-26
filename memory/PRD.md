@@ -28,59 +28,53 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Admin privilege via `is_admin` boolean flag
 - [x] Audit trails for login, admin changes
 - [x] Real-time security alerts for failed logins
-- [x] Emergency reset endpoint for production recovery
+- [x] Emergency reset + data migration endpoints
 
-### Permission System (NEW - March 2026)
-- [x] Per-user RBAC override system (granular: per module, per action, per user)
-- [x] Priority chain: SuperAdmin > Per-user override > is_admin flag > Role defaults
-- [x] User Permission Control page in admin portal with full checkbox matrix
-- [x] Quick actions: Grant Full Access, Set View Only, Reset to Defaults
-- [x] 16 modules x 8 actions (view, add, update, delete, export, approve, publish, assign)
-- [x] Audit logging for all permission changes
+### Permission System
+- [x] Per-user RBAC override (granular: per module, per action, per user)
+- [x] Priority: SuperAdmin > Per-user override > is_admin > Role defaults
+- [x] User Permission Control page in portal (16 modules x 8 actions)
+- [x] Quick actions: Grant Full, View Only, Reset to Defaults
 
-### Recent Changes (March 2026)
-- [x] Fixed HR Hub Overview stat mismatch (26 -> 113 employees)
-- [x] Removed Document Expiry Alerts from Home page (kept in HR Hub & Team)
-- [x] Emergency Reset + Data Migration endpoints
-- [x] Profile page shows full designation, department, branch
-- [x] Employee Feedback system routed to COO 007
-- [x] Change Password page in mobile app
-- [x] FAQ page with Nishka-specific content (5 categories)
-- [x] Admin Password Reset from portal (Reset Pwd button per employee)
-- [x] Edit Employee modal includes Role dropdown
-- [x] Ticketing Dashboard in admin portal
-- [x] Team tab shows actual team members (role-based filtering)
-- [x] Added staff & md role tab configurations
-- [x] Fixed blank pages bug (wrong auth import)
-- [x] Per-user granular permission control system
+### Ticket Routing & Escalation (NEW)
+- [x] 3-level escalation per ticket category (Level 1 immediate, Level 2/3 with timer)
+- [x] Admin portal UI to configure routing per category
+- [x] Auto-assignment on ticket creation based on routing settings
+- [x] Image compression (60% JPEG) for ticket attachments
+- [x] Escalation history tracking in ticket documents
+
+### Mobile App Features
+- [x] Profile with full designation, department, branch
+- [x] Employee Feedback → COO 007
+- [x] Change Password page
+- [x] FAQ page (5 categories)
+- [x] Team tab showing role-based team members
 
 ## Key API Endpoints
 - POST /api/login - Auth with lockout
+- GET/PUT/DELETE /api/user-rbac/{employee_id} - Per-user permissions
+- GET /api/ticket-routing-settings - All routing configs
+- PUT /api/ticket-routing-settings/{category} - Set routing for category
+- POST /api/tickets - Create ticket (auto-assigns + compresses images)
 - POST /api/feedback - Employee feedback -> COO 007
-- GET /api/feedback?employee_id=007 - Retrieve feedback
-- POST /api/admin-reset-password - Admin resets any user's password
-- POST /api/emergency-reset - Emergency unlock + password reset
-- POST /api/migrate-data - Full database migration
-- GET /api/user-rbac/{employee_id} - Get per-user permissions
-- PUT /api/user-rbac/{employee_id} - Set per-user permissions
-- DELETE /api/user-rbac/{employee_id} - Reset to role defaults
-- GET /api/user-rbac-list - Get all users with custom permissions
+- POST /api/admin-reset-password - Admin password reset
+- POST /api/emergency-reset - Emergency unlock
+- POST /api/migrate-data - Full DB migration
 
 ## Test Credentials
 - superadmin / 1
 - 007 / 1 (COO - Admin)
 - 110 / 1 (HR - Admin)
 
-## Backlog (Priority Order)
-### P1 - Upcoming
+## Backlog
+### P1
 - [ ] Attendance & Leave Management Module
 
-### P2 - Future
+### P2
 - [ ] Email Integration (Outlook)
-- [ ] Custom Workflow Builder
+- [ ] Workflow Builder
 - [ ] Reports & Analytics Dashboard
 - [ ] Incident Reporting System
 
 ### Refactoring
-- [ ] portal.html modularization (2800+ lines)
-- [ ] Consolidate legacy models/ directory
+- [ ] portal.html modularization (2900+ lines)

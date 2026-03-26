@@ -283,9 +283,103 @@ async def get_ticket_statuses():
     """Get all possible statuses"""
     return TICKET_STATUSES
 
+
+# ==================== TICKET ROUTING SETTINGS ====================
+
+class EscalationLevel(BaseModel):
+    employee_id: str
+    employee_name: str = ""
+    escalate_after_days: int = 0  # 0 means immediate assignment
+
+class TicketRoutingConfig(BaseModel):
+    category: str
+    level_1: Optional[EscalationLevel] = None
+    level_2: Optional[EscalationLevel] = None
+    level_3: Optional[EscalationLevel] = None
+
+@router.get("/ticket-routing-settings")
+async def get_ticket_routing_settings():
+    """Get all ticket routing/escalation settings per category"""
+    settings = await db.ticket_routing_settings.find({}, {"_id": 0}).to_list(100)
+    # Return keyed by category for easy lookup
+    result = {}
+    for s in settings:
+        result[s["category"]] = s
+    return result
+
+@router.put("/ticket-routing-settings/{category}")
+async def update_ticket_routing(category: str, config: TicketRoutingConfig):
+    """Set routing/escalation levels for a ticket category"""
+    if category not in TICKET_CATEGORIES:
+        raise HTTPException(status_code=400, detail=f"Invalid category: {category}")
+    
+    doc = {"category": category, "updated_at": datetime.utcnow().isoformat()}
+    
+    for level_key in ["level_1", "level_2", "level_3"]:
+        level = getattr(config, level_key)
+        if level and level.employee_id:
+            user = await db.users.find_one({"employee_id": level.employee_id}, {"_id": 0, "name": 1})
+            doc[level_key] = {
+                "employee_id": level.employee_id,
+                "employee_name": user.get("name", "") if user else "",
+                "escalate_after_days": level.escalate_after_days
+            }
+        else:
+            doc[level_key] = None
+    
+    await db.ticket_routing_settings.update_one(
+        {"category": category}, {"$set": doc}, upsert=True
+    )
+    return {"success": True, "message": f"Routing settings saved for {category}"}
+
+@router.get("/ticket-routing-settings/{category}")
+async def get_single_routing(category: str):
+    """Get routing settings for a single category"""
+    setting = await db.ticket_routing_settings.find_one({"category": category}, {"_id": 0})
+    return setting or {"category": category, "level_1": None, "level_2": None, "level_3": None}
+
+# ==================== IMAGE COMPRESSION ====================
+
+def compress_image_base64(base64_data: str, quality: int = 60) -> str:
+    """Compress a base64 image to medium quality"""
+    try:
+        from PIL import Image
+        import io
+        
+        # Remove data:image prefix if present
+        if "," in base64_data:
+            header, data = base64_data.split(",", 1)
+        else:
+            header, data = "", base64_data
+        
+        img_bytes = base64.b64decode(data)
+        img = Image.open(io.BytesIO(img_bytes))
+        
+        # Convert to RGB if needed
+        if img.mode in ('RGBA', 'P'):
+            img = img.convert('RGB')
+        
+        # Resize if too large (max 1200px width)
+        max_width = 1200
+        if img.width > max_width:
+            ratio = max_width / img.width
+            new_size = (max_width, int(img.height * ratio))
+            img = img.resize(new_size, Image.LANCZOS)
+        
+        # Compress to JPEG at medium quality
+        buffer = io.BytesIO()
+        img.save(buffer, format='JPEG', quality=quality, optimize=True)
+        compressed = base64.b64encode(buffer.getvalue()).decode()
+        
+        return f"data:image/jpeg;base64,{compressed}" if header else compressed
+    except Exception as e:
+        logging.warning(f"Image compression failed: {e}")
+        return base64_data  # Return original if compression fails
+
+
 @router.post("/tickets")
 async def create_ticket(ticket: TicketCreate, created_by: str = ""):
-    """Create a new support ticket"""
+    """Create a new support ticket with auto-assignment and image compression"""
     if not created_by:
         raise HTTPException(status_code=400, detail="created_by is required")
     
@@ -321,6 +415,24 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     # Get department routing based on category
     routed_department = TICKET_DEPARTMENT_ROUTING.get(ticket.category, "General Support")
     
+    # Compress attached images to medium quality
+    compressed_attachments = []
+    for att in (ticket.attachments or []):
+        if att.get("base64") and att.get("type", "").startswith("image"):
+            att["base64"] = compress_image_base64(att["base64"], quality=60)
+        compressed_attachments.append(att)
+    
+    # Check routing settings for auto-assignment
+    routing = await db.ticket_routing_settings.find_one({"category": ticket.category}, {"_id": 0})
+    assigned_to = None
+    assigned_to_name = None
+    initial_status = "pending_approval"
+    
+    if routing and routing.get("level_1") and routing["level_1"].get("employee_id"):
+        assigned_to = routing["level_1"]["employee_id"]
+        assigned_to_name = routing["level_1"].get("employee_name", "")
+        initial_status = "assigned"
+    
     ticket_doc = {
         "ticket_id": ticket_number,
         "ticket_number": ticket_number,
@@ -330,7 +442,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "type_code": ticket.type_code,
         "type_name": type_info["name"],
         "priority": priority,
-        "status": "pending_approval",  # Needs director approval
+        "status": initial_status,
         
         # Department Routing
         "routed_to_department": routed_department,
@@ -349,16 +461,19 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "approved_by": None,
         "approved_by_name": None,
         "approved_at": None,
-        "assigned_to": None,
-        "assigned_to_name": None,
-        "assigned_by": None,
-        "assigned_at": None,
+        "assigned_to": assigned_to,
+        "assigned_to_name": assigned_to_name,
+        "assigned_by": "system" if assigned_to else None,
+        "assigned_at": now if assigned_to else None,
+        
+        # Escalation tracking
+        "escalation_level": 1 if assigned_to else 0,
+        "escalation_history": [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}] if assigned_to else [],
         
         # SLA
         "sla_response_due": now + timedelta(hours=TICKET_PRIORITIES[priority]["response_hours"]),
         "sla_resolution_due": now + timedelta(hours=sla_hours),
         "sla_breached": False,
-        "escalation_level": 0,
         
         # Timestamps
         "created_at": now,
@@ -375,8 +490,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "store_feedback": None,
         "store_rating": None,
         
-        # Attachments
-        "attachments": ticket.attachments or [],
+        # Attachments (compressed)
+        "attachments": compressed_attachments,
         
         # Tags
         "tags": []

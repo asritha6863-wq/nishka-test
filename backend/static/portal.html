@@ -212,6 +212,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'login-audit\')">Login Audit</div>';
     html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-dashboard\')">Ticketing Dashboard</div>';
+    html += '<div class="nav-item" onclick="navigate(\'ticket-routing\')">Ticket Routing Settings</div>';
     html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'rbac\')">Roles & Permissions</div>';
     html += '<div class="nav-item" onclick="navigate(\'module-perms\')">Module Permissions</div>';
@@ -317,7 +318,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','audit-log':'Audit Log'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','audit-log':'Audit Log'};
   return titles[page] || page;
 }
 
@@ -343,6 +344,7 @@ async function renderPage(page) {
     case 'login-audit': await renderLoginAudit(c); break;
     case 'helpdesk-settings': await renderHelpdeskSettings(c); break;
     case 'ticket-dashboard': await renderTicketDashboard(c); break;
+    case 'ticket-routing': await renderTicketRouting(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
     case 'rbac': await renderRBAC(c); break;
     case 'module-perms': await renderModulePermissions(c); break;
@@ -2638,6 +2640,108 @@ async function renderAuditLog(c) {
 if (checkAuth()) {
   renderPage('dashboard');
 }
+
+// ========== TICKET ROUTING SETTINGS ==========
+async function renderTicketRouting(c) {
+  try {
+    const [routingRes, usersRes, catsRes] = await Promise.all([
+      fetch(API+'/ticket-routing-settings'), fetch(API+'/users'), fetch(API+'/ticket-categories')
+    ]);
+    const routing = await routingRes.json();
+    const users = await usersRes.json();
+    const categories = await catsRes.json();
+    
+    const catKeys = Object.keys(categories);
+    
+    let html = '<div class="card"><h3>Ticket Routing & Escalation Settings</h3>';
+    html += '<p style="color:#666;margin-bottom:20px">Configure who receives tickets for each category. Set up multi-level escalation with automatic escalation timers.</p>';
+    
+    html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;text-align:center">';
+    html += '<div style="padding:12px;background:#DBEAFE;border-radius:8px"><strong style="color:#1D4ED8">Level 1</strong><br><span style="font-size:12px;color:#666">Immediate Assignment</span></div>';
+    html += '<div style="padding:12px;background:#FEF3C7;border-radius:8px"><strong style="color:#92400E">Level 2</strong><br><span style="font-size:12px;color:#666">Escalation if unresolved</span></div>';
+    html += '<div style="padding:12px;background:#FEE2E2;border-radius:8px"><strong style="color:#991B1B">Level 3</strong><br><span style="font-size:12px;color:#666">Final escalation</span></div>';
+    html += '</div>';
+    
+    catKeys.forEach(catKey => {
+      const cat = categories[catKey];
+      const config = routing[catKey] || {};
+      
+      html += '<div style="border:1px solid #E5E7EB;border-radius:12px;padding:16px;margin-bottom:16px">';
+      html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><div style="width:8px;height:8px;border-radius:50%;background:'+(cat.color||'#666')+'"></div><h4 style="margin:0;color:#333">'+cat.name+'</h4></div>';
+      
+      html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">';
+      
+      // Level 1
+      html += '<div style="background:#F8FAFC;padding:12px;border-radius:8px">';
+      html += '<label style="font-size:12px;font-weight:600;color:#1D4ED8;display:block;margin-bottom:6px">Level 1 - First Assignee</label>';
+      html += '<select id="route-'+catKey+'-l1" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      html += '<option value="">-- Not Set --</option>';
+      users.sort((a,b)=>a.employee_id.localeCompare(b.employee_id)).forEach(u => {
+        const sel = (config.level_1 && config.level_1.employee_id===u.employee_id) ? ' selected' : '';
+        html += '<option value="'+u.employee_id+'"'+sel+'>#'+u.employee_id+' '+u.name+'</option>';
+      });
+      html += '</select></div>';
+      
+      // Level 2
+      html += '<div style="background:#F8FAFC;padding:12px;border-radius:8px">';
+      html += '<label style="font-size:12px;font-weight:600;color:#92400E;display:block;margin-bottom:6px">Level 2 - Escalation</label>';
+      html += '<select id="route-'+catKey+'-l2" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      html += '<option value="">-- Not Set --</option>';
+      users.forEach(u => {
+        const sel = (config.level_2 && config.level_2.employee_id===u.employee_id) ? ' selected' : '';
+        html += '<option value="'+u.employee_id+'"'+sel+'>#'+u.employee_id+' '+u.name+'</option>';
+      });
+      html += '</select>';
+      html += '<label style="font-size:11px;color:#666;margin-top:6px;display:block">Escalate after (days):</label>';
+      html += '<input type="number" id="route-'+catKey+'-l2d" value="'+(config.level_2?config.level_2.escalate_after_days||3:3)+'" min="1" max="30" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      html += '</div>';
+      
+      // Level 3
+      html += '<div style="background:#F8FAFC;padding:12px;border-radius:8px">';
+      html += '<label style="font-size:12px;font-weight:600;color:#991B1B;display:block;margin-bottom:6px">Level 3 - Final Escalation</label>';
+      html += '<select id="route-'+catKey+'-l3" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      html += '<option value="">-- Not Set --</option>';
+      users.forEach(u => {
+        const sel = (config.level_3 && config.level_3.employee_id===u.employee_id) ? ' selected' : '';
+        html += '<option value="'+u.employee_id+'"'+sel+'>#'+u.employee_id+' '+u.name+'</option>';
+      });
+      html += '</select>';
+      html += '<label style="font-size:11px;color:#666;margin-top:6px;display:block">Escalate after (days):</label>';
+      html += '<input type="number" id="route-'+catKey+'-l3d" value="'+(config.level_3?config.level_3.escalate_after_days||7:7)+'" min="1" max="60" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      html += '</div>';
+      
+      html += '</div>';
+      
+      html += '<button class="btn btn-primary" onclick="saveRouting(\''+catKey+'\')" style="margin-top:10px;padding:8px 20px;font-size:13px">Save '+cat.name+' Routing</button>';
+      html += '</div>';
+    });
+    
+    html += '</div>';
+    c.innerHTML = html;
+    
+    window.saveRouting = async function(catKey) {
+      const l1 = document.getElementById('route-'+catKey+'-l1').value;
+      const l2 = document.getElementById('route-'+catKey+'-l2').value;
+      const l2d = parseInt(document.getElementById('route-'+catKey+'-l2d').value) || 3;
+      const l3 = document.getElementById('route-'+catKey+'-l3').value;
+      const l3d = parseInt(document.getElementById('route-'+catKey+'-l3d').value) || 7;
+      
+      const body = {
+        category: catKey,
+        level_1: l1 ? {employee_id:l1, escalate_after_days:0} : null,
+        level_2: l2 ? {employee_id:l2, escalate_after_days:l2d} : null,
+        level_3: l3 ? {employee_id:l3, escalate_after_days:l3d} : null
+      };
+      
+      try {
+        const res = await fetch(API+'/ticket-routing-settings/'+catKey, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(res.ok) { alert('Routing saved for '+catKey); }
+        else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
+      } catch(e) { alert('Error: '+e.message); }
+    };
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
 
 // ========== USER PERMISSION CONTROL ==========
 let userPermState = {};
