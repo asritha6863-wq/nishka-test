@@ -90,7 +90,7 @@ export default function UserDetailPage() {
   
   // Inline edit modal
   const [editVisible, setEditVisible] = useState(false);
-  const [editForm, setEditForm] = useState({ name: '', email: '', role: '', department: '', branch_id: '', designation: '', reviewer_1: '', reviewer_2: '', reviewer_3: '' });
+  const [editForm, setEditForm] = useState<any>({ name: '', email: '', role: '', department: '', branch_id: '', designation: '', reviewer_1: '', reviewer_2: '', reviewer_3: '', mobile_number: '', date_of_birth: '', gender: '', nationality: '', blood_group: '', address: '', emergency_contact_name: '', emergency_contact_number: '', passport_number: '', passport_expiry: '', passport_issue_date: '', visa_number: '', visa_expiry: '', visa_issue_date: '', emirates_id: '', emirates_id_expiry: '', emirates_id_issue_date: '', date_of_joining: '' });
   const [departments, setDepartments] = useState<string[]>([]);
   const [branches, setBranches] = useState<{branch_id: string; name: string}[]>([]);
   const [allUsers, setAllUsers] = useState<{employee_id: string; name: string; role: string}[]>([]);
@@ -98,11 +98,24 @@ export default function UserDetailPage() {
 
   const openEdit = async () => {
     if (!userDetails) return;
+    const u = userDetails as any;
     setEditForm({
-      name: userDetails.name || '', email: userDetails.email || '', role: userDetails.role || 'employee',
-      department: userDetails.department || '', branch_id: userDetails.branch_id || '',
-      designation: userDetails.designation || '',
-      reviewer_1: userDetails.reviewer_1 || '', reviewer_2: userDetails.reviewer_2 || '', reviewer_3: userDetails.reviewer_3 || '',
+      name: u.name || '', email: u.email || '', role: u.role || 'employee',
+      department: u.department || '', branch_id: u.branch_id || '',
+      designation: u.designation || '',
+      reviewer_1: u.reviewer_1 || '', reviewer_2: u.reviewer_2 || '', reviewer_3: u.reviewer_3 || '',
+      mobile_number: u.mobile_number || '', date_of_birth: u.date_of_birth || '',
+      gender: u.gender || '', nationality: u.nationality || '',
+      blood_group: u.blood_group || '', address: u.address || '',
+      emergency_contact_name: u.emergency_contact_name || '',
+      emergency_contact_number: u.emergency_contact_number || '',
+      passport_number: u.passport_number || '', passport_expiry: u.passport_expiry || '',
+      passport_issue_date: u.passport_issue_date || '',
+      visa_number: u.visa_number || '', visa_expiry: u.visa_expiry || '',
+      visa_issue_date: u.visa_issue_date || '',
+      emirates_id: u.emirates_id || '', emirates_id_expiry: u.emirates_id_expiry || '',
+      emirates_id_issue_date: u.emirates_id_issue_date || '',
+      date_of_joining: u.date_of_joining || '',
     });
     try {
       const [dRes, bRes, uRes] = await Promise.all([api.get('/departments'), api.get('/branches'), api.get('/users')]);
@@ -256,6 +269,8 @@ export default function UserDetailPage() {
             {renderField('Date of Birth', formatDate(userDetails.date_of_birth))}
             {renderField('Gender', userDetails.gender)}
             {renderField('Nationality', userDetails.nationality)}
+            {renderField('Blood Group', (userDetails as any).blood_group)}
+            {renderField('Address', (userDetails as any).address)}
           </>
         ))}
 
@@ -313,18 +328,68 @@ export default function UserDetailPage() {
               </TouchableOpacity>
             </View>
             <ScrollView style={{ paddingHorizontal: 20 }} contentContainerStyle={{ paddingBottom: 30 }}>
+              {/* Basic Info */}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 12, marginBottom: 4 }}>Basic Information</Text>
               <Text style={styles.editLabel}>Full Name</Text>
               <TextInput style={styles.editInput} value={editForm.name} onChangeText={v => setEditForm({...editForm, name: v})} />
-
               <Text style={styles.editLabel}>Email</Text>
               <TextInput style={styles.editInput} value={editForm.email} onChangeText={v => setEditForm({...editForm, email: v})} keyboardType="email-address" autoCapitalize="none" />
-
               <Text style={styles.editLabel}>Designation</Text>
               <TextInput style={styles.editInput} value={editForm.designation} onChangeText={v => setEditForm({...editForm, designation: v})} placeholder="e.g. COO-Operations" />
+              <Text style={styles.editLabel}>Mobile Number</Text>
+              <TextInput style={styles.editInput} value={editForm.mobile_number} onChangeText={v => setEditForm({...editForm, mobile_number: v})} keyboardType="phone-pad" placeholder="+971..." />
 
-              <SearchableDropdown label="Role" options={['employee','manager','hod','director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase(), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
+              {/* Personal Details */}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Personal Details</Text>
+              <Text style={styles.editLabel}>Date of Birth (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.date_of_birth} onChangeText={v => setEditForm({...editForm, date_of_birth: v})} placeholder="DD/MM/YYYY" />
+              <Text style={styles.editLabel}>Gender</Text>
+              <SearchableDropdown label="" options={[{label:'Male',value:'male'},{label:'Female',value:'female'}]} selectedValue={editForm.gender} onSelect={v => setEditForm({...editForm, gender: v})} testID="edit-gender" />
+              <Text style={styles.editLabel}>Nationality</Text>
+              <TextInput style={styles.editInput} value={editForm.nationality} onChangeText={v => setEditForm({...editForm, nationality: v})} placeholder="e.g. Indian, UAE" />
+              <Text style={styles.editLabel}>Blood Group</Text>
+              <SearchableDropdown label="" options={['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(b=>({label:b,value:b}))} selectedValue={editForm.blood_group} onSelect={v => setEditForm({...editForm, blood_group: v})} placeholder="-- Select --" testID="edit-blood" />
+              <Text style={styles.editLabel}>Address</Text>
+              <TextInput style={[styles.editInput, {minHeight: 60}]} value={editForm.address} onChangeText={v => setEditForm({...editForm, address: v})} placeholder="Full address" multiline />
+
+              {/* Emergency Contact */}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Emergency Contact</Text>
+              <Text style={styles.editLabel}>Contact Name</Text>
+              <TextInput style={styles.editInput} value={editForm.emergency_contact_name} onChangeText={v => setEditForm({...editForm, emergency_contact_name: v})} />
+              <Text style={styles.editLabel}>Contact Number</Text>
+              <TextInput style={styles.editInput} value={editForm.emergency_contact_number} onChangeText={v => setEditForm({...editForm, emergency_contact_number: v})} keyboardType="phone-pad" />
+
+              {/* Employment */}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Employment</Text>
+              <SearchableDropdown label="Role" options={['staff','employee','manager','hod','director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase(), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
               <SearchableDropdown label="Department" options={departments.map(d => ({label: d, value: d}))} selectedValue={editForm.department} onSelect={v => setEditForm({...editForm, department: v})} placeholder="-- Select --" testID="edit-dept" />
               <SearchableDropdown label="Branch / Location" options={branches.map(b => ({label: b.name, value: b.branch_id}))} selectedValue={editForm.branch_id} onSelect={v => setEditForm({...editForm, branch_id: v})} placeholder="-- Select --" testID="edit-branch" />
+              <Text style={styles.editLabel}>Date of Joining (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.date_of_joining} onChangeText={v => setEditForm({...editForm, date_of_joining: v})} placeholder="DD/MM/YYYY" />
+
+              {/* Documents */}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Documents</Text>
+              <Text style={styles.editLabel}>Passport Number</Text>
+              <TextInput style={styles.editInput} value={editForm.passport_number} onChangeText={v => setEditForm({...editForm, passport_number: v})} />
+              <Text style={styles.editLabel}>Passport Issue Date (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.passport_issue_date} onChangeText={v => setEditForm({...editForm, passport_issue_date: v})} placeholder="DD/MM/YYYY" />
+              <Text style={styles.editLabel}>Passport Expiry (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.passport_expiry} onChangeText={v => setEditForm({...editForm, passport_expiry: v})} placeholder="DD/MM/YYYY" />
+              <Text style={styles.editLabel}>Visa Number</Text>
+              <TextInput style={styles.editInput} value={editForm.visa_number} onChangeText={v => setEditForm({...editForm, visa_number: v})} />
+              <Text style={styles.editLabel}>Visa Issue Date (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.visa_issue_date} onChangeText={v => setEditForm({...editForm, visa_issue_date: v})} placeholder="DD/MM/YYYY" />
+              <Text style={styles.editLabel}>Visa Expiry (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.visa_expiry} onChangeText={v => setEditForm({...editForm, visa_expiry: v})} placeholder="DD/MM/YYYY" />
+              <Text style={styles.editLabel}>Emirates ID</Text>
+              <TextInput style={styles.editInput} value={editForm.emirates_id} onChangeText={v => setEditForm({...editForm, emirates_id: v})} />
+              <Text style={styles.editLabel}>Emirates ID Issue Date (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.emirates_id_issue_date} onChangeText={v => setEditForm({...editForm, emirates_id_issue_date: v})} placeholder="DD/MM/YYYY" />
+              <Text style={styles.editLabel}>Emirates ID Expiry (DD/MM/YYYY)</Text>
+              <TextInput style={styles.editInput} value={editForm.emirates_id_expiry} onChangeText={v => setEditForm({...editForm, emirates_id_expiry: v})} placeholder="DD/MM/YYYY" />
+
+              {/* Reviewers */}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Reviewers / Authority</Text>
               <SearchableDropdown label="Reviewer 1" options={allUsers.filter(u => u.employee_id !== employeeId && u.role !== 'employee').map(u => ({label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id}))} selectedValue={editForm.reviewer_1} onSelect={v => setEditForm({...editForm, reviewer_1: v})} placeholder="-- None --" testID="edit-rev1" />
               <SearchableDropdown label="Reviewer 2" options={allUsers.filter(u => u.employee_id !== employeeId && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee').map(u => ({label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id}))} selectedValue={editForm.reviewer_2} onSelect={v => setEditForm({...editForm, reviewer_2: v})} placeholder="-- None --" testID="edit-rev2" />
               <SearchableDropdown label="Reviewer 3" options={allUsers.filter(u => u.employee_id !== employeeId && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee').map(u => ({label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id}))} selectedValue={editForm.reviewer_3} onSelect={v => setEditForm({...editForm, reviewer_3: v})} placeholder="-- None --" testID="edit-rev3" />
