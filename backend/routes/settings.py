@@ -285,3 +285,42 @@ async def get_tickets_for_escalation():
         }
     }
 
+
+
+# ========== GENERAL SETTINGS ==========
+
+class GeneralSettingsUpdate(BaseModel):
+    company_name: Optional[str] = None
+    default_currency: Optional[str] = None
+    performance_cap: Optional[float] = None
+    default_rating_scale: Optional[int] = None
+
+DEFAULT_GENERAL_SETTINGS = {
+    "setting_type": "general",
+    "company_name": "Nishka Jewellery",
+    "default_currency": "AED (Dirham)",
+    "performance_cap": 120,
+    "default_rating_scale": 5,
+}
+
+@router.get("/settings/general")
+async def get_general_settings():
+    settings = await db.settings.find_one({"setting_type": "general"}, {"_id": 0})
+    if not settings:
+        return DEFAULT_GENERAL_SETTINGS
+    return {k: v for k, v in settings.items() if k != "_id"}
+
+@router.put("/settings/general")
+async def update_general_settings(update: GeneralSettingsUpdate):
+    update_dict = {k: v for k, v in update.dict().items() if v is not None}
+    if not update_dict:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    update_dict["setting_type"] = "general"
+    update_dict["updated_at"] = datetime.utcnow().isoformat()
+    await db.settings.update_one(
+        {"setting_type": "general"},
+        {"$set": update_dict},
+        upsert=True
+    )
+    settings = await db.settings.find_one({"setting_type": "general"}, {"_id": 0})
+    return {k: v for k, v in settings.items() if k != "_id"}
