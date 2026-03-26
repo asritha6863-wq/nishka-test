@@ -277,7 +277,7 @@ export default function PublishForm() {
             style={styles.input}
             value={startDate}
             onChangeText={setStartDate}
-            placeholder="YYYY-MM-DD"
+            placeholder="DD/MM/YYYY"
             placeholderTextColor={Colors.textDisabled}
           />
           
@@ -286,7 +286,7 @@ export default function PublishForm() {
             style={styles.input}
             value={endDate}
             onChangeText={setEndDate}
-            placeholder="YYYY-MM-DD"
+            placeholder="DD/MM/YYYY"
             placeholderTextColor={Colors.textDisabled}
           />
           

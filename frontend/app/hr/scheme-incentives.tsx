@@ -752,7 +752,7 @@ export default function SchemeIncentives() {
                   style={styles.input}
                   value={bulkPaymentDate}
                   onChangeText={setBulkPaymentDate}
-                  placeholder="YYYY-MM-DD"
+                  placeholder="DD/MM/YYYY"
                   placeholderTextColor={Colors.textSecondary}
                 />
               </View>

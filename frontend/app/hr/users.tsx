@@ -754,7 +754,7 @@ export default function ManageUsers() {
                 style={styles.input}
                 value={editForm.date_of_birth || ''}
                 onChangeText={(text) => setEditForm({ ...editForm, date_of_birth: text })}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor="#666"
               />
               
@@ -821,7 +821,7 @@ export default function ManageUsers() {
                 style={styles.input}
                 value={editForm.passport_expiry || ''}
                 onChangeText={(text) => setEditForm({ ...editForm, passport_expiry: text })}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor="#666"
               />
               
@@ -839,7 +839,7 @@ export default function ManageUsers() {
                 style={styles.input}
                 value={editForm.visa_expiry || ''}
                 onChangeText={(text) => setEditForm({ ...editForm, visa_expiry: text })}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor="#666"
               />
               
@@ -857,7 +857,7 @@ export default function ManageUsers() {
                 style={styles.input}
                 value={editForm.emirates_id_expiry || ''}
                 onChangeText={(text) => setEditForm({ ...editForm, emirates_id_expiry: text })}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor="#666"
               />
               
@@ -871,7 +871,7 @@ export default function ManageUsers() {
                 style={styles.input}
                 value={editForm.date_of_joining || ''}
                 onChangeText={(text) => setEditForm({ ...editForm, date_of_joining: text })}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor="#666"
               />
               

@@ -260,7 +260,7 @@ export default function DirectorSchemePerformancePage() {
                 <Text style={styles.dateLabel}>From</Text>
                 <TextInput
                   style={styles.dateInput}
-                  placeholder="YYYY-MM-DD"
+                  placeholder="DD/MM/YYYY"
                   value={fromDate}
                   onChangeText={setFromDate}
                   placeholderTextColor={Colors.textDisabled}
@@ -270,7 +270,7 @@ export default function DirectorSchemePerformancePage() {
                 <Text style={styles.dateLabel}>To</Text>
                 <TextInput
                   style={styles.dateInput}
-                  placeholder="YYYY-MM-DD"
+                  placeholder="DD/MM/YYYY"
                   value={toDate}
                   onChangeText={setToDate}
                   placeholderTextColor={Colors.textDisabled}

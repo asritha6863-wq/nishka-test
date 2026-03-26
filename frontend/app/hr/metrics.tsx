@@ -349,7 +349,7 @@ export default function MetricsScreen() {
               <Text style={styles.label}>Date</Text>
               <TextInput
                 style={styles.input}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor={Colors.textDisabled}
                 value={metricDate}
                 onChangeText={setMetricDate}
