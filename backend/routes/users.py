@@ -209,19 +209,41 @@ class UserLogin(BaseModel):
     password: str
 
 class UserUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     name: Optional[str] = None
     email: Optional[str] = None
-    role: Optional[str] = None  # employee, manager, hod, director, hr, coo, chairman, superadmin
-    designation: Optional[str] = None  # Job title
+    role: Optional[str] = None
+    designation: Optional[str] = None
     branch_id: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
     hod_id: Optional[str] = None
     department: Optional[str] = None
-    profile_picture: Optional[str] = None  # Base64 encoded image (< 500KB)
-    reviewer_1: Optional[str] = None  # First level approver employee_id
-    reviewer_2: Optional[str] = None  # Second level approver employee_id
-    reviewer_3: Optional[str] = None  # Third level approver employee_id (optional)
+    profile_picture: Optional[str] = None
+    reviewer_1: Optional[str] = None
+    reviewer_2: Optional[str] = None
+    reviewer_3: Optional[str] = None
+    # Personal details
+    mobile_number: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    gender: Optional[str] = None
+    nationality: Optional[str] = None
+    blood_group: Optional[str] = None
+    address: Optional[str] = None
+    # Emergency contact
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_number: Optional[str] = None
+    # Documents
+    passport_number: Optional[str] = None
+    passport_issue_date: Optional[str] = None
+    passport_expiry: Optional[str] = None
+    visa_number: Optional[str] = None
+    visa_issue_date: Optional[str] = None
+    visa_expiry: Optional[str] = None
+    emirates_id: Optional[str] = None
+    emirates_id_issue_date: Optional[str] = None
+    emirates_id_expiry: Optional[str] = None
+    date_of_joining: Optional[str] = None
 
 # List of valid designations
 DESIGNATIONS = [
@@ -848,6 +870,18 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
         await verify_permission(requested_by, "employees", "update")
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+
+    # Normalize date fields: convert DD/MM/YYYY to ISO if needed
+    date_fields = ['date_of_birth', 'date_of_joining', 'passport_expiry', 'passport_issue_date',
+                   'visa_expiry', 'visa_issue_date', 'emirates_id_expiry', 'emirates_id_issue_date']
+    for field in date_fields:
+        val = update_dict.get(field)
+        if val and isinstance(val, str):
+            import re
+            m = re.match(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$', val)
+            if m:
+                day, month, year = m.group(1), m.group(2), m.group(3)
+                update_dict[field] = f"{year}-{month.zfill(2)}-{day.zfill(2)}"
 
     existing = await db.users.find_one({"employee_id": employee_id})
     if not existing:

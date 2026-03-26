@@ -104,18 +104,18 @@ export default function UserDetailPage() {
       department: u.department || '', branch_id: u.branch_id || '',
       designation: u.designation || '',
       reviewer_1: u.reviewer_1 || '', reviewer_2: u.reviewer_2 || '', reviewer_3: u.reviewer_3 || '',
-      mobile_number: u.mobile_number || '', date_of_birth: u.date_of_birth || '',
+      mobile_number: u.mobile_number || '', date_of_birth: isoToDDMMYYYY(u.date_of_birth),
       gender: u.gender || '', nationality: u.nationality || '',
       blood_group: u.blood_group || '', address: u.address || '',
       emergency_contact_name: u.emergency_contact_name || '',
       emergency_contact_number: u.emergency_contact_number || '',
-      passport_number: u.passport_number || '', passport_expiry: u.passport_expiry || '',
-      passport_issue_date: u.passport_issue_date || '',
-      visa_number: u.visa_number || '', visa_expiry: u.visa_expiry || '',
-      visa_issue_date: u.visa_issue_date || '',
-      emirates_id: u.emirates_id || '', emirates_id_expiry: u.emirates_id_expiry || '',
-      emirates_id_issue_date: u.emirates_id_issue_date || '',
-      date_of_joining: u.date_of_joining || '',
+      passport_number: u.passport_number || '', passport_expiry: isoToDDMMYYYY(u.passport_expiry),
+      passport_issue_date: isoToDDMMYYYY(u.passport_issue_date),
+      visa_number: u.visa_number || '', visa_expiry: isoToDDMMYYYY(u.visa_expiry),
+      visa_issue_date: isoToDDMMYYYY(u.visa_issue_date),
+      emirates_id: u.emirates_id || '', emirates_id_expiry: isoToDDMMYYYY(u.emirates_id_expiry),
+      emirates_id_issue_date: isoToDDMMYYYY(u.emirates_id_issue_date),
+      date_of_joining: isoToDDMMYYYY(u.date_of_joining),
     });
     try {
       const [dRes, bRes, uRes] = await Promise.all([api.get('/departments'), api.get('/branches'), api.get('/users')]);
@@ -129,7 +129,15 @@ export default function UserDetailPage() {
   const saveEdit = async () => {
     setSaving(true);
     try {
-      await api.put(`/users/${employeeId}`, editForm);
+      // Convert DD/MM/YYYY dates to ISO before sending
+      const dateFields = ['date_of_birth', 'date_of_joining', 'passport_expiry', 'passport_issue_date', 'visa_expiry', 'visa_issue_date', 'emirates_id_expiry', 'emirates_id_issue_date'];
+      const payload = { ...editForm };
+      for (const field of dateFields) {
+        if (payload[field]) {
+          payload[field] = ddmmyyyyToISO(payload[field]);
+        }
+      }
+      await api.put(`/users/${employeeId}`, payload);
       Alert.alert('Success', 'Profile updated');
       setEditVisible(false);
       loadUserDetails();
@@ -151,6 +159,33 @@ export default function UserDetailPage() {
     } catch {
       return dateStr;
     }
+  };
+
+  // Convert ISO date string to DD/MM/YYYY for form display
+  const isoToDDMMYYYY = (dateStr?: string) => {
+    if (!dateStr) return '';
+    try {
+      const date = new Date(dateStr);
+      if (isNaN(date.getTime())) return dateStr;
+      const day = date.getDate().toString().padStart(2, '0');
+      const month = (date.getMonth() + 1).toString().padStart(2, '0');
+      const year = date.getFullYear();
+      if (year < 1900) return '';
+      return `${day}/${month}/${year}`;
+    } catch {
+      return dateStr;
+    }
+  };
+
+  // Convert DD/MM/YYYY to ISO format for API submission
+  const ddmmyyyyToISO = (dateStr?: string) => {
+    if (!dateStr || dateStr.trim() === '') return '';
+    const match = dateStr.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (match) {
+      const [, day, month, year] = match;
+      return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    }
+    return dateStr; // Return as-is if already ISO or unrecognized
   };
 
   const getExpiryStatus = (dateStr?: string) => {
