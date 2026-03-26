@@ -1,7 +1,7 @@
 # Nishka One - Performance Management System
 
 ## Original Problem Statement
-Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, and specific employee-level admin controls bypassing standard role definitions.
+Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, custom ticket routing, and specific employee-level admin controls bypassing standard role definitions.
 
 ## Architecture
 - **Backend**: FastAPI (Python) + MongoDB
@@ -36,7 +36,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] User Permission Control page in portal (16 modules x 8 actions)
 - [x] Quick actions: Grant Full, View Only, Reset to Defaults
 
-### Ticket Routing & Escalation (NEW)
+### Ticket Routing & Escalation
 - [x] 3-level escalation per ticket category (Level 1 immediate, Level 2/3 with timer)
 - [x] Admin portal UI to configure routing per category
 - [x] Auto-assignment on ticket creation based on routing settings
@@ -45,10 +45,17 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 
 ### Mobile App Features
 - [x] Profile with full designation, department, branch
-- [x] Employee Feedback → COO 007
+- [x] Employee Feedback -> COO 007
 - [x] Change Password page
 - [x] FAQ page (5 categories)
 - [x] Team tab showing role-based team members
+
+### Employee Profile Edit (Completed 2026-03-26)
+- [x] Full profile edit modal with ALL fields (basic, personal, employment, documents, emergency, reviewers)
+- [x] DD/MM/YYYY date format display in edit form
+- [x] Automatic date conversion: ISO <-> DD/MM/YYYY on load/save
+- [x] Backend date normalization safety net for DD/MM/YYYY input
+- [x] UserUpdate Pydantic model expanded with all profile fields
 
 ## Key API Endpoints
 - POST /api/login - Auth with lockout
@@ -60,6 +67,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - POST /api/admin-reset-password - Admin password reset
 - POST /api/emergency-reset - Emergency unlock
 - POST /api/migrate-data - Full DB migration
+- PUT /api/users/{employee_id} - Update user (now accepts ALL profile fields)
+- GET /api/employees/{employee_id}/full - Full employee profile
 
 ## Test Credentials
 - superadmin / 1
@@ -74,6 +83,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [ ] Email Integration (Outlook)
 - [ ] Workflow Builder
 - [ ] Reports & Analytics Dashboard
+
+### P3
+- [ ] UAE Timezone (GMT+4) display fix
 - [ ] Incident Reporting System
 
 ### Refactoring
