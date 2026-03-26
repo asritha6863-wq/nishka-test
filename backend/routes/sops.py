@@ -1201,6 +1201,177 @@ async def toggle_daily_checklist(sop_code: str, enable: bool = True):
     return {"message": f"Daily checklist {'enabled' if enable else 'disabled'} for {sop_code}"}
 
 
+# ==================== DAILY TASK COMPLIANCE DASHBOARD ====================
+
+@router.get("/reports/task-compliance")
+async def get_compliance_dashboard(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    branch_id: Optional[str] = None
+):
+    """Get daily task compliance heatmap data — on_time vs late vs missed by employee and branch."""
+    now = datetime.utcnow()
+    if not start_date:
+        start = now - timedelta(days=7)
+    else:
+        start = datetime.fromisoformat(start_date.replace('Z', ''))
+    if not end_date:
+        end = now
+    else:
+        end = datetime.fromisoformat(end_date.replace('Z', ''))
+        end = end.replace(hour=23, minute=59, second=59)
+
+    # Get all users (optionally filter by branch)
+    user_query = {"role": {"$nin": ["superadmin"]}}
+    if branch_id:
+        user_query["branch_id"] = branch_id
+    users = await db.users.find(user_query, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "role": 1}).to_list(500)
+    user_map = {u["employee_id"]: u for u in users}
+    emp_ids = list(user_map.keys())
+
+    # Get all daily SOPs
+    daily_sops = await db.sops.find(
+        {"status": "active", "requires_daily_checklist": True},
+        {"_id": 0, "sop_code": 1, "title": 1, "steps": 1, "roles_applicable": 1}
+    ).to_list(100)
+
+    # Get all time windows
+    all_tw = await db.sop_time_windows.find({}, {"_id": 0}).to_list(500)
+    tw_map = {f"{tw['sop_code']}_{tw['step_no']}": tw for tw in all_tw}
+
+    # Get completions in range
+    completions = await db.sop_daily_completions.find(
+        {"completed_date": {"$gte": start, "$lte": end}, "employee_id": {"$in": emp_ids}},
+        {"_id": 0}
+    ).to_list(50000)
+
+    # Build compliance data per employee
+    employee_compliance = {}
+    branch_compliance = {}
+
+    # Count total daily tasks per employee (based on role match + acknowledged SOPs)
+    ack_cursor = db.sop_acknowledgments.find(
+        {"employee_id": {"$in": emp_ids}},
+        {"_id": 0, "employee_id": 1, "sop_code": 1}
+    )
+    ack_list = await ack_cursor.to_list(10000)
+    ack_map = {}
+    for a in ack_list:
+        ack_map.setdefault(a["employee_id"], set()).add(a["sop_code"])
+
+    # Calculate number of business days in range
+    days_count = max((end - start).days + 1, 1)
+
+    for emp_id, user_info in user_map.items():
+        role = user_info.get("role", "employee")
+        branch = user_info.get("branch_id", "Unknown")
+        emp_acks = ack_map.get(emp_id, set())
+
+        total_steps = 0
+        for sop in daily_sops:
+            if sop["sop_code"] in emp_acks:
+                roles = sop.get("roles_applicable", [])
+                if role in roles or "all" in roles:
+                    total_steps += len(sop.get("steps", []))
+
+        if total_steps == 0:
+            continue
+
+        # Get this employee's completions
+        emp_completions = [c for c in completions if c["employee_id"] == emp_id]
+
+        on_time = 0
+        late = 0
+        completed_no_window = 0
+        for comp in emp_completions:
+            task_key = f"{comp['sop_code']}_{comp['step_no']}"
+            tw = tw_map.get(task_key)
+            if tw:
+                comp_time = comp.get("completed_at", comp.get("completed_date"))
+                if comp_time:
+                    comp_uae_minutes = ((comp_time.hour + 4) % 24) * 60 + comp_time.minute
+                    start_parts = tw["start_time"].split(":")
+                    end_parts = tw["end_time"].split(":")
+                    tw_start = int(start_parts[0]) * 60 + int(start_parts[1])
+                    tw_end = int(end_parts[0]) * 60 + int(end_parts[1])
+                    if tw_start <= comp_uae_minutes <= tw_end:
+                        on_time += 1
+                    else:
+                        late += 1
+                else:
+                    completed_no_window += 1
+            else:
+                completed_no_window += 1
+
+        total_expected = total_steps * days_count
+        total_completed = len(emp_completions)
+        missed = max(total_expected - total_completed, 0)
+        compliance_pct = round((on_time / max(total_expected, 1)) * 100, 1)
+
+        emp_data = {
+            "employee_id": emp_id,
+            "name": user_info.get("name", emp_id),
+            "branch_id": branch,
+            "role": role,
+            "total_expected": total_expected,
+            "total_completed": total_completed,
+            "on_time": on_time,
+            "late": late,
+            "completed_no_window": completed_no_window,
+            "missed": missed,
+            "compliance_pct": compliance_pct
+        }
+        employee_compliance[emp_id] = emp_data
+
+        # Aggregate by branch
+        if branch not in branch_compliance:
+            branch_compliance[branch] = {
+                "branch_id": branch,
+                "total_expected": 0, "total_completed": 0,
+                "on_time": 0, "late": 0, "missed": 0, "employees": 0
+            }
+        bc = branch_compliance[branch]
+        bc["total_expected"] += total_expected
+        bc["total_completed"] += total_completed
+        bc["on_time"] += on_time
+        bc["late"] += late
+        bc["missed"] += missed
+        bc["employees"] += 1
+
+    # Calculate branch compliance percentages
+    for bid, bc in branch_compliance.items():
+        bc["compliance_pct"] = round((bc["on_time"] / max(bc["total_expected"], 1)) * 100, 1)
+
+    # Sort employees by compliance (worst first)
+    sorted_employees = sorted(employee_compliance.values(), key=lambda x: x["compliance_pct"])
+    sorted_branches = sorted(branch_compliance.values(), key=lambda x: x["compliance_pct"])
+
+    # Get branches info
+    branches = await db.branches.find({"branch_id": {"$ne": "HO"}}, {"_id": 0, "branch_id": 1, "name": 1}).to_list(100)
+    branch_names = {b["branch_id"]: b.get("name", b["branch_id"]) for b in branches}
+    for emp in sorted_employees:
+        emp["branch_name"] = branch_names.get(emp["branch_id"], emp["branch_id"])
+    for bc in sorted_branches:
+        bc["branch_name"] = branch_names.get(bc["branch_id"], bc["branch_id"])
+
+    return {
+        "period": {"start": start.isoformat(), "end": end.isoformat(), "days": days_count},
+        "summary": {
+            "total_employees_tracked": len(employee_compliance),
+            "total_branches": len(branch_compliance),
+            "overall_on_time": sum(e["on_time"] for e in employee_compliance.values()),
+            "overall_late": sum(e["late"] for e in employee_compliance.values()),
+            "overall_missed": sum(e["missed"] for e in employee_compliance.values()),
+            "overall_compliance_pct": round(
+                (sum(e["on_time"] for e in employee_compliance.values()) /
+                 max(sum(e["total_expected"] for e in employee_compliance.values()), 1)) * 100, 1
+            )
+        },
+        "by_branch": sorted_branches,
+        "by_employee": sorted_employees
+    }
+
+
 # ==================== SOP TIME WINDOWS ====================
 
 @router.post("/sops/time-windows")

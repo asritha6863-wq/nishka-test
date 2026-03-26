@@ -246,6 +246,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'ticket-dashboard\')">Ticketing Dashboard</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-routing\')">Ticket Routing Settings</div>';
     html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
+    html += '<div class="nav-item" onclick="navigate(\'task-compliance\')">Task Compliance</div>';
     html += '<div class="nav-item" onclick="navigate(\'rbac\')">Roles & Permissions</div>';
     html += '<div class="nav-item" onclick="navigate(\'module-perms\')">Module Permissions</div>';
     html += '<div class="nav-item" onclick="navigate(\'user-perms\')">User Permission Control</div>';
@@ -379,6 +380,7 @@ async function renderPage(page) {
     case 'ticket-dashboard': await renderTicketDashboard(c); break;
     case 'ticket-routing': await renderTicketRouting(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
+    case 'task-compliance': await renderTaskCompliance(c); break;
     case 'rbac': await renderRBAC(c); break;
     case 'module-perms': await renderModulePermissions(c); break;
     case 'user-perms': await renderUserPermControl(c); break;
@@ -1689,6 +1691,156 @@ async function loadHRCompleted() {
 
 function settingsPage() {
   return `<div class="card"><h3>System Settings</h3><p>Loading...</p></div>`;
+}
+
+// ==================== TASK COMPLIANCE DASHBOARD ====================
+async function renderTaskCompliance(c) {
+  let html = '<div class="card" style="margin-bottom:16px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">';
+  html += '<h3 style="margin:0;color:#C04365">Daily Task Compliance Dashboard</h3>';
+  html += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">';
+  html += '<select id="tc-period" onchange="if(this.value!==\'custom\'){loadTaskCompliance()}" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="7">Last 7 Days</option><option value="14">Last 14 Days</option><option value="30">Last 30 Days</option><option value="90">Last 90 Days</option><option value="custom">Custom Range</option></select>';
+  html += '<select id="tc-branch" onchange="loadTaskCompliance()" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">All Branches</option></select>';
+  html += '<input type="date" id="tc-start" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadTaskCompliance()">';
+  html += '<input type="date" id="tc-end" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadTaskCompliance()">';
+  html += '</div></div></div>';
+  html += '<div id="tc-data"><p style="text-align:center;padding:40px;color:#999">Loading compliance data...</p></div>';
+  c.innerHTML = html;
+
+  // Populate branch dropdown
+  try {
+    const bRes = await fetch(API+'/branches');
+    const branches = await bRes.json();
+    const sel = document.getElementById('tc-branch');
+    branches.forEach(b => {
+      if(b.branch_id !== 'HO') {
+        const opt = document.createElement('option');
+        opt.value = b.branch_id;
+        opt.textContent = b.name || b.branch_id;
+        sel.appendChild(opt);
+      }
+    });
+  } catch(e) {}
+
+  document.getElementById('tc-period').addEventListener('change', function() {
+    const isCustom = this.value === 'custom';
+    document.getElementById('tc-start').style.display = isCustom ? 'inline' : 'none';
+    document.getElementById('tc-end').style.display = isCustom ? 'inline' : 'none';
+  });
+
+  loadTaskCompliance();
+}
+
+async function loadTaskCompliance() {
+  const dataDiv = document.getElementById('tc-data');
+  dataDiv.innerHTML = '<p style="text-align:center;padding:30px;color:#999">Loading...</p>';
+
+  try {
+    const period = document.getElementById('tc-period')?.value || '7';
+    const branch = document.getElementById('tc-branch')?.value || '';
+    let url = API+'/reports/task-compliance';
+    const params = [];
+
+    if(period === 'custom') {
+      const s = document.getElementById('tc-start')?.value;
+      const e = document.getElementById('tc-end')?.value;
+      if(s) params.push('start_date='+s);
+      if(e) params.push('end_date='+e);
+    } else {
+      const now = new Date();
+      const start = new Date(now.getTime() - parseInt(period)*24*60*60*1000);
+      params.push('start_date='+start.toISOString().split('T')[0]);
+      params.push('end_date='+now.toISOString().split('T')[0]);
+    }
+    if(branch) params.push('branch_id='+branch);
+    if(params.length) url += '?' + params.join('&');
+
+    const res = await fetch(url);
+    const data = await res.json();
+    const s = data.summary;
+    const totalTasks = s.overall_on_time + s.overall_late + s.overall_missed;
+
+    let html = '';
+
+    // Summary Cards
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:20px">';
+    html += '<div class="card" style="text-align:center;border-left:4px solid #4CAF50"><div style="font-size:28px;font-weight:800;color:#4CAF50">'+s.overall_compliance_pct+'%</div><div style="font-size:12px;color:#666">Overall On-Time Rate</div></div>';
+    html += '<div class="card" style="text-align:center;border-left:4px solid #2196F3"><div style="font-size:28px;font-weight:800;color:#2196F3">'+s.total_employees_tracked+'</div><div style="font-size:12px;color:#666">Employees Tracked</div></div>';
+    html += '<div class="card" style="text-align:center;border-left:4px solid #4CAF50"><div style="font-size:28px;font-weight:800;color:#4CAF50">'+s.overall_on_time+'</div><div style="font-size:12px;color:#666">On Time</div></div>';
+    html += '<div class="card" style="text-align:center;border-left:4px solid #FF9800"><div style="font-size:28px;font-weight:800;color:#FF9800">'+s.overall_late+'</div><div style="font-size:12px;color:#666">Late</div></div>';
+    html += '<div class="card" style="text-align:center;border-left:4px solid #F44336"><div style="font-size:28px;font-weight:800;color:#F44336">'+s.overall_missed+'</div><div style="font-size:12px;color:#666">Missed</div></div>';
+    html += '</div>';
+
+    // Branch Heatmap
+    if(data.by_branch.length > 0) {
+      html += '<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">Branch Compliance Heatmap</h3>';
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">';
+      data.by_branch.forEach(b => {
+        const pct = b.compliance_pct;
+        let bgColor = '#FFEBEE', textColor = '#F44336', label = 'Critical';
+        if(pct >= 80) { bgColor = '#E8F5E9'; textColor = '#4CAF50'; label = 'Excellent'; }
+        else if(pct >= 60) { bgColor = '#FFF3E0'; textColor = '#FF9800'; label = 'Fair'; }
+        else if(pct >= 40) { bgColor = '#FFF8E1'; textColor = '#FFC107'; label = 'Needs Improvement'; }
+
+        html += '<div style="background:'+bgColor+';border-radius:10px;padding:16px;border:1px solid '+textColor+'22">';
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong>'+(b.branch_name||b.branch_id)+'</strong><span style="background:'+textColor+';color:#fff;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">'+label+'</span></div>';
+        html += '<div style="font-size:32px;font-weight:800;color:'+textColor+'">'+pct+'%</div>';
+        html += '<div style="font-size:11px;color:#666;margin-top:4px">'+b.employees+' employees | '+b.on_time+' on time | '+b.late+' late | '+b.missed+' missed</div>';
+        // Progress bar
+        const total = b.on_time + b.late + b.missed;
+        if(total > 0) {
+          const onTimePct = (b.on_time/total*100).toFixed(0);
+          const latePct = (b.late/total*100).toFixed(0);
+          html += '<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:8px;background:#eee">';
+          html += '<div style="width:'+onTimePct+'%;background:#4CAF50"></div>';
+          html += '<div style="width:'+latePct+'%;background:#FF9800"></div>';
+          html += '<div style="flex:1;background:#F44336"></div>';
+          html += '</div>';
+          html += '<div style="display:flex;justify-content:space-between;font-size:10px;color:#999;margin-top:2px"><span>On Time '+onTimePct+'%</span><span>Late '+latePct+'%</span><span>Missed</span></div>';
+        }
+        html += '</div>';
+      });
+      html += '</div></div>';
+    }
+
+    // Employee Table
+    if(data.by_employee.length > 0) {
+      html += '<div class="card"><h3 style="margin-bottom:12px">Employee Compliance Details</h3>';
+      html += '<div style="overflow-x:auto"><table><tr><th>Employee</th><th>Branch</th><th>Role</th><th>Expected</th><th>Completed</th><th>On Time</th><th>Late</th><th>Missed</th><th>Compliance</th></tr>';
+      data.by_employee.forEach(e => {
+        let rowColor = '';
+        if(e.compliance_pct < 40) rowColor = 'background:#FFF5F5;';
+        else if(e.compliance_pct < 60) rowColor = 'background:#FFFBF0;';
+
+        html += '<tr style="'+rowColor+'">';
+        html += '<td><strong>'+e.name+'</strong><br><span style="font-size:11px;color:#999">'+e.employee_id+'</span></td>';
+        html += '<td>'+(e.branch_name||e.branch_id)+'</td>';
+        html += '<td style="text-transform:capitalize">'+e.role+'</td>';
+        html += '<td style="text-align:center">'+e.total_expected+'</td>';
+        html += '<td style="text-align:center">'+e.total_completed+'</td>';
+        html += '<td style="text-align:center;color:#4CAF50;font-weight:bold">'+e.on_time+'</td>';
+        html += '<td style="text-align:center;color:#FF9800;font-weight:bold">'+e.late+'</td>';
+        html += '<td style="text-align:center;color:#F44336;font-weight:bold">'+e.missed+'</td>';
+        html += '<td style="text-align:center"><span style="padding:2px 10px;border-radius:12px;font-weight:bold;font-size:12px;';
+        if(e.compliance_pct >= 80) html += 'background:#E8F5E9;color:#4CAF50';
+        else if(e.compliance_pct >= 60) html += 'background:#FFF3E0;color:#FF9800';
+        else html += 'background:#FFEBEE;color:#F44336';
+        html += '">'+e.compliance_pct+'%</span></td>';
+        html += '</tr>';
+      });
+      html += '</table></div></div>';
+    }
+
+    if(s.total_employees_tracked === 0) {
+      html += '<div class="card" style="text-align:center;padding:40px"><div style="font-size:48px;margin-bottom:12px;opacity:0.3">&#9776;</div>';
+      html += '<h3 style="color:#999;margin-bottom:8px">No Compliance Data Yet</h3>';
+      html += '<p style="color:#bbb;max-width:400px;margin:0 auto">No daily task completions found for the selected period. Employees need to complete SOP daily tasks for compliance data to appear here.</p></div>';
+    }
+
+    dataDiv.innerHTML = html;
+  } catch(e) {
+    dataDiv.innerHTML = '<div class="card"><p style="color:red">Error loading compliance data: '+e.message+'</p></div>';
+  }
 }
 
 async function renderSettings(c) {

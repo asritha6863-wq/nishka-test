@@ -72,6 +72,19 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Admin Portal: Store Ranking page has date filter dropdown (All Time, This Week, This Month, This Quarter, This Year, Custom Range)
 - [x] Admin Portal: Completed Reviews page has same date filter dropdown
 
+### Daily Task Compliance Dashboard (Completed 2026-03-26)
+- [x] Backend: GET /api/reports/task-compliance with start_date, end_date, branch_id params
+- [x] Aggregates on_time/late/missed per employee and branch based on time window configuration
+- [x] Admin Portal: "Task Compliance" nav item with full dashboard UI
+- [x] Summary cards (Overall On-Time Rate, Employees Tracked, On Time, Late, Missed)
+- [x] Branch heatmap with color-coded compliance levels and progress bars
+- [x] Employee compliance table sorted by worst compliance first
+- [x] Period filters (7/14/30/90 days, custom range) + branch filter
+- [x] Empty state when no daily completions exist yet
+
+### Bug Fix: Branches tile in HR Hub (Fixed 2026-03-26)
+- [x] Clicking "Branches" stat tile now navigates to /hr/branches instead of departments tab
+
 ### Mobile App Features
 - [x] Profile with full designation, department, branch
 - [x] Employee Feedback -> COO 007
