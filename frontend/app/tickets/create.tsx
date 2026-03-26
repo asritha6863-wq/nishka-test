@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
@@ -368,9 +369,7 @@ export default function CreateTicketPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={goBack} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton onPress={goBack} />
         <Text style={styles.headerTitle}>
           {step === 1 ? 'Select Category' : step === 2 ? 'Select Issue Type' : 'Ticket Details'}
         </Text>

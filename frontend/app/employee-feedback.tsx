@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, ScrollView, TouchableOpacity, Alert, StyleSheet, SafeAreaView } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
+import { BackButton } from '../components/BackButton';
 import { useAuthStore } from '../store/authStore';
 import api from '../services/api';
 
@@ -70,9 +71,7 @@ export default function EmployeeFeedback() {
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scroll}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Text style={{ fontSize: 18, color: Colors.primary }}>{'< Back'}</Text>
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.title}>Employee Feedback</Text>
           <Text style={styles.subtitle}>Your feedback will be sent directly to COO</Text>
         </View>

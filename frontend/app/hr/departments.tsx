@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useNavigation } from 'expo-router';
 
 import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 import { departmentsAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
@@ -152,7 +153,7 @@ export default function DepartmentsScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        
           <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Departments</Text>

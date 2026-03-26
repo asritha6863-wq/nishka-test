@@ -15,6 +15,7 @@ import { useRouter, useFocusEffect, useNavigation } from 'expo-router';
 import { formAPI, api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 
 export default function FormsList() {
   const router = useRouter();
@@ -167,9 +168,7 @@ export default function FormsList() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={handleBack} style={styles.backButton} data-testid="back-button">
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton onPress={handleBack} />
         <Text style={styles.headerTitle}>All Forms</Text>
       </View>
 

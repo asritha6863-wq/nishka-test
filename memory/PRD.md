@@ -25,58 +25,37 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### Security & Admin
 - [x] Pure bcrypt password hashing
 - [x] 3-strike configurable account lockout
-- [x] Admin privilege via `is_admin` boolean flag
 - [x] Audit trails for login, admin changes
-- [x] Real-time security alerts for failed logins
 - [x] Emergency reset + data migration endpoints
+- [x] General Settings (saveable: company name, currency, perf cap, rating scale)
+- [x] Password Management page (view all, search, reset)
 
 ### Permission System
 - [x] Per-user RBAC override (granular: per module, per action, per user)
-- [x] Searchable dropdown (inline combobox) in User Permission Control
-- [x] Quick actions: Grant Full, View Only, Reset to Defaults
+- [x] Inline searchable combobox in User Permission Control & Ticket Routing
 
 ### Ticket Routing & Escalation
 - [x] 3-level escalation per ticket category
 - [x] Inline searchable dropdown (combobox) for employee selection
-- [x] Inventory split into sub-categories: Gold, Diamond, General (separate routing each)
-- [x] Image compression (60% JPEG) for ticket attachments
+- [x] Inventory split: Gold, Diamond, General (separate routing each)
 
 ### Employee Profile Edit
-- [x] Full profile edit in mobile app (`user-detail.tsx`) — all fields
-- [x] Full profile edit in admin portal (`portal.html`) — Basic, Personal, Employment, Documents, Emergency, Salary, Bank, Reporting
-- [x] DD/MM/YYYY date format with auto-conversion
-- [x] Backend date normalization safety net
+- [x] Full profile edit in mobile app — all fields with DD/MM/YYYY dates
+- [x] Full profile edit in admin portal — Basic, Personal, Employment, Documents, Emergency, Salary, Bank, Reporting (all sections)
 
-### Admin Portal Features
-- [x] General Settings (saveable: company name, currency, perf cap, rating scale)
-- [x] Password Management page (view all, search, reset)
+### Navigation & UX (Completed 2026-03-26)
+- [x] Uniform BackButton component used across all pages (arrow-back icon, consistent styling)
+- [x] Smart back navigation in HR Hub: sub-tab → Overview → Home (not jumping to Home directly)
+- [x] Updated 15+ pages to use the unified BackButton component
 - [x] Task Management module tile (Coming Soon)
-- [x] Removed image quality selector from ticket creation
 
 ### Mobile App Features
 - [x] Profile with full designation, department, branch
 - [x] Employee Feedback -> COO 007
-- [x] Change Password page
-- [x] FAQ page (5 categories)
-- [x] Team tab showing role-based team members
-
-## Password Policy
-- **Pre-production**: All employees use password `1`
-- **Production**: Default password = Date of Birth, force change on first login
-- **Admin**: Can view and reset all passwords via Password Management page
+- [x] Change Password, FAQ pages
 
 ## Ticket Categories (11 total)
-1. IT & Hardware
-2. Store Operations
-3. Maintenance
-4. **Inventory - Gold** (new)
-5. **Inventory - Diamond** (new)
-6. **Inventory - General** (new)
-7. HR & Admin
-8. Finance
-9. Marketing
-10. Investment Support
-11. General
+IT & Hardware, Store Operations, Maintenance, Inventory-Gold, Inventory-Diamond, Inventory-General, HR & Admin, Finance, Marketing, Investment Support, General
 
 ## Test Credentials
 - superadmin / 1
@@ -95,7 +74,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### P3
 - [ ] UAE Timezone (GMT+4) display fix
 - [ ] Incident Reporting System
-- [ ] Task Management Module (frontend tile exists, Coming Soon)
+- [ ] Task Management Module (Coming Soon tile)
 
 ### Refactoring
 - [ ] portal.html modularization (3000+ lines)

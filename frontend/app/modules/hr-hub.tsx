@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -216,13 +217,22 @@ export default function HRHubPage() {
     }
   };
 
+  const initialTab = getInitialTab(user?.role || 'employee');
+  
+  const handleBack = () => {
+    // If on a sub-tab, go back to the initial/overview tab first
+    if (activeTab !== initialTab) {
+      setActiveTab(initialTab);
+    } else {
+      router.back();
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton onPress={handleBack} />
         <Text style={styles.headerTitle}>HR & Team</Text>
         {getHeaderButton()}
       </View>

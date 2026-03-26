@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formAPI, branchAPI, scoresAPI, api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -396,9 +397,7 @@ export default function ScoreDashboard() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Form Scores</Text>
         <View style={{ width: 40 }} />
       </View>

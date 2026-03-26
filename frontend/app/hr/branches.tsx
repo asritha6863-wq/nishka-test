@@ -17,6 +17,7 @@ import Colors from '../../constants/Colors';
 import { branchAPI, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from '../../components/BackButton';
 
 // Custom Select component for web compatibility
 const WebSelect: React.FC<{
@@ -254,9 +255,7 @@ export default function BranchesScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>Branch Management</Text>
           <View style={{ width: 40 }} />
         </View>

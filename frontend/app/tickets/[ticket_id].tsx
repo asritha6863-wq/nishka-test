@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { ticketAPI, api } from '../../services/api';
 
@@ -510,9 +511,7 @@ export default function TicketDetailPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-btn">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle} numberOfLines={1}>{ticket.ticket_id}</Text>
         <TouchableOpacity 
           style={styles.commentButton} 

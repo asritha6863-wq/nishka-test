@@ -48,9 +48,7 @@ export default function ChangePassword() {
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scroll}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Text style={{ fontSize: 18, color: Colors.primary }}>{'< Back'}</Text>
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.title}>Change Password</Text>
           <Text style={styles.subtitle}>Update your account password</Text>
         </View>

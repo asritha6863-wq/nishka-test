@@ -51,9 +51,7 @@ export default function FAQScreen() {
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scroll}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Text style={{ fontSize: 18, color: Colors.primary }}>{'< Back'}</Text>
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.title}>FAQ</Text>
           <Text style={styles.subtitle}>Frequently Asked Questions</Text>
         </View>

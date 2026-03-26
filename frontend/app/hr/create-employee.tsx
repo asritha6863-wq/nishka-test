@@ -17,6 +17,7 @@ import { Picker } from '@react-native-picker/picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
@@ -1267,9 +1268,7 @@ export default function CreateEmployeePage() {
     <SafeAreaView style={styles.container} data-testid="create-employee-page">
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-btn">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Add New Employee</Text>
         <View style={{ width: 40 }} />
       </View>

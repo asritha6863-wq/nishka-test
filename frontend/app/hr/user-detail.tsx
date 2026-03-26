@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 import { SearchableDropdown } from '../../components/SearchableDropdown';
 
 interface UserDetails {
@@ -239,9 +240,7 @@ export default function UserDetailPage() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>User Not Found</Text>
           <View style={{ width: 40 }} />
         </View>
@@ -257,9 +256,7 @@ export default function UserDetailPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Employee Profile</Text>
         {canEditUser && (
           <TouchableOpacity 
