@@ -216,8 +216,6 @@ export const targetAPI = {
 export const dashboardAPI = {
   getEmployeeDashboard: (employee_id: string) => 
     api.get(`/dashboard/employee/${employee_id}`),
-  getManagerDashboard: (manager_id: string) =>
-    api.get(`/dashboard/manager/${manager_id}`),
   getHRDashboard: () => api.get('/dashboard/hr'),
 };
 
@@ -374,7 +372,6 @@ export const sopAPI = {
   getAssignmentMatrix: () => api.get('/sops/assignment-matrix'),
   updateAssignments: (sopCode: string, assignments: any) => 
     api.put(`/sops/${sopCode}/assignments`, assignments),
-  bulkAssign: (data: any) => api.post('/sops/bulk-assign', data),
   getForEmployee: (employeeId: string) => api.get(`/sops/for-employee/${employeeId}`),
 };
 
@@ -424,8 +421,6 @@ export const ticketAPI = {
     api.post(`/tickets/${ticketId}/start?engineer_id=${engineerId}`),
   resolve: (ticketId: string, engineerId: string, resolution: string, rootCause?: string) =>
     api.post(`/tickets/${ticketId}/resolve?engineer_id=${engineerId}`, { resolution, root_cause: rootCause }),
-  close: (ticketId: string, closedBy: string) =>
-    api.post(`/tickets/${ticketId}/close?closed_by=${closedBy}`),
   reopen: (ticketId: string, reopenedBy: string, reason: string) =>
     api.post(`/tickets/${ticketId}/reopen?reopened_by=${reopenedBy}`, { reason }),
   
