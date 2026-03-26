@@ -14,7 +14,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### Core Features
 - [x] Employee management (CRUD, import, bulk operations)
 - [x] Form builder for performance assessments
-- [x] Multi-level review workflow (Manager → Director → COO)
+- [x] Multi-level review workflow (Manager -> Director -> COO)
 - [x] Role-based dashboards and module permissions
 - [x] Branch and department management
 - [x] SOP management with approval workflows
@@ -30,31 +30,41 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Real-time security alerts for failed logins
 - [x] Emergency reset endpoint for production recovery
 
+### Permission System (NEW - March 2026)
+- [x] Per-user RBAC override system (granular: per module, per action, per user)
+- [x] Priority chain: SuperAdmin > Per-user override > is_admin flag > Role defaults
+- [x] User Permission Control page in admin portal with full checkbox matrix
+- [x] Quick actions: Grant Full Access, Set View Only, Reset to Defaults
+- [x] 16 modules x 8 actions (view, add, update, delete, export, approve, publish, assign)
+- [x] Audit logging for all permission changes
+
 ### Recent Changes (March 2026)
-- [x] Fixed HR Hub Overview stat mismatch (26 → 113 employees)
+- [x] Fixed HR Hub Overview stat mismatch (26 -> 113 employees)
 - [x] Removed Document Expiry Alerts from Home page (kept in HR Hub & Team)
-- [x] Added Emergency Reset endpoint with data migration support
+- [x] Emergency Reset + Data Migration endpoints
 - [x] Profile page shows full designation, department, branch
 - [x] Employee Feedback system routed to COO 007
 - [x] Change Password page in mobile app
 - [x] FAQ page with Nishka-specific content (5 categories)
 - [x] Admin Password Reset from portal (Reset Pwd button per employee)
 - [x] Edit Employee modal includes Role dropdown
-- [x] Ticketing Dashboard in admin portal (stats, by-department, all tickets)
+- [x] Ticketing Dashboard in admin portal
 - [x] Team tab shows actual team members (role-based filtering)
 - [x] Added staff & md role tab configurations
-- [x] Fixed blank pages bug (Employee Feedback, Change Password, FAQ) — wrong auth import
-- [x] Data migration endpoint for Render production sync
+- [x] Fixed blank pages bug (wrong auth import)
+- [x] Per-user granular permission control system
 
 ## Key API Endpoints
 - POST /api/login - Auth with lockout
-- POST /api/feedback - Employee feedback → COO 007
+- POST /api/feedback - Employee feedback -> COO 007
 - GET /api/feedback?employee_id=007 - Retrieve feedback
 - POST /api/admin-reset-password - Admin resets any user's password
 - POST /api/emergency-reset - Emergency unlock + password reset
 - POST /api/migrate-data - Full database migration
-- PUT /api/users/{id}/toggle-admin - Grant/revoke admin
-- GET /api/dashboard/hr - HR stats (dynamic role counting)
+- GET /api/user-rbac/{employee_id} - Get per-user permissions
+- PUT /api/user-rbac/{employee_id} - Set per-user permissions
+- DELETE /api/user-rbac/{employee_id} - Reset to role defaults
+- GET /api/user-rbac-list - Get all users with custom permissions
 
 ## Test Credentials
 - superadmin / 1
@@ -72,5 +82,5 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [ ] Incident Reporting System
 
 ### Refactoring
-- [ ] portal.html modularization (2700+ lines)
+- [ ] portal.html modularization (2800+ lines)
 - [ ] Consolidate legacy models/ directory

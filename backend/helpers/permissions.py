@@ -217,7 +217,8 @@ DEFAULT_MODULE_PERMISSIONS = {
 
 
 async def verify_permission(employee_id: str, module: str, action: str) -> bool:
-    """Check if an employee has permission to perform an action on a module"""
+    """Check if an employee has permission to perform an action on a module.
+    Priority: SuperAdmin > is_admin flag > Per-user RBAC override > Role-based RBAC"""
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return False
@@ -228,7 +229,18 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     if role == "superadmin":
         return True
     
-    # Check saved permissions first
+    # Check per-user RBAC override first (highest priority after superadmin)
+    user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
+    if user_override and "permissions" in user_override:
+        module_perms = user_override["permissions"].get(module, None)
+        if module_perms is not None:
+            return action in module_perms
+    
+    # If user has is_admin flag, grant full access (backwards compat)
+    if user.get("is_admin"):
+        return True
+    
+    # Check saved role-based permissions
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
         module_perms = saved["permissions"].get(module, [])
@@ -248,6 +260,17 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
     role = user.get("role", "employee")
     
     if role == "superadmin":
+        return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+    
+    # Check per-user RBAC override first
+    user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
+    if user_override and "permissions" in user_override:
+        module_perms = user_override["permissions"].get(module, None)
+        if module_perms is not None:
+            return module_perms
+    
+    # If user has is_admin flag, grant full access
+    if user.get("is_admin"):
         return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
     
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})

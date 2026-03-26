@@ -72,6 +72,87 @@ async def delete_employee_permissions(employee_id: str):
     await db.employee_module_overrides.delete_one({"employee_id": employee_id})
     return {"message": f"Overrides removed for {employee_id}, reverted to role defaults"}
 
+class UserRbacOverride(BaseModel):
+    permissions: Dict[str, List[str]]
+
+@router.get("/user-rbac/{employee_id}")
+async def get_user_rbac(employee_id: str):
+    """Get per-user RBAC permission overrides (action-level: view, add, update, delete, etc.)"""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1, "is_admin": 1, "designation": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    role = user.get("role", "employee")
+    override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
+    
+    # Get role defaults
+    role_defaults = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    
+    # Merge: override takes priority
+    effective = {}
+    all_modules = set(list(role_defaults.keys()) + list(DEFAULT_RBAC_PERMISSIONS.get("superadmin", {}).keys()))
+    for mod in all_modules:
+        if override and "permissions" in override and mod in override["permissions"]:
+            effective[mod] = override["permissions"][mod]
+        else:
+            effective[mod] = role_defaults.get(mod, [])
+    
+    return {
+        "employee_id": employee_id,
+        "name": user.get("name"),
+        "role": role,
+        "designation": user.get("designation"),
+        "is_admin": user.get("is_admin", False),
+        "has_override": override is not None and "permissions" in (override or {}),
+        "role_defaults": role_defaults,
+        "effective_permissions": effective,
+        "override_permissions": override.get("permissions", {}) if override else {}
+    }
+
+@router.put("/user-rbac/{employee_id}")
+async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_by: str = "superadmin"):
+    """Set per-user RBAC permission overrides (action-level control per module)"""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.get("role") == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be overridden")
+    
+    await db.user_rbac_overrides.update_one(
+        {"employee_id": employee_id},
+        {"$set": {
+            "employee_id": employee_id,
+            "permissions": update.permissions,
+            "updated_by": updated_by,
+            "updated_at": datetime.utcnow().isoformat()
+        }},
+        upsert=True
+    )
+    
+    await db.audit_log.insert_one({
+        "employee_id": updated_by,
+        "action": "rbac_override_updated",
+        "details": f"Updated RBAC overrides for {employee_id}",
+        "target_employee": employee_id,
+        "timestamp": datetime.utcnow().isoformat()
+    })
+    
+    return {"message": f"RBAC overrides saved for {employee_id}", "employee_id": employee_id}
+
+@router.delete("/user-rbac/{employee_id}")
+async def delete_user_rbac(employee_id: str):
+    """Remove per-user RBAC overrides, revert to role defaults"""
+    await db.user_rbac_overrides.delete_one({"employee_id": employee_id})
+    return {"message": f"RBAC overrides removed for {employee_id}, reverted to role defaults"}
+
+@router.get("/user-rbac-list")
+async def get_all_user_rbac():
+    """Get all users who have RBAC overrides"""
+    overrides = await db.user_rbac_overrides.find({}, {"_id": 0}).to_list(500)
+    return overrides
+
+
+
 @router.get("/module-permissions")
 async def get_all_module_permissions():
     """Get module permissions for all roles (HR/COO/SuperAdmin only)"""
