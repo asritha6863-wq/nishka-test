@@ -81,11 +81,43 @@ TICKET_CATEGORIES = {
             {"code": "MNT999", "name": "Other maintenance issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
-    "inventory": {
-        "name": "Inventory",
+    "inventory_gold": {
+        "name": "Inventory - Gold",
+        "icon": "cube-outline",
+        "color": "#FFB300",
+        "description": "Gold stock, transfers, weight discrepancy, purity issues",
+        "routes_to": "inventory",
+        "types": [
+            {"code": "INVG001", "name": "Gold stock correction", "priority": "high", "sla_hours": 6},
+            {"code": "INVG002", "name": "Gold weight discrepancy", "priority": "critical", "sla_hours": 2},
+            {"code": "INVG003", "name": "Gold transfer mismatch", "priority": "high", "sla_hours": 6},
+            {"code": "INVG004", "name": "Gold purity issue", "priority": "critical", "sla_hours": 2},
+            {"code": "INVG005", "name": "Gold tagging/Barcode issue", "priority": "medium", "sla_hours": 24},
+            {"code": "INVG006", "name": "Gold replenishment request", "priority": "medium", "sla_hours": 24},
+            {"code": "INVG999", "name": "Other gold inventory issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "inventory_diamond": {
+        "name": "Inventory - Diamond",
+        "icon": "diamond-outline",
+        "color": "#00BCD4",
+        "description": "Diamond stock, certification, grading, transfer issues",
+        "routes_to": "inventory",
+        "types": [
+            {"code": "INVD001", "name": "Diamond stock correction", "priority": "high", "sla_hours": 6},
+            {"code": "INVD002", "name": "Diamond certification issue", "priority": "critical", "sla_hours": 2},
+            {"code": "INVD003", "name": "Diamond transfer mismatch", "priority": "high", "sla_hours": 6},
+            {"code": "INVD004", "name": "Diamond grading discrepancy", "priority": "critical", "sla_hours": 2},
+            {"code": "INVD005", "name": "Diamond tagging/Barcode issue", "priority": "medium", "sla_hours": 24},
+            {"code": "INVD006", "name": "Diamond replenishment request", "priority": "medium", "sla_hours": 24},
+            {"code": "INVD999", "name": "Other diamond inventory issue (specify)", "priority": "medium", "sla_hours": 24}
+        ]
+    },
+    "inventory_general": {
+        "name": "Inventory - General",
         "icon": "cube-outline",
         "color": "#FF9800",
-        "description": "Stock, Requirements, Transfer, Tagging issues",
+        "description": "General stock, requirements, tagging, weighing scale issues",
         "routes_to": "inventory",
         "types": [
             {"code": "INV001", "name": "Stock correction request", "priority": "medium", "sla_hours": 24},
@@ -199,7 +231,9 @@ TICKET_DEPARTMENT_ROUTING = {
     "it_hardware": "IT Department",
     "operations": "Operations Department",
     "maintenance": "Maintenance Department",
-    "inventory": "Inventory Department",
+    "inventory_gold": "Inventory Department",
+    "inventory_diamond": "Inventory Department",
+    "inventory_general": "Inventory Department",
     "hr_admin": "HR Department",
     "finance": "Finance Department",
     "marketing": "Marketing Department",
