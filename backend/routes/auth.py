@@ -267,6 +267,41 @@ async def change_password(request: PasswordChangeRequest):
     }
 
 
+class AdminPasswordReset(BaseModel):
+    employee_id: str
+    new_password: str
+    requested_by: str
+
+@router.post("/admin-reset-password")
+async def admin_reset_password(req: AdminPasswordReset, request: Request):
+    """Admin endpoint to reset any user's password."""
+    # Verify requester is admin
+    requester = await db.users.find_one({"employee_id": req.requested_by})
+    if not requester or not requester.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only admins can reset passwords")
+    
+    user = await db.users.find_one({"employee_id": req.employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    hashed = hash_password(req.new_password)
+    await db.users.update_one(
+        {"employee_id": req.employee_id},
+        {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
+    )
+    
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    await log_audit(
+        employee_id=req.requested_by,
+        action="password_reset",
+        details=f"Admin reset password for {req.employee_id}",
+        ip_address=real_ip
+    )
+    
+    return {"success": True, "message": f"Password for {req.employee_id} has been reset"}
+
+
+
 
 class EmergencyResetRequest(BaseModel):
     secret_key: str
@@ -381,3 +416,49 @@ async def migrate_data(req: EmergencyResetRequest, request: Request):
         "message": "Data migration complete",
         "migrated": results
     }
+
+
+class FeedbackRequest(BaseModel):
+    from_employee_id: str
+    from_name: str = ""
+    to_employee_id: str = "007"
+    subject: str
+    message: str
+    category: str = "general"
+
+@router.post("/feedback")
+async def submit_feedback(req: FeedbackRequest, request: Request):
+    """Submit employee feedback - routed to COO 007."""
+    feedback = {
+        "feedback_id": str(uuid.uuid4())[:8],
+        "from_employee_id": req.from_employee_id,
+        "from_name": req.from_name,
+        "to_employee_id": req.to_employee_id,
+        "subject": req.subject,
+        "message": req.message,
+        "category": req.category,
+        "status": "new",
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    await db.feedback.insert_one(feedback)
+    
+    # Also create a notification for COO 007
+    await db.notifications.insert_one({
+        "employee_id": "007",
+        "type": "feedback",
+        "title": f"New Feedback from {req.from_name}",
+        "message": req.subject,
+        "is_read": False,
+        "created_at": datetime.utcnow().isoformat(),
+    })
+    
+    return {"success": True, "message": "Feedback submitted successfully"}
+
+@router.get("/feedback")
+async def get_feedback(employee_id: str = "007"):
+    """Get all feedback for an employee (default COO 007)."""
+    feedbacks = await db.feedback.find(
+        {"to_employee_id": employee_id},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(500)
+    return feedbacks

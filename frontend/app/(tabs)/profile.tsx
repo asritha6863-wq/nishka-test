@@ -42,7 +42,7 @@ export default function Profile() {
           <Text style={styles.userName}>{user?.name}</Text>
           <Text style={styles.userEmail}>{user?.email}</Text>
           <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>{user?.role?.toUpperCase()}</Text>
+            <Text style={styles.roleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
           </View>
         </View>
 
@@ -59,9 +59,19 @@ export default function Profile() {
               </View>
             </View>
 
+            {user?.designation && (
+              <View style={styles.infoRow}>
+                <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+                <View style={styles.infoContent}>
+                  <Text style={styles.infoLabel}>Designation</Text>
+                  <Text style={styles.infoValue}>{user.designation}</Text>
+                </View>
+              </View>
+            )}
+
             {user?.department && (
               <View style={styles.infoRow}>
-                <Text style={{ fontSize: 20, color: Colors.primary }}>🏢</Text>
+                <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
                 <View style={styles.infoContent}>
                   <Text style={styles.infoLabel}>Department</Text>
                   <Text style={styles.infoValue}>{user.department}</Text>
@@ -69,13 +79,56 @@ export default function Profile() {
               </View>
             )}
 
+            {user?.branch_id && (
+              <View style={styles.infoRow}>
+                <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+                <View style={styles.infoContent}>
+                  <Text style={styles.infoLabel}>Branch</Text>
+                  <Text style={styles.infoValue}>{user.branch_id}</Text>
+                </View>
+              </View>
+            )}
+
             <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-              <Text style={{ fontSize: 20, color: Colors.primary }}>📧</Text>
+              <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Email</Text>
-                <Text style={styles.infoValue}>{user?.email}</Text>
+                <Text style={styles.infoValue}>{user?.email || 'Not set'}</Text>
               </View>
             </View>
+          </View>
+        </View>
+
+        {/* Quick Actions */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Quick Actions</Text>
+          <View style={styles.infoCard}>
+            <TouchableOpacity 
+              style={styles.menuItem}
+              onPress={() => router.push('/employee-feedback')}
+            >
+              <Text style={{ fontSize: 20, color: Colors.primary }}>*</Text>
+              <Text style={styles.menuItemText}>Employee Feedback</Text>
+              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>></Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={styles.menuItem}
+              onPress={() => router.push('/change-password')}
+            >
+              <Text style={{ fontSize: 20, color: Colors.primary }}>*</Text>
+              <Text style={styles.menuItemText}>Change Password</Text>
+              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>></Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={[styles.menuItem, { borderBottomWidth: 0 }]}
+              onPress={() => router.push('/faq')}
+            >
+              <Text style={{ fontSize: 20, color: Colors.primary }}>*</Text>
+              <Text style={styles.menuItemText}>FAQ</Text>
+              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>></Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -253,6 +306,20 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     color: Colors.white,
+    marginLeft: 12,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  menuItemText: {
+    flex: 1,
+    fontSize: 16,
+    color: Colors.textPrimary,
+    fontWeight: '500',
     marginLeft: 12,
   },
 });

@@ -153,6 +153,9 @@ export default function RootLayout() {
         <Stack.Screen name="modules/forms-hub" />
         <Stack.Screen name="tickets/create" />
         <Stack.Screen name="tickets/[ticket_id]" />
+        <Stack.Screen name="employee-feedback" />
+        <Stack.Screen name="change-password" />
+        <Stack.Screen name="faq" />
       </Stack>
       
       {/* Employee ID + Timestamp Watermark (Web only) - Subtle scattered marks */}
