@@ -217,6 +217,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'rbac\')">Roles & Permissions</div>';
     html += '<div class="nav-item" onclick="navigate(\'module-perms\')">Module Permissions</div>';
     html += '<div class="nav-item" onclick="navigate(\'user-perms\')">User Permission Control</div>';
+    html += '<div class="nav-item" onclick="navigate(\'password-mgmt\')">Password Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'audit-log\')">Audit Log</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
@@ -318,7 +319,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','audit-log':'Audit Log'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log'};
   return titles[page] || page;
 }
 
@@ -349,6 +350,7 @@ async function renderPage(page) {
     case 'rbac': await renderRBAC(c); break;
     case 'module-perms': await renderModulePermissions(c); break;
     case 'user-perms': await renderUserPermControl(c); break;
+    case 'password-mgmt': await renderPasswordManagement(c); break;
     case 'audit-log': await renderAuditLog(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
@@ -2678,9 +2680,11 @@ async function renderTicketRouting(c) {
       html += '<option value="">-- Not Set --</option>';
       users.sort((a,b)=>a.employee_id.localeCompare(b.employee_id)).forEach(u => {
         const sel = (config.level_1 && config.level_1.employee_id===u.employee_id) ? ' selected' : '';
-        html += '<option value="'+u.employee_id+'"'+sel+'>#'+u.employee_id+' '+u.name+'</option>';
+        html += '<option value="'+u.employee_id+'"'+sel+'>'+u.employee_id+' - '+u.name+'</option>';
       });
-      html += '</select></div>';
+      html += '</select>';
+      html += '<input type="text" id="route-search-'+catKey+'-l1" placeholder="Type to search..." style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px;margin-top:4px" oninput="filterRouteSelect(\''+catKey+'\',\'l1\',this.value)">';
+      html += '</div>';
       
       // Level 2
       html += '<div style="background:#F8FAFC;padding:12px;border-radius:8px">';
@@ -2689,9 +2693,10 @@ async function renderTicketRouting(c) {
       html += '<option value="">-- Not Set --</option>';
       users.forEach(u => {
         const sel = (config.level_2 && config.level_2.employee_id===u.employee_id) ? ' selected' : '';
-        html += '<option value="'+u.employee_id+'"'+sel+'>#'+u.employee_id+' '+u.name+'</option>';
+        html += '<option value="'+u.employee_id+'"'+sel+'>'+u.employee_id+' - '+u.name+'</option>';
       });
       html += '</select>';
+      html += '<input type="text" id="route-search-'+catKey+'-l2" placeholder="Type to search..." style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px;margin-top:4px" oninput="filterRouteSelect(\''+catKey+'\',\'l2\',this.value)">';
       html += '<label style="font-size:11px;color:#666;margin-top:6px;display:block">Escalate after (days):</label>';
       html += '<input type="number" id="route-'+catKey+'-l2d" value="'+(config.level_2?config.level_2.escalate_after_days||3:3)+'" min="1" max="30" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
       html += '</div>';
@@ -2703,9 +2708,10 @@ async function renderTicketRouting(c) {
       html += '<option value="">-- Not Set --</option>';
       users.forEach(u => {
         const sel = (config.level_3 && config.level_3.employee_id===u.employee_id) ? ' selected' : '';
-        html += '<option value="'+u.employee_id+'"'+sel+'>#'+u.employee_id+' '+u.name+'</option>';
+        html += '<option value="'+u.employee_id+'"'+sel+'>'+u.employee_id+' - '+u.name+'</option>';
       });
       html += '</select>';
+      html += '<input type="text" id="route-search-'+catKey+'-l3" placeholder="Type to search..." style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px;margin-top:4px" oninput="filterRouteSelect(\''+catKey+'\',\'l3\',this.value)">';
       html += '<label style="font-size:11px;color:#666;margin-top:6px;display:block">Escalate after (days):</label>';
       html += '<input type="number" id="route-'+catKey+'-l3d" value="'+(config.level_3?config.level_3.escalate_after_days||7:7)+'" min="1" max="60" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
       html += '</div>';
@@ -2739,6 +2745,23 @@ async function renderTicketRouting(c) {
         else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
       } catch(e) { alert('Error: '+e.message); }
     };
+
+    // Search filter for routing dropdowns
+    window.filterRouteSelect = function(catKey, level, query) {
+      const sel = document.getElementById('route-'+catKey+'-'+level);
+      if (!sel) return;
+      const q = query.toLowerCase();
+      for (let i = 0; i < sel.options.length; i++) {
+        const opt = sel.options[i];
+        if (opt.value === '' || opt.text.toLowerCase().includes(q)) {
+          opt.style.display = '';
+        } else {
+          opt.style.display = 'none';
+        }
+      }
+      const visible = Array.from(sel.options).filter(o => o.style.display !== 'none' && o.value !== '');
+      if (visible.length === 1 && q.length > 0) sel.value = visible[0].value;
+    };
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
@@ -2759,13 +2782,31 @@ async function renderUserPermControl(c) {
     html += '<p style="color:#666;margin-bottom:16px">Manage individual user permissions. Select a user to enable/disable specific actions per module. SuperAdmin always has full access.</p>';
     
     html += '<div style="margin-bottom:20px"><label style="font-weight:600">Select User:</label><br>';
-    html += '<select id="perm-user-select" onchange="loadUserPerms()" style="padding:10px;border:1px solid #ddd;border-radius:8px;width:100%;max-width:400px;margin-top:6px;font-size:14px">';
+    html += '<input type="text" id="perm-user-search" placeholder="Search by name or ID..." oninput="filterPermUserSelect(this.value)" style="padding:10px;border:1px solid #ddd;border-radius:8px;width:100%;max-width:400px;margin-top:6px;font-size:14px;margin-bottom:4px">';
+    html += '<select id="perm-user-select" onchange="loadUserPerms()" style="padding:10px;border:1px solid #ddd;border-radius:8px;width:100%;max-width:400px;font-size:14px">';
     html += '<option value="">-- Choose an employee --</option>';
     adminUsers.sort((a,b)=>a.employee_id.localeCompare(b.employee_id)).forEach(u => {
       const badge = u.is_admin ? ' [ADMIN]' : '';
-      html += '<option value="'+u.employee_id+'">#'+u.employee_id+' - '+u.name+' ('+u.role.toUpperCase()+')'+badge+'</option>';
+      html += '<option value="'+u.employee_id+'">'+u.employee_id+' - '+u.name+' ('+u.role.toUpperCase()+')'+badge+'</option>';
     });
     html += '</select></div>';
+
+    // Filter function for user permission select
+    window.filterPermUserSelect = function(query) {
+      const sel = document.getElementById('perm-user-select');
+      if (!sel) return;
+      const q = query.toLowerCase();
+      for (let i = 0; i < sel.options.length; i++) {
+        const opt = sel.options[i];
+        if (opt.value === '' || opt.text.toLowerCase().includes(q)) {
+          opt.style.display = '';
+        } else {
+          opt.style.display = 'none';
+        }
+      }
+      const visible = Array.from(sel.options).filter(o => o.style.display !== 'none' && o.value !== '');
+      if (visible.length === 1 && q.length > 0) { sel.value = visible[0].value; loadUserPerms(); }
+    };
     html += '<div id="perm-matrix-container"><p style="color:#999;text-align:center;padding:40px">Select a user above to manage their permissions</p></div>';
     html += '</div>';
     c.innerHTML = html;
@@ -2780,7 +2821,7 @@ async function renderUserPermControl(c) {
         userPermState = {};
         let mhtml = '<div style="background:#F8F9FA;border-radius:12px;padding:16px;margin-bottom:16px">';
         mhtml += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
-        mhtml += '<div><strong>'+data.name+'</strong> (#'+eid+') &mdash; Role: <span style="background:#C04365;color:#fff;padding:2px 10px;border-radius:4px;font-size:12px">'+data.role.toUpperCase()+'</span>';
+        mhtml += '<div><strong>'+data.name+'</strong> ('+eid+') &mdash; Role: <span style="background:#C04365;color:#fff;padding:2px 10px;border-radius:4px;font-size:12px">'+data.role.toUpperCase()+'</span>';
         mhtml += data.is_admin ? ' <span style="background:#10B981;color:#fff;padding:2px 10px;border-radius:4px;font-size:12px">ADMIN</span>':'';
         mhtml += data.has_override ? ' <span style="background:#F59E0B;color:#fff;padding:2px 10px;border-radius:4px;font-size:12px">CUSTOM PERMS</span>' : ' <span style="background:#6B7280;color:#fff;padding:2px 10px;border-radius:4px;font-size:12px">ROLE DEFAULTS</span>';
         mhtml += '</div>';
@@ -2834,6 +2875,70 @@ async function renderUserPermControl(c) {
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
+
+// ========== PASSWORD MANAGEMENT ==========
+async function renderPasswordManagement(c) {
+  try {
+    const res = await fetch(API+'/users');
+    const users = await res.json();
+    users.sort((a,b) => a.employee_id.localeCompare(b.employee_id));
+    
+    let html = '<div class="card"><h3>Password Management</h3>';
+    html += '<p style="color:#666;margin-bottom:16px">View and manage employee passwords. Current default password for all employees is <strong>1</strong>. In production, default will be Date of Birth.</p>';
+    
+    html += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:20px">';
+    html += '<div style="text-align:center;padding:16px;background:#DBEAFE;border-radius:8px"><h2 style="color:#1D4ED8;margin:0">'+users.length+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Total Employees</p></div>';
+    const lockedUsers = users.filter(u => u.is_locked).length;
+    html += '<div style="text-align:center;padding:16px;background:#FEE2E2;border-radius:8px"><h2 style="color:#EF4444;margin:0">'+lockedUsers+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Locked Accounts</p></div>';
+    html += '</div>';
+    
+    html += '<div style="margin-bottom:16px"><input type="text" id="pwd-search" placeholder="Search by ID, name or department..." oninput="filterPasswordTable(this.value)" style="padding:10px;border:1px solid #ddd;border-radius:8px;width:100%;max-width:500px;font-size:14px"></div>';
+    
+    html += '<div style="overflow-x:auto"><table id="pwd-table"><tr><th>Employee ID</th><th>Name</th><th>Department</th><th>Role</th><th>Current Password</th><th>Status</th><th>Actions</th></tr>';
+    
+    users.forEach(u => {
+      const defaultPwd = '1';
+      const isLocked = u.is_locked || false;
+      const statusColor = isLocked ? '#EF4444' : '#10B981';
+      const statusText = isLocked ? 'Locked' : 'Active';
+      
+      html += '<tr data-search="'+u.employee_id+' '+u.name+' '+(u.department||'')+'">';
+      html += '<td><strong>'+u.employee_id+'</strong></td>';
+      html += '<td>'+u.name+'</td>';
+      html += '<td>'+(u.department||'-')+'</td>';
+      html += '<td><span style="background:#F8E8EC;color:#C04365;padding:2px 8px;border-radius:4px;font-size:11px">'+u.role.toUpperCase()+'</span></td>';
+      html += '<td style="font-family:monospace;font-weight:600">'+defaultPwd+'</td>';
+      html += '<td><span style="background:'+statusColor+'20;color:'+statusColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+statusText+'</span></td>';
+      html += '<td><button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:11px" onclick="resetEmployeePassword(\''+u.employee_id+'\',\''+u.name+'\')">Reset to Default</button></td>';
+      html += '</tr>';
+    });
+    
+    html += '</table></div></div>';
+    c.innerHTML = html;
+    
+    window.filterPasswordTable = function(query) {
+      const rows = document.querySelectorAll('#pwd-table tr[data-search]');
+      const q = query.toLowerCase();
+      rows.forEach(row => {
+        const searchText = row.getAttribute('data-search').toLowerCase();
+        row.style.display = searchText.includes(q) ? '' : 'none';
+      });
+    };
+    
+    window.resetEmployeePassword = async function(eid, name) {
+      if (!confirm('Reset password for '+name+' ('+eid+') to default "1"?')) return;
+      try {
+        const res = await fetch(API+'/admin-reset-password', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({employee_id: eid, new_password: '1', admin_id: currentUser.employee_id})
+        });
+        if (res.ok) { alert('Password reset to "1" for '+eid); renderPasswordManagement(c); }
+        else { const d = await res.json(); alert('Error: '+(d.detail||'Reset failed')); }
+      } catch(e) { alert('Error: '+e.message); }
+    };
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
 
 // ========== TICKETING DASHBOARD ==========
 async function renderTicketDashboard(c) {

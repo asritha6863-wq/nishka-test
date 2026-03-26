@@ -35,13 +35,27 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Priority: SuperAdmin > Per-user override > is_admin > Role defaults
 - [x] User Permission Control page in portal (16 modules x 8 actions)
 - [x] Quick actions: Grant Full, View Only, Reset to Defaults
+- [x] Search bar for filtering employees in User Permission Control
 
 ### Ticket Routing & Escalation
 - [x] 3-level escalation per ticket category (Level 1 immediate, Level 2/3 with timer)
 - [x] Admin portal UI to configure routing per category
+- [x] Search boxes on all employee dropdowns for easy filtering
 - [x] Auto-assignment on ticket creation based on routing settings
 - [x] Image compression (60% JPEG) for ticket attachments
-- [x] Escalation history tracking in ticket documents
+
+### Employee Profile Edit (Completed 2026-03-26)
+- [x] Full profile edit modal with ALL fields (basic, personal, employment, documents, emergency, reviewers)
+- [x] DD/MM/YYYY date format display in edit form
+- [x] Automatic date conversion: ISO <-> DD/MM/YYYY on load/save
+- [x] Backend date normalization safety net for DD/MM/YYYY input
+- [x] UserUpdate Pydantic model expanded with all profile fields
+
+### Admin Portal Improvements (Completed 2026-03-26)
+- [x] Removed `#` prefix from all employee ID displays in portal
+- [x] Added search/filter inputs on Ticket Routing employee dropdowns
+- [x] Added search input on User Permission Control dropdown
+- [x] New Password Management page (view all passwords, search, reset buttons)
 
 ### Mobile App Features
 - [x] Profile with full designation, department, branch
@@ -50,12 +64,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] FAQ page (5 categories)
 - [x] Team tab showing role-based team members
 
-### Employee Profile Edit (Completed 2026-03-26)
-- [x] Full profile edit modal with ALL fields (basic, personal, employment, documents, emergency, reviewers)
-- [x] DD/MM/YYYY date format display in edit form
-- [x] Automatic date conversion: ISO <-> DD/MM/YYYY on load/save
-- [x] Backend date normalization safety net for DD/MM/YYYY input
-- [x] UserUpdate Pydantic model expanded with all profile fields
+## Password Policy
+- **Pre-production**: All employees use password `1`
+- **Production**: Default password = Date of Birth, force change on first login
+- **Admin**: Can view and reset all passwords via Password Management page
 
 ## Key API Endpoints
 - POST /api/login - Auth with lockout
@@ -67,8 +79,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - POST /api/admin-reset-password - Admin password reset
 - POST /api/emergency-reset - Emergency unlock
 - POST /api/migrate-data - Full DB migration
-- PUT /api/users/{employee_id} - Update user (now accepts ALL profile fields)
-- GET /api/employees/{employee_id}/full - Full employee profile
+- PUT /api/users/{employee_id} - Update user (all profile fields)
 
 ## Test Credentials
 - superadmin / 1
@@ -89,4 +100,4 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [ ] Incident Reporting System
 
 ### Refactoring
-- [ ] portal.html modularization (2900+ lines)
+- [ ] portal.html modularization (3000+ lines)
