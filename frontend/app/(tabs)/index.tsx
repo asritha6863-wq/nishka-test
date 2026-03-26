@@ -141,6 +141,18 @@ const PLATFORM_MODULES = [
     comingSoon: true,
     priority: 9
   },
+  { 
+    key: 'task-management', 
+    icon: 'checkbox-outline', 
+    title: 'Task Management', 
+    description: 'Assign, track & manage tasks',
+    color: '#FF6F00', 
+    bgGradient: ['#FF6F00', '#FFB74D'],
+    route: null, 
+    roles: ['all'], 
+    comingSoon: true,
+    priority: 10
+  },
 ];
 
 // Legacy MODULES array for backward compatibility (if needed elsewhere)
