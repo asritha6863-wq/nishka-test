@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, ScrollView, TouchableOpacity, Alert, StyleSheet, SafeAreaView } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuthStore } from '../store/authStore';
 import api from '../services/api';
 
 export default function EmployeeFeedback() {
-  const { user } = useAuth();
+  const user = useAuthStore((state) => state.user);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [category, setCategory] = useState('general');

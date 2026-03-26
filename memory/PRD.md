@@ -37,10 +37,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Profile page shows full designation, department, branch
 - [x] Employee Feedback system routed to COO 007
 - [x] Change Password page in mobile app
-- [x] FAQ page with Nishka-specific content
-- [x] Admin Password Reset from portal (Reset Pwd button)
+- [x] FAQ page with Nishka-specific content (5 categories)
+- [x] Admin Password Reset from portal (Reset Pwd button per employee)
 - [x] Edit Employee modal includes Role dropdown
 - [x] Ticketing Dashboard in admin portal (stats, by-department, all tickets)
+- [x] Team tab shows actual team members (role-based filtering)
+- [x] Added staff & md role tab configurations
+- [x] Fixed blank pages bug (Employee Feedback, Change Password, FAQ) — wrong auth import
 - [x] Data migration endpoint for Render production sync
 
 ## Key API Endpoints

@@ -18,6 +18,16 @@ const getTabsForRole = (role: string) => {
       tabs: ['index', 'tasks', 'sops', 'incentives', 'profile'],
       labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
     },
+    // Staff: Home, Assignments, SOPs, Incentives, Profile
+    staff: {
+      tabs: ['index', 'tasks', 'sops', 'incentives', 'profile'],
+      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
+    },
+    // MD: Home, Analytics, Team, Admin, Profile
+    md: {
+      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+    },
     // Manager: Home, Assignments, SOPs, Team, Profile
     manager: {
       tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
