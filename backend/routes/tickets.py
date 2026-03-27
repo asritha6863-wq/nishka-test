@@ -462,11 +462,58 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     assigned_to = None
     assigned_to_name = None
     initial_status = "pending_approval"
+    pending_approval_by = None
+    pending_approval_by_name = None
     
-    if routing and routing.get("level_1") and routing["level_1"].get("employee_id"):
-        assigned_to = routing["level_1"]["employee_id"]
-        assigned_to_name = routing["level_1"].get("employee_name", "")
-        initial_status = "assigned"
+    creator_role = creator.get("role", "staff")
+    creator_branch = creator.get("branch_id", "")
+    
+    # Determine if approval is needed based on creator's role/location
+    needs_approval = False
+    
+    if creator_role in ["manager", "director", "hod", "coo", "md", "chairman", "superadmin", "hr"]:
+        # Senior roles skip approval — go directly to configured assignee
+        needs_approval = False
+    elif creator_branch and creator_branch != "HO":
+        # Store staff — need manager/director approval first
+        branch_info = await db.branches.find_one({"branch_id": creator_branch}, {"_id": 0})
+        if branch_info:
+            approver_id = branch_info.get("manager_id") or branch_info.get("director_id")
+            if approver_id:
+                approver = await db.users.find_one({"employee_id": approver_id}, {"_id": 0})
+                if approver:
+                    pending_approval_by = approver_id
+                    pending_approval_by_name = approver.get("name", approver_id)
+                    needs_approval = True
+    else:
+        # HO staff — need HOD (manager/director in same department at HO) approval
+        ho_dept = creator.get("department", "")
+        if ho_dept:
+            hod = await db.users.find_one({
+                "branch_id": "HO",
+                "department": ho_dept,
+                "role": {"$in": ["hod", "director", "manager"]},
+                "employee_id": {"$ne": created_by},
+                "is_active": {"$ne": False}
+            }, {"_id": 0})
+            if hod:
+                pending_approval_by = hod.get("employee_id")
+                pending_approval_by_name = hod.get("name", "")
+                needs_approval = True
+    
+    if needs_approval:
+        # Ticket needs approval before going to assignee
+        initial_status = "pending_approval"
+        assigned_to = None
+        assigned_to_name = None
+    else:
+        # No approval needed — assign directly to routing Level 1
+        if routing and routing.get("level_1") and routing["level_1"].get("employee_id"):
+            assigned_to = routing["level_1"]["employee_id"]
+            assigned_to_name = routing["level_1"].get("employee_name", "")
+            initial_status = "assigned"
+        else:
+            initial_status = "open"
     
     ticket_doc = {
         "ticket_id": ticket_number,
@@ -493,6 +540,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         # People
         "created_by": created_by,
         "created_by_name": creator.get("name", created_by),
+        "pending_approval_by": pending_approval_by,
+        "pending_approval_by_name": pending_approval_by_name,
         "approved_by": None,
         "approved_by_name": None,
         "approved_at": None,
@@ -637,7 +686,7 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
 
 @router.post("/tickets/{ticket_id}/approve")
 async def approve_ticket(ticket_id: str, approved_by: str = ""):
-    """Store Director approves the ticket"""
+    """Manager/Director/HOD approves the ticket, then auto-routes to configured assignee"""
     if not approved_by:
         raise HTTPException(status_code=400, detail="approved_by is required")
     
@@ -651,31 +700,52 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
     approver = await db.users.find_one({"employee_id": approved_by}, {"_id": 0})
     now = datetime.utcnow()
     
+    # After approval, auto-assign to configured routing Level 1 assignee
+    routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0})
+    assigned_to = None
+    assigned_to_name = None
+    new_status = "approved"
+    
+    if routing and routing.get("level_1") and routing["level_1"].get("employee_id"):
+        assigned_to = routing["level_1"]["employee_id"]
+        assigned_to_name = routing["level_1"].get("employee_name", "")
+        new_status = "assigned"
+    
+    update_fields = {
+        "status": new_status,
+        "approved_by": approved_by,
+        "approved_by_name": approver.get("name", approved_by) if approver else approved_by,
+        "approved_at": now,
+        "updated_at": now
+    }
+    
+    if assigned_to:
+        update_fields["assigned_to"] = assigned_to
+        update_fields["assigned_to_name"] = assigned_to_name
+        update_fields["assigned_by"] = "system"
+        update_fields["assigned_at"] = now
+        update_fields["escalation_level"] = 1
+        update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}]
+    
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
-        {"$set": {
-            "status": "approved",
-            "approved_by": approved_by,
-            "approved_by_name": approver.get("name", approved_by) if approver else approved_by,
-            "approved_at": now,
-            "updated_at": now
-        }}
+        {"$set": update_fields}
     )
     
-    # Log activity
+    # Log approval activity
     await db.ticket_activity.insert_one({
         "log_id": str(uuid.uuid4()),
         "ticket_id": ticket_id,
         "action": "approved",
         "old_value": "pending_approval",
-        "new_value": "approved",
+        "new_value": new_status,
         "performed_by": approved_by,
         "performed_by_name": approver.get("name", approved_by) if approver else approved_by,
-        "details": "Ticket approved",
+        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" and assigned to {assigned_to_name}" if assigned_to else ""),
         "created_at": now
     })
     
-    return {"success": True, "message": "Ticket approved"}
+    return {"success": True, "message": "Ticket approved" + (f" and assigned to {assigned_to_name}" if assigned_to else "")}
 
 @router.post("/tickets/{ticket_id}/reject")
 async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = ""):

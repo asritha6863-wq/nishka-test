@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
-import api from '../../services/api';
+import { api } from '../../services/api';
 
 interface TeamMember {
   employee_id: string;
@@ -37,8 +37,11 @@ export default function Team() {
       if (['superadmin', 'chairman', 'md', 'coo'].includes(myRole)) {
         // Senior leadership sees all employees
         filtered = allUsers.filter(u => u.employee_id !== myId);
-      } else if (['director', 'hod'].includes(myRole)) {
-        // Directors/HODs see their department
+      } else if (myRole === 'director') {
+        // Directors see their branch team (manager + all staff)
+        filtered = allUsers.filter(u => u.branch_id === myBranch && u.employee_id !== myId);
+      } else if (myRole === 'hod') {
+        // HODs see their department
         filtered = allUsers.filter(u => u.department === myDept && u.employee_id !== myId);
       } else if (myRole === 'manager') {
         // Managers see their branch team
