@@ -96,6 +96,18 @@ const PLATFORM_MODULES = [
     priority: 6
   },
   { 
+    key: 'attendance', 
+    icon: 'time-outline', 
+    title: 'Attendance & Leave', 
+    description: 'Track attendance & manage leave',
+    color: '#0288D1', 
+    bgGradient: ['#0288D1', '#4FC3F7'],
+    route: null, 
+    roles: ['all'], 
+    comingSoon: true,
+    priority: 6.2
+  },
+  { 
     key: 'branch-performance', 
     icon: 'analytics-outline', 
     title: 'Branch Performance', 
@@ -405,6 +417,7 @@ export default function Home() {
       'incentives': 'incentives',
       'attendance': 'attendance',
       'tasks': 'tasks',
+      'task-management': 'tasks',
       'tickets': 'tickets',
       'appraisals': 'appraisals',
       'quarterly': 'quarterly',

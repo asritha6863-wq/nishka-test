@@ -369,7 +369,9 @@ async def get_my_modules(employee_id: str):
         }
     
     # Start with role-based module permissions
-    permission = await db.module_permissions.find_one({"role": role})
+    # Staff role inherits from employee for module_permissions
+    lookup_role = "employee" if role == "staff" else role
+    permission = await db.module_permissions.find_one({"role": lookup_role})
     if permission:
         modules = dict(permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})))
     else:
@@ -446,26 +448,6 @@ async def get_my_modules(employee_id: str):
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") == False:
         modules["sales"] = False
-    
-    # ===== Data-driven Incentive/Sales visibility =====
-    # If there's an explicit user-level RBAC override for incentives, respect it.
-    # Otherwise, auto-show/hide based on whether the user has actual sales data.
-    has_explicit_incentive_override = False
-    if user_rbac and user_rbac.get("permissions"):
-        up = user_rbac["permissions"]
-        if "incentives" in up and len(up["incentives"]) > 0:
-            has_explicit_incentive_override = True
-        if "sales_dashboard" in up and len(up["sales_dashboard"]) > 0:
-            has_explicit_incentive_override = True
-    
-    if not has_explicit_incentive_override:
-        has_sales = await _check_has_sales_data(employee_id, role, user.get("branch_id"))
-        if not has_sales:
-            modules["incentives"] = False
-            modules["sales"] = False
-        else:
-            modules["incentives"] = True
-            modules["sales"] = True
     
     return {
         "employee_id": employee_id,
