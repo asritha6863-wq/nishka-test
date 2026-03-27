@@ -393,7 +393,7 @@ export default function UserDetailPage() {
 
               {/* Employment */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Employment</Text>
-              <SearchableDropdown label="Role" options={['staff','employee','manager','hod','director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase(), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
+              <SearchableDropdown label="Role" options={['employee','manager','hod','director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase(), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
               <SearchableDropdown label="Department" options={departments.map(d => ({label: d, value: d}))} selectedValue={editForm.department} onSelect={v => setEditForm({...editForm, department: v})} placeholder="-- Select --" testID="edit-dept" />
               <SearchableDropdown label="Branch / Location" options={branches.map(b => ({label: b.name, value: b.branch_id}))} selectedValue={editForm.branch_id} onSelect={v => setEditForm({...editForm, branch_id: v})} placeholder="-- Select --" testID="edit-branch" />
               <Text style={styles.editLabel}>Date of Joining (DD/MM/YYYY)</Text>

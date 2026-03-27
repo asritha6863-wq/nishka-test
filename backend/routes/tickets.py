@@ -465,7 +465,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     pending_approval_by = None
     pending_approval_by_name = None
     
-    creator_role = creator.get("role", "staff")
+    creator_role = creator.get("role", "employee")
     creator_branch = creator.get("branch_id", "")
     
     # Determine if approval is needed based on creator's role/location

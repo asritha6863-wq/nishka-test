@@ -427,7 +427,7 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   
-  const roles = ['all', 'staff', 'employee', 'manager', 'director', 'hr', 'coo', 'md', 'chairman'];
+  const roles = ['all', 'employee', 'manager', 'director', 'hr', 'coo', 'md', 'chairman'];
   
   const filteredEmployees = employees.filter(emp => {
     const matchesSearch = searchQuery === '' || 

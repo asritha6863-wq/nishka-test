@@ -375,9 +375,7 @@ async def get_my_modules(employee_id: str):
         }
     
     # Start with role-based module permissions
-    # Staff role inherits from employee for module_permissions
-    lookup_role = "employee" if role == "staff" else role
-    permission = await db.module_permissions.find_one({"role": lookup_role})
+    permission = await db.module_permissions.find_one({"role": role})
     if permission:
         modules = dict(permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})))
     else:

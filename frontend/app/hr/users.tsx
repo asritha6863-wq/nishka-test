@@ -878,7 +878,7 @@ export default function ManageUsers() {
               {/* Role */}
               <SearchableDropdown
                 label="Role"
-                options={['staff', 'employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(r => ({ label: r.toUpperCase(), value: r }))}
+                options={['employee', 'manager', 'hod', 'director', 'hr', 'coo', 'md', 'chairman', 'superadmin'].map(r => ({ label: r.toUpperCase(), value: r }))}
                 selectedValue={editForm.role}
                 onSelect={(val) => setEditForm({ ...editForm, role: val })}
                 testID="role-dropdown"

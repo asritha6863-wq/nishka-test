@@ -369,33 +369,10 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_assign": [],
         "task_all": [],
     },
-    # Staff role - same as employee
-    "staff": {
-        "helpdesk": ["view", "add"],
-        "helpdesk_my_tickets": ["view", "add"],
-        "helpdesk_pending": [],
-        "helpdesk_it_queue": [],
-        "helpdesk_all": [],
-        "sop": ["view"],
-        "sop_library": ["view"],
-        "sop_daily": ["view", "add"],
-        "sop_generate": [],
-        "sales_dashboard": ["view"],
-        "task_management": ["view"],
-        "task_my_tasks": ["view"],
-        "task_assign": [],
-        "task_all": [],
-    },
 }
 
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
-    "staff": {
-        "sales": False, "forms": False, "hr_team": False, "sop": True,
-        "incentives": False, "attendance": True, "tasks": True, "tickets": True,
-        "appraisals": False, "quarterly": False, "workflows": False, "reports": False,
-        "incidents": False, "branch-performance": False, "branches": False,
-    },
     "employee": {
         "sales": False, "forms": False, "hr_team": False, "sop": True,
         "incentives": False, "attendance": True, "tasks": True, "tickets": True,
