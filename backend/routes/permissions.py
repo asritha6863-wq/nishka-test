@@ -272,6 +272,7 @@ async def get_my_modules(employee_id: str):
             "sop": "sop",
             "helpdesk": "tickets",
             "appraisals": "appraisals",
+            "task_management": "tasks",
         }
         for rbac_key, module_key in rbac_to_module.items():
             if rbac_key in rbac_perms:

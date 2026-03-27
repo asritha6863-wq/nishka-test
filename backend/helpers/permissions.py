@@ -30,6 +30,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view", "add", "update", "delete"],
         "sales_dashboard": ["view"],
         "sales_reports": ["view", "export"],
+        "task_management": ["view", "add", "update", "delete", "assign"],
     },
     "hr": {
         "user_management": ["view", "add", "update"],
@@ -48,6 +49,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view"],
         "sales_dashboard": [],
         "sales_reports": [],
+        "task_management": ["view", "add", "update", "assign"],
     },
     "coo": {
         "user_management": ["view"],
@@ -66,6 +68,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view"],
         "sales_dashboard": ["view"],
         "sales_reports": ["view", "export"],
+        "task_management": ["view"],
     },
     "md": {
         "user_management": ["view"],
@@ -84,6 +87,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view"],
         "sales_dashboard": ["view"],
         "sales_reports": ["view", "export"],
+        "task_management": ["view"],
     },
     "chairman": {
         "user_management": ["view"],
@@ -102,6 +106,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view"],
         "sales_dashboard": ["view"],
         "sales_reports": ["view", "export"],
+        "task_management": ["view"],
     },
     "hod": {
         "user_management": ["view"],
@@ -119,6 +124,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view"],
         "sales_dashboard": ["view"],
         "sales_reports": ["view"],
+        "task_management": ["view", "add"],
     },
     "director": {
         "employees": ["view"],
@@ -131,6 +137,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop": ["view"],
         "sales_dashboard": ["view"],
         "sales_reports": ["view"],
+        "task_management": ["view", "add"],
     },
     "manager": {
         "employees": ["view"],
@@ -139,11 +146,13 @@ DEFAULT_RBAC_PERMISSIONS = {
         "helpdesk": ["view", "add"],
         "sop": ["view"],
         "sales_dashboard": ["view"],
+        "task_management": ["view", "add"],
     },
     "employee": {
         "helpdesk": ["view", "add"],
         "sop": ["view"],
         "sales_dashboard": ["view"],
+        "task_management": ["view"],
     },
 }
 

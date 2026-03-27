@@ -82,8 +82,12 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - [x] Period filters (7/14/30/90 days, custom range) + branch filter
 - [x] Empty state when no daily completions exist yet
 
-### Bug Fix: Branches tile in HR Hub (Fixed 2026-03-26)
-- [x] Clicking "Branches" stat tile now navigates to /hr/branches instead of departments tab
+### RBAC System Update (Completed 2026-03-27)
+- [x] Added `task_management` module to DEFAULT_RBAC_PERMISSIONS for ALL roles (superadmin through employee)
+- [x] Added `task_management` → `tasks` mapping in rbac_to_module (permissions.py)
+- [x] Updated all 3 allModules arrays in portal.html (User Permission Control, Roles & Permissions pages)
+- [x] Added moduleLabels entry: task_management → 'Task Management'
+- [x] Now any new frontend module must also be added to the backend RBAC system for proper permission control
 
 ### Mobile App Features
 - [x] Profile with full designation, department, branch

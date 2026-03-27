@@ -2730,6 +2730,7 @@ async function renderRBAC(c) {
     {key:'sop',label:'SOP'},
     {key:'sales_dashboard',label:'Sales Dashboard'},
     {key:'sales_reports',label:'Sales Reports'},
+    {key:'task_management',label:'Task Management'},
   ];
   const allActions = ['view','add','update','delete','publish'];
   const roles = ['superadmin','hr','coo','chairman','director','hod','manager','employee'];
@@ -2816,7 +2817,7 @@ function rbacViewOnly(role) {
 
 async function saveRBAC(role) {
   if(role==='superadmin') return;
-  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','scheme_incentives','incentive_reports','helpdesk','sop','sales_dashboard','sales_reports'];
+  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','scheme_incentives','incentive_reports','helpdesk','sop','sales_dashboard','sales_reports','task_management'];
   const allActions = ['view','add','update','delete','publish'];
   const permissions = {};
   allModules.forEach(mod => {
@@ -3160,9 +3161,9 @@ async function renderUserPermControl(c) {
     const users = await usersRes.json();
     const adminUsers = users.filter(u=>u.role!=='superadmin'&&(u.is_admin||['coo','md','chairman','director','hod','hr','manager'].includes(u.role)));
     
-    const allModules = ['user_management','employees','departments','branches','forms','form_assignments','responses','appraisals','scheme_incentives','incentive_reports','helpdesk','sop','sales_dashboard','sales_reports','attendance','roles_permissions'];
+    const allModules = ['user_management','employees','departments','branches','forms','form_assignments','responses','appraisals','scheme_incentives','incentive_reports','helpdesk','sop','sales_dashboard','sales_reports','attendance','roles_permissions','task_management'];
     const allActions = ['view','add','update','delete','export','approve','publish','assign'];
-    const moduleLabels = {user_management:'User Management',employees:'Employees',departments:'Departments',branches:'Branches',forms:'Forms',form_assignments:'Form Assignments',responses:'Responses',appraisals:'Appraisals',scheme_incentives:'Scheme Incentives',incentive_reports:'Incentive Reports',helpdesk:'Helpdesk',sop:'SOPs',sales_dashboard:'Sales Dashboard',sales_reports:'Sales Reports',attendance:'Attendance',roles_permissions:'Roles & Permissions'};
+    const moduleLabels = {user_management:'User Management',employees:'Employees',departments:'Departments',branches:'Branches',forms:'Forms',form_assignments:'Form Assignments',responses:'Responses',appraisals:'Appraisals',scheme_incentives:'Scheme Incentives',incentive_reports:'Incentive Reports',helpdesk:'Helpdesk',sop:'SOPs',sales_dashboard:'Sales Dashboard',sales_reports:'Sales Reports',attendance:'Attendance',roles_permissions:'Roles & Permissions',task_management:'Task Management'};
     
     let html = '<div class="card"><h3>User Permission Control</h3>';
     html += '<p style="color:#666;margin-bottom:16px">Manage individual user permissions. Select a user to enable/disable specific actions per module. SuperAdmin always has full access.</p>';
