@@ -3,16 +3,16 @@ import Constants from 'expo-constants';
 
 // Get backend URL from multiple sources for compatibility
 const getBackendUrl = () => {
-  // Try Expo config first (app.json → extra.EXPO_PUBLIC_BACKEND_URL)
-  const configUrl = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL;
-  if (configUrl) return configUrl;
-  // Try process.env (from .env file, used during development)
+  // Prioritize process.env (from .env file) — always the most current in dev/preview
   if (process.env.EXPO_PUBLIC_BACKEND_URL) {
     return process.env.EXPO_PUBLIC_BACKEND_URL;
   }
   if (process.env.REACT_APP_BACKEND_URL) {
     return process.env.REACT_APP_BACKEND_URL;
   }
+  // Fallback to Expo config (app.json → extra.EXPO_PUBLIC_BACKEND_URL) for production builds
+  const configUrl = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL;
+  if (configUrl) return configUrl;
   // Same-domain deployment: frontend served from same server as API
   return '';
 };
