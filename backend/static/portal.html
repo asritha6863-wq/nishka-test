@@ -478,8 +478,8 @@ async function dashboardPage() {
     if(expiringDocs.summary.critical > 0) expiryHtml += '<div style="background:#FFF3CD;color:#856404;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.critical+' Critical (&le;30 days)</div>';
     if(expiringDocs.summary.warning > 0) expiryHtml += '<div style="background:#D1ECF1;color:#0C5460;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.warning+' Warning</div>';
     expiryHtml += '</div>';
-    expiryHtml += '<table style="width:100%;font-size:13px"><tr style="background:#f8f8f8"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Document</th><th style="padding:8px;text-align:left">Expiry Date</th><th style="padding:8px;text-align:left">Days Left</th><th style="padding:8px;text-align:left">Status</th></tr>';
-    expiringDocs.documents.slice(0,15).forEach(d => {
+    expiryHtml += '<div style="max-height:400px;overflow-y:auto"><table style="width:100%;font-size:13px"><tr style="background:#f8f8f8;position:sticky;top:0"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Document</th><th style="padding:8px;text-align:left">Expiry Date</th><th style="padding:8px;text-align:left">Days Left</th><th style="padding:8px;text-align:left">Status</th></tr>';
+    expiringDocs.documents.forEach(d => {
       const statusColor = d.status==='expired'?'#DC3545':d.status==='critical'?'#FFC107':'#17A2B8';
       const statusBg = d.status==='expired'?'#FEE2E2':d.status==='critical'?'#FFF3CD':'#D1ECF1';
       expiryHtml += '<tr><td style="padding:8px">'+d.employee_name+' <span style="color:#999">('+d.employee_id+')</span></td>';
@@ -488,8 +488,7 @@ async function dashboardPage() {
       expiryHtml += '<td style="padding:8px;font-weight:600;color:'+statusColor+'">'+d.days_until_expiry+'</td>';
       expiryHtml += '<td style="padding:8px"><span style="background:'+statusBg+';color:'+statusColor+';padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase">'+d.status+'</span></td></tr>';
     });
-    if(expiringDocs.documents.length > 15) expiryHtml += '<tr><td colspan="5" style="padding:8px;color:#999;text-align:center">...and '+(expiringDocs.documents.length-15)+' more</td></tr>';
-    expiryHtml += '</table></div>';
+    expiryHtml += '</table></div></div>';
   }
   
   // Security alerts HTML
@@ -1201,33 +1200,60 @@ function downloadEmployeeExcel() {
 async function renderBranches(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading...</p>';
   try {
-    const res = await fetch(API+'/branches');
-    const data = await res.json();
+    const [brRes, usrRes] = await Promise.all([fetch(API+'/branches'), fetch(API+'/users')]);
+    const data = await brRes.json();
+    const users = await usrRes.json();
+    window._allUsers = users;
+    const findUser = (id) => users.find(u => u.employee_id === id);
+
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><h3 style="margin:0">Branches / Stores ('+data.length+')</h3>';
     html += '<button class="btn btn-primary" onclick="showAddBranch()">+ Add Branch</button></div>';
-    html += '<table><tr><th>#</th><th>Branch ID</th><th>Name</th><th>Location</th><th>Actions</th></tr>';
+    html += '<div style="overflow-x:auto"><table><tr><th>#</th><th>Branch ID</th><th>Name</th><th>Location</th><th>Manager</th><th>Director</th><th>Actions</th></tr>';
     data.forEach((b,i) => {
+      const mgr = b.manager_id ? findUser(b.manager_id) : null;
+      const dir = b.director_id ? findUser(b.director_id) : null;
       html += '<tr><td>'+(i+1)+'</td><td><strong>'+b.branch_id+'</strong></td><td>'+b.name+'</td><td>'+(b.location||'-')+'</td>';
-      html += '<td><button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editBranch(\''+b.branch_id+'\',\''+b.name.replace(/'/g,'')+'\',\''+(b.location||'').replace(/'/g,'')+'\')">Edit</button></td></tr>';
+      html += '<td>'+(mgr ? mgr.name+' <span style="color:#999">('+mgr.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
+      html += '<td>'+(dir ? dir.name+' <span style="color:#999">('+dir.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
+      html += '<td><button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editBranch(\''+b.branch_id+'\')">Edit</button></td></tr>';
     });
-    html += '</table></div><div id="branch-modal-area"></div>';
+    html += '</table></div></div><div id="branch-modal-area"></div>';
+    window._branchData = data;
     c.innerHTML = html;
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error loading</p></div>'; }
 }
 
 function showAddBranch() {
+  // Build user dropdowns for manager/director
+  const users = window._allUsers || [];
+  let managerOpts = '<option value="">-- Select Manager (Optional) --</option>';
+  let directorOpts = '<option value="">-- Select Director (Optional) --</option>';
+  users.filter(u => u.is_active !== false).forEach(u => {
+    const label = u.name + ' (' + u.employee_id + ')';
+    managerOpts += '<option value="'+u.employee_id+'">'+label+'</option>';
+    directorOpts += '<option value="'+u.employee_id+'">'+label+'</option>';
+  });
+
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
-  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:400px"><h3>Add New Branch</h3>';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:450px;max-height:90vh;overflow-y:auto"><h3>Add New Branch</h3>';
   html += '<div class="form-group"><label>Branch ID *</label><input id="br-id" placeholder="e.g. BR005"></div>';
   html += '<div class="form-group"><label>Branch Name *</label><input id="br-name" placeholder="e.g. Dubai Mall Store"></div>';
   html += '<div class="form-group"><label>Location</label><input id="br-location" placeholder="e.g. Dubai, UAE"></div>';
+  html += '<div class="form-group"><label>Manager</label><select id="br-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+managerOpts+'</select></div>';
+  html += '<div class="form-group"><label>Director</label><select id="br-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+directorOpts+'</select></div>';
   html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-modal-area\').innerHTML=\'\'">Cancel</button>';
   html += '<button class="btn btn-primary" onclick="submitBranch()">Create Branch</button></div></div></div>';
   document.getElementById('branch-modal-area').innerHTML = html;
 }
 
 async function submitBranch() {
-  const body = {branch_id:document.getElementById('br-id').value, name:document.getElementById('br-name').value, location:document.getElementById('br-location').value};
+  const body = {
+    branch_id: document.getElementById('br-id').value,
+    name: document.getElementById('br-name').value,
+    location: document.getElementById('br-location').value,
+    manager_id: document.getElementById('br-manager').value || null,
+    director_id: document.getElementById('br-director').value || null
+  };
   if(!body.branch_id||!body.name) { alert('Branch ID and Name are required'); return; }
   try {
     const res = await fetch(API+'/branches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -1236,18 +1262,36 @@ async function submitBranch() {
   } catch(e) { alert('Error: '+e.message); }
 }
 
-function editBranch(id, name, loc) {
+function editBranch(id) {
+  const branch = (window._branchData || []).find(b => b.branch_id === id);
+  if (!branch) return;
+  const users = window._allUsers || [];
+  let managerOpts = '<option value="">-- No Manager --</option>';
+  let directorOpts = '<option value="">-- No Director --</option>';
+  users.filter(u => u.is_active !== false).forEach(u => {
+    const label = u.name + ' (' + u.employee_id + ')';
+    managerOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===branch.manager_id?' selected':'')+'>'+label+'</option>';
+    directorOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===branch.director_id?' selected':'')+'>'+label+'</option>';
+  });
+
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
-  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:400px"><h3>Edit Branch: '+id+'</h3>';
-  html += '<div class="form-group"><label>Branch Name</label><input id="br-edit-name" value="'+name+'"></div>';
-  html += '<div class="form-group"><label>Location</label><input id="br-edit-location" value="'+loc+'"></div>';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:450px;max-height:90vh;overflow-y:auto"><h3>Edit Branch: '+id+'</h3>';
+  html += '<div class="form-group"><label>Branch Name</label><input id="br-edit-name" value="'+(branch.name||'')+'"></div>';
+  html += '<div class="form-group"><label>Location</label><input id="br-edit-location" value="'+(branch.location||'')+'"></div>';
+  html += '<div class="form-group"><label>Manager</label><select id="br-edit-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+managerOpts+'</select></div>';
+  html += '<div class="form-group"><label>Director</label><select id="br-edit-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+directorOpts+'</select></div>';
   html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-modal-area\').innerHTML=\'\'">Cancel</button>';
   html += '<button class="btn btn-primary" onclick="submitEditBranch(\''+id+'\')">Save</button></div></div></div>';
   document.getElementById('branch-modal-area').innerHTML = html;
 }
 
 async function submitEditBranch(id) {
-  const body = {name:document.getElementById('br-edit-name').value, location:document.getElementById('br-edit-location').value};
+  const body = {
+    name: document.getElementById('br-edit-name').value,
+    location: document.getElementById('br-edit-location').value,
+    manager_id: document.getElementById('br-edit-manager').value || null,
+    director_id: document.getElementById('br-edit-director').value || null
+  };
   try {
     const res = await fetch(API+'/branches/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(res.ok) { alert('Branch updated!'); navigate('branches'); }

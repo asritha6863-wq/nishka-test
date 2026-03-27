@@ -15,11 +15,11 @@ import {
   Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useNavigation } from 'expo-router';
+import { useRouter, useNavigation, useLocalSearchParams } from 'expo-router';
 
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
-import { departmentsAPI } from '../../services/api';
+import { departmentsAPI, usersAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
 type DepartmentItem = {
@@ -32,6 +32,7 @@ type DepartmentItem = {
 
 export default function DepartmentsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ selected?: string }>();
 
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editingDept, setEditingDept] = useState<DepartmentItem | null>(null);
@@ -45,6 +46,9 @@ export default function DepartmentsScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState<DepartmentItem[]>([]);
+  const [selectedDept, setSelectedDept] = useState<string | null>(null);
+  const [deptEmployees, setDeptEmployees] = useState<any[]>([]);
+  const [loadingEmployees, setLoadingEmployees] = useState(false);
 
   const [newName, setNewName] = useState('');
 
@@ -62,9 +66,29 @@ export default function DepartmentsScreen() {
     }
   };
 
+  const loadDeptEmployees = async (deptName: string) => {
+    setLoadingEmployees(true);
+    try {
+      const res = await userAPI.getAllUsers(undefined, undefined, deptName);
+      setDeptEmployees(res.data || []);
+    } catch (e: any) {
+      setDeptEmployees([]);
+    } finally {
+      setLoadingEmployees(false);
+    }
+  };
+
   useEffect(() => {
     load();
   }, []);
+
+  // Handle selected department from navigation params
+  useEffect(() => {
+    if (params.selected) {
+      setSelectedDept(params.selected);
+      loadDeptEmployees(params.selected);
+    }
+  }, [params.selected]);
 
 
   // Safety: sometimes HR session user may not be loaded yet.
@@ -157,11 +181,60 @@ export default function DepartmentsScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <BackButton />
-        <Text style={styles.headerTitle}>Departments</Text>
+        <Text style={styles.headerTitle}>{selectedDept ? `${selectedDept} Department` : 'Departments'}</Text>
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+
+          {/* Department Employees View */}
+          {selectedDept && (
+            <View style={{ marginBottom: 16 }}>
+              <TouchableOpacity
+                onPress={() => { setSelectedDept(null); setDeptEmployees([]); }}
+                style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12, paddingVertical: 6 }}
+              >
+                <Text style={{ color: Colors.primary, fontSize: 14, fontWeight: '600' }}>
+                  {'< All Departments'}
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={{ fontSize: 16, fontWeight: '700', color: Colors.text, marginBottom: 8 }}>
+                Employees in {selectedDept} ({deptEmployees.length})
+              </Text>
+
+              {loadingEmployees ? (
+                <ActivityIndicator size="small" color={Colors.primary} />
+              ) : deptEmployees.length === 0 ? (
+                <Text style={{ color: Colors.textSecondary, fontStyle: 'italic', padding: 12 }}>
+                  No employees found in this department
+                </Text>
+              ) : (
+                deptEmployees.map((emp: any) => (
+                  <View key={emp.employee_id} style={{
+                    backgroundColor: '#fff',
+                    borderRadius: 10,
+                    padding: 14,
+                    marginBottom: 8,
+                    borderLeftWidth: 3,
+                    borderLeftColor: emp.is_active !== false ? Colors.primary : '#ccc',
+                    shadowColor: '#000',
+                    shadowOffset: { width: 0, height: 1 },
+                    shadowOpacity: 0.05,
+                    shadowRadius: 2,
+                    elevation: 1,
+                  }}>
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: Colors.text }}>{emp.name}</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                      <Text style={{ fontSize: 12, color: Colors.textSecondary }}>ID: {emp.employee_id}</Text>
+                      {emp.designation && <Text style={{ fontSize: 12, color: Colors.textSecondary }}>{emp.designation}</Text>}
+                      {emp.branch_id && <Text style={{ fontSize: 12, color: Colors.primary }}>{emp.branch_id}</Text>}
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          )}
           {/* Edit Modal */}
           <Modal
             visible={editModalVisible}
@@ -260,10 +333,13 @@ export default function DepartmentsScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Active ({activeItems.length})</Text>
             {activeItems.map((d) => (
-              <View key={d.department_id} style={styles.row}>
+              <TouchableOpacity key={d.department_id} style={styles.row} onPress={() => {
+                setSelectedDept(d.name);
+                loadDeptEmployees(d.name);
+              }}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowTitle}>{d.name}</Text>
-                  <Text style={styles.rowSub}>Active</Text>
+                  <Text style={styles.rowSub}>Active — Tap to view employees</Text>
                 </View>
 
                 {canEdit && (
@@ -276,7 +352,7 @@ export default function DepartmentsScreen() {
                   <Text style={{ fontSize: 20, color: Colors.error }}>•</Text>
                 </TouchableOpacity>
                 )}
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
 

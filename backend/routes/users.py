@@ -846,12 +846,14 @@ async def get_expiring_documents_list(days: int = None):
     }
 
 @router.get("/users", response_model=List[User])
-async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None):
+async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None):
     query = {}
     if role:
         query["role"] = role
     if branch_id:
         query["branch_id"] = branch_id
+    if department:
+        query["department"] = department
     
     users = await db.users.find(query, {"_id": 0, "password": 0}).to_list(1000)
     return users

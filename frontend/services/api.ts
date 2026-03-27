@@ -131,11 +131,12 @@ export const authAPI = {
 // User API
 export const userAPI = {
   createUser: (userData: any) => api.post('/users', userData),
-  getAllUsers: (role?: string, branch_id?: string) => {
+  getAllUsers: (role?: string, branch_id?: string, department?: string) => {
     let url = '/users';
     const params = new URLSearchParams();
     if (role) params.append('role', role);
     if (branch_id) params.append('branch_id', branch_id);
+    if (department) params.append('department', department);
     if (params.toString()) url += `?${params.toString()}`;
     return api.get(url);
   },
