@@ -9,7 +9,7 @@ import os
 import uuid
 from datetime import datetime
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://sales-analytics-hub-51.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://exec-drill-down.preview.emergentagent.com').rstrip('/')
 
 
 class TestSOPCreationAPI:

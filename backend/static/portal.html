@@ -2752,7 +2752,7 @@ async function renderRBAC(c) {
     
     // Permission Grid for active role
     const role = window._rbacActiveRole;
-    const rolePerms = allPerms[role]?.permissions || {};
+    const rolePerms = allPerms[role] || {};
     
     html += '<table id="rbac-table"><tr><th style="width:200px">Module</th>';
     allActions.forEach(a => { html += '<th style="text-align:center;width:80px;text-transform:capitalize">'+a+'</th>'; });
@@ -2825,7 +2825,7 @@ async function saveRBAC(role) {
       const cb = document.getElementById('rbac-'+role+'-'+mod+'-'+a);
       if(cb && cb.checked) actions.push(a);
     });
-    if(actions.length > 0) permissions[mod] = actions;
+    permissions[mod] = actions;
   });
   try {
     const res = await fetch(API+'/permissions/'+role,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(permissions)});

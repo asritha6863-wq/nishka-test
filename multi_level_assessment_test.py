@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 
 # Backend URL from frontend env
-BACKEND_URL = "https://sales-analytics-hub-51.preview.emergentagent.com/api"
+BACKEND_URL = "https://exec-drill-down.preview.emergentagent.com/api"
 
 # Test credentials
 CREDENTIALS = {

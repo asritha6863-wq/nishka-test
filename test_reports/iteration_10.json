@@ -55,7 +55,7 @@
   "rca_of_issue": {
     "root_cause": "Unicode emojis are present in source code and even in the compiled Metro bundle, but they're not rendering properly in the browser for specific components. The tab bar uses the same pattern and works, suggesting a possible font inheritance or CSS styling issue specific to certain component hierarchies.",
     "reproduction_steps": [
-      "1. Navigate to https://sales-analytics-hub-51.preview.emergentagent.com",
+      "1. Navigate to https://exec-drill-down.preview.emergentagent.com",
       "2. Set localStorage with HR001 user data", 
       "3. Navigate to /hr or click HR Panel tab",
       "4. Observe stat cards and quick actions show squares instead of emojis",

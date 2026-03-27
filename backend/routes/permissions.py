@@ -129,6 +129,27 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         upsert=True
     )
     
+    # ---- Sync per-user RBAC → employee_module_overrides ----
+    rbac_to_mod = {
+        "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+        "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+        "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+        "branches": "branches",
+    }
+    sync_modules = {}
+    for rbac_key, mod_key in rbac_to_mod.items():
+        if rbac_key in update.permissions:
+            sync_modules[mod_key] = "view" in update.permissions[rbac_key]
+    if sync_modules:
+        existing = await db.employee_module_overrides.find_one({"employee_id": employee_id})
+        current = existing.get("modules", {}) if existing else {}
+        current.update(sync_modules)
+        await db.employee_module_overrides.update_one(
+            {"employee_id": employee_id},
+            {"$set": {"employee_id": employee_id, "modules": current, "updated_by": updated_by, "updated_at": datetime.utcnow().isoformat()}},
+            upsert=True
+        )
+    
     await db.audit_log.insert_one({
         "employee_id": updated_by,
         "action": "rbac_override_updated",
@@ -227,6 +248,39 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
         {"$set": update_data},
         upsert=True
     )
+    
+    # ---- Sync Module Permissions → RBAC ----
+    mod_to_rbac = {
+        "forms": "forms", "hr_team": "employees", "attendance": "attendance",
+        "sales": "sales_dashboard", "incentives": "incentives", "sop": "sop",
+        "tickets": "helpdesk", "appraisals": "appraisals", "tasks": "task_management",
+        "branches": "branches",
+    }
+    current_rbac = await db.rbac_permissions.find_one({"role": role})
+    if current_rbac and current_rbac.get("permissions"):
+        rbac_perms = dict(current_rbac["permissions"])
+    else:
+        rbac_perms = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    changed = False
+    for mod_key, rbac_key in mod_to_rbac.items():
+        if mod_key in update.modules:
+            if update.modules[mod_key]:
+                if rbac_key not in rbac_perms:
+                    rbac_perms[rbac_key] = ["view"]
+                    changed = True
+                elif "view" not in rbac_perms[rbac_key]:
+                    rbac_perms[rbac_key].append("view")
+                    changed = True
+            else:
+                if rbac_key in rbac_perms and "view" in rbac_perms[rbac_key]:
+                    rbac_perms[rbac_key].remove("view")
+                    changed = True
+    if changed:
+        await db.rbac_permissions.update_one(
+            {"role": role},
+            {"$set": {"role": role, "permissions": rbac_perms, "updated_at": datetime.utcnow().isoformat()}},
+            upsert=True
+        )
     
     return {
         "message": f"Permissions updated for role: {role}",
@@ -338,17 +392,36 @@ async def get_my_modules(employee_id: str):
         "branches": ["branch-performance", "branches"],
         "departments": ["hr_team"],
     }
+    # Resolve RBAC: prefer DB-saved, fall back to hardcoded defaults
+    rbac_perms = None
     if rbac_saved and rbac_saved.get("permissions"):
         rbac_perms = rbac_saved["permissions"]
+    else:
+        default_rbac = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+        if default_rbac:
+            rbac_perms = default_rbac
+    
+    if rbac_perms:
+        # Collect which module tiles should be enabled vs disabled by RBAC
+        # If multiple RBAC keys map to the same tile, ANY having "view" wins
+        rbac_enabled = set()
+        rbac_disabled = set()
         for rbac_key, module_keys in rbac_to_modules.items():
             if rbac_key in rbac_perms:
                 actions = rbac_perms[rbac_key]
-                if not actions or "view" not in actions:
+                if actions and "view" in actions:
                     for mk in module_keys:
-                        modules[mk] = False
-            else:
-                for mk in module_keys:
-                    modules[mk] = False
+                        rbac_enabled.add(mk)
+                else:
+                    for mk in module_keys:
+                        rbac_disabled.add(mk)
+            # If rbac_key not in rbac_perms, leave module_permissions as-is
+        # Apply: enable takes priority over disable (for multi-key mappings)
+        for mk in rbac_enabled:
+            modules[mk] = True
+        for mk in rbac_disabled:
+            if mk not in rbac_enabled:
+                modules[mk] = False
     
     # Apply per-user RBAC overrides (takes priority over role-level)
     user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
@@ -590,6 +663,30 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]]):
         }},
         upsert=True
     )
+    
+    # ---- Sync RBAC → Module Permissions ----
+    rbac_to_mod = {
+        "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+        "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+        "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+        "branches": "branches",
+    }
+    sync_modules = {}
+    for rbac_key, mod_key in rbac_to_mod.items():
+        if rbac_key in permissions:
+            sync_modules[mod_key] = "view" in permissions[rbac_key]
+    if sync_modules:
+        current_mod_perm = await db.module_permissions.find_one({"role": role})
+        if current_mod_perm:
+            current_modules = current_mod_perm.get("modules", {})
+        else:
+            current_modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+        current_modules.update(sync_modules)
+        await db.module_permissions.update_one(
+            {"role": role},
+            {"$set": {"role": role, "modules": current_modules, "updated_at": datetime.utcnow()}},
+            upsert=True
+        )
     
     return {"message": f"Permissions updated for role: {role}", "role": role, "permissions": permissions}
 
