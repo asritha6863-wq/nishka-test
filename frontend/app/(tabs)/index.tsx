@@ -1091,7 +1091,7 @@ export default function Home() {
         )}
 
         {/* ============ COO/HOD/CHAIRMAN DASHBOARD ============ */}
-        {['coo', 'hod', 'chairman'].includes(user?.role || '') && totalRetailSales && (
+        {['coo', 'hod', 'chairman'].includes(user?.role || '') && (
           <>
             {/* COO Form Approval Quick Action - only show if Forms module is accessible */}
             {user?.role === 'coo' && modulePermissions.forms !== false && (
@@ -1113,7 +1113,9 @@ export default function Home() {
               </View>
             )}
 
-            {/* Total Retail Overview */}
+            {/* Total Retail Overview - only show if incentives/sales module is accessible */}
+            {modulePermissions.incentives !== false && modulePermissions.sales !== false && totalRetailSales && (
+            <>
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏢 Total Retail Sales</Text>
               <View style={styles.totalRetailCard}>
@@ -1192,6 +1194,8 @@ export default function Home() {
                   ))}
                 </View>
               </View>
+            )}
+            </>
             )}
 
             {/* Store Performance Ranking for COO/Chairman */}

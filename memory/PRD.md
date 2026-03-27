@@ -35,7 +35,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Added `staff` role to backend RBAC defaults
 - `useMemo` with direct permission checks for Zustand store stability
 - **Form Scores tile** hidden when `forms` RBAC is unchecked (dependency enforcement in `my-modules` API)
-- **Form Approvals section** on COO home screen gated by `forms` module permission
+- **Incentives/Sales sections** on COO/Chairman/MD home screen gated by `incentives` and `sales` module permissions — only sales employees see these by default
+- COO, Chairman, MD backend RBAC defaults updated: `incentives: []`, `sales_dashboard: []`, `sales_reports: []`
 
 ### Ticket Visibility Isolation (Complete)
 - Standard users only see tickets they raised
