@@ -31,7 +31,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `sales_data`: `{ month, category, employee_id, year, branch_id, sales_amount }` (Excel uploads)
 - `sales_achievements`: Real-time sales records with date, incentive_earned
 - `user_rbac_overrides`: Custom JSON permissions at employee level
-- `rbac_permissions`: Default role-based permissions
+- `rbac_permissions`: Role-level RBAC action permissions (view, add, update, delete per module)
+- `module_permissions`: Role-level module tile visibility (on/off)
+- `employee_module_overrides`: Per-employee module tile visibility overrides
 
 ## Completed Features
 1. Nested sub-module RBAC with frontend mapping (Tickets hub, SOP hub, HR hub, Branches)
@@ -40,18 +42,22 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 4. SOP time window compliance heatmaps
 5. Data-driven visibility for Incentives/Sales dashboards
 6. **Branch Drill-down for Executives (Chairman/MD/COO)** - Completed March 2026
-   - Backend: `/api/sales/branch-drilldown/{branch_id}` with name resolution
-   - Backend: Updated `/api/sales/total-retail` to include both `sales_achievements` + `sales_data`
-   - Backend: Updated `_check_has_sales_data` for executive roles (company-wide check)
-   - Frontend: Clickable store rows in "All Stores Performance" section
-   - Frontend: Bottom-sheet modal showing employee-level sales breakdown
-   - RBAC-gated: Only visible for chairman, md, coo roles with sales module enabled
+7. **RBAC Interlink Fix** - Completed March 2026
+   - Fixed portal RBAC display bug (`allPerms[role]?.permissions` → `allPerms[role]`)
+   - Added bidirectional sync: RBAC save → module_permissions, module_permissions save → RBAC
+   - Added per-user RBAC → employee_module_overrides sync
+   - RBAC "view" now ENABLES module tiles (not just disables)
+   - Default RBAC fallback when no DB entry exists
+   - Portal RBAC save includes all modules (even empty arrays)
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
 - `GET /api/sales/total-retail` - Total retail with store breakdown
-- `GET /api/my-modules/{employee_id}` - Dynamic tile visibility
+- `GET /api/my-modules/{employee_id}` - Dynamic tile visibility (reads module_permissions + RBAC + overrides)
 - `GET /api/user-rbac/{employee_id}` - Sub-module permissions
+- `PUT /api/permissions/{role}` - Save RBAC permissions (syncs to module_permissions)
+- `PUT /api/module-permissions/{role}` - Save module visibility (syncs to RBAC)
+- `PUT /api/user-rbac/{employee_id}` - Save per-user RBAC (syncs to employee_module_overrides)
 
 ## Upcoming Tasks (Prioritized)
 ### P1
@@ -74,4 +80,4 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - MD: `002` / `1`
 - COO: `003` / `1`
 - Director: `006` / `1`
-- Standard User (Sales): `110` / `1`
+- Standard User (HR): `110` / `1`
