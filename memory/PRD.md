@@ -58,11 +58,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
    - Role-gated: only `superadmin` role can access
 9. **Incentive Structure Settings** - Completed March 2026
    - Configurable slab-based incentive rates for Gold (Fils/GM), Diamond (%), Precious (%), Uncut (%)
+   - **Bills (Customer Count)** incentive: AED per bill based on target achievement slab
    - Target Achievement slabs: Below 60%, 60-80%, 80-100%, 100%+
    - GP (Gross Profit) bonus slabs with additional percentage on total sales
+   - **Category Configuration**: Each category (Gold, Diamond, Precious, Uncut, Bills, GP Bonus) has Enabled/Mandatory toggles
+   - **Zero-skip logic**: If slab value = 0 or input = 0, that category is excluded from calculation
+   - **Mandatory validation**: If category marked mandatory, non-zero values required
    - Global settings (all branches) or per-branch customization with checkbox toggle
    - Full CRUD: create, edit, activate/deactivate, delete
-   - Calculation engine: `/api/incentive-settings/calculate/{employee_id}` with full breakdown
+   - **RBAC**: SuperAdmin + HR roles can manage incentive settings
+   - Calculation engine: `/api/incentive-settings/calculate/{employee_id}` with full breakdown per category
 10. **Server Offline Fix** - Completed March 2026
     - Fixed stale Metro cache causing frontend to point to old backend URL
     - Updated `api.ts` to prioritize `process.env` over `app.json` config
