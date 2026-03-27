@@ -121,6 +121,17 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Edit modal includes HOD picker dropdown (filtered to managers/directors/HODs)
     - Ticket routing for HO employees uses configured `departments.hod_id` first, then falls back to dynamic lookup
     - API supports: GET /api/departments (with hod_name resolved), PUT /api/departments/{id} (with hod_id)
+22. **Module Permissions Portal-Frontend Sync Fix** - Completed March 2026
+    - **Root cause**: RBAC-to-modules mapping in `my-modules` endpoint was overriding Module Permissions (portal saves)
+    - **Fix**: Removed RBAC-to-modules override. Module Permissions (saved via admin portal) is now the single source of truth for tile visibility
+    - RBAC now only controls action-level access (view/add/update/delete) WITHIN a module, not tile visibility
+    - Cleaned stale `employee_module_overrides` causing COO/Director sync issues
+    - When saving role-level module permissions via portal, all per-employee overrides for that role are auto-cleared
+    - Verified: Portal and Frontend now show identical enabled modules for all roles (COO, Employee, Director)
+23. **Profile Picture Upload** - Completed March 2026
+    - Backend: `POST /api/users/{employee_id}/profile-picture` — accepts image file, stores as base64 data URI in MongoDB (2MB max)
+    - Frontend: Profile tab shows "Tap to change photo" — opens file picker (web), uploads to backend, displays immediately
+    - Admin Portal: Employee edit form has "Profile Picture" section with preview + file upload
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
