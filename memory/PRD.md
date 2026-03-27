@@ -49,6 +49,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
    - RBAC "view" now ENABLES module tiles (not just disables)
    - Default RBAC fallback when no DB entry exists
    - Portal RBAC save includes all modules (even empty arrays)
+8. **Database Backup & Export** - Completed March 2026
+   - SuperAdmin-only MongoDB backup via admin portal
+   - Export All (ZIP with all collections + manifest)
+   - Export Selected collections as ZIP
+   - Single collection JSON export
+   - Collection listing with document counts
+   - Role-gated: only `superadmin` role can access
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
@@ -58,6 +65,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `PUT /api/permissions/{role}` - Save RBAC permissions (syncs to module_permissions)
 - `PUT /api/module-permissions/{role}` - Save module visibility (syncs to RBAC)
 - `PUT /api/user-rbac/{employee_id}` - Save per-user RBAC (syncs to employee_module_overrides)
+- `GET /api/backup/collections?requested_by=` - List all collections with doc counts (SuperAdmin only)
+- `GET /api/backup/export?requested_by=&collections=` - Export collections as ZIP (SuperAdmin only)
+- `GET /api/backup/export-single/{name}?requested_by=` - Export single collection as JSON (SuperAdmin only)
 
 ## Upcoming Tasks (Prioritized)
 ### P1

@@ -252,6 +252,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'user-perms\')">User Permission Control</div>';
     html += '<div class="nav-item" onclick="navigate(\'password-mgmt\')">Password Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'audit-log\')">Audit Log</div>';
+    html += '<div class="nav-item" onclick="navigate(\'db-backup\')">Database Backup</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
 }
@@ -352,7 +353,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','db-backup':'Database Backup'};
   return titles[page] || page;
 }
 
@@ -386,6 +387,7 @@ async function renderPage(page) {
     case 'user-perms': await renderUserPermControl(c); break;
     case 'password-mgmt': await renderPasswordManagement(c); break;
     case 'audit-log': await renderAuditLog(c); break;
+    case 'db-backup': await renderDatabaseBackup(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -3430,6 +3432,145 @@ async function renderTicketDashboard(c) {
     html += '</div>';
     c.innerHTML = html;
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+// ========== DATABASE BACKUP ==========
+async function renderDatabaseBackup(c) {
+  c.innerHTML = '<div class="card"><p>Loading collections...</p></div>';
+  try {
+    const res = await fetch(API+'/backup/collections?requested_by='+currentUser.employee_id);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Failed to load collections');
+
+    let html = '<div class="card">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">';
+    html += '<div><h3 style="margin:0;color:#C04365">Database Backup</h3>';
+    html += '<p style="margin:4px 0 0;color:#666;font-size:13px">'+data.total_collections+' collections, '+data.total_documents+' total documents</p></div>';
+    html += '<div style="display:flex;gap:8px">';
+    html += '<button class="btn btn-primary" onclick="exportSelectedCollections()" id="btn-export-selected" disabled style="opacity:0.5">Export Selected</button>';
+    html += '<button class="btn btn-success" onclick="exportAllCollections()">Export All (ZIP)</button>';
+    html += '</div></div>';
+
+    // Select all checkbox
+    html += '<div style="margin-bottom:12px;padding:8px 12px;background:#f8f9fa;border-radius:6px;display:flex;align-items:center;gap:8px">';
+    html += '<input type="checkbox" id="select-all-cols" onchange="toggleAllCollections(this.checked)" style="width:16px;height:16px;cursor:pointer">';
+    html += '<label for="select-all-cols" style="cursor:pointer;font-weight:600;font-size:13px;color:#333">Select All Collections</label>';
+    html += '</div>';
+
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px" id="collections-grid">';
+    data.collections.forEach(col => {
+      const isEmpty = col.document_count === 0;
+      html += '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid #eee;border-radius:6px;background:'+(isEmpty?'#fafafa':'#fff')+'">';
+      html += '<input type="checkbox" class="col-check" value="'+col.name+'" onchange="updateExportBtn()" style="width:15px;height:15px;cursor:pointer">';
+      html += '<div style="flex:1;min-width:0">';
+      html += '<div style="font-weight:500;font-size:13px;color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+col.name+'</div>';
+      html += '</div>';
+      html += '<span style="background:'+(isEmpty?'#f0f0f0':'#E8F5E9')+';color:'+(isEmpty?'#999':'#2E7D32')+';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap">'+col.document_count+' docs</span>';
+      html += '<button class="btn" onclick="exportSingleCollection(\''+col.name+'\')" style="padding:4px 10px;font-size:11px;background:#f0f0f0;border:none;color:#555;cursor:pointer;border-radius:4px" title="Download this collection as JSON">JSON</button>';
+      html += '</div>';
+    });
+    html += '</div>';
+
+    // Info section
+    html += '<div style="margin-top:20px;padding:14px;background:#FFF8E1;border:1px solid #FFE082;border-radius:6px">';
+    html += '<p style="margin:0;font-size:13px;color:#F57F17;font-weight:600">Backup Tips</p>';
+    html += '<ul style="margin:6px 0 0;padding-left:18px;font-size:12px;color:#666;line-height:1.8">';
+    html += '<li><b>Export All</b> downloads a ZIP file with every collection as a separate JSON file plus a manifest</li>';
+    html += '<li><b>Export Selected</b> downloads only the checked collections as a ZIP</li>';
+    html += '<li><b>JSON</b> button downloads a single collection as a standalone JSON file</li>';
+    html += '<li>Store backups securely — they contain <b>all employee data</b> including personal info</li>';
+    html += '</ul></div>';
+
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) {
+    c.innerHTML = '<div class="card"><h3 style="color:red">Error</h3><p>'+e.message+'</p></div>';
+  }
+}
+
+function toggleAllCollections(checked) {
+  document.querySelectorAll('.col-check').forEach(cb => cb.checked = checked);
+  updateExportBtn();
+}
+
+function updateExportBtn() {
+  const checked = document.querySelectorAll('.col-check:checked').length;
+  const btn = document.getElementById('btn-export-selected');
+  if (btn) {
+    btn.disabled = checked === 0;
+    btn.style.opacity = checked === 0 ? '0.5' : '1';
+    btn.textContent = checked > 0 ? 'Export Selected ('+checked+')' : 'Export Selected';
+  }
+  // Update select-all state
+  const allCbs = document.querySelectorAll('.col-check');
+  const selectAll = document.getElementById('select-all-cols');
+  if (selectAll) selectAll.checked = allCbs.length > 0 && checked === allCbs.length;
+}
+
+function exportAllCollections() {
+  const url = API+'/backup/export?requested_by='+currentUser.employee_id;
+  const btn = event.target;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading"></span> Exporting...';
+  // Use fetch to handle download
+  fetch(url).then(res => {
+    if (!res.ok) throw new Error('Export failed');
+    return res.blob();
+  }).then(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    const cd = 'nishka_backup_'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.zip';
+    a.download = cd;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    btn.disabled = false;
+    btn.textContent = 'Export All (ZIP)';
+  }).catch(e => {
+    alert('Export failed: '+e.message);
+    btn.disabled = false;
+    btn.textContent = 'Export All (ZIP)';
+  });
+}
+
+function exportSelectedCollections() {
+  const selected = Array.from(document.querySelectorAll('.col-check:checked')).map(cb => cb.value);
+  if (selected.length === 0) return alert('Select at least one collection');
+  const url = API+'/backup/export?requested_by='+currentUser.employee_id+'&collections='+selected.join(',');
+  const btn = document.getElementById('btn-export-selected');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading"></span> Exporting...';
+  fetch(url).then(res => {
+    if (!res.ok) throw new Error('Export failed');
+    return res.blob();
+  }).then(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'nishka_backup_selected_'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.zip';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    btn.disabled = false;
+    updateExportBtn();
+  }).catch(e => {
+    alert('Export failed: '+e.message);
+    btn.disabled = false;
+    updateExportBtn();
+  });
+}
+
+function exportSingleCollection(name) {
+  const url = API+'/backup/export-single/'+name+'?requested_by='+currentUser.employee_id;
+  fetch(url).then(res => {
+    if (!res.ok) throw new Error('Export failed');
+    return res.blob();
+  }).then(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name+'_'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }).catch(e => {
+    alert('Export failed: '+e.message);
+  });
 }
 </script>
 </body>

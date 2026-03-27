@@ -16,7 +16,7 @@ from database import client
 from routes import (
     auth, permissions, audit, users, branches, departments, designations,
     forms, responses, schemes, notifications, settings, sops, tasks,
-    tickets, targets, scores, sales, reports, portal
+    tickets, targets, scores, sales, reports, portal, backup
 )
 
 # API documentation metadata
@@ -75,6 +75,7 @@ app.include_router(scores.router)
 app.include_router(sales.router)
 app.include_router(reports.router)
 app.include_router(portal.router)
+app.include_router(backup.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
