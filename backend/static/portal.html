@@ -3600,7 +3600,7 @@ function _renderIncList(c) {
   let html = '<div class="card">';
   html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
   html += '<div><h3 style="margin:0;color:#C04365">Incentive Structure Settings</h3>';
-  html += '<p style="margin:4px 0 0;color:#666;font-size:13px">Configure slab-based incentive rates for gold, diamond, precious & uncut stones</p></div>';
+  html += '<p style="margin:4px 0 0;color:#666;font-size:13px">Configure slab-based incentive rates for gold, diamond, precious, uncut stones & customer bills</p></div>';
   html += '<button class="btn btn-success" onclick="_incNewSetting()">+ New Incentive Setting</button>';
   html += '</div>';
 
@@ -3634,16 +3634,30 @@ function _renderIncList(c) {
         html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Gold (Fils/GM)</th>';
         html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Diamond (%)</th>';
         html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Precious (%)</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Uncut (%)</th></tr>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Uncut (%)</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Bills (AED/Bill)</th></tr>';
         s.target_slabs.forEach(sl => {
           const range = sl.max_achievement === null ? sl.min_achievement+'% and above' : sl.min_achievement+'% - '+sl.max_achievement+'%';
           html += '<tr><td style="padding:6px 8px;border:1px solid #eee">'+range+'</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">'+sl.gold_fills_per_gm+'</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+sl.diamond_pct+'%</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+sl.precious_pct+'%</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+sl.uncut_pct+'%</td></tr>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">'+(sl.gold_fills_per_gm||0)+'</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.diamond_pct||0)+'%</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.precious_pct||0)+'%</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.uncut_pct||0)+'%</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;color:#1565C0">'+(sl.bills_incentive_per_bill||0)+'</td></tr>';
         });
         html += '</table>';
+      }
+      // Category config preview
+      if (s.category_config) {
+        const cats = s.category_config;
+        const enabled = Object.entries(cats).filter(([k,v]) => v.enabled).map(([k]) => k);
+        const mandatory = Object.entries(cats).filter(([k,v]) => v.mandatory).map(([k]) => k);
+        html += '<div style="margin-top:6px;font-size:11px;color:#888">';
+        if (mandatory.length > 0) html += '<span style="color:#E65100">Mandatory: '+mandatory.join(', ')+'</span> | ';
+        const disabled = Object.entries(cats).filter(([k,v]) => !v.enabled).map(([k]) => k);
+        if (disabled.length > 0) html += '<span style="color:#999">Disabled: '+disabled.join(', ')+'</span>';
+        else html += 'All categories enabled';
+        html += '</div>';
       }
       // GP slabs preview
       if (s.gp_slabs && s.gp_slabs.length > 0) {
@@ -3677,10 +3691,10 @@ function _incNewSetting() {
     applies_to_all_branches: true,
     branch_ids: [],
     target_slabs: [
-      {min_achievement:0, max_achievement:59.99, gold_fills_per_gm:15, diamond_pct:0.50, precious_pct:0.50, uncut_pct:0.50},
-      {min_achievement:60, max_achievement:79.99, gold_fills_per_gm:25, diamond_pct:0.75, precious_pct:0.75, uncut_pct:0.75},
-      {min_achievement:80, max_achievement:99.99, gold_fills_per_gm:40, diamond_pct:1.00, precious_pct:1.00, uncut_pct:1.00},
-      {min_achievement:100, max_achievement:null, gold_fills_per_gm:50, diamond_pct:1.25, precious_pct:1.25, uncut_pct:1.25},
+      {min_achievement:0, max_achievement:59.99, gold_fills_per_gm:15, diamond_pct:0.50, precious_pct:0.50, uncut_pct:0.50, bills_incentive_per_bill:0},
+      {min_achievement:60, max_achievement:79.99, gold_fills_per_gm:25, diamond_pct:0.75, precious_pct:0.75, uncut_pct:0.75, bills_incentive_per_bill:0},
+      {min_achievement:80, max_achievement:99.99, gold_fills_per_gm:40, diamond_pct:1.00, precious_pct:1.00, uncut_pct:1.00, bills_incentive_per_bill:0},
+      {min_achievement:100, max_achievement:null, gold_fills_per_gm:50, diamond_pct:1.25, precious_pct:1.25, uncut_pct:1.25, bills_incentive_per_bill:0},
     ],
     gp_slabs: [
       {min_gp_pct:0, max_gp_pct:29.99, bonus_pct:0},
@@ -3728,16 +3742,36 @@ function _renderIncForm(c, data) {
   });
   html += '</div></div></div>';
 
+  // Category Configuration (Enabled/Mandatory toggles)
+  const cc = _incFormData.category_config || {gold:{enabled:true,mandatory:false},diamond:{enabled:true,mandatory:false},precious:{enabled:true,mandatory:false},uncut:{enabled:true,mandatory:false},bills:{enabled:true,mandatory:false},gp_bonus:{enabled:true,mandatory:false}};
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:1px solid #F0D4DB;padding-bottom:6px">Category Configuration</h4>';
+  html += '<p style="font-size:12px;color:#666;margin:0 0 8px">Enable/disable categories and mark as mandatory. If disabled or value is 0, that category is skipped in calculation.</p>';
+  html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px" id="inc-cat-config">';
+  const catLabels = {gold:'Gold (Fils/GM)',diamond:'Diamond (%)',precious:'Precious (%)',uncut:'Uncut (%)',bills:'Bills (AED/Bill)',gp_bonus:'GP Bonus (%)'};
+  Object.entries(catLabels).forEach(([key,label]) => {
+    const cfg = cc[key] || {enabled:true,mandatory:false};
+    html += '<div style="padding:10px;border:1px solid '+(cfg.enabled?'#4CAF50':'#ddd')+';border-radius:6px;background:'+(cfg.enabled?'#f8fff8':'#fafafa')+'">';
+    html += '<div style="font-weight:600;font-size:12px;color:#333;margin-bottom:6px">'+label+'</div>';
+    html += '<label style="display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;margin-bottom:4px">';
+    html += '<input type="checkbox" class="inc-cat-enabled" data-cat="'+key+'" '+(cfg.enabled?'checked':'')+' style="width:14px;height:14px"> Enabled</label>';
+    html += '<label style="display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer">';
+    html += '<input type="checkbox" class="inc-cat-mandatory" data-cat="'+key+'" '+(cfg.mandatory?'checked':'')+' style="width:14px;height:14px"> Mandatory (non-zero required)</label>';
+    html += '</div>';
+  });
+  html += '</div>';
+
   // Target Achievement Slabs
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:1px solid #F0D4DB;padding-bottom:6px">Target Achievement Slabs</h4>';
+  html += '<p style="font-size:12px;color:#666;margin:0 0 8px">Enter 0 in any field to skip that category for the slab</p>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px" id="inc-slabs-table">';
-  html += '<tr style="background:#F8E8EC"><th style="padding:8px;border:1px solid #eee;width:80px">Min %</th>';
-  html += '<th style="padding:8px;border:1px solid #eee;width:80px">Max %</th>';
+  html += '<tr style="background:#F8E8EC"><th style="padding:8px;border:1px solid #eee;width:70px">Min %</th>';
+  html += '<th style="padding:8px;border:1px solid #eee;width:70px">Max %</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Gold (Fils/GM)</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Diamond (%)</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Precious (%)</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Uncut (%)</th>';
-  html += '<th style="padding:8px;border:1px solid #eee;width:40px"></th></tr>';
+  html += '<th style="padding:8px;border:1px solid #eee">Bills (AED)</th>';
+  html += '<th style="padding:8px;border:1px solid #eee;width:36px"></th></tr>';
   (_incFormData.target_slabs||[]).forEach((sl, i) => {
     html += _incSlabRow(sl, i);
   });
@@ -3772,10 +3806,11 @@ function _incSlabRow(sl, i) {
   const maxVal = sl.max_achievement === null ? '' : sl.max_achievement;
   return '<tr><td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.min_achievement+'" class="inc-slab-min" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
     +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+maxVal+'" placeholder="No limit" class="inc-slab-max" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.gold_fills_per_gm+'" class="inc-slab-gold" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center;font-weight:600;color:#C04365"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.diamond_pct+'" class="inc-slab-diamond" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.precious_pct+'" class="inc-slab-precious" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.uncut_pct+'" class="inc-slab-uncut" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.gold_fills_per_gm||0)+'" class="inc-slab-gold" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center;font-weight:600;color:#C04365"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.diamond_pct||0)+'" class="inc-slab-diamond" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.precious_pct||0)+'" class="inc-slab-precious" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.uncut_pct||0)+'" class="inc-slab-uncut" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.bills_incentive_per_bill||0)+'" class="inc-slab-bills" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center;font-weight:600;color:#1565C0"></td>'
     +'<td style="border:1px solid #eee;padding:4px;text-align:center"><button onclick="_incRemoveSlab(this)" style="background:#f4433620;color:#C62828;border:1px solid #f44336;border-radius:4px;cursor:pointer;padding:2px 6px;font-size:14px">x</button></td></tr>';
 }
 
@@ -3789,11 +3824,8 @@ function _incGPRow(gp, i) {
 
 function _incAddSlab() {
   const tbl = document.getElementById('inc-slabs-table');
-  const tr = document.createElement('tr');
-  tr.innerHTML = _incSlabRow({min_achievement:0, max_achievement:null, gold_fills_per_gm:0, diamond_pct:0, precious_pct:0, uncut_pct:0}, tbl.rows.length-1);
-  // Extract the innerHTML from the wrapping tr
   const temp = document.createElement('tbody');
-  temp.innerHTML = _incSlabRow({min_achievement:0, max_achievement:null, gold_fills_per_gm:0, diamond_pct:0, precious_pct:0, uncut_pct:0}, 0);
+  temp.innerHTML = _incSlabRow({min_achievement:0, max_achievement:null, gold_fills_per_gm:0, diamond_pct:0, precious_pct:0, uncut_pct:0, bills_incentive_per_bill:0}, 0);
   tbl.appendChild(temp.firstChild);
 }
 
@@ -3830,20 +3862,45 @@ function _incCollectFormData() {
     if (branchIds.length === 0) { alert('Select at least one branch or enable "Apply to ALL branches"'); return null; }
   }
 
+  // Collect category config
+  const categoryConfig = {};
+  document.querySelectorAll('.inc-cat-enabled').forEach(cb => {
+    const cat = cb.dataset.cat;
+    if (!categoryConfig[cat]) categoryConfig[cat] = {};
+    categoryConfig[cat].enabled = cb.checked;
+  });
+  document.querySelectorAll('.inc-cat-mandatory').forEach(cb => {
+    const cat = cb.dataset.cat;
+    if (!categoryConfig[cat]) categoryConfig[cat] = {};
+    categoryConfig[cat].mandatory = cb.checked;
+  });
+
   // Collect target slabs
   const slabRows = document.querySelectorAll('#inc-slabs-table tr:not(:first-child)');
   const targetSlabs = [];
   slabRows.forEach(row => {
     const inputs = row.querySelectorAll('input[type="number"]');
-    if (inputs.length >= 6) {
-      targetSlabs.push({
+    if (inputs.length >= 7) {
+      const slab = {
         min_achievement: parseFloat(inputs[0].value) || 0,
         max_achievement: inputs[1].value === '' ? null : parseFloat(inputs[1].value),
         gold_fills_per_gm: parseFloat(inputs[2].value) || 0,
         diamond_pct: parseFloat(inputs[3].value) || 0,
         precious_pct: parseFloat(inputs[4].value) || 0,
         uncut_pct: parseFloat(inputs[5].value) || 0,
-      });
+        bills_incentive_per_bill: parseFloat(inputs[6].value) || 0,
+      };
+
+      // Validate mandatory categories have non-zero values
+      const catMap = {gold:'gold_fills_per_gm', diamond:'diamond_pct', precious:'precious_pct', uncut:'uncut_pct', bills:'bills_incentive_per_bill'};
+      for (const [cat, field] of Object.entries(catMap)) {
+        if (categoryConfig[cat]?.mandatory && categoryConfig[cat]?.enabled && slab[field] === 0) {
+          alert(cat.charAt(0).toUpperCase()+cat.slice(1)+' is marked mandatory but has 0 value in slab '+(targetSlabs.length+1));
+          return;
+        }
+      }
+
+      targetSlabs.push(slab);
     }
   });
   if (targetSlabs.length === 0) { alert('Add at least one target achievement slab'); return null; }
@@ -3868,6 +3925,7 @@ function _incCollectFormData() {
     branch_ids: branchIds,
     target_slabs: targetSlabs,
     gp_slabs: gpSlabs,
+    category_config: categoryConfig,
     is_active: true
   };
 }

@@ -2,10 +2,13 @@
 Incentive Settings routes.
 Configurable slab-based incentive structure for jewellery sales.
 Supports global (all branches) or per-branch customization.
+Categories: Gold, Diamond, Precious, Uncut, Bills (customer count).
+Each category can be enabled/disabled and marked mandatory/non-mandatory.
+Zero value in any category = that category is skipped in calculation.
 """
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Optional, Dict
 from datetime import datetime, timezone
 import uuid
 import logging
@@ -18,16 +21,28 @@ logger = logging.getLogger(__name__)
 
 COLLECTION = "incentive_settings"
 
+# Roles allowed to manage incentive settings (SuperAdmin + HR)
+ALLOWED_ROLES = ["superadmin", "hr"]
+
 
 # --- Pydantic Models ---
+
+class CategoryConfig(BaseModel):
+    gold: dict = Field(default={"enabled": True, "mandatory": False})
+    diamond: dict = Field(default={"enabled": True, "mandatory": False})
+    precious: dict = Field(default={"enabled": True, "mandatory": False})
+    uncut: dict = Field(default={"enabled": True, "mandatory": False})
+    bills: dict = Field(default={"enabled": True, "mandatory": False})
+    gp_bonus: dict = Field(default={"enabled": True, "mandatory": False})
 
 class TargetSlab(BaseModel):
     min_achievement: float = Field(..., description="Min target achievement % (inclusive)")
     max_achievement: Optional[float] = Field(None, description="Max target achievement % (exclusive). None = unlimited")
-    gold_fills_per_gm: float = Field(..., description="Fils per gram of gold sold")
-    diamond_pct: float = Field(..., description="% of diamond sale value")
-    precious_pct: float = Field(..., description="% of precious stone sale value")
-    uncut_pct: float = Field(..., description="% of uncut stone sale value")
+    gold_fills_per_gm: float = Field(0, description="Fils per gram of gold sold. 0 = not considered")
+    diamond_pct: float = Field(0, description="% of diamond sale value. 0 = not considered")
+    precious_pct: float = Field(0, description="% of precious stone sale value. 0 = not considered")
+    uncut_pct: float = Field(0, description="% of uncut stone sale value. 0 = not considered")
+    bills_incentive_per_bill: float = Field(0, description="AED per bill/customer. 0 = not considered")
 
 class GPSlab(BaseModel):
     min_gp_pct: float = Field(..., description="Min GP achievement % (inclusive)")
@@ -40,6 +55,7 @@ class IncentiveSettingCreate(BaseModel):
     branch_ids: Optional[List[str]] = Field(None, description="Specific branch IDs if not global")
     target_slabs: List[TargetSlab]
     gp_slabs: Optional[List[GPSlab]] = Field(None, description="GP bonus slabs (optional)")
+    category_config: Optional[Dict] = Field(None, description="Enable/mandatory toggles per category")
     is_active: bool = Field(True)
 
 class IncentiveSettingUpdate(BaseModel):
@@ -48,16 +64,26 @@ class IncentiveSettingUpdate(BaseModel):
     branch_ids: Optional[List[str]] = None
     target_slabs: Optional[List[TargetSlab]] = None
     gp_slabs: Optional[List[GPSlab]] = None
+    category_config: Optional[Dict] = None
     is_active: Optional[bool] = None
 
 
-# --- Default Incentive Structure (from user's image) ---
+# --- Default Structures ---
+
+DEFAULT_CATEGORY_CONFIG = {
+    "gold": {"enabled": True, "mandatory": False},
+    "diamond": {"enabled": True, "mandatory": False},
+    "precious": {"enabled": True, "mandatory": False},
+    "uncut": {"enabled": True, "mandatory": False},
+    "bills": {"enabled": True, "mandatory": False},
+    "gp_bonus": {"enabled": True, "mandatory": False},
+}
 
 DEFAULT_TARGET_SLABS = [
-    {"min_achievement": 0, "max_achievement": 59.99, "gold_fills_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50},
-    {"min_achievement": 60, "max_achievement": 79.99, "gold_fills_per_gm": 25, "diamond_pct": 0.75, "precious_pct": 0.75, "uncut_pct": 0.75},
-    {"min_achievement": 80, "max_achievement": 99.99, "gold_fills_per_gm": 40, "diamond_pct": 1.00, "precious_pct": 1.00, "uncut_pct": 1.00},
-    {"min_achievement": 100, "max_achievement": None, "gold_fills_per_gm": 50, "diamond_pct": 1.25, "precious_pct": 1.25, "uncut_pct": 1.25},
+    {"min_achievement": 0, "max_achievement": 59.99, "gold_fills_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50, "bills_incentive_per_bill": 0},
+    {"min_achievement": 60, "max_achievement": 79.99, "gold_fills_per_gm": 25, "diamond_pct": 0.75, "precious_pct": 0.75, "uncut_pct": 0.75, "bills_incentive_per_bill": 0},
+    {"min_achievement": 80, "max_achievement": 99.99, "gold_fills_per_gm": 40, "diamond_pct": 1.00, "precious_pct": 1.00, "uncut_pct": 1.00, "bills_incentive_per_bill": 0},
+    {"min_achievement": 100, "max_achievement": None, "gold_fills_per_gm": 50, "diamond_pct": 1.25, "precious_pct": 1.25, "uncut_pct": 1.25, "bills_incentive_per_bill": 0},
 ]
 
 DEFAULT_GP_SLABS = [
@@ -66,6 +92,18 @@ DEFAULT_GP_SLABS = [
     {"min_gp_pct": 50, "max_gp_pct": 74.99, "bonus_pct": 0.50},
     {"min_gp_pct": 75, "max_gp_pct": None, "bonus_pct": 1.00},
 ]
+
+
+async def _verify_access(employee_id: str):
+    """Verify user has SuperAdmin or HR role."""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    role = user.get("role", "")
+    is_admin = user.get("is_admin", False)
+    if role not in ALLOWED_ROLES and not is_admin:
+        raise HTTPException(status_code=403, detail="Access denied. SuperAdmin or HR role required.")
+    return user
 
 
 # --- Endpoints ---
@@ -96,19 +134,16 @@ async def list_incentive_settings(
 async def get_incentive_for_branch(branch_id: str):
     """Get the active incentive setting applicable to a specific branch.
     Priority: branch-specific > global."""
-    # First try branch-specific
     setting = await db[COLLECTION].find_one(
         {"branch_ids": branch_id, "is_active": True},
         {"_id": 0}
     )
     if not setting:
-        # Fall back to global
         setting = await db[COLLECTION].find_one(
             {"applies_to_all_branches": True, "is_active": True},
             {"_id": 0}
         )
     if not setting:
-        # Return defaults
         return {
             "setting": {
                 "setting_id": "default",
@@ -117,6 +152,7 @@ async def get_incentive_for_branch(branch_id: str):
                 "branch_ids": [],
                 "target_slabs": DEFAULT_TARGET_SLABS,
                 "gp_slabs": DEFAULT_GP_SLABS,
+                "category_config": DEFAULT_CATEGORY_CONFIG,
                 "is_active": True,
                 "is_default": True
             }
@@ -141,6 +177,8 @@ async def create_incentive_setting(
     created_by: str = Query(...)
 ):
     """Create a new incentive setting."""
+    await _verify_access(created_by)
+
     doc = {
         "setting_id": str(uuid.uuid4())[:8],
         "name": data.name,
@@ -148,20 +186,19 @@ async def create_incentive_setting(
         "branch_ids": data.branch_ids or [],
         "target_slabs": [s.dict() for s in data.target_slabs],
         "gp_slabs": [s.dict() for s in (data.gp_slabs or [])],
+        "category_config": data.category_config or DEFAULT_CATEGORY_CONFIG,
         "is_active": data.is_active,
         "created_by": created_by,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    # If global and active, deactivate other global settings
     if data.applies_to_all_branches and data.is_active:
         await db[COLLECTION].update_many(
             {"applies_to_all_branches": True, "is_active": True},
             {"$set": {"is_active": False, "updated_at": datetime.now(timezone.utc).isoformat()}}
         )
 
-    # If branch-specific and active, deactivate other active settings for same branches
     if not data.applies_to_all_branches and data.branch_ids and data.is_active:
         await db[COLLECTION].update_many(
             {"branch_ids": {"$in": data.branch_ids}, "is_active": True, "applies_to_all_branches": False},
@@ -181,6 +218,8 @@ async def update_incentive_setting(
     updated_by: str = Query(...)
 ):
     """Update an existing incentive setting."""
+    await _verify_access(updated_by)
+
     existing = await db[COLLECTION].find_one({"setting_id": setting_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Incentive setting not found")
@@ -196,10 +235,10 @@ async def update_incentive_setting(
         update_data["target_slabs"] = [s.dict() for s in data.target_slabs]
     if data.gp_slabs is not None:
         update_data["gp_slabs"] = [s.dict() for s in data.gp_slabs]
+    if data.category_config is not None:
+        update_data["category_config"] = data.category_config
     if data.is_active is not None:
         update_data["is_active"] = data.is_active
-
-        # If activating a global setting, deactivate others
         if data.is_active and update_data.get("applies_to_all_branches", existing.get("applies_to_all_branches")):
             await db[COLLECTION].update_many(
                 {"applies_to_all_branches": True, "is_active": True, "setting_id": {"$ne": setting_id}},
@@ -225,6 +264,7 @@ async def delete_incentive_setting(
     deleted_by: str = Query(...)
 ):
     """Delete an incentive setting."""
+    await _verify_access(deleted_by)
     result = await db[COLLECTION].delete_one({"setting_id": setting_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Incentive setting not found")
@@ -234,7 +274,7 @@ async def delete_incentive_setting(
 
 @router.post("/seed-defaults")
 async def seed_default_incentive(created_by: str = Query(...)):
-    """Seed the default incentive structure from user's specifications."""
+    """Seed the default incentive structure."""
     existing = await db[COLLECTION].find_one(
         {"applies_to_all_branches": True, "is_active": True}
     )
@@ -248,6 +288,7 @@ async def seed_default_incentive(created_by: str = Query(...)):
         "branch_ids": [],
         "target_slabs": DEFAULT_TARGET_SLABS,
         "gp_slabs": DEFAULT_GP_SLABS,
+        "category_config": DEFAULT_CATEGORY_CONFIG,
         "is_active": True,
         "created_by": created_by,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -266,16 +307,18 @@ async def calculate_employee_incentive(
     diamond_sale_value: float = Query(0, description="Total diamond sale value (AED)"),
     precious_sale_value: float = Query(0, description="Total precious stone sale value (AED)"),
     uncut_sale_value: float = Query(0, description="Total uncut stone sale value (AED)"),
+    num_bills: int = Query(0, description="Number of bills/customers attended"),
     target_achievement_pct: float = Query(0, description="Target achievement percentage"),
     gp_collected: float = Query(0, description="Gross Profit collected (AED)"),
     total_sales: float = Query(0, description="Total sales value (AED) for GP% calculation")
 ):
-    """Calculate incentive for an employee based on their sales data and the applicable slab."""
-    # Get applicable setting
+    """Calculate incentive for an employee.
+    Zero slab value = category skipped. Zero input = category skipped."""
     setting_resp = await get_incentive_for_branch(branch_id)
     setting = setting_resp["setting"]
+    cat_cfg = setting.get("category_config", DEFAULT_CATEGORY_CONFIG)
 
-    # Find the matching target achievement slab
+    # Find matching target achievement slab
     matched_slab = None
     for slab in setting["target_slabs"]:
         min_a = slab["min_achievement"]
@@ -294,37 +337,91 @@ async def calculate_employee_incentive(
     if not matched_slab:
         return {"error": "No incentive slab configured", "incentive": {}}
 
-    # Calculate incentives per category
-    # Gold: fills per gram (1 fil = 0.01 AED)
-    gold_incentive_fils = gold_grams_sold * matched_slab["gold_fills_per_gm"]
-    gold_incentive_aed = gold_incentive_fils / 100
+    # --- Calculate per category (0 in slab OR 0 input = skip) ---
+    breakdown = {}
 
-    diamond_incentive = diamond_sale_value * (matched_slab["diamond_pct"] / 100)
-    precious_incentive = precious_sale_value * (matched_slab["precious_pct"] / 100)
-    uncut_incentive = uncut_sale_value * (matched_slab["uncut_pct"] / 100)
+    # Gold
+    gold_rate = matched_slab.get("gold_fills_per_gm", 0)
+    gold_enabled = cat_cfg.get("gold", {}).get("enabled", True)
+    if gold_enabled and gold_rate > 0 and gold_grams_sold > 0:
+        gold_fils = gold_grams_sold * gold_rate
+        gold_aed = gold_fils / 100
+        breakdown["gold"] = {"grams_sold": gold_grams_sold, "fills_per_gm": gold_rate, "total_fils": gold_fils, "total_aed": round(gold_aed, 2), "included": True}
+    else:
+        breakdown["gold"] = {"grams_sold": gold_grams_sold, "fills_per_gm": gold_rate, "total_fils": 0, "total_aed": 0, "included": False}
 
-    subtotal = gold_incentive_aed + diamond_incentive + precious_incentive + uncut_incentive
+    # Diamond
+    diamond_rate = matched_slab.get("diamond_pct", 0)
+    diamond_enabled = cat_cfg.get("diamond", {}).get("enabled", True)
+    if diamond_enabled and diamond_rate > 0 and diamond_sale_value > 0:
+        diamond_inc = diamond_sale_value * (diamond_rate / 100)
+        breakdown["diamond"] = {"sale_value": diamond_sale_value, "pct": diamond_rate, "incentive_aed": round(diamond_inc, 2), "included": True}
+    else:
+        breakdown["diamond"] = {"sale_value": diamond_sale_value, "pct": diamond_rate, "incentive_aed": 0, "included": False}
 
-    # GP Bonus calculation
+    # Precious
+    precious_rate = matched_slab.get("precious_pct", 0)
+    precious_enabled = cat_cfg.get("precious", {}).get("enabled", True)
+    if precious_enabled and precious_rate > 0 and precious_sale_value > 0:
+        precious_inc = precious_sale_value * (precious_rate / 100)
+        breakdown["precious"] = {"sale_value": precious_sale_value, "pct": precious_rate, "incentive_aed": round(precious_inc, 2), "included": True}
+    else:
+        breakdown["precious"] = {"sale_value": precious_sale_value, "pct": precious_rate, "incentive_aed": 0, "included": False}
+
+    # Uncut
+    uncut_rate = matched_slab.get("uncut_pct", 0)
+    uncut_enabled = cat_cfg.get("uncut", {}).get("enabled", True)
+    if uncut_enabled and uncut_rate > 0 and uncut_sale_value > 0:
+        uncut_inc = uncut_sale_value * (uncut_rate / 100)
+        breakdown["uncut"] = {"sale_value": uncut_sale_value, "pct": uncut_rate, "incentive_aed": round(uncut_inc, 2), "included": True}
+    else:
+        breakdown["uncut"] = {"sale_value": uncut_sale_value, "pct": uncut_rate, "incentive_aed": 0, "included": False}
+
+    # Bills (Customer Count)
+    bills_rate = matched_slab.get("bills_incentive_per_bill", 0)
+    bills_enabled = cat_cfg.get("bills", {}).get("enabled", True)
+    if bills_enabled and bills_rate > 0 and num_bills > 0:
+        bills_inc = num_bills * bills_rate
+        breakdown["bills"] = {"num_bills": num_bills, "rate_per_bill": bills_rate, "incentive_aed": round(bills_inc, 2), "included": True}
+    else:
+        breakdown["bills"] = {"num_bills": num_bills, "rate_per_bill": bills_rate, "incentive_aed": 0, "included": False}
+
+    # Subtotal (sum of included categories only)
+    subtotal = sum(
+        cat.get("total_aed", 0) if "total_aed" in cat else cat.get("incentive_aed", 0)
+        for cat in breakdown.values()
+        if cat.get("included")
+    )
+    breakdown["subtotal_aed"] = round(subtotal, 2)
+
+    # GP Bonus
     gp_bonus_aed = 0
     gp_bonus_pct = 0
-    matched_gp_slab = None
-    if total_sales > 0 and setting.get("gp_slabs"):
-        gp_pct = (gp_collected / total_sales) * 100
+    gp_pct_achieved = 0
+    gp_enabled = cat_cfg.get("gp_bonus", {}).get("enabled", True)
+    if gp_enabled and total_sales > 0 and setting.get("gp_slabs"):
+        gp_pct_achieved = (gp_collected / total_sales) * 100
         for gp_slab in setting["gp_slabs"]:
             min_gp = gp_slab["min_gp_pct"]
             max_gp = gp_slab.get("max_gp_pct")
             if max_gp is None:
-                if gp_pct >= min_gp:
-                    matched_gp_slab = gp_slab
+                if gp_pct_achieved >= min_gp:
+                    gp_bonus_pct = gp_slab["bonus_pct"]
                     break
-            elif min_gp <= gp_pct <= max_gp:
-                matched_gp_slab = gp_slab
+            elif min_gp <= gp_pct_achieved <= max_gp:
+                gp_bonus_pct = gp_slab["bonus_pct"]
                 break
 
-        if matched_gp_slab:
-            gp_bonus_pct = matched_gp_slab["bonus_pct"]
+        if gp_bonus_pct > 0:
             gp_bonus_aed = total_sales * (gp_bonus_pct / 100)
+
+    breakdown["gp_bonus"] = {
+        "gp_collected": gp_collected,
+        "gp_pct": round(gp_pct_achieved, 2),
+        "bonus_pct": gp_bonus_pct,
+        "bonus_aed": round(gp_bonus_aed, 2),
+        "included": gp_enabled and gp_bonus_pct > 0
+    }
 
     total_incentive = subtotal + gp_bonus_aed
 
@@ -336,23 +433,13 @@ async def calculate_employee_incentive(
         "matched_slab": {
             "min": matched_slab["min_achievement"],
             "max": matched_slab.get("max_achievement"),
-            "gold_fills_per_gm": matched_slab["gold_fills_per_gm"],
-            "diamond_pct": matched_slab["diamond_pct"],
-            "precious_pct": matched_slab["precious_pct"],
-            "uncut_pct": matched_slab["uncut_pct"],
+            "gold_fills_per_gm": matched_slab.get("gold_fills_per_gm", 0),
+            "diamond_pct": matched_slab.get("diamond_pct", 0),
+            "precious_pct": matched_slab.get("precious_pct", 0),
+            "uncut_pct": matched_slab.get("uncut_pct", 0),
+            "bills_incentive_per_bill": matched_slab.get("bills_incentive_per_bill", 0),
         },
-        "breakdown": {
-            "gold": {"grams_sold": gold_grams_sold, "fills_per_gm": matched_slab["gold_fills_per_gm"], "total_fils": gold_incentive_fils, "total_aed": round(gold_incentive_aed, 2)},
-            "diamond": {"sale_value": diamond_sale_value, "pct": matched_slab["diamond_pct"], "incentive_aed": round(diamond_incentive, 2)},
-            "precious": {"sale_value": precious_sale_value, "pct": matched_slab["precious_pct"], "incentive_aed": round(precious_incentive, 2)},
-            "uncut": {"sale_value": uncut_sale_value, "pct": matched_slab["uncut_pct"], "incentive_aed": round(uncut_incentive, 2)},
-            "subtotal_aed": round(subtotal, 2),
-            "gp_bonus": {
-                "gp_collected": gp_collected,
-                "gp_pct": round((gp_collected / total_sales * 100) if total_sales > 0 else 0, 2),
-                "bonus_pct": gp_bonus_pct,
-                "bonus_aed": round(gp_bonus_aed, 2),
-            },
-        },
+        "category_config": cat_cfg,
+        "breakdown": breakdown,
         "total_incentive_aed": round(total_incentive, 2),
     }
