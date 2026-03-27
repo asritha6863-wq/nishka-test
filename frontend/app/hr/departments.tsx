@@ -19,7 +19,7 @@ import { useRouter, useNavigation, useLocalSearchParams } from 'expo-router';
 
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
-import { departmentsAPI, usersAPI } from '../../services/api';
+import { departmentsAPI, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
 type DepartmentItem = {

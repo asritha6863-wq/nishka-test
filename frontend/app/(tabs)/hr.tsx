@@ -14,27 +14,30 @@ import { dashboardAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 
-const actions = [
-  { route: '/hr/create-form', emoji: '📝', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories' },
-  { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms' },
-  { route: '/hr/create-employee', emoji: '➕', color: Colors.success, title: 'Add Employee', sub: 'Create new user account' },
-  { route: '/hr/departments', emoji: '🏢', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments' },
-  { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees' },
-  { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store' },
-  { route: '/hr/sop-from-pdf', emoji: '🤖', color: '#8B5CF6', title: 'AI SOP Generator', sub: 'Generate SOP from PDF documents' },
-  { route: '/hr/sop-designation-matrix', emoji: '📊', color: '#6366F1', title: 'SOP Assignment Matrix', sub: 'Assign SOPs to designations & employees' },
-  { route: '/hr/sop-roles-matrix', emoji: '📑', color: '#3F51B5', title: 'SOP Role Matrix', sub: 'Assign SOPs to roles in bulk' },
-  { route: '/hr/sop-by-role', emoji: '👤', color: '#009688', title: 'SOPs by Role', sub: 'View SOPs assigned per role' },
-  { route: '/hr/score-dashboard', emoji: '📊', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores' },
-  { route: '/hr/scheme-incentives', emoji: '💎', color: '#D4AF37', title: 'Scheme Incentives', sub: 'Golden Bonanza & Golden Future' },
-  { route: '/hr/quarterly-reviews', emoji: '📅', color: '#00BCD4', title: 'Quarterly Reviews', sub: '100% qualitative assessments' },
-  { route: '/hr/annual-summary', emoji: '📈', color: '#FF5722', title: 'Annual Summary', sub: 'Yearly performance reports' },
-  { route: '/hr/module-settings', emoji: '🔐', color: '#607D8B', title: 'Module Access', sub: 'Control module visibility per role' },
+// Each action has an optional RBAC gate: [module, action]
+// If no permission is specified, the tile is visible to all who reach this tab
+const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string] }[] = [
+  { route: '/hr/create-form', emoji: '📝', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories', perm: ['forms', 'add'] },
+  { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms', perm: ['forms', 'view'] },
+  { route: '/hr/create-employee', emoji: '➕', color: Colors.success, title: 'Add Employee', sub: 'Create new user account', perm: ['employees', 'add'] },
+  { route: '/hr/departments', emoji: '🏢', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments', perm: ['hr_departments', 'view'] },
+  { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees', perm: ['employees', 'update'] },
+  { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store', perm: ['forms', 'view'] },
+  { route: '/hr/sop-from-pdf', emoji: '🤖', color: '#8B5CF6', title: 'AI SOP Generator', sub: 'Generate SOP from PDF documents', perm: ['sop', 'add'] },
+  { route: '/hr/sop-designation-matrix', emoji: '📊', color: '#6366F1', title: 'SOP Assignment Matrix', sub: 'Assign SOPs to designations & employees', perm: ['sop', 'update'] },
+  { route: '/hr/sop-roles-matrix', emoji: '📑', color: '#3F51B5', title: 'SOP Role Matrix', sub: 'Assign SOPs to roles in bulk', perm: ['sop', 'update'] },
+  { route: '/hr/sop-by-role', emoji: '👤', color: '#009688', title: 'SOPs by Role', sub: 'View SOPs assigned per role', perm: ['sop', 'view'] },
+  { route: '/hr/score-dashboard', emoji: '📊', color: '#9C27B0', title: 'Score Dashboard', sub: 'View employee performance scores', perm: ['forms', 'view'] },
+  { route: '/hr/scheme-incentives', emoji: '💎', color: '#D4AF37', title: 'Scheme Incentives', sub: 'Golden Bonanza & Golden Future', perm: ['incentives', 'view'] },
+  { route: '/hr/quarterly-reviews', emoji: '📅', color: '#00BCD4', title: 'Quarterly Reviews', sub: '100% qualitative assessments', perm: ['appraisals', 'view'] },
+  { route: '/hr/annual-summary', emoji: '📈', color: '#FF5722', title: 'Annual Summary', sub: 'Yearly performance reports', perm: ['appraisals', 'view'] },
+  { route: '/hr/module-settings', emoji: '🔐', color: '#607D8B', title: 'Module Access', sub: 'Control module visibility per role', perm: ['roles_permissions', 'view'] },
 ];
 
 export default function HRPanel() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -100,10 +103,12 @@ export default function HRPanel() {
           </View>
         </View>
 
-        {/* Quick Actions */}
+        {/* Quick Actions — filtered by RBAC */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Quick Actions</Text>
-          {actions.map((a) => (
+          {actions
+            .filter((a) => !a.perm || hasPermission(a.perm[0], a.perm[1]))
+            .map((a) => (
             <TouchableOpacity
               key={a.route}
               style={styles.actionCard}

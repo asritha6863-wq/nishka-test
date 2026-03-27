@@ -390,6 +390,12 @@ DEFAULT_RBAC_PERMISSIONS = {
 
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
+    "staff": {
+        "sales": False, "forms": False, "hr_team": False, "sop": True,
+        "incentives": False, "attendance": True, "tasks": True, "tickets": True,
+        "appraisals": False, "quarterly": False, "workflows": False, "reports": False,
+        "incidents": False, "branch-performance": False, "branches": False,
+    },
     "employee": {
         "sales": False, "forms": False, "hr_team": False, "sop": True,
         "incentives": False, "attendance": True, "tasks": True, "tickets": True,
