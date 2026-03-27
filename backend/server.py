@@ -4,8 +4,11 @@ Main application entry point.
 All routes are organized in /app/backend/routes/
 """
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from starlette.middleware.cors import CORSMiddleware
 import logging
+import os
 
 from database import client
 
@@ -111,3 +114,25 @@ async def startup_db_client():
 @app.on_event("shutdown")
 async def shutdown_db_client():
     client.close()
+
+# --- Serve Expo Web Build (production only) ---
+# This serves the frontend from the same server as the API
+WEB_BUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-build")
+if os.path.exists(WEB_BUILD_DIR):
+    logger.info(f"Serving Expo web build from {WEB_BUILD_DIR}")
+    # Serve static assets (JS, CSS, images)
+    app.mount("/_expo", StaticFiles(directory=os.path.join(WEB_BUILD_DIR, "_expo")), name="expo-static")
+    if os.path.exists(os.path.join(WEB_BUILD_DIR, "assets")):
+        app.mount("/assets", StaticFiles(directory=os.path.join(WEB_BUILD_DIR, "assets")), name="web-assets")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon():
+        return FileResponse(os.path.join(WEB_BUILD_DIR, "favicon.ico"))
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        """Catch-all: serve static file if exists, otherwise index.html for SPA routing"""
+        file_path = os.path.join(WEB_BUILD_DIR, full_path)
+        if full_path and os.path.isfile(file_path):
+            return FileResponse(file_path)
+        return FileResponse(os.path.join(WEB_BUILD_DIR, "index.html"))
