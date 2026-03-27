@@ -35,8 +35,15 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Added `staff` role to backend RBAC defaults
 - `useMemo` with direct permission checks for Zustand store stability
 - **Form Scores tile** hidden when `forms` RBAC is unchecked (dependency enforcement in `my-modules` API)
-- **Incentives/Sales sections** on COO/Chairman/MD home screen gated by `incentives` and `sales` module permissions — only sales employees see these by default
-- COO, Chairman, MD backend RBAC defaults updated: `incentives: []`, `sales_dashboard: []`, `sales_reports: []`
+### Data-Driven Incentive/Sales Visibility (Complete - March 2026)
+- Incentives tile and sales dashboard only appear if user/team has actual sales data in DB
+- Backend `_check_has_sales_data()` checks `sales_data`, `incentive_data`, `scheme_incentives`, `sales_achievements` collections
+- Employee: checks personal records. Manager: checks branch. Director: checks managed branches
+- RBAC override always wins — admin can force-enable/disable via User Permission Control
+- Sales dashboard scoped by role: Director sees their stores, CEO/SuperAdmin sees all
+- New `GET /api/sales/branch-drilldown/{branch_id}` API for CEO drill-down to employee-level sales
+- `GET /api/sales/total-retail` now accepts `employee_id` param for role-based scoping
+- Frontend gates all sales data loading and rendering with `modulePermissions.incentives` check
 
 ### Ticket Visibility Isolation (Complete)
 - Standard users only see tickets they raised
