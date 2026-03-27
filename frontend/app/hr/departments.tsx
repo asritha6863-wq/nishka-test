@@ -39,8 +39,8 @@ export default function DepartmentsScreen() {
 
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission('departments', 'add');
-  const canEdit = hasPermission('departments', 'update');
+  const canAdd = hasPermission('hr_departments', 'add');
+  const canEdit = hasPermission('hr_departments', 'update');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

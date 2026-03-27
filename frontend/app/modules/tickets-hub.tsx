@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -19,20 +19,14 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-// Tab configuration based on role
-const getTabs = (role: string) => {
-  const baseTabs = [
-    { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', roles: ['all'] },
-    { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', roles: ['all'] },
-    { key: 'pending', label: 'Pending Approval', icon: 'time-outline', roles: ['director', 'coo', 'chairman'] },
-    { key: 'it-queue', label: 'IT Queue', icon: 'construct-outline', roles: ['it_engineer', 'it_manager', 'hr', 'coo', 'superadmin'] },
-    { key: 'all', label: 'All Tickets', icon: 'list-outline', roles: ['it_manager', 'hr', 'coo', 'chairman', 'superadmin'] },
-  ];
-  
-  return baseTabs.filter(tab => 
-    tab.roles.includes('all') || tab.roles.includes(role)
-  );
-};
+// Tab configuration - filtered by sub-module RBAC permissions
+const TAB_DEFINITIONS = [
+  { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', rbacModule: 'helpdesk', rbacAction: 'view' },
+  { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', rbacModule: 'helpdesk_my_tickets', rbacAction: 'view' },
+  { key: 'pending', label: 'Pending Approval', icon: 'time-outline', rbacModule: 'helpdesk_pending', rbacAction: 'view' },
+  { key: 'it-queue', label: 'IT Queue', icon: 'construct-outline', rbacModule: 'helpdesk_it_queue', rbacAction: 'view' },
+  { key: 'all', label: 'All Tickets', icon: 'list-outline', rbacModule: 'helpdesk_all', rbacAction: 'view' },
+];
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -72,7 +66,7 @@ interface Ticket {
 
 export default function TicketsHubPage() {
   const router = useRouter();
-  const { user, isLoading: authLoading } = useAuthStore();
+  const { user, isLoading: authLoading, hasPermission, setPermissions, permissions } = useAuthStore();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -80,11 +74,23 @@ export default function TicketsHubPage() {
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [categories, setCategories] = useState<any>({});
   const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
+  const [permissionsLoaded, setPermissionsLoaded] = useState(false);
   
   // Create ticket modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   
-  const visibleTabs = getTabs(user?.role || 'employee');
+  // Filter tabs by sub-module RBAC permissions - use useMemo to recalculate when permissions change
+  const visibleTabs = useMemo(() => {
+    // Check permissions directly instead of using hasPermission function
+    const checkPermission = (module: string, action: string) => {
+      if (!user) return false;
+      if (user.role === 'superadmin') return true;
+      const modulePerms = permissions[module] || [];
+      return modulePerms.includes(action);
+    };
+    
+    return TAB_DEFINITIONS.filter(tab => checkPermission(tab.rbacModule, tab.rbacAction));
+  }, [permissions, user?.role, user]);
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -92,6 +98,24 @@ export default function TicketsHubPage() {
       router.replace('/login');
     }
   }, [authLoading, user]);
+
+  // Load permissions if not already loaded
+  useEffect(() => {
+    const loadPermissions = async () => {
+      if (user?.employee_id && Object.keys(permissions).length === 0 && !permissionsLoaded) {
+        try {
+          const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
+          if (rbacRes.data?.effective_permissions) {
+            setPermissions(rbacRes.data.effective_permissions);
+          }
+        } catch (e) {
+          console.log('Could not fetch RBAC permissions:', e);
+        }
+        setPermissionsLoaded(true);
+      }
+    };
+    loadPermissions();
+  }, [user?.employee_id, permissions, permissionsLoaded]);
 
   useEffect(() => {
     if (!authLoading && user?.employee_id) {

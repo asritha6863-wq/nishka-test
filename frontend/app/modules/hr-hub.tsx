@@ -205,19 +205,19 @@ export default function HRHubPage() {
 
     switch (activeTab) {
       case 'employees':
-        return hasPermission('employees', 'add') ? (
+        return hasPermission('hr_create_employee', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
             <Ionicons name="person-add-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
         ) : <View style={{ width: 40 }} />;
       case 'departments':
-        return hasPermission('departments', 'add') ? (
+        return hasPermission('hr_departments', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/departments')} style={styles.addButton}>
             <Ionicons name="add-circle-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
         ) : <View style={{ width: 40 }} />;
       case 'forms':
-        return hasPermission('forms', 'add') ? (
+        return hasPermission('hr_forms', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-form')} style={styles.addButton}>
             <Ionicons name="document-text-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
@@ -294,10 +294,10 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
 
   // Redesigned Quick Actions - filtered by permissions
   const allQuickActions = [
-    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff', permission: ['employees', 'add'] },
-    { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment', permission: ['forms', 'add'] },
-    { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign', permission: ['forms', 'view'] },
-    { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve', permission: ['forms', 'view'] },
+    { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff', permission: ['hr_create_employee', 'add'] },
+    { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment', permission: ['hr_forms', 'add'] },
+    { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign', permission: ['hr_forms', 'view'] },
+    { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve', permission: ['hr_forms', 'view'] },
   ];
   const quickActions = allQuickActions.filter(a => hasPermission(a.permission[0], a.permission[1]));
 

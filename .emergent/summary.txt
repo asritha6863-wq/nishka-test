@@ -1,145 +1,132 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, and specific employee-level admin controls bypassing standard role definitions.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, custom ticket routing, and specific employee-level admin controls bypassing standard role definitions. Recently heavily focused on granular sub-module RBAC, SOP compliance tracking, and ticket visibility isolation.
 
 **User's preferred language**: English
 *(INSTRUCT next agent to respond in the user's preferred language only)*
 
 **what currently exists?** 
-A full-stack application. The backend is modular FastAPI (MongoDB), the frontend is Expo React Native (Mobile/Web), and the Admin Portal is a monolithic vanilla HTML/JS file (). The database is fully populated with 113 employees, 11 departments, and 6 branches. A robust security layer exists, including automated account lockouts, login audit trails, admin privilege tracking, and real-time security alerts. Granular access is controlled via an  boolean flag on the user object, rather than relying solely on job titles (roles).
+A full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include deeply granular per-user RBAC (recently upgraded to support nested sub-modules), automated ticket routing isolated by user role, complex form management, SOP time window compliance heatmaps, and fully seeded DB (113 users).
 
 **Last working item**: 
-- **Last item agent was working**: Fixing a statistical data mismatch on the Mobile App/Frontend. The HR Hub Overview shows 26 Employees, but the actual database and Employees tab show 113 Employees. The agent had just executed a grep command to find the logic calculating .
-- **Status**: IN PROGRESS
-- **Agent Testing Done**: N
-- **Which testing method agent to use?**: manual testing by curl/python -c to verify the backend response, followed by screenshot tool for the frontend.
-- **User Testing Done**: N
+    - Last item agent was working: Implementing **Sub-module Granular RBAC** and **Ticket Visibility Isolation**. The user requested that 1) users should only see tickets they raised (unless they have elevated permissions), and 2) every module (like SOPs, Helpdesk) should have nested sub-permissions (e.g., , , ). The agent completely rewrote  in  to support nested keys, updated  to filter by creator if permissions are restricted, and updated the Admin Portal () permission matrix to display indented sub-modules.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y
+    - Which testing method agent to use?: screenshot tool and curl (Verified backend API returns sub-modules and Admin Portal renders them correctly).
+    - User Testing Done: N
 
-**All Pending/In progress Issue list**:
-  - **Issue 1: HR Hub Overview stat mismatch (P0)**
-     - **Attempted fixes**: Agent used grep to search for  and  to locate the calculation logic but hasn't edited code yet.
-     - **Next debug checklist**: Find the specific endpoint serving the HR Hub Overview stats (likely in , , or similar). Ensure the query counts all active users in the  collection rather than a restricted subset, and verify the frontend maps it correctly.
-     - **Why fix this issue and what will be achieved with the fix?**: Ensures data consistency across the application.
-     - **Status**: IN PROGRESS
-     - **Is recurring issue?**: N
-     - **Should Test frontend/backend/both after fix?**: Both
-     - **Blocked on other issue**: None
-
-  - **Issue 2: Production vs. Preview Database Confusion (P1)**
-     - **Attempted fixes**: Agent explained to the user that the Render production database is separate from the Emergent preview database, which is why the newly imported 112 employees and new passwords don't exist on Render yet.
-     - **Next debug checklist**: No code fix required, but requires continuous user education. May need to provide the user with a DB export/import script if they wish to migrate the preview data to their production Render cluster.
-     - **Why fix this issue and what will be achieved with the fix?**: Prevents user frustration regarding missing work.
-     - **Status**: USER VERIFICATION PENDING
-     - **Is recurring issue?**: Y
-     - **Should Test frontend/backend/both after fix?**: NA
+**All Pending/In progress Issue list**: 
+  Issue 1: Map Frontend App Components to NEW Sub-module RBAC Keys (P0)
+     - Attempted fixes: Agent updated the backend schema and Admin Portal to use sub-modules (e.g., , , ), but did NOT systematically update the React Native frontend  hooks to check for these new nested keys.
+     - Next debug checklist: Search the frontend codebase () for . Ensure tabs, buttons, and routes related to SOPs, Helpdesk, and Reports are checking the new sub-module keys instead of the old parent keys.
+     - Why fix this issue and what will be achieved with the fix?: Without this, the frontend app might break, hide elements incorrectly, or grant unauthorized access because it's looking for legacy RBAC keys.
+     - Status: NOT STARTED
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix?: Frontend
+     - Blocked on other issue: None
 
 **In progress Task List**:
-  None
+  None. 
 
 **Upcoming and Future Tasks**
-  - **P1: Attendance & Leave Management Module**: Implement check-in/check-out tracking, leave requests with approval workflows, leave balance tracking, and attendance reports. *(Suggested by agent, pending user confirmation).*
-  - **P2: Email Integration**: For notifications and alerts (e.g., Outlook).
-  - **P2: Workflow Builder**: A visual tool for creating custom approval workflows.
-  - **P2: Reports & Analytics Dashboard**: A more comprehensive reporting system.
-  - **P2: Incident Reporting System**: A dedicated module for tracking incidents.
+  - **P1: Attendance & Leave Management Module**: Track check-in/out, leave requests, approvals.
+  - **P2: Email Notifications/Integration**: Outlook integration for ticket escalations and alerts.
+  - **P2: Custom Workflow Builder**: Visual tool for custom approval chains.
+  - **P2: Reports & Analytics Dashboard**: Advanced data visualization based on the new custom date filters.
+  - **P2: Production Password Policy**: On go-live, default passwords should be DOB (DDMMYYYY), forcing a change on first login.
+  - **P3: Incident Reporting System**: Dedicated module for security/HR incidents.
+  - **P3: Fix UAE Timezone Display**: Convert UTC to GMT+4 for frontend timestamps.
+  - **P3: Refactoring **: Split the ~3400-line admin portal into modular JS files.
 
 **Completed work in this session**
-- Verified previous session's  bugs (SI No header, Export Excel button, Save Changes JS crash) (DONE)
-- Document Expiry Notification System: Added issue dates, dynamic threshold settings, and dashboard alerts (DONE)
-- Full Data Import: Parsed two Excel files to import 112 employees + superadmin, 11 departments, 6 branches (DONE)
-- Migrated password hashing from  to pure  for deployment compatibility (DONE)
-- Employee-Level Admin Permissions: Implemented  flag to grant specific users (like 007 and 110) full portal access regardless of their role (DONE)
-- Admin Management UI: Added toggle buttons in employee tables and a dedicated settings page to grant/revoke admin access (DONE)
-- Audit Trails: Added logging and UI for Admin Access changes and Login History (DONE)
-- Real-Time Security Alerts: Dashboard UI showing users with 5+ failed logins (DONE)
-- Automatic Account Lockout: Implemented 3-strike configurable lockout system with admin unlock capability (DONE)
-- Fixed Server Offline mobile app bug caused by stale Metro cache (DONE)
-- Fixed Render deployment crash by removing  from  (DONE)
+- Fixed Expo JSX syntax errors & compilation (, , ) (DONE)
+- SOP Time Windows Configuration (API & Admin Portal UI) (DONE)
+- Custom Date Filtering for Reports (Consolidated, HR Completed, Store Ranking) (DONE)
+- Daily Task Compliance Dashboard (Heatmap & Stats in Admin portal) (DONE)
+- Fixed Branches stat tile routing on HR Hub (DONE)
+- Added Task Management module to RBAC matrix (DONE)
+- Merged Scheme and Incentive Reports into single Incentives module (DONE)
+- Fixed  API to respect per-user RBAC overrides (Hiding tiles for restricted users) (DONE)
+- Ticket Visibility Isolation (Standard users only see My Tickets) (DONE)
+- Nested Sub-module RBAC infrastructure (Backend + Admin Portal) (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-  None
+   - Issue 1: UAE Timezone (GMT+4) representation
+     - Debug checklist: Ensure ticket timestamps and audit logs display in local UAE time on the frontend, rather than UTC.
+     - Why to solve this issue: Better context for Arabic/UAE based employees.
+     - Should Test frontend/backend/both after fix: Frontend
+     - Is recurring issue? N
 
 **Known issue recurrence from previous fork**
-  - **Issue recurrence in previous fork**: Mobile App Server offline network error.
-  - **Recurrence count**: 1 (in this session)
-  - **Status**: RESOLVED. Note for next agent: This was caused by the  holding onto a stale  from a previous project. If it happens again, run  and restart Expo.
-  
-  - **Issue recurrence in previous fork**: User expects Preview DB data to magically appear on Render Production URL.
-  - **Recurrence count**: 4+
-  - **Status**: ONGOING. Requires active communication.
+  - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking. Expo frontend does not hot-reload correctly when running in CI mode, requiring manual restarts and caching clears when making route or heavy logic changes.
+  - Recurrence count: 3
+  - Status: RESOLVED (Agent used manual restart commands, but keep in mind if frontend doesn't reflect your code changes immediately).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Authentication**: Uses pure  (not passlib) and implements strict 3-strike configurable lockouts.
-- **Authorization**: Now relies heavily on the  boolean flag in the user object to expose admin portal routes, overriding basic  checks.
-- **Frontend (Portal)**: Vanilla JavaScript with manual DOM manipulation. Getting very large (~2600 lines).
+- **Sub-Module RBAC**: The system now supports deeply nested permissions. Parent modules (like ) have sub-modules (, ). The  renders these visually grouped.
+- **My-Modules vs RBAC**: Tile visibility on the frontend dashboard is controlled by , which now strictly enforces checks against .
 
 **key DB schema**
-- : Added fields:  (bool), document issue/expiry dates, salary structure data.
-- : Tracks , , , , .
-- : Stores dynamic configurations for  and .
+- : Custom JSON permissions at the employee level.
+- : Defines strict start/end times for daily SOP checklists.
+- : Default role-based permissions.
 
 **changes in tech stack**
-- Removed  in favor of pure  to prevent dependency errors.
-- Removed  from  to fix Render CI/CD pipeline crashes.
+- None.
 
 **All files of reference**
-- : Heavily modified; handles Admin Management, settings, and lockouts.
-- : Updated with lockout logic and security checks.
-- : Updated with new user model fields (, document dates).
--  & : New/updated routes for configurations and security logs.
-- : Modified to handle lockout UI warnings.
+- : Contains the newly rewritten  dictionary defining all sub-modules.
+- : Modified to isolate ticket visibility based on RBAC.
+- : Heavily modified to render sub-module permission matrices and the Task Compliance Dashboard.
+- : Updated with compliance dashboard and time window logic.
+- : Tile routing fixed.
 
 **Areas that need refactoring**:
-- : Over 2500 lines. The manual DOM string concatenation () is highly error-prone. Should be broken into modular JS files eventually.
+- : Exceeds 3,400 lines. Critical tech debt.
+- Frontend RBAC hooks: Need immediate auditing to map to the new backend sub-module dictionary.
 
 **key api endpoints**
-- : Handles auth and triggers lockouts on consecutive failures.
-- : Superadmin endpoint to grant/revoke admin rights.
-- : Fetches users exceeding failed login thresholds.
-- : Unlocks accounts locked by security rules.
+- : Fetches granular sub-module permissions.
+- : Fetches the daily SOP heatmap data.
+- : Determines which tiles render on the frontend.
 
 **Critical Info for New Agent**
-- **Database Target**: Always explicitly target  if writing backend scripts (e.g., ). A previous script mistakenly targeted .
-- **Requirements.txt**: DO NOT use  as it introduces conflicts on Render (e.g., grpcio). Edit  manually to include only necessary libraries. DO NOT add  to requirements.txt.
+- **Massive RBAC Schema Change**: The previous agent successfully updated the backend and admin portal to use **sub-modules** (e.g., instead of just checking , it checks , , ). *The frontend React Native code has not been thoroughly audited to use these new keys yet.* Prioritize checking this to prevent UI breakage.
+- **Expo CI Mode**: Hot reload is turned off for the frontend. If you make React Native changes, you must restart the bundler using expo: ERROR (not running)
+expo: started or run a fresh bundle build script.
 
 **documents and test reports created in this job**
--  (Doc Expiry)
--  (Data Import)
--  (Admin Perms)
--  (Used for initial DB seeding)
+- 
+- 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Asked for the portal URL.
-2. **User**: Clarified that only *specific* COOs (like 007) should have admin edit/creation rights, not all COOs.
-3. **User**: Approved adding a quick Admin Toggle UI to the portal.
-4. **User**: Approved adding a dedicated Admin Management Page.
-5. **User**: Approved adding an Admin Audit Trail.
-6. **User**: Approved adding a Login Audit Report.
-7. **User**: Approved adding Real-Time Security Alerts for failed logins.
-8. **User**: Approved adding an Automatic Account Lockout system.
-9. **User**: Reported a Server Offline bug in the mobile app preview. *(Agent fixed via Metro cache clear).*
-10. **User**: Reported Render deployment failures. *(Agent fixed dependencies, user successfully deployed). User then noticed the HR Hub 26 Employees vs 113 Employees stat mismatch, which is the current pending item.*
+1. **User**: Pointed out Branches tile was routing to Departments.
+2. **User**: Approved adding the Daily Task Compliance Dashboard.
+3. **User**: Provided video proof that Branch routing fix didn't work (Agent realized Expo wasn't hot reloading and forced a rebuild).
+4. **User**: Asked how to assign branch managers, noting that the new Task Management module isn't in the Admin Portal RBAC control.
+5. **User**: Pointed out user  was given full access in portal but still couldn't edit branches (Agent found portal state wasn't saving correctly without hitting the save button; forced save via API).
+6. **User**: Asked to merge Scheme and Incentive reports. (Agent merged them into ).
+7. **User**: Noted user  could still see the Branch Management tile on the home screen despite being restricted. (Agent linked  to ).
+8. **User**: Asked why user  sees all tickets instead of just their own, and requested **sub-module permissions** for every module (e.g., isolating SOP daily vs SOP generate). (Agent built backend and Admin Portal infrastructure for sub-modules and isolated ticket viewing).
 
 **Project Health Check:**
-- Broken: HR Hub total employee statistical count.
+- Broken: Frontend  checks may be out of sync with the new backend sub-module RBAC schema.
 - Mocked: None.
 
-**3rd Party Integrations**
-- OpenAI — uses User-provided key (Not modified this session).
-- Render — External deployment pipeline.
+**3rd Party Integrations** 
+- OpenAI GPT-4o — uses User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Iterations 45, 46, 47)
+  - Testing agent used after significant changes: YES (Middle of session, Iteration 50) - NOT used after the Sub-Module RBAC overhaul.
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None explicitly.
-  - Known regressions: None currently known.
+  - Test files created: None
+  - Known regressions: Frontend module access hooks might fail due to renamed backend RBAC keys.
 
 **Credentials to test flow:**
-Login:  / 
-Login:  / 
-Login:  / 
-(Note: the password for the local/preview environment was changed to  during the Excel import).
+- SuperAdmin:  /  (Full access)
+- COO (View-Only Test):  / 
+- Standard User:  / 
 
 **What agent forgot to execute**
-The agent was in the middle of diagnosing why the HR Hub shows 26 Employees instead of 113 Employees. They executed a grep command to find  but did not implement the fix before handoff. This is the immediate next step.</analysis>
+The agent did an excellent job building the complex backend and Admin Portal infrastructure for nested Sub-Module RBAC. However, they forgot to actually update the Expo React Native frontend files to check for these newly created nested keys (e.g., changing  to ).</analysis>

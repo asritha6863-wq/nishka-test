@@ -122,7 +122,7 @@ interface Activity {
 export default function TicketDetailPage() {
   const router = useRouter();
   const { ticket_id } = useLocalSearchParams<{ ticket_id: string }>();
-  const { user, isLoading: authLoading } = useAuthStore();
+  const { user, isLoading: authLoading, hasPermission } = useAuthStore();
   
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -194,10 +194,10 @@ export default function TicketDetailPage() {
     }
   };
 
-  // Role-based permissions
-  const canApprove = ['director', 'coo', 'chairman', 'superadmin'].includes(user?.role || '');
-  const canAssign = ['it_manager', 'hr', 'coo', 'superadmin'].includes(user?.role || '');
-  const canResolve = ticket?.assigned_to === user?.employee_id || ['it_manager', 'superadmin'].includes(user?.role || '');
+  // Sub-module RBAC permissions
+  const canApprove = hasPermission('helpdesk_pending', 'approve');
+  const canAssign = hasPermission('helpdesk_it_queue', 'assign');
+  const canResolve = ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign');
   const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
   const canComment = true; // Everyone can comment
 

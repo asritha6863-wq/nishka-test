@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -16,17 +16,15 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api, sopAPI } from '../../services/api';
 
-// Sub-tabs for SOP Hub
+// Sub-tabs for SOP Hub with sub-module RBAC mapping
 const SOP_TABS = [
-  { key: 'daily-tasks', label: 'Daily Tasks', icon: 'checkbox-outline' },
-  { key: 'my-sops', label: 'My SOPs', icon: 'list-outline' },
-  { key: 'library', label: 'Library', icon: 'library-outline' },
-  { key: 'ai-generator', label: 'AI Generator', icon: 'sparkles-outline' },
-  { key: 'assignments', label: 'Assignments', icon: 'git-branch-outline' },
-  { key: 'by-role', label: 'By Role', icon: 'people-outline' },
+  { key: 'daily-tasks', label: 'Daily Tasks', icon: 'checkbox-outline', rbacModule: 'sop_daily', rbacAction: 'view' },
+  { key: 'my-sops', label: 'My SOPs', icon: 'list-outline', rbacModule: 'sop_library', rbacAction: 'view' },
+  { key: 'library', label: 'Library', icon: 'library-outline', rbacModule: 'sop_library', rbacAction: 'view' },
+  { key: 'ai-generator', label: 'AI Generator', icon: 'sparkles-outline', rbacModule: 'sop_generate', rbacAction: 'view' },
+  { key: 'assignments', label: 'Assignments', icon: 'git-branch-outline', rbacModule: 'sop', rbacAction: 'add' },
+  { key: 'by-role', label: 'By Role', icon: 'people-outline', rbacModule: 'sop', rbacAction: 'add' },
 ];
-
-const HR_ONLY_TABS = ['ai-generator', 'assignments', 'by-role'];
 
 interface SOP {
   sop_code: string;
@@ -40,7 +38,7 @@ interface SOP {
 
 export default function SOPHubPage() {
   const router = useRouter();
-  const { user, isLoading: authLoading } = useAuthStore();
+  const { user, isLoading: authLoading, hasPermission, setPermissions, permissions } = useAuthStore();
   const [activeTab, setActiveTab] = useState('daily-tasks');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -48,9 +46,20 @@ export default function SOPHubPage() {
   const [mySops, setMySops] = useState<SOP[]>([]);
   const [completionStatus, setCompletionStatus] = useState<any>(null);
   const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
+  const [permissionsLoaded, setPermissionsLoaded] = useState(false);
 
-  const isHR = ['hr', 'superadmin', 'coo', 'chairman', 'director'].includes(user?.role || '');
-  const visibleTabs = isHR ? SOP_TABS : SOP_TABS.filter(t => !HR_ONLY_TABS.includes(t.key));
+  // Filter tabs by sub-module RBAC permissions - use useMemo to recalculate when permissions change
+  const visibleTabs = useMemo(() => {
+    // Check permissions directly instead of using hasPermission function
+    const checkPermission = (module: string, action: string) => {
+      if (!user) return false;
+      if (user.role === 'superadmin') return true;
+      const modulePerms = permissions[module] || [];
+      return modulePerms.includes(action);
+    };
+    
+    return SOP_TABS.filter(t => checkPermission(t.rbacModule, t.rbacAction));
+  }, [permissions, user?.role, user]);
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -58,6 +67,24 @@ export default function SOPHubPage() {
       router.replace('/login');
     }
   }, [authLoading, user]);
+
+  // Load permissions if not already loaded
+  useEffect(() => {
+    const loadPermissions = async () => {
+      if (user?.employee_id && Object.keys(permissions).length === 0 && !permissionsLoaded) {
+        try {
+          const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
+          if (rbacRes.data?.effective_permissions) {
+            setPermissions(rbacRes.data.effective_permissions);
+          }
+        } catch (e) {
+          console.log('Could not fetch RBAC permissions:', e);
+        }
+        setPermissionsLoaded(true);
+      }
+    };
+    loadPermissions();
+  }, [user?.employee_id, permissions, permissionsLoaded]);
 
   useEffect(() => {
     if (!authLoading && user?.employee_id) {

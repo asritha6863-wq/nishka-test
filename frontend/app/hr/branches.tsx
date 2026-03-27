@@ -135,6 +135,7 @@ export default function BranchesScreen() {
   const canAdd = hasPermission('branches', 'add');
   const canEdit = hasPermission('branches', 'update');
   const canDelete = hasPermission('branches', 'delete');
+  const canAssignApprovers = hasPermission('branch_assign', 'update');
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -415,6 +416,8 @@ export default function BranchesScreen() {
               placeholderTextColor={Colors.textSecondary}
             />
             
+            {canAssignApprovers && (
+            <>
             <Text style={styles.inputLabel}>Branch Manager</Text>
             <View style={styles.pickerWrapper}>
               <WebSelect
@@ -446,6 +449,8 @@ export default function BranchesScreen() {
                 placeholder="Select Director"
               />
             </View>
+            </>
+            )}
             
             <TouchableOpacity 
               style={[styles.saveBtn, saving && styles.btnDisabled]} 
