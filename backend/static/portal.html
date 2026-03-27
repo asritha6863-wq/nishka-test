@@ -148,6 +148,10 @@ tr:hover{background:#FDF5F7}
     <h2>NISHKA</h2>
     <span>MOMENTOUS JEWELLERY</span>
   </div>
+  <!-- Search bar -->
+  <div style="padding:8px 12px;border-bottom:1px solid #F0D4DB">
+    <input type="text" id="sidebar-search" placeholder="Search modules..." oninput="filterSidebarItems(this.value)" style="width:100%;padding:8px 10px 8px 30px;border:1px solid #E0C4CB;border-radius:6px;font-size:13px;outline:none;box-sizing:border-box;background:#FDF5F7 url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23C04365%22 stroke-width=%222%22><circle cx=%2211%22 cy=%2211%22 r=%228%22/><line x1=%2221%22 y1=%2221%22 x2=%2216.65%22 y2=%2216.65%22/></svg>') no-repeat 8px center;transition:border-color 0.2s">
+  </div>
   <!-- Nav items rendered dynamically by renderSidebar() after login -->
   <div id="sidebar-items"></div>
   <div style="margin-top:auto;padding:16px;border-top:1px solid #F0D4DB">
@@ -256,6 +260,66 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'db-backup\')">Database Backup</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
+}
+
+// Filter sidebar items based on search query
+function filterSidebarItems(query) {
+  const q = query.toLowerCase().trim();
+  const items = document.querySelectorAll('#sidebar-items .nav-item, #sidebar-items .sub-item');
+  const subMenus = document.querySelectorAll('#sidebar-items .sub-menu');
+
+  if (!q) {
+    // Show all, reset sub-menus to collapsed
+    items.forEach(item => item.style.display = '');
+    subMenus.forEach(sm => sm.style.display = '');
+    return;
+  }
+
+  // Track which parent menus need to stay visible
+  const visibleSubMenus = new Set();
+
+  items.forEach(item => {
+    const text = item.textContent.toLowerCase();
+    const matches = text.includes(q);
+
+    if (item.classList.contains('sub-item')) {
+      item.style.display = matches ? '' : 'none';
+      if (matches) {
+        const parentMenu = item.closest('.sub-menu');
+        if (parentMenu) visibleSubMenus.add(parentMenu.id);
+      }
+    } else {
+      // For nav-items with sub-menus, keep visible if any child matches
+      const nextEl = item.nextElementSibling;
+      const hasSubMenu = nextEl && nextEl.classList.contains('sub-menu');
+
+      if (hasSubMenu) {
+        // Check if any sub-items match
+        const subItems = nextEl.querySelectorAll('.sub-item');
+        let anyChildMatch = false;
+        subItems.forEach(si => {
+          if (si.textContent.toLowerCase().includes(q)) anyChildMatch = true;
+        });
+        if (matches || anyChildMatch) {
+          item.style.display = '';
+          if (anyChildMatch) visibleSubMenus.add(nextEl.id);
+        } else {
+          item.style.display = 'none';
+        }
+      } else {
+        item.style.display = matches ? '' : 'none';
+      }
+    }
+  });
+
+  // Show/hide sub-menus and auto-expand matching ones
+  subMenus.forEach(sm => {
+    if (visibleSubMenus.has(sm.id)) {
+      sm.style.display = 'block';
+    } else {
+      sm.style.display = 'none';
+    }
+  });
 }
 
 // Check if user is logged in
