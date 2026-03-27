@@ -88,6 +88,19 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 14. **HR Department Employee Listing Fix** - Completed March 2026
     - Fixed import name mismatch in `departments.tsx`: `usersAPI` → `userAPI` (matching the actual api.ts export)
     - Clicking a department (e.g., "IT") now correctly lists employees instead of showing the "Add Department" form
+15. **COO Incentives/Sales Visibility Fix** - Completed March 2026
+    - Removed data-driven `_check_has_sales_data` override that auto-enabled/disabled incentives based on sales data
+    - Module Permissions is now the single source of truth for tile visibility
+    - Updated COO defaults: `sales: False`, `incentives: False` (Head Office is NOT a branch/store)
+    - Cleaned COO DB RBAC to remove `sales_dashboard` and `incentive_reports` entries
+16. **Staff Module Visibility Fix (5 tiles)** - Completed March 2026
+    - Staff role now inherits `employee` module_permissions from DB (`lookup_role = "employee" if role == "staff"`)
+    - Updated DB employee module_permissions to include `incentives: True`
+    - Staff user 036 now correctly sees 5 module tiles: SOP, Incentives, Attendance, Tasks, Helpdesk
+17. **Attendance Module Tile Added** - Completed March 2026
+    - Added "Attendance & Leave" tile (COMING SOON) to PLATFORM_MODULES in frontend dashboard
+    - Added `task-management: tasks` mapping to moduleKeyMap to fix Task Management tile visibility
+    - Module permission key `attendance` now has a corresponding frontend tile
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
