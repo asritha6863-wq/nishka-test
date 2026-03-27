@@ -19,12 +19,15 @@ class DepartmentCreate(BaseModel):
 class DepartmentUpdate(BaseModel):
     name: Optional[str] = None
     is_active: Optional[bool] = None
+    hod_id: Optional[str] = None
 
 class Department(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: Optional[str] = None
     department_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
+    hod_id: Optional[str] = None
+    hod_name: Optional[str] = None
     is_active: bool = True
     created_by: str = "system"  # employee_id
     created_at: datetime = Field(default_factory=datetime.utcnow)
@@ -83,12 +86,24 @@ async def list_departments(include_inactive: bool = False):
     dept_counts_cursor = await db.users.aggregate(pipeline).to_list(1000)
     dept_counts = {item["_id"]: item["count"] for item in dept_counts_cursor}
     
+    # Resolve HOD names
+    hod_ids = [d.get("hod_id") for d in docs if d.get("hod_id")]
+    hod_map = {}
+    if hod_ids:
+        hod_users = await db.users.find(
+            {"employee_id": {"$in": hod_ids}},
+            {"_id": 0, "employee_id": 1, "name": 1}
+        ).to_list(100)
+        hod_map = {u["employee_id"]: u["name"] for u in hod_users}
+    
     result: List[Department] = []
     for d in docs:
         d["id"] = str(d["_id"])
         d.pop("_id")
         # Add employee count - match by department name
         d["employee_count"] = dept_counts.get(d["name"], 0)
+        # Resolve HOD name
+        d["hod_name"] = hod_map.get(d.get("hod_id", ""), None)
         d.pop("_id", None); result.append(d)
     return result
 
@@ -154,10 +169,10 @@ async def create_department(data: DepartmentCreate, created_by: str):
 
 @router.put("/departments/{department_id}", response_model=Department)
 async def update_department(department_id: str, data: DepartmentUpdate, updated_by: str):
-    # Only HR can manage departments
-    hr_user = await db.users.find_one({"employee_id": updated_by})
-    if not hr_user or hr_user.get("role") != "hr":
-        raise HTTPException(status_code=403, detail="Only HR can manage departments")
+    # Allow HR, COO, SuperAdmin to manage departments
+    updater = await db.users.find_one({"employee_id": updated_by})
+    if not updater or updater.get("role") not in ["hr", "coo", "superadmin", "chairman", "md"]:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     existing = await db.departments.find_one({"department_id": department_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -178,6 +193,10 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
 
     if data.is_active is not None:
         update["is_active"] = data.is_active
+    
+    if data.hod_id is not None:
+        # Allow setting HOD to empty string to clear
+        update["hod_id"] = data.hod_id if data.hod_id else None
 
     if not update:
         raise HTTPException(status_code=400, detail="No changes provided")
@@ -189,6 +208,14 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
     updated = await db.departments.find_one({"department_id": department_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
+    
+    # Resolve HOD name
+    hod_id = updated.get("hod_id")
+    if hod_id:
+        hod_user = await db.users.find_one({"employee_id": hod_id}, {"_id": 0, "name": 1})
+        updated["hod_name"] = hod_user.get("name") if hod_user else None
+    else:
+        updated["hod_name"] = None
 
     await _create_audit_log(
         actor_employee_id=updated_by,

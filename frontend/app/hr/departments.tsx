@@ -26,8 +26,17 @@ type DepartmentItem = {
   id: string;
   department_id: string;
   name: string;
+  hod_id?: string;
+  hod_name?: string;
   is_active: boolean;
   created_at?: string;
+};
+
+type UserItem = {
+  employee_id: string;
+  name: string;
+  role: string;
+  department?: string;
 };
 
 export default function DepartmentsScreen() {
@@ -37,6 +46,7 @@ export default function DepartmentsScreen() {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editingDept, setEditingDept] = useState<DepartmentItem | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [editingHodId, setEditingHodId] = useState('');
 
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -46,6 +56,7 @@ export default function DepartmentsScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState<DepartmentItem[]>([]);
+  const [allUsers, setAllUsers] = useState<UserItem[]>([]);
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
   const [deptEmployees, setDeptEmployees] = useState<any[]>([]);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
@@ -57,8 +68,12 @@ export default function DepartmentsScreen() {
 
   const load = async () => {
     try {
-      const res = await departmentsAPI.list(true);
-      setItems(res.data || []);
+      const [deptRes, usersRes] = await Promise.all([
+        departmentsAPI.list(true),
+        userAPI.getAllUsers(),
+      ]);
+      setItems(deptRes.data || []);
+      setAllUsers(usersRes.data || []);
     } catch (e: any) {
       Alert.alert('Error', e?.response?.data?.detail || 'Failed to load departments');
     } finally {
@@ -129,19 +144,10 @@ export default function DepartmentsScreen() {
       Alert.alert('Error', 'Not logged in');
       return;
     }
-
-    // Alert.prompt is iOS-only. Use a safe cross-platform flow.
-    Alert.alert('Edit Department', 'Please type the new name below.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Continue',
-        onPress: () => {
-          setEditingDept(dept);
-          setEditingName(dept.name);
-          setEditModalVisible(true);
-        },
-      },
-    ]);
+    setEditingDept(dept);
+    setEditingName(dept.name);
+    setEditingHodId(dept.hod_id || '');
+    setEditModalVisible(true);
   };
 
   const deactivate = async (dept: DepartmentItem) => {
@@ -260,6 +266,33 @@ export default function DepartmentsScreen() {
                   autoFocus
                 />
 
+                {/* HOD Selection */}
+                <Text style={{ fontSize: 14, color: Colors.textSecondary, marginTop: 12, marginBottom: 6 }}>HOD (Head of Department)</Text>
+                <View style={[styles.input, { padding: 0 }]}>
+                  <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled>
+                    <TouchableOpacity
+                      style={{ padding: 12, backgroundColor: !editingHodId ? Colors.primary + '15' : 'transparent' }}
+                      onPress={() => setEditingHodId('')}
+                    >
+                      <Text style={{ color: !editingHodId ? Colors.primary : Colors.textSecondary }}>-- None --</Text>
+                    </TouchableOpacity>
+                    {allUsers
+                      .filter((u: UserItem) => u.department === editingDept?.name || u.role === 'hod' || u.role === 'director' || u.role === 'manager')
+                      .map((u: UserItem) => (
+                        <TouchableOpacity
+                          key={u.employee_id}
+                          style={{ padding: 12, backgroundColor: editingHodId === u.employee_id ? Colors.primary + '15' : 'transparent' }}
+                          onPress={() => setEditingHodId(u.employee_id)}
+                        >
+                          <Text style={{ color: editingHodId === u.employee_id ? Colors.primary : Colors.textPrimary, fontWeight: editingHodId === u.employee_id ? '600' : '400' }}>
+                            {u.employee_id} - {u.name} ({u.role})
+                          </Text>
+                        </TouchableOpacity>
+                      ))
+                    }
+                  </ScrollView>
+                </View>
+
                 <View style={styles.modalActions}>
                   <TouchableOpacity
                     style={[styles.secondaryButton, saving && styles.primaryButtonDisabled]}
@@ -281,7 +314,7 @@ export default function DepartmentsScreen() {
                       try {
                         const res = await departmentsAPI.update(
                           editingDept.department_id,
-                          { name },
+                          { name, hod_id: editingHodId || '' },
                           user.employee_id
                         );
                         setItems((prev) =>
@@ -339,7 +372,11 @@ export default function DepartmentsScreen() {
               }}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowTitle}>{d.name}</Text>
-                  <Text style={styles.rowSub}>Active — Tap to view employees</Text>
+                  {d.hod_name ? (
+                    <Text style={styles.rowSub}>HOD: {d.hod_name} — Tap to view employees</Text>
+                  ) : (
+                    <Text style={[styles.rowSub, { color: Colors.warning }]}>No HOD assigned — Tap to view employees</Text>
+                  )}
                 </View>
 
                 {canEdit && (

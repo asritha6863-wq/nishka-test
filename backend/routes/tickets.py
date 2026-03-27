@@ -486,20 +486,33 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                     pending_approval_by_name = approver.get("name", approver_id)
                     needs_approval = True
     else:
-        # HO staff — need HOD (manager/director in same department at HO) approval
+        # HO staff — need HOD approval. First check departments collection for configured HOD
         ho_dept = creator.get("department", "")
         if ho_dept:
-            hod = await db.users.find_one({
-                "branch_id": "HO",
-                "department": ho_dept,
-                "role": {"$in": ["hod", "director", "manager"]},
-                "employee_id": {"$ne": created_by},
-                "is_active": {"$ne": False}
-            }, {"_id": 0})
-            if hod:
-                pending_approval_by = hod.get("employee_id")
-                pending_approval_by_name = hod.get("name", "")
-                needs_approval = True
+            dept_doc = await db.departments.find_one({"name": ho_dept}, {"_id": 0})
+            configured_hod_id = dept_doc.get("hod_id") if dept_doc else None
+            
+            if configured_hod_id:
+                # Use the configured HOD from departments
+                hod = await db.users.find_one({"employee_id": configured_hod_id}, {"_id": 0})
+                if hod:
+                    pending_approval_by = configured_hod_id
+                    pending_approval_by_name = hod.get("name", "")
+                    needs_approval = True
+            
+            if not needs_approval:
+                # Fallback: find manager/director in same department at HO
+                hod = await db.users.find_one({
+                    "branch_id": "HO",
+                    "department": ho_dept,
+                    "role": {"$in": ["hod", "director", "manager"]},
+                    "employee_id": {"$ne": created_by},
+                    "is_active": {"$ne": False}
+                }, {"_id": 0})
+                if hod:
+                    pending_approval_by = hod.get("employee_id")
+                    pending_approval_by_name = hod.get("name", "")
+                    needs_approval = True
     
     if needs_approval:
         # Ticket needs approval before going to assignee
