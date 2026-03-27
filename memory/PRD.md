@@ -56,6 +56,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
    - Single collection JSON export
    - Collection listing with document counts
    - Role-gated: only `superadmin` role can access
+9. **Incentive Structure Settings** - Completed March 2026
+   - Configurable slab-based incentive rates for Gold (Fils/GM), Diamond (%), Precious (%), Uncut (%)
+   - Target Achievement slabs: Below 60%, 60-80%, 80-100%, 100%+
+   - GP (Gross Profit) bonus slabs with additional percentage on total sales
+   - Global settings (all branches) or per-branch customization with checkbox toggle
+   - Full CRUD: create, edit, activate/deactivate, delete
+   - Calculation engine: `/api/incentive-settings/calculate/{employee_id}` with full breakdown
+10. **Server Offline Fix** - Completed March 2026
+    - Fixed stale Metro cache causing frontend to point to old backend URL
+    - Updated `api.ts` to prioritize `process.env` over `app.json` config
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
@@ -68,6 +78,11 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `GET /api/backup/collections?requested_by=` - List all collections with doc counts (SuperAdmin only)
 - `GET /api/backup/export?requested_by=&collections=` - Export collections as ZIP (SuperAdmin only)
 - `GET /api/backup/export-single/{name}?requested_by=` - Export single collection as JSON (SuperAdmin only)
+- `GET /api/incentive-settings` - List all incentive settings
+- `GET /api/incentive-settings/for-branch/{branch_id}` - Get applicable setting for a branch
+- `POST /api/incentive-settings?created_by=` - Create new incentive setting
+- `PUT /api/incentive-settings/{id}?updated_by=` - Update incentive setting
+- `GET /api/incentive-settings/calculate/{employee_id}` - Calculate incentive with full breakdown
 
 ## Upcoming Tasks (Prioritized)
 ### P1
