@@ -268,7 +268,7 @@ async def get_my_modules(employee_id: str):
             "employees": "hr_team",
             "attendance": "attendance",
             "sales_dashboard": "sales",
-            "scheme_incentives": "incentives",
+            "incentives": "incentives",
             "sop": "sop",
             "helpdesk": "tickets",
             "appraisals": "appraisals",
