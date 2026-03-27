@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://exec-drill-down.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-backend.onrender.com",
       "eas": {
         "projectId": "your-project-id"
       }
