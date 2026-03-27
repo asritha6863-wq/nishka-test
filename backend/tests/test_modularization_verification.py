@@ -19,7 +19,7 @@ from datetime import datetime
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 if not BASE_URL:
     # Fallback for local testing
-    BASE_URL = "https://exec-drill-down.preview.emergentagent.com"
+    BASE_URL = "https://employee-assess-hub-2.preview.emergentagent.com"
 
 
 class TestHealthCheck:
