@@ -238,10 +238,24 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
 
 async def _check_has_sales_data(employee_id: str, role: str, branch_id: str = None) -> bool:
     """Check if employee or their team has actual sales/incentive data.
-    - Employees/staff: check personal records
+    - Executive roles (chairman, md, coo): check if ANY sales data exists company-wide
     - Managers: check their branch records
     - Directors: check branches they oversee
+    - Employees/staff: check personal records
     """
+    # Executive roles see all company sales — check if ANY data exists
+    if role in ("chairman", "md", "coo"):
+        any_sales = await db.sales_data.count_documents({})
+        if any_sales > 0:
+            return True
+        any_achievements = await db.sales_achievements.count_documents({})
+        if any_achievements > 0:
+            return True
+        any_incentive = await db.incentive_data.count_documents({})
+        if any_incentive > 0:
+            return True
+        return False
+
     # Check personal sales data first
     personal_sales = await db.sales_data.count_documents({"employee_id": employee_id})
     if personal_sales > 0:

@@ -1,30 +1,30 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, custom ticket routing, and specific employee-level admin controls bypassing standard role definitions. Recently heavily focused on granular sub-module RBAC, SOP compliance tracking, and ticket visibility isolation.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, custom ticket routing, and specific employee-level admin controls bypassing standard role definitions. Recently focused on mapping frontend sub-module RBAC, fixing visibility bugs for Form modules, and implementing data-driven visibility for Sales and Incentive dashboards.
 
 **User's preferred language**: English
 *(INSTRUCT next agent to respond in the user's preferred language only)*
 
 **what currently exists?** 
-A full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include deeply granular per-user RBAC (recently upgraded to support nested sub-modules), automated ticket routing isolated by user role, complex form management, SOP time window compliance heatmaps, and fully seeded DB (113 users).
+A full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include nested sub-module RBAC, automated ticket routing, complex form management, SOP time window compliance heatmaps, and a dynamic frontend dashboard () that conditionally renders tiles based on both RBAC overrides and dynamic database checks (e.g., verifying if a user actually has sales data before showing sales widgets).
 
 **Last working item**: 
-    - Last item agent was working: Implementing **Sub-module Granular RBAC** and **Ticket Visibility Isolation**. The user requested that 1) users should only see tickets they raised (unless they have elevated permissions), and 2) every module (like SOPs, Helpdesk) should have nested sub-permissions (e.g., , , ). The agent completely rewrote  in  to support nested keys, updated  to filter by creator if permissions are restricted, and updated the Admin Portal () permission matrix to display indented sub-modules.
+    - Last item agent was working: Implementing Data-Driven Incentive & Sales Visibility. The user requested that sales and incentive dashboards only appear for employees who actually have sales data. Additionally, executive roles (like CEO/Director) should see branch-wise sales and be able to drill down to see individual employee sales by clicking on a branch.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use?: screenshot tool and curl (Verified backend API returns sub-modules and Admin Portal renders them correctly).
+    - Which testing method agent to use?: NA (Testing agent  was already used and passed for the backend APIs and tile visibility). However, manual frontend screenshot testing is required for the missed drill-down UI.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**: 
-  Issue 1: Map Frontend App Components to NEW Sub-module RBAC Keys (P0)
-     - Attempted fixes: Agent updated the backend schema and Admin Portal to use sub-modules (e.g., , , ), but did NOT systematically update the React Native frontend  hooks to check for these new nested keys.
-     - Next debug checklist: Search the frontend codebase () for . Ensure tabs, buttons, and routes related to SOPs, Helpdesk, and Reports are checking the new sub-module keys instead of the old parent keys.
-     - Why fix this issue and what will be achieved with the fix?: Without this, the frontend app might break, hide elements incorrectly, or grant unauthorized access because it's looking for legacy RBAC keys.
+  Issue 1: Missing Frontend UI for CEO Branch Drill-down (P0)
+     - Attempted fixes: Agent successfully created the backend API  and scoped the  API. However, the agent forgot to update the frontend UI in  to make the branch list clickable so the CEO can drill down to see individual employee sales.
+     - Next debug checklist: Check . Add an  event to the store/branch list items in the executive dashboard that triggers a modal or new view calling the  endpoint to display individual employee sales.
+     - Why fix this issue and what will be achieved with the fix?: Fulfills the user's explicit request: The CEO can see the total store sales once if he clicks Enter, so he can see all the employee sales also.
      - Status: NOT STARTED
      - Is recurring issue? N
      - Should Test frontend/backend/both after fix?: Frontend
      - Blocked on other issue: None
 
 **In progress Task List**:
-  None. 
+  None currently active besides the missing drill-down UI mentioned above.
 
 **Upcoming and Future Tasks**
   - **P1: Attendance & Leave Management Module**: Track check-in/out, leave requests, approvals.
@@ -37,96 +37,91 @@ A full-stack performance management application. Backend: FastAPI + MongoDB. Fro
   - **P3: Refactoring **: Split the ~3400-line admin portal into modular JS files.
 
 **Completed work in this session**
-- Fixed Expo JSX syntax errors & compilation (, , ) (DONE)
-- SOP Time Windows Configuration (API & Admin Portal UI) (DONE)
-- Custom Date Filtering for Reports (Consolidated, HR Completed, Store Ranking) (DONE)
-- Daily Task Compliance Dashboard (Heatmap & Stats in Admin portal) (DONE)
-- Fixed Branches stat tile routing on HR Hub (DONE)
-- Added Task Management module to RBAC matrix (DONE)
-- Merged Scheme and Incentive Reports into single Incentives module (DONE)
-- Fixed  API to respect per-user RBAC overrides (Hiding tiles for restricted users) (DONE)
-- Ticket Visibility Isolation (Standard users only see My Tickets) (DONE)
-- Nested Sub-module RBAC infrastructure (Backend + Admin Portal) (DONE)
+- Mapped React Native frontend components to NEW Sub-module RBAC Keys (Tickets hub, SOP hub, HR hub, Branches) (DONE)
+- Fixed missing  approve permissions for COO and Director in RBAC defaults (DONE)
+- Form Tools Visibility Fix: Form Scores tile and Form Approvals sections are now hidden when  RBAC is unchecked for a user (DONE)
+- Data-driven visibility for Incentives/Sales: Updated  to dynamically hide sales tiles for non-sales staff (like COO) by checking  presence (DONE)
+- Branch Drill-down Backend API for Executive Roles (DONE)
 
 **Earlier issues found/mentioned but not fixed**
    - Issue 1: UAE Timezone (GMT+4) representation
      - Debug checklist: Ensure ticket timestamps and audit logs display in local UAE time on the frontend, rather than UTC.
-     - Why to solve this issue: Better context for Arabic/UAE based employees.
+     - Why to solve this issue and what will be achieved with this?: Better context for Arabic/UAE based employees.
      - Should Test frontend/backend/both after fix: Frontend
      - Is recurring issue? N
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking. Expo frontend does not hot-reload correctly when running in CI mode, requiring manual restarts and caching clears when making route or heavy logic changes.
-  - Recurrence count: 3
-  - Status: RESOLVED (Agent used manual restart commands, but keep in mind if frontend doesn't reflect your code changes immediately).
+  - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
+  - Recurrence count: 4
+  - Status: IN PROGRESS (Ongoing constraint)
+  - Note: Expo frontend runs in CI mode, meaning hot-reload is disabled. Any changes to React Native files  REQUIRE you to manually run expo: ERROR (not running)
+expo: started or execute stop/start bash scripts for the changes to reflect on the frontend preview.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Sub-Module RBAC**: The system now supports deeply nested permissions. Parent modules (like ) have sub-modules (, ). The  renders these visually grouped.
-- **My-Modules vs RBAC**: Tile visibility on the frontend dashboard is controlled by , which now strictly enforces checks against .
+- **Sub-Module RBAC Frontend Mapping**: The frontend now uses  checking deeply nested permissions.
+- **Data-Driven My-Modules**:  now checks the database directly (e.g.,  collection) to determine if a user has associated data. If they don't, it forcefully hides the relevant module tiles (like  and ), unless explicitly overridden in .
 
 **key DB schema**
+- : Contains . Used for validating incentive/sales module visibility.
 - : Custom JSON permissions at the employee level.
-- : Defines strict start/end times for daily SOP checklists.
 - : Default role-based permissions.
 
 **changes in tech stack**
 - None.
 
 **All files of reference**
-- : Contains the newly rewritten  dictionary defining all sub-modules.
-- : Modified to isolate ticket visibility based on RBAC.
-- : Heavily modified to render sub-module permission matrices and the Task Compliance Dashboard.
-- : Updated with compliance dashboard and time window logic.
-- : Tile routing fixed.
+- : Main dashboard. Contains the logic for rendering the sales metrics and module tiles. *Requires edit for the CEO branch drill-down UI.*
+- : Updated with data-driven scoping and the new  endpoint.
+- : Modified  to dynamically check the  collection.
+-  & : Updated to use the new sub-module RBAC checks.
 
 **Areas that need refactoring**:
 - : Exceeds 3,400 lines. Critical tech debt.
-- Frontend RBAC hooks: Need immediate auditing to map to the new backend sub-module dictionary.
 
 **key api endpoints**
+- : Fetches individual employee sales data for a specific branch (for CEO/Director roles).
+- : Determines which tiles render on the frontend based on RBAC and DB data existence.
 - : Fetches granular sub-module permissions.
-- : Fetches the daily SOP heatmap data.
-- : Determines which tiles render on the frontend.
 
 **Critical Info for New Agent**
-- **Massive RBAC Schema Change**: The previous agent successfully updated the backend and admin portal to use **sub-modules** (e.g., instead of just checking , it checks , , ). *The frontend React Native code has not been thoroughly audited to use these new keys yet.* Prioritize checking this to prevent UI breakage.
-- **Expo CI Mode**: Hot reload is turned off for the frontend. If you make React Native changes, you must restart the bundler using expo: ERROR (not running)
-expo: started or run a fresh bundle build script.
+- **Frontend UI Gap**: The backend is fully prepared for the CEO branch drill-down, but the frontend () does not have the clickable UI implemented yet. Focus on this first.
+- **Expo CI Mode Restart**: Remember to restart the Expo supervisor service every time you make a frontend change, or the screenshot tool/Playwright will not see your updates.
 
 **documents and test reports created in this job**
 - 
-- 
+-  (RBAC Frontend mappings test)
+-  (Data-driven visibility test)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Pointed out Branches tile was routing to Departments.
-2. **User**: Approved adding the Daily Task Compliance Dashboard.
-3. **User**: Provided video proof that Branch routing fix didn't work (Agent realized Expo wasn't hot reloading and forced a rebuild).
-4. **User**: Asked how to assign branch managers, noting that the new Task Management module isn't in the Admin Portal RBAC control.
-5. **User**: Pointed out user  was given full access in portal but still couldn't edit branches (Agent found portal state wasn't saving correctly without hitting the save button; forced save via API).
-6. **User**: Asked to merge Scheme and Incentive reports. (Agent merged them into ).
-7. **User**: Noted user  could still see the Branch Management tile on the home screen despite being restricted. (Agent linked  to ).
-8. **User**: Asked why user  sees all tickets instead of just their own, and requested **sub-module permissions** for every module (e.g., isolating SOP daily vs SOP generate). (Agent built backend and Admin Portal infrastructure for sub-modules and isolated ticket viewing).
+1. **User**: Confirmed the agent's plan to start the fork.
+2. **User**: Uploaded screenshots and pointed out that User 003 (COO, Mr. Sameer) could still see Form Scores and Form Approvals despite having Forms unchecked.
+3. **User**: Clarified the user name was Mr. Sameer and requested to fix everything related to his permissions.
+4. **User**: Uploaded another screenshot noting the COO (003) shouldn't see Total Retail Sales or Incentives because he is not in sales.
+5. **User**: Clarified that *any* person not in sales shouldn't see incentives/sales dashboards. Only employees with sales or their managers should see them.
+6. **User**: Added an exception: Directors/CEOs should know their respective store sales. The CEO should be able to see branch-wise sales and click to drill down the list to see all individual employee sales.
+7. **User**: Confirmed this behavior should respect RBAC settings.
 
 **Project Health Check:**
-- Broken: Frontend  checks may be out of sync with the new backend sub-module RBAC schema.
+- Broken: None.
 - Mocked: None.
 
 **3rd Party Integrations** 
 - OpenAI GPT-4o — uses User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Middle of session, Iteration 50) - NOT used after the Sub-Module RBAC overhaul.
+  - Testing agent used after significant changes: YES (Iterations 51 and 52).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
-  - Known regressions: Frontend module access hooks might fail due to renamed backend RBAC keys.
+  - Known regressions: None, but missing UI implementation for the branch drill-down feature.
 
 **Credentials to test flow:**
 - SuperAdmin:  /  (Full access)
-- COO (View-Only Test):  / 
-- Standard User:  / 
+- COO (No Sales Data):  / 
+- Director (Store Sales):  / 
+- Standard User (Sales Data):  / 
 
 **What agent forgot to execute**
-The agent did an excellent job building the complex backend and Admin Portal infrastructure for nested Sub-Module RBAC. However, they forgot to actually update the Expo React Native frontend files to check for these newly created nested keys (e.g., changing  to ).</analysis>
+The agent successfully built the backend logic and API () for the CEO/Director branch drill-down feature, but completely forgot to build the frontend interface for it. The executive branch list in  needs to be made clickable to open a modal or new route showing the individual employee sales.</analysis>

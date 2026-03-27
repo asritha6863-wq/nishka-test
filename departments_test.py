@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Dict, Any, List
 
 # Backend URL from frontend/.env
-BASE_URL = "https://employee-rbac-hub.preview.emergentagent.com/api"
+BASE_URL = "https://sales-analytics-hub-51.preview.emergentagent.com/api"
 
 # Test credentials from TEST_CREDENTIALS.md and setup script
 TEST_USERS = {

@@ -10,6 +10,7 @@ import {
   Dimensions,
   Image,
   Platform,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -276,6 +277,9 @@ export default function Home() {
   const [storeRanking, setStoreRanking] = useState<any[]>([]);
   const [employeePositions, setEmployeePositions] = useState<any[]>([]);
   const [period, setPeriod] = useState<'day' | 'month' | 'year'>('month');
+  const [branchDrilldown, setBranchDrilldown] = useState<any>(null);
+  const [drilldownLoading, setDrilldownLoading] = useState(false);
+  const [showDrilldownModal, setShowDrilldownModal] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
   const [myIncentives, setMyIncentives] = useState<any>(null);
@@ -294,6 +298,21 @@ export default function Home() {
       console.error('Failed to load celebrations:', error);
     }
   }, []);
+
+  // Load branch drill-down (employee-level sales) for executives
+  const loadBranchDrilldown = useCallback(async (branchId: string) => {
+    setDrilldownLoading(true);
+    setShowDrilldownModal(true);
+    try {
+      const response = await api.get(`/sales/branch-drilldown/${branchId}?period=${period}`);
+      setBranchDrilldown(response.data);
+    } catch (error) {
+      console.error('Failed to load branch drill-down:', error);
+      setBranchDrilldown(null);
+    } finally {
+      setDrilldownLoading(false);
+    }
+  }, [period]);
 
   // Load daily task stats (unified - includes both SOP and manual tasks)
   const loadDailyTaskStats = useCallback(async () => {
@@ -465,7 +484,7 @@ export default function Home() {
       }
       
       // COO/HOD/Chairman - Total Retail Sales (only if sales module is enabled)
-      if (['coo', 'hod', 'chairman'].includes(role) && modulePermissions.sales !== false && modulePermissions.incentives !== false) {
+      if (['coo', 'hod', 'chairman', 'md'].includes(role) && modulePermissions.sales !== false && modulePermissions.incentives !== false) {
         const totalRes = await api.get(`/sales/total-retail?period=${period}&employee_id=${user?.employee_id}`);
         setTotalRetailSales(totalRes.data);
         
@@ -522,7 +541,7 @@ export default function Home() {
 
   useEffect(() => {
     loadDashboard();
-  }, [user, period]);
+  }, [user, period, modulePermissions]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -537,7 +556,7 @@ export default function Home() {
   };
 
   // Check if user can see period filters (Director, COO, HOD, Chairman)
-  const canSeePeriodFilters = ['director', 'coo', 'hod', 'chairman'].includes(user?.role || '');
+  const canSeePeriodFilters = ['director', 'coo', 'hod', 'chairman', 'md'].includes(user?.role || '');
 
   if (loading) {
     return (
@@ -1100,7 +1119,7 @@ export default function Home() {
         )}
 
         {/* ============ COO/HOD/CHAIRMAN DASHBOARD ============ */}
-        {['coo', 'hod', 'chairman'].includes(user?.role || '') && (
+        {['coo', 'hod', 'chairman', 'md'].includes(user?.role || '') && (
           <>
             {/* COO Form Approval Quick Action - only show if Forms module is accessible */}
             {user?.role === 'coo' && modulePermissions.forms !== false && (
@@ -1165,12 +1184,20 @@ export default function Home() {
               </View>
             </View>
 
-            {/* Store Breakdown List */}
+            {/* Store Breakdown List - Clickable for drill-down */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏪 All Stores Performance</Text>
+              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8, paddingHorizontal: 0 }}>Tap a store to view employee sales</Text>
               <View style={styles.storeList}>
                 {totalRetailSales.store_breakdown?.map((store: any, i: number) => (
-                  <View key={store.branch_id} style={styles.storeItem}>
+                  <TouchableOpacity
+                    key={store.branch_id}
+                    style={styles.storeItem}
+                    activeOpacity={0.7}
+                    onPress={() => loadBranchDrilldown(store.branch_id)}
+                    data-testid={`store-drilldown-${store.branch_id}`}
+                    testID={`store-drilldown-${store.branch_id}`}
+                  >
                     <View style={[styles.storeRank, i === 0 && styles.storeRankGold]}>
                       <Text style={styles.storeRankText}>#{i + 1}</Text>
                     </View>
@@ -1181,7 +1208,8 @@ export default function Home() {
                     <View style={styles.storeSales}>
                       <CurrencyValue value={store.sales || 0} size={16} />
                     </View>
-                  </View>
+                    <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+                  </TouchableOpacity>
                 ))}
               </View>
             </View>
@@ -1233,6 +1261,71 @@ export default function Home() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Branch Drill-down Modal */}
+      <Modal
+        visible={showDrilldownModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowDrilldownModal(false)}
+      >
+        <View style={styles.drilldownOverlay}>
+          <View style={styles.drilldownModal}>
+            {/* Modal Header */}
+            <View style={styles.drilldownHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.drilldownTitle} data-testid="drilldown-branch-name">
+                  {branchDrilldown?.branch_name || 'Loading...'}
+                </Text>
+                <Text style={styles.drilldownSubtitle}>Employee Sales Breakdown</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.drilldownCloseBtn}
+                onPress={() => setShowDrilldownModal(false)}
+                data-testid="drilldown-close-btn"
+              >
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Modal Content */}
+            {drilldownLoading ? (
+              <View style={styles.drilldownLoadingContainer}>
+                <ActivityIndicator size="large" color={Colors.primary} />
+                <Text style={styles.drilldownLoadingText}>Loading employee data...</Text>
+              </View>
+            ) : branchDrilldown?.employee_breakdown?.length > 0 ? (
+              <ScrollView style={styles.drilldownScrollView} showsVerticalScrollIndicator={false}>
+                {branchDrilldown.employee_breakdown.map((emp: any, i: number) => (
+                  <View key={emp.employee_id} style={styles.drilldownEmpRow} data-testid={`drilldown-emp-${emp.employee_id}`}>
+                    <View style={[styles.drilldownEmpRank, i === 0 && { backgroundColor: Colors.primary }]}>
+                      <Text style={styles.drilldownEmpRankText}>#{i + 1}</Text>
+                    </View>
+                    <View style={styles.drilldownEmpInfo}>
+                      <Text style={styles.drilldownEmpName}>{emp.name}</Text>
+                      <Text style={styles.drilldownEmpId}>{emp.employee_id}</Text>
+                    </View>
+                    <View style={styles.drilldownEmpSales}>
+                      <CurrencyValue value={emp.total_sales || 0} size={15} />
+                      {emp.total_incentive > 0 && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                          <Text style={{ color: Colors.success, fontSize: 11 }}>+</Text>
+                          <CurrencyValue value={emp.total_incentive} size={11} />
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : (
+              <View style={styles.drilldownLoadingContainer}>
+                <Ionicons name="analytics-outline" size={48} color={Colors.textSecondary} />
+                <Text style={styles.drilldownLoadingText}>No employee sales data found</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -2679,5 +2772,98 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#5D4037',
     fontWeight: '500',
+  },
+  // Branch Drill-down Modal Styles
+  drilldownOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  drilldownModal: {
+    backgroundColor: Colors.cardBackground,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '85%',
+    minHeight: '40%',
+    paddingBottom: 20,
+  },
+  drilldownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  drilldownTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  drilldownSubtitle: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  drilldownCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drilldownLoadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    gap: 12,
+  },
+  drilldownLoadingText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  drilldownScrollView: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+  },
+  drilldownEmpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  drilldownEmpRank: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drilldownEmpRankText: {
+    color: Colors.white,
+    fontWeight: 'bold',
+    fontSize: 12,
+  },
+  drilldownEmpInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  drilldownEmpName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  drilldownEmpId: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 1,
+  },
+  drilldownEmpSales: {
+    alignItems: 'flex-end',
   },
 });

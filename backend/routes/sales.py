@@ -371,6 +371,26 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
         store_sales[branch_id]["sales"] += s.get("sales_amount", 0)
         store_sales[branch_id]["incentive"] += s.get("incentive_earned", 0)
     
+    # Also include uploaded sales_data (Excel-imported)
+    sd_query = {}
+    if "branch_id" in query:
+        sd_query["branch_id"] = query["branch_id"]
+    uploaded_sales = await db.sales_data.find(sd_query).to_list(100000)
+    for s in uploaded_sales:
+        branch_id = s.get("branch_id")
+        if not branch_id:
+            continue
+        amount = float(s.get("sales_amount", 0))
+        total_sales += amount
+        if branch_id not in store_sales:
+            store_sales[branch_id] = {
+                "branch_id": branch_id,
+                "branch_name": branch_map.get(branch_id, branch_id),
+                "sales": 0,
+                "incentive": 0
+            }
+        store_sales[branch_id]["sales"] += amount
+    
     # Monthly breakdown (for year view)
     monthly_data = {}
     for s in sales:
@@ -450,6 +470,13 @@ async def get_branch_employee_sales(branch_id: str, period: str = "month", month
         emp_sales[eid]["total_sales"] += float(s.get("sales_amount", 0))
         cat = s.get("category", "general")
         emp_sales[eid]["categories"][cat] = emp_sales[eid]["categories"].get(cat, 0) + float(s.get("sales_amount", 0))
+    
+    # Resolve names for any employees still missing names (from sales_data)
+    missing_name_ids = [eid for eid, data in emp_sales.items() if data["name"] == eid]
+    if missing_name_ids:
+        extra_employees = await db.users.find({"employee_id": {"$in": missing_name_ids}}, {"_id": 0, "employee_id": 1, "name": 1}).to_list(500)
+        for e in extra_employees:
+            emp_sales[e["employee_id"]]["name"] = e.get("name", e["employee_id"])
     
     # Get branch info
     branch = await db.branches.find_one({"branch_id": branch_id}, {"_id": 0})

@@ -110,7 +110,7 @@ The following test accounts have been created for testing:
 
 - **Web Preview**: Check your Expo console for the web URL
 - **Mobile**: Scan QR code with Expo Go app
-- **Backend API**: https://employee-rbac-hub.preview.emergentagent.com/api
+- **Backend API**: https://sales-analytics-hub-51.preview.emergentagent.com/api
 
 ---
 
