@@ -101,6 +101,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Added "Attendance & Leave" tile (COMING SOON) to PLATFORM_MODULES in frontend dashboard
     - Added `task-management: tasks` mapping to moduleKeyMap to fix Task Management tile visibility
     - Module permission key `attendance` now has a corresponding frontend tile
+18. **Smart Ticket Routing** - Completed March 2026
+    - Store staff tickets → pending_approval by branch Manager/Director → then auto-assigned to configured Level 1 assignee
+    - Manager/Director/Senior roles → skip approval, directly assigned to configured Level 1 assignee
+    - HO staff tickets → pending_approval by HOD (manager/director in same department at HO) → then auto-assigned
+    - Approval endpoint auto-routes to routing settings Level 1 after approval
+    - `pending_approval_by` and `pending_approval_by_name` fields added to ticket documents
+19. **Director Team Visibility Fix** - Completed March 2026
+    - Directors now see ALL employees in their branch (was incorrectly filtering by department)
+    - HODs continue to see their department employees
+    - Manager/Staff see their branch colleagues
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
