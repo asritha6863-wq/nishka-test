@@ -1093,8 +1093,8 @@ export default function Home() {
         {/* ============ COO/HOD/CHAIRMAN DASHBOARD ============ */}
         {['coo', 'hod', 'chairman'].includes(user?.role || '') && totalRetailSales && (
           <>
-            {/* COO Form Approval Quick Action */}
-            {user?.role === 'coo' && (
+            {/* COO Form Approval Quick Action - only show if Forms module is accessible */}
+            {user?.role === 'coo' && modulePermissions.forms !== false && (
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>Form Approvals</Text>
                 <TouchableOpacity 

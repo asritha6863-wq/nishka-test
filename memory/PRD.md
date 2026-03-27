@@ -34,6 +34,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - COO, Chairman, MD roles fixed to include `helpdesk_pending: ["view", "approve"]` and `helpdesk_all: ["view"]`
 - Added `staff` role to backend RBAC defaults
 - `useMemo` with direct permission checks for Zustand store stability
+- **Form Scores tile** hidden when `forms` RBAC is unchecked (dependency enforcement in `my-modules` API)
+- **Form Approvals section** on COO home screen gated by `forms` module permission
 
 ### Ticket Visibility Isolation (Complete)
 - Standard users only see tickets they raised

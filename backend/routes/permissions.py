@@ -308,6 +308,11 @@ async def get_my_modules(employee_id: str):
         for mod_key, enabled in emp_override["modules"].items():
             modules[mod_key] = enabled
     
+    # Dependency enforcement: Form Scores tile requires Forms access
+    # If forms module is hidden, also hide the sales (Form Scores) tile
+    if modules.get("forms") == False:
+        modules["sales"] = False
+    
     return {
         "employee_id": employee_id,
         "role": role,
