@@ -132,6 +132,12 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Backend: `POST /api/users/{employee_id}/profile-picture` — accepts image file, stores as base64 data URI in MongoDB (2MB max)
     - Frontend: Profile tab shows "Tap to change photo" — opens file picker (web), uploads to backend, displays immediately
     - Admin Portal: Employee edit form has "Profile Picture" section with preview + file upload
+24. **Staff → Employee Role Merge** - Completed March 2026
+    - Merged duplicate "staff" (83 users) and "employee" (0 users) roles into single **"employee"** role
+    - Updated all 83 DB user records from `role: "staff"` to `role: "employee"`
+    - Removed `staff` from: DEFAULT_RBAC_PERMISSIONS, DEFAULT_MODULE_PERMISSIONS, tab layout config, role dropdowns, ticket routing defaults
+    - System roles are now: employee, manager, hod, director, hr, coo, md, chairman, superadmin
+    - Cleaned up stale DB entries (staff RBAC, staff module_permissions)
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch

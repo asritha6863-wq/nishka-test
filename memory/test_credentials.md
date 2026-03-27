@@ -10,4 +10,5 @@
 | COO | 003 | 1 | Executive - sees all store sales + drill-down (no personal sales) |
 | Director | 006 | 1 | Sees their branch sales |
 | Standard Sales | 110 | 1 | HR role - can access Admin tab, Manage Users, Departments |
-| Staff | 036 | 1 | Staff role - limited access, NO Admin/HR tab |
+| Employee | 036 | 1 | Employee role - SOP, Incentives, Attendance, Tasks, Helpdesk |
+| Employee (Store) | 032 | 1 | Employee at Mussafah branch |
