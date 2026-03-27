@@ -656,7 +656,7 @@ export default function Home() {
             </View>
             <View style={styles.platformWelcomeContent}>
               <Text style={styles.platformWelcomeTitle}>Nishka One</Text>
-              <Text style={styles.platformWelcomeSubtitle}>Your All-in-One Business Operations Hub</Text>
+              <Text style={styles.platformWelcomeSubtitle}>Simply Seamless</Text>
             </View>
           </View>
         </View>

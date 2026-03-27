@@ -7,7 +7,7 @@ const FAQ_DATA = [
   {
     category: 'General',
     items: [
-      { q: 'What is Nishka One?', a: 'Nishka One is the all-in-one business operations hub for Nishka Jewellery. It manages employee performance, assessments, SOPs, helpdesk tickets, and more.' },
+      { q: 'What is Nishka One?', a: 'Nishka One is the Simply Seamless hub for Nishka Jewellery. It manages employee performance, assessments, SOPs, helpdesk tickets, and more.' },
       { q: 'How do I login to the app?', a: 'Use your Employee ID and password. If you cannot login, contact your HR department (Employee 110) or the admin.' },
       { q: 'Who do I contact for technical issues?', a: 'For technical issues with the app, contact the HR department or raise a helpdesk ticket from the Helpdesk module.' },
     ]

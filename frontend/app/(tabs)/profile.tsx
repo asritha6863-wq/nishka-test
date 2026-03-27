@@ -137,7 +137,7 @@ export default function Profile() {
           <Text style={styles.sectionTitle}>About</Text>
           <View style={styles.infoCard}>
             <Text style={styles.aboutText}>Nishka One</Text>
-            <Text style={styles.aboutSubtext}>All-in-One Business Operations Hub</Text>
+            <Text style={styles.aboutSubtext}>Simply Seamless</Text>
             <Text style={styles.versionText}>Version 1.0.0</Text>
           </View>
         </View>

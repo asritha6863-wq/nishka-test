@@ -96,6 +96,15 @@ export default function Login() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
+  // Dynamic greeting based on UAE time (GMT+4)
+  const getGreeting = () => {
+    const uaeHour = new Date(new Date().getTime() + (4 * 60 * 60 * 1000)).getUTCHours();
+    if (uaeHour < 12) return 'Good Morning';
+    if (uaeHour < 17) return 'Good Afternoon';
+    return 'Good Evening';
+  };
+
+
   // Check server status on mount with retry
   useEffect(() => {
     let isMounted = true;
@@ -284,10 +293,10 @@ export default function Login() {
                 resizeMode="contain"
               />
               <Text style={styles.brandName}>Nishka One</Text>
-              <Text style={styles.brandTagline}>All-in-One Business Operations</Text>
+              <Text style={styles.brandTagline}>Simply Seamless</Text>
             </View>
-            <Text style={styles.title}>Welcome</Text>
-            <Text style={styles.subtitle}>Sign in to continue</Text>
+            <Text style={styles.title}>{getGreeting()}</Text>
+            <Text style={styles.subtitle}>Ready to shine?</Text>
           </View>
 
           {/* Server Status Indicator */}
@@ -324,7 +333,7 @@ export default function Login() {
               <Text style={styles.inputIcon}>👤</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Employee ID"
+                placeholder="Your ID"
                 placeholderTextColor={Colors.textDisabled}
                 value={employeeId}
                 onChangeText={(text) => {
@@ -371,7 +380,7 @@ export default function Login() {
                 <ActivityIndicator color={Colors.white} />
               ) : (
                 <Text style={styles.loginButtonText}>
-                  {serverStatus === 'offline' ? 'Try Again' : 'Login'}
+                  {serverStatus === 'offline' ? 'Try Again' : 'Enter the Hub'}
                 </Text>
               )}
             </TouchableOpacity>

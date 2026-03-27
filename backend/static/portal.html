@@ -3576,6 +3576,20 @@ function exportSingleCollection(name) {
 }
 
 // ========== INCENTIVE SETTINGS ==========
+// Currency formatter: >= 1 = "X AED", < 1 = "X Fils"
+function formatIncentiveValue(val) {
+  if (val === 0 || val === null || val === undefined) return '0';
+  if (val >= 1) return val + ' AED';
+  return val + ' Fils';
+}
+
+// Format for Gold column: >= 1 considered AED, < 1 considered Fils
+function formatGoldRate(val) {
+  if (val === 0 || val === null || val === undefined) return '0';
+  if (val >= 1) return val + ' AED';
+  return val + ' Fils';
+}
+
 let _incBranches = [];
 let _incSettings = [];
 let _incEditing = null; // setting_id or null for new
@@ -3631,19 +3645,19 @@ function _renderIncList(c) {
       if (s.target_slabs && s.target_slabs.length > 0) {
         html += '<table style="width:100%;border-collapse:collapse;margin-top:10px;font-size:12px">';
         html += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Target Achievement</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Gold (Fils/GM)</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Gold (per GM)</th>';
         html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Diamond (%)</th>';
         html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Precious (%)</th>';
         html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Uncut (%)</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Bills (AED/Bill)</th></tr>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Bills (per Bill)</th></tr>';
         s.target_slabs.forEach(sl => {
           const range = sl.max_achievement === null ? sl.min_achievement+'% and above' : sl.min_achievement+'% - '+sl.max_achievement+'%';
           html += '<tr><td style="padding:6px 8px;border:1px solid #eee">'+range+'</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">'+(sl.gold_fills_per_gm||0)+'</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">'+formatGoldRate(sl.gold_fills_per_gm||0)+'</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.diamond_pct||0)+'%</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.precious_pct||0)+'%</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.uncut_pct||0)+'%</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;color:#1565C0">'+(sl.bills_incentive_per_bill||0)+'</td></tr>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;color:#1565C0">'+formatIncentiveValue(sl.bills_incentive_per_bill||0)+'</td></tr>';
         });
         html += '</table>';
       }
@@ -3702,6 +3716,7 @@ function _incNewSetting() {
       {min_gp_pct:50, max_gp_pct:74.99, bonus_pct:0.50},
       {min_gp_pct:75, max_gp_pct:null, bonus_pct:1.00},
     ],
+    category_config: {gold:{enabled:true,mandatory:false},diamond:{enabled:true,mandatory:false},precious:{enabled:true,mandatory:false},uncut:{enabled:true,mandatory:false},bills:{enabled:true,mandatory:false},gp_bonus:{enabled:true,mandatory:false}},
     is_active: true
   });
 }
@@ -3747,7 +3762,7 @@ function _renderIncForm(c, data) {
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:1px solid #F0D4DB;padding-bottom:6px">Category Configuration</h4>';
   html += '<p style="font-size:12px;color:#666;margin:0 0 8px">Enable/disable categories and mark as mandatory. If disabled or value is 0, that category is skipped in calculation.</p>';
   html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px" id="inc-cat-config">';
-  const catLabels = {gold:'Gold (Fils/GM)',diamond:'Diamond (%)',precious:'Precious (%)',uncut:'Uncut (%)',bills:'Bills (AED/Bill)',gp_bonus:'GP Bonus (%)'};
+  const catLabels = {gold:'Gold (per GM)',diamond:'Diamond (%)',precious:'Precious (%)',uncut:'Uncut (%)',bills:'Bills (per Bill)',gp_bonus:'GP Bonus (%)'};
   Object.entries(catLabels).forEach(([key,label]) => {
     const cfg = cc[key] || {enabled:true,mandatory:false};
     html += '<div style="padding:10px;border:1px solid '+(cfg.enabled?'#4CAF50':'#ddd')+';border-radius:6px;background:'+(cfg.enabled?'#f8fff8':'#fafafa')+'">';
@@ -3766,11 +3781,11 @@ function _renderIncForm(c, data) {
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px" id="inc-slabs-table">';
   html += '<tr style="background:#F8E8EC"><th style="padding:8px;border:1px solid #eee;width:70px">Min %</th>';
   html += '<th style="padding:8px;border:1px solid #eee;width:70px">Max %</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Gold (Fils/GM)</th>';
+  html += '<th style="padding:8px;border:1px solid #eee">Gold (per GM)</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Diamond (%)</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Precious (%)</th>';
   html += '<th style="padding:8px;border:1px solid #eee">Uncut (%)</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Bills (AED)</th>';
+  html += '<th style="padding:8px;border:1px solid #eee">Bills (per Bill)</th>';
   html += '<th style="padding:8px;border:1px solid #eee;width:36px"></th></tr>';
   (_incFormData.target_slabs||[]).forEach((sl, i) => {
     html += _incSlabRow(sl, i);

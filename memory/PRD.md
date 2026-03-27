@@ -71,6 +71,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 10. **Server Offline Fix** - Completed March 2026
     - Fixed stale Metro cache causing frontend to point to old backend URL
     - Updated `api.ts` to prioritize `process.env` over `app.json` config
+11. **Login & Branding Refresh** - Completed March 2026
+    - Dynamic greeting: "Good Morning/Afternoon/Evening" based on UAE time (GMT+4)
+    - "Sign in to continue" → "Ready to shine?"
+    - "Employee ID" → "Your ID" placeholder
+    - "Login" → "Enter the Hub" button
+    - Tagline "All-in-One Business Operations" → "Simply Seamless" across all pages (login, dashboard, profile, FAQ)
+12. **Incentive Currency Display** - Completed March 2026
+    - Values >= 1 shown as "X AED", values < 1 shown as "X Fils" across admin portal
+    - Applied to Gold (per GM), Bills (per Bill) columns in incentive slab tables
+    - Neutral column headers: "Gold (per GM)", "Bills (per Bill)" instead of fixed unit labels
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
