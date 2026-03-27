@@ -312,3 +312,7 @@ android-sdk/
 
 # Expo web build output (built on Render via build.sh)
 backend/web-build/
+-e 
+# Environment files
+*.env
+*.env.*
