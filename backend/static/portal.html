@@ -1031,6 +1031,16 @@ async function editEmployee(eid) {
   html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
   html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0;color:#C04365">Edit: '+u.name+' ('+eid+')</h3><button onclick="closeEmployeeModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
   
+  // Profile Picture
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Profile Picture</h4>';
+  html += '<div style="display:flex;align-items:center;gap:16px;margin-bottom:12px">';
+  html += '<div id="edit-pic-preview" style="width:80px;height:80px;border-radius:50%;background:#f0f0f0;display:flex;align-items:center;justify-content:center;overflow:hidden;border:2px solid #e0e0e0">';
+  if(u.profile_picture) html += '<img src="'+u.profile_picture+'" style="width:100%;height:100%;object-fit:cover">';
+  else html += '<span style="font-size:32px;color:#ccc">👤</span>';
+  html += '</div>';
+  html += '<div><input type="file" id="edit-profile-pic-input" accept="image/*" onchange="previewProfilePic(this)" style="font-size:12px"><p style="font-size:11px;color:#999;margin:4px 0 0">Max 2MB. JPG/PNG recommended.</p></div>';
+  html += '</div>';
+  
   // Basic Info
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Name</label><input id="edit-name" value="'+(u.name||'')+'"></div><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div></div>';
@@ -1089,6 +1099,17 @@ async function editEmployee(eid) {
 }
 
 async function submitEditEmployee(eid) {
+  // Upload profile picture first if selected
+  const picInput = document.getElementById('edit-profile-pic-input');
+  if (picInput && picInput.files && picInput.files.length > 0) {
+    try {
+      const formData = new FormData();
+      formData.append('file', picInput.files[0]);
+      const picRes = await fetch(API+'/users/'+eid+'/profile-picture', {method:'POST', body: formData});
+      if (!picRes.ok) { const e = await picRes.json(); alert('Picture upload failed: '+(e.detail||'error')); }
+    } catch(e) { alert('Picture upload error: '+e.message); }
+  }
+  
   const fields = ['name','email','designation','role','branch_id','department','mobile_number','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','other_allowance','bank_name','bank_account_number','iban','payment_mode','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
   const body = {};
   fields.forEach(f => {
@@ -1171,6 +1192,16 @@ async function resetPasswordPrompt(eid) {
 
 
 function closeEmployeeModal() { document.getElementById('employee-modal-area').innerHTML = ''; window._docUploads = {}; }
+
+function previewProfilePic(input) {
+  if (input.files && input.files[0]) {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      document.getElementById('edit-pic-preview').innerHTML = '<img src="'+e.target.result+'" style="width:100%;height:100%;object-fit:cover">';
+    };
+    reader.readAsDataURL(input.files[0]);
+  }
+}
 
 function downloadEmployeeExcel() {
   const users = window._portalUsers || [];

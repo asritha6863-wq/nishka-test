@@ -282,6 +282,12 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
             upsert=True
         )
     
+    # Clear per-employee overrides for this role — portal settings take precedence
+    users_of_role = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(10000)
+    if users_of_role:
+        emp_ids = [u["employee_id"] for u in users_of_role]
+        await db.employee_module_overrides.delete_many({"employee_id": {"$in": emp_ids}})
+    
     return {
         "message": f"Permissions updated for role: {role}",
         "role": role,
@@ -377,67 +383,12 @@ async def get_my_modules(employee_id: str):
     else:
         modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
     
-    # Apply RBAC restrictions — role-level first
-    rbac_saved = await db.rbac_permissions.find_one({"role": role})
-    # Map RBAC keys to frontend module tile keys
-    # Some RBAC keys map to multiple module tiles (e.g., branches -> both 'branches' and 'branch-performance')
-    rbac_to_modules = {
-        "forms": ["forms"],
-        "employees": ["hr_team"],
-        "attendance": ["attendance"],
-        "sales_dashboard": ["sales"],
-        "incentives": ["incentives"],
-        "sop": ["sop"],
-        "helpdesk": ["tickets"],
-        "appraisals": ["appraisals"],
-        "task_management": ["tasks"],
-        "branches": ["branch-performance", "branches"],
-        "departments": ["hr_team"],
-    }
-    # Resolve RBAC: prefer DB-saved, fall back to hardcoded defaults
-    rbac_perms = None
-    if rbac_saved and rbac_saved.get("permissions"):
-        rbac_perms = rbac_saved["permissions"]
-    else:
-        default_rbac = DEFAULT_RBAC_PERMISSIONS.get(role, {})
-        if default_rbac:
-            rbac_perms = default_rbac
+    # NOTE: Module Permissions (saved via admin portal) is the single source of truth
+    # for tile visibility. RBAC controls action-level access (view/add/update/delete)
+    # within a module, NOT whether the tile shows.
     
-    if rbac_perms:
-        # Collect which module tiles should be enabled vs disabled by RBAC
-        # If multiple RBAC keys map to the same tile, ANY having "view" wins
-        rbac_enabled = set()
-        rbac_disabled = set()
-        for rbac_key, module_keys in rbac_to_modules.items():
-            if rbac_key in rbac_perms:
-                actions = rbac_perms[rbac_key]
-                if actions and "view" in actions:
-                    for mk in module_keys:
-                        rbac_enabled.add(mk)
-                else:
-                    for mk in module_keys:
-                        rbac_disabled.add(mk)
-            # If rbac_key not in rbac_perms, leave module_permissions as-is
-        # Apply: enable takes priority over disable (for multi-key mappings)
-        for mk in rbac_enabled:
-            modules[mk] = True
-        for mk in rbac_disabled:
-            if mk not in rbac_enabled:
-                modules[mk] = False
-    
-    # Apply per-user RBAC overrides (takes priority over role-level)
+    # Apply per-user RBAC overrides — only employee_module_overrides affect tile visibility
     user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
-    if user_rbac and user_rbac.get("permissions"):
-        user_perms = user_rbac["permissions"]
-        for rbac_key, module_keys in rbac_to_modules.items():
-            if rbac_key in user_perms:
-                actions = user_perms[rbac_key]
-                if not actions or "view" not in actions:
-                    for mk in module_keys:
-                        modules[mk] = False
-                else:
-                    for mk in module_keys:
-                        modules[mk] = True
     
     # Apply employee-specific overrides (these take priority)
     emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})

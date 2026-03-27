@@ -1,19 +1,56 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Image,
+  Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
+import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 export default function Profile() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
+  const [uploading, setUploading] = useState(false);
+  const [profilePic, setProfilePic] = useState(user?.profile_picture || '');
+
+  const pickImage = async () => {
+    if (Platform.OS === 'web') {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = async (e: any) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 2 * 1024 * 1024) {
+          Alert.alert('Error', 'Image too large (max 2MB)');
+          return;
+        }
+        const formData = new FormData();
+        formData.append('file', file);
+        setUploading(true);
+        try {
+          const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+          });
+          setProfilePic(res.data.profile_picture);
+          Alert.alert('Success', 'Profile picture updated');
+        } catch (err: any) {
+          Alert.alert('Error', err?.response?.data?.detail || 'Upload failed');
+        } finally {
+          setUploading(false);
+        }
+      };
+      input.click();
+    }
+  };
 
   const performLogout = async () => {
     console.log('Profile: Performing logout...');
@@ -36,9 +73,16 @@ export default function Profile() {
       <ScrollView style={styles.scrollView}>
         {/* Profile Header */}
         <View style={styles.header}>
-          <View style={styles.avatar}>
-            <Text style={{ fontSize: 24, color: Colors.primary }}>👤</Text>
-          </View>
+          <TouchableOpacity onPress={pickImage} style={styles.avatar} data-testid="profile-picture-upload">
+            {profilePic ? (
+              <Image source={{ uri: profilePic }} style={{ width: 64, height: 64, borderRadius: 32 }} />
+            ) : (
+              <Text style={{ fontSize: 24, color: Colors.primary }}>👤</Text>
+            )}
+          </TouchableOpacity>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 4 }}>
+            {uploading ? 'Uploading...' : 'Tap to change photo'}
+          </Text>
           <Text style={styles.userName}>{user?.name}</Text>
           <Text style={styles.userEmail}>{user?.email}</Text>
           <View style={styles.roleBadge}>

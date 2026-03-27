@@ -915,6 +915,36 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     updated.pop("password", None)
     updated.pop("_id", None); updated.pop("password", None); return updated
 
+
+@router.post("/users/{employee_id}/profile-picture")
+async def upload_profile_picture(employee_id: str, file: UploadFile = File(...)):
+    """Upload profile picture for an employee. Stores as base64 in MongoDB."""
+    import base64
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Validate file type
+    content_type = file.content_type or ""
+    if not content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Only image files are allowed")
+    
+    # Read and encode as base64
+    contents = await file.read()
+    if len(contents) > 2 * 1024 * 1024:  # 2MB limit
+        raise HTTPException(status_code=400, detail="Image too large (max 2MB)")
+    
+    b64_data = base64.b64encode(contents).decode("utf-8")
+    data_uri = f"data:{content_type};base64,{b64_data}"
+    
+    await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"profile_picture": data_uri, "updated_at": datetime.utcnow()}}
+    )
+    
+    return {"success": True, "profile_picture": data_uri}
+
+
 @router.delete("/users/{employee_id}")
 async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
     """Deactivate a user (soft delete - sets is_active to false)"""
