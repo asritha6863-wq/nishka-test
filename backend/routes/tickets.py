@@ -8,6 +8,7 @@ import uuid
 import logging
 
 from database import db
+from helpers.permissions import get_user_permissions
 from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 from helpers.audit import log_audit
@@ -601,30 +602,33 @@ async def get_ticket(ticket_id: str):
 
 @router.get("/tickets/tab-counts/{employee_id}")
 async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
-    """Get counts for each ticket tab for badge display"""
+    """Get counts for each ticket tab for badge display. Respects RBAC permissions."""
     counts = {}
+    
+    # Check user's RBAC permissions for helpdesk
+    helpdesk_perms = await get_user_permissions(employee_id, "helpdesk")
+    has_full_access = "assign" in helpdesk_perms or "update" in helpdesk_perms
     
     # My Tickets - tickets created by user or assigned to user
     my_query = {"$or": [
         {"created_by": employee_id},
         {"assigned_to": employee_id}
     ]}
-    # Count only open/active tickets
     my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
     counts["my-tickets"] = await db.tickets.count_documents(my_query)
     
-    # Pending Approval - for directors/managers
-    if role in ["director", "coo", "chairman", "superadmin"]:
+    # Pending Approval - only if user has update/assign permission
+    if has_full_access and role in ["director", "coo", "chairman", "superadmin", "hr", "hod"]:
         counts["pending"] = await db.tickets.count_documents({"status": "pending_approval"})
     
-    # IT Queue - approved tickets waiting for IT
-    if role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
+    # IT Queue - only if user has assign permission
+    if has_full_access and role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
         counts["it-queue"] = await db.tickets.count_documents({
             "status": {"$in": ["approved", "assigned", "in_progress"]}
         })
     
-    # All Tickets - total open tickets
-    if role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
+    # All Tickets - only if user has full access
+    if has_full_access and role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
         counts["all"] = await db.tickets.count_documents({
             "status": {"$nin": ["closed", "resolved", "rejected"]}
         })

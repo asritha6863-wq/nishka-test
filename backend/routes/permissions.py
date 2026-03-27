@@ -261,40 +261,46 @@ async def get_my_modules(employee_id: str):
     
     # Apply RBAC restrictions — role-level first
     rbac_saved = await db.rbac_permissions.find_one({"role": role})
-    rbac_to_module = {
-        "forms": "forms",
-        "employees": "hr_team",
-        "attendance": "attendance",
-        "sales_dashboard": "sales",
-        "incentives": "incentives",
-        "sop": "sop",
-        "helpdesk": "tickets",
-        "appraisals": "appraisals",
-        "task_management": "tasks",
-        "branches": "branch-performance",
-        "departments": "hr_team",
+    # Map RBAC keys to frontend module tile keys
+    # Some RBAC keys map to multiple module tiles (e.g., branches -> both 'branches' and 'branch-performance')
+    rbac_to_modules = {
+        "forms": ["forms"],
+        "employees": ["hr_team"],
+        "attendance": ["attendance"],
+        "sales_dashboard": ["sales"],
+        "incentives": ["incentives"],
+        "sop": ["sop"],
+        "helpdesk": ["tickets"],
+        "appraisals": ["appraisals"],
+        "task_management": ["tasks"],
+        "branches": ["branch-performance", "branches"],
+        "departments": ["hr_team"],
     }
     if rbac_saved and rbac_saved.get("permissions"):
         rbac_perms = rbac_saved["permissions"]
-        for rbac_key, module_key in rbac_to_module.items():
+        for rbac_key, module_keys in rbac_to_modules.items():
             if rbac_key in rbac_perms:
                 actions = rbac_perms[rbac_key]
                 if not actions or "view" not in actions:
-                    modules[module_key] = False
+                    for mk in module_keys:
+                        modules[mk] = False
             else:
-                modules[module_key] = False
+                for mk in module_keys:
+                    modules[mk] = False
     
     # Apply per-user RBAC overrides (takes priority over role-level)
     user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
     if user_rbac and user_rbac.get("permissions"):
         user_perms = user_rbac["permissions"]
-        for rbac_key, module_key in rbac_to_module.items():
+        for rbac_key, module_keys in rbac_to_modules.items():
             if rbac_key in user_perms:
                 actions = user_perms[rbac_key]
                 if not actions or "view" not in actions:
-                    modules[module_key] = False
+                    for mk in module_keys:
+                        modules[mk] = False
                 else:
-                    modules[module_key] = True
+                    for mk in module_keys:
+                        modules[mk] = True
     
     # Apply employee-specific overrides (these take priority)
     emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
