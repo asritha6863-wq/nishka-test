@@ -111,6 +111,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Directors now see ALL employees in their branch (was incorrectly filtering by department)
     - HODs continue to see their department employees
     - Manager/Staff see their branch colleagues
+20. **Branch Edit Form - Manager/Director Dropdowns** - Completed March 2026
+    - COO, MD, Chairman, HR, SuperAdmin now have `branch_assign: ['view', 'update']` RBAC permission
+    - User 007 (COO) can now see and use Manager/Director dropdowns in branch edit form
+    - Updated both DB RBAC and code defaults
+21. **Department HOD Configuration** - Completed March 2026
+    - Added `hod_id` / `hod_name` fields to departments collection and API
+    - Departments page shows HOD per department (or "No HOD assigned" warning)
+    - Edit modal includes HOD picker dropdown (filtered to managers/directors/HODs)
+    - Ticket routing for HO employees uses configured `departments.hod_id` first, then falls back to dynamic lookup
+    - API supports: GET /api/departments (with hod_name resolved), PUT /api/departments/{id} (with hod_id)
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
