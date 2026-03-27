@@ -417,7 +417,7 @@ export default function Home() {
       console.log('Loading dashboard for role:', role);
       
       // Employee Dashboard - Own sales & ranking only
-      if (role === 'employee') {
+      if (role === 'employee' && modulePermissions.incentives !== false) {
         const salesRes = await api.get(`/sales/employee/${user.employee_id}?period=${period}`);
         setSalesData(salesRes.data);
         
@@ -430,7 +430,7 @@ export default function Home() {
       }
       
       // Manager Dashboard - Can see team details
-      if (role === 'manager') {
+      if (role === 'manager' && modulePermissions.incentives !== false) {
         const salesRes = await api.get(`/sales/employee/${user.employee_id}?period=${period}`);
         setSalesData(salesRes.data);
         
@@ -443,7 +443,7 @@ export default function Home() {
       }
       
       // Director Dashboard - Store Sales
-      if (role === 'director' && user.branch_id) {
+      if (role === 'director' && user.branch_id && modulePermissions.incentives !== false) {
         const storeRes = await api.get(`/sales/store/${user.branch_id}?period=${period}`);
         setStoreSales(storeRes.data);
         
@@ -464,9 +464,9 @@ export default function Home() {
         } catch(e) {}
       }
       
-      // COO/HOD/Chairman - Total Retail Sales (NOT HR)
-      if (['coo', 'hod', 'chairman'].includes(role)) {
-        const totalRes = await api.get(`/sales/total-retail?period=${period}`);
+      // COO/HOD/Chairman - Total Retail Sales (only if sales module is enabled)
+      if (['coo', 'hod', 'chairman'].includes(role) && modulePermissions.sales !== false && modulePermissions.incentives !== false) {
+        const totalRes = await api.get(`/sales/total-retail?period=${period}&employee_id=${user?.employee_id}`);
         setTotalRetailSales(totalRes.data);
         
         // Category breakdown for all stores
@@ -494,11 +494,20 @@ export default function Home() {
         const hrRes = await api.get('/dashboard/hr');
         setHrDashboard(hrRes.data);
         
-        // Also load total retail sales
-        const totalRes = await api.get(`/sales/total-retail?period=${period}`);
+        // Also load total retail sales (superadmin sees all)
+        const totalRes = await api.get(`/sales/total-retail?period=${period}&employee_id=${user?.employee_id}`);
         setTotalRetailSales(totalRes.data);
         
         // Category breakdown for all stores
+        const catRes = await api.get(`/sales/by-category?period=${period}`);
+        setCategoryBreakdown(catRes.data);
+      }
+      
+      // Director/Manager - Load scoped sales if sales module is enabled
+      if (['director', 'manager'].includes(role) && modulePermissions.sales !== false && modulePermissions.incentives !== false) {
+        const totalRes = await api.get(`/sales/total-retail?period=${period}&employee_id=${user?.employee_id}`);
+        setTotalRetailSales(totalRes.data);
+        
         const catRes = await api.get(`/sales/by-category?period=${period}`);
         setCategoryBreakdown(catRes.data);
       }

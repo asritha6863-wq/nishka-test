@@ -296,8 +296,10 @@ async def get_store_sales(branch_id: str, period: str = "month", month: int = No
     }
 
 @router.get("/sales/total-retail")
-async def get_total_retail_sales(period: str = "month", month: int = None, year: int = None):
-    """Get total retail sales across all stores - for COO/HOD/Chairman"""
+async def get_total_retail_sales(period: str = "month", month: int = None, year: int = None, employee_id: str = None):
+    """Get total retail sales - scoped by role.
+    CEO/COO/superadmin: all stores. Director: their branches. Manager/employee: their branch.
+    """
     now = datetime.utcnow()
     
     if period == "day":
@@ -316,10 +318,38 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
         start_date = datetime(now.year, now.month, 1)
         end_date = now
     
-    # Get all sales
-    sales = await db.sales_achievements.find({
-        "date": {"$gte": start_date, "$lt": end_date}
-    }).to_list(100000)
+    # Build query with optional branch scoping
+    query = {"date": {"$gte": start_date, "$lt": end_date}}
+    
+    scope_label = "all"
+    if employee_id:
+        user = await db.users.find_one({"employee_id": employee_id})
+        if user:
+            role = user.get("role", "employee")
+            if role in ("superadmin", "coo", "chairman", "md"):
+                pass  # No filter — see all stores
+            elif role == "director":
+                # Director sees only their branches
+                branches = await db.branches.find({"director_id": employee_id}).to_list(100)
+                branch_ids = [b.get("branch_id") for b in branches]
+                if user.get("branch_id"):
+                    branch_ids.append(user["branch_id"])
+                if branch_ids:
+                    query["branch_id"] = {"$in": branch_ids}
+                    scope_label = "director"
+            elif role in ("manager",):
+                # Manager sees their branch only
+                if user.get("branch_id"):
+                    query["branch_id"] = user["branch_id"]
+                    scope_label = "branch"
+            else:
+                # Employee sees their branch
+                if user.get("branch_id"):
+                    query["branch_id"] = user["branch_id"]
+                    scope_label = "branch"
+    
+    # Fetch sales with scoped query
+    sales = await db.sales_achievements.find(query).to_list(100000)
     
     total_sales = sum(s.get("sales_amount", 0) for s in sales)
     total_incentive = sum(s.get("incentive_earned", 0) for s in sales)
@@ -359,11 +389,77 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
     
     return {
         "period": period,
+        "scope": scope_label,
         "total_sales": total_sales,
         "total_incentive": total_incentive,
         "store_breakdown": sorted(list(store_sales.values()), key=lambda x: x["sales"], reverse=True),
         "monthly_breakdown": list(monthly_data.values()),
         "daily_breakdown": list(daily_data.values())
+    }
+
+@router.get("/sales/branch-drilldown/{branch_id}")
+async def get_branch_employee_sales(branch_id: str, period: str = "month", month: int = None, year: int = None):
+    """CEO/COO drill-down: Get employee-level sales breakdown for a specific branch"""
+    now = datetime.utcnow()
+    if period == "day":
+        start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_date = now
+    elif period == "month":
+        m = month or now.month
+        y = year or now.year
+        start_date = datetime(y, m, 1)
+        end_date = datetime(y, m + 1, 1) if m < 12 else datetime(y + 1, 1, 1)
+    elif period == "year":
+        y = year or now.year
+        start_date = datetime(y, 1, 1)
+        end_date = datetime(y + 1, 1, 1)
+    else:
+        start_date = datetime(now.year, now.month, 1)
+        end_date = now
+    
+    sales = await db.sales_achievements.find({
+        "branch_id": branch_id,
+        "date": {"$gte": start_date, "$lt": end_date}
+    }).to_list(100000)
+    
+    # Group by employee
+    emp_sales = {}
+    for s in sales:
+        eid = s.get("employee_id")
+        if eid not in emp_sales:
+            emp_sales[eid] = {"employee_id": eid, "name": "", "total_sales": 0, "total_incentive": 0, "categories": {}}
+        emp_sales[eid]["total_sales"] += s.get("sales_amount", 0)
+        emp_sales[eid]["total_incentive"] += s.get("incentive_earned", 0)
+        cat = s.get("category", "general")
+        emp_sales[eid]["categories"][cat] = emp_sales[eid]["categories"].get(cat, 0) + s.get("sales_amount", 0)
+    
+    # Get employee names
+    emp_ids = list(emp_sales.keys())
+    if emp_ids:
+        employees = await db.users.find({"employee_id": {"$in": emp_ids}}, {"_id": 0, "employee_id": 1, "name": 1}).to_list(500)
+        name_map = {e["employee_id"]: e.get("name", e["employee_id"]) for e in employees}
+        for eid in emp_sales:
+            emp_sales[eid]["name"] = name_map.get(eid, eid)
+    
+    # Also check sales_data collection (uploaded Excel data)
+    uploaded_sales = await db.sales_data.find({"branch_id": branch_id}).to_list(10000)
+    for s in uploaded_sales:
+        eid = s.get("employee_id")
+        if eid not in emp_sales:
+            emp_sales[eid] = {"employee_id": eid, "name": eid, "total_sales": 0, "total_incentive": 0, "categories": {}}
+        emp_sales[eid]["total_sales"] += float(s.get("sales_amount", 0))
+        cat = s.get("category", "general")
+        emp_sales[eid]["categories"][cat] = emp_sales[eid]["categories"].get(cat, 0) + float(s.get("sales_amount", 0))
+    
+    # Get branch info
+    branch = await db.branches.find_one({"branch_id": branch_id}, {"_id": 0})
+    branch_name = branch.get("name", branch_id) if branch else branch_id
+    
+    return {
+        "branch_id": branch_id,
+        "branch_name": branch_name,
+        "period": period,
+        "employee_breakdown": sorted(list(emp_sales.values()), key=lambda x: x["total_sales"], reverse=True)
     }
 
 # ========== HR DASHBOARD (detailed) ==========

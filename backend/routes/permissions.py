@@ -235,6 +235,54 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
         "updated_by": updated_by
     }
 
+
+async def _check_has_sales_data(employee_id: str, role: str, branch_id: str = None) -> bool:
+    """Check if employee or their team has actual sales/incentive data.
+    - Employees/staff: check personal records
+    - Managers: check their branch records
+    - Directors: check branches they oversee
+    """
+    # Check personal sales data first
+    personal_sales = await db.sales_data.count_documents({"employee_id": employee_id})
+    if personal_sales > 0:
+        return True
+    personal_incentive = await db.incentive_data.count_documents({"employee_id": employee_id})
+    if personal_incentive > 0:
+        return True
+    personal_scheme = await db.scheme_incentives.count_documents({"employee_id": employee_id})
+    if personal_scheme > 0:
+        return True
+    personal_achievements = await db.sales_achievements.count_documents({"employee_id": employee_id})
+    if personal_achievements > 0:
+        return True
+    
+    # For managers: check their branch
+    if role in ("manager",) and branch_id:
+        branch_sales = await db.sales_data.count_documents({"branch_id": branch_id})
+        if branch_sales > 0:
+            return True
+        branch_achievements = await db.sales_achievements.count_documents({"branch_id": branch_id})
+        if branch_achievements > 0:
+            return True
+    
+    # For directors: check all branches they oversee
+    if role in ("director",):
+        # Directors may oversee branches where they are listed as director
+        branches = await db.branches.find({"director_id": employee_id}).to_list(100)
+        branch_ids = [b.get("branch_id") for b in branches]
+        if branch_id:
+            branch_ids.append(branch_id)
+        if branch_ids:
+            dir_sales = await db.sales_data.count_documents({"branch_id": {"$in": branch_ids}})
+            if dir_sales > 0:
+                return True
+            dir_achievements = await db.sales_achievements.count_documents({"branch_id": {"$in": branch_ids}})
+            if dir_achievements > 0:
+                return True
+    
+    return False
+
+
 @router.get("/my-modules/{employee_id}")
 async def get_my_modules(employee_id: str):
     """Get accessible modules for the current user based on their role + employee overrides"""
@@ -309,9 +357,28 @@ async def get_my_modules(employee_id: str):
             modules[mod_key] = enabled
     
     # Dependency enforcement: Form Scores tile requires Forms access
-    # If forms module is hidden, also hide the sales (Form Scores) tile
     if modules.get("forms") == False:
         modules["sales"] = False
+    
+    # ===== Data-driven Incentive/Sales visibility =====
+    # If there's an explicit user-level RBAC override for incentives, respect it.
+    # Otherwise, auto-show/hide based on whether the user has actual sales data.
+    has_explicit_incentive_override = False
+    if user_rbac and user_rbac.get("permissions"):
+        up = user_rbac["permissions"]
+        if "incentives" in up and len(up["incentives"]) > 0:
+            has_explicit_incentive_override = True
+        if "sales_dashboard" in up and len(up["sales_dashboard"]) > 0:
+            has_explicit_incentive_override = True
+    
+    if not has_explicit_incentive_override:
+        has_sales = await _check_has_sales_data(employee_id, role, user.get("branch_id"))
+        if not has_sales:
+            modules["incentives"] = False
+            modules["sales"] = False
+        else:
+            modules["incentives"] = True
+            modules["sales"] = True
     
     return {
         "employee_id": employee_id,
