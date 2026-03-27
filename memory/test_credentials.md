@@ -9,4 +9,5 @@
 | MD | 002 | 1 | Executive - sees all store sales + drill-down |
 | COO | 003 | 1 | Executive - sees all store sales + drill-down (no personal sales) |
 | Director | 006 | 1 | Sees their branch sales |
-| Standard Sales | 110 | 1 | Individual sales view only |
+| Standard Sales | 110 | 1 | HR role - can access Admin tab, Manage Users, Departments |
+| Staff | 036 | 1 | Staff role - limited access, NO Admin/HR tab |

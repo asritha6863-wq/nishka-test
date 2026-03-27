@@ -81,6 +81,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Values >= 1 shown as "X AED", values < 1 shown as "X Fils" across admin portal
     - Applied to Gold (per GM), Bills (per Bill) columns in incentive slab tables
     - Neutral column headers: "Gold (per GM)", "Bills (per Bill)" instead of fixed unit labels
+13. **RBAC Module Leak Fix (Staff/Manage Users)** - Completed March 2026
+    - Added RBAC permission filtering to HR Control Panel actions — each tile gated by `[module, action]` permission
+    - Added `staff` role to `DEFAULT_MODULE_PERMISSIONS` (was missing, caused fallback to empty `{}`)
+    - Staff users (e.g., 036) can no longer see or access "Manage Users", "Add Employee", or other admin-only HR actions
+14. **HR Department Employee Listing Fix** - Completed March 2026
+    - Fixed import name mismatch in `departments.tsx`: `usersAPI` → `userAPI` (matching the actual api.ts export)
+    - Clicking a department (e.g., "IT") now correctly lists employees instead of showing the "Add Department" form
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
