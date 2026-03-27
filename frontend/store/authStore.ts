@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { api } from '../services/api';
 
 interface User {
   id: string;
@@ -11,6 +12,7 @@ interface User {
   department?: string;
   manager_id?: string;
   branch_id?: string;
+  profile_picture?: string;
 }
 
 interface AuthState {
@@ -94,25 +96,40 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loadUser: async () => {
     // If already logged out, don't try to load user
     if (get().isLoggedOut) {
-      console.log('LoadUser: Skipping - user is logged out');
       set({ isLoading: false });
       return;
     }
     
     try {
       const userStr = await AsyncStorage.getItem('user');
-      console.log('LoadUser: Retrieved from storage:', userStr ? 'found' : 'not found');
       
       if (userStr) {
-        const user = JSON.parse(userStr);
-        set({ user, isLoading: false });
-        console.log('LoadUser: User loaded:', user.employee_id);
+        const cachedUser = JSON.parse(userStr);
+        // Show cached data immediately for fast startup
+        set({ user: cachedUser, isLoading: false });
+        
+        // Then refresh from backend to pick up role/permission changes by admin
+        try {
+          const res = await api.get(`/users/${cachedUser.employee_id}`);
+          if (res.data) {
+            const fresh = {
+              ...cachedUser,
+              name: res.data.name || cachedUser.name,
+              role: res.data.role || cachedUser.role,
+              department: res.data.department || cachedUser.department,
+              branch_id: res.data.branch_id || cachedUser.branch_id,
+              profile_picture: res.data.profile_picture || cachedUser.profile_picture,
+            };
+            set({ user: fresh });
+            await AsyncStorage.setItem('user', JSON.stringify(fresh));
+          }
+        } catch (refreshErr) {
+          // Silently fail — cached data is still available
+        }
       } else {
         set({ user: null, isLoading: false });
-        console.log('LoadUser: No user found');
       }
     } catch (error) {
-      console.error('LoadUser: Error loading user:', error);
       set({ user: null, isLoading: false });
     }
   },

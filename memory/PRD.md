@@ -138,6 +138,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Removed `staff` from: DEFAULT_RBAC_PERMISSIONS, DEFAULT_MODULE_PERMISSIONS, tab layout config, role dropdowns, ticket routing defaults
     - System roles are now: employee, manager, hod, director, hr, coo, md, chairman, superadmin
     - Cleaned up stale DB entries (staff RBAC, staff module_permissions)
+25. **User Role Live-Sync** - Completed March 2026
+    - Frontend now auto-refreshes user data from backend on each app open
+    - When admin changes a user's role/name/department in the portal, the frontend picks it up immediately (no re-login required)
+    - Updated user 006 (VIBIN BABY) from director → coo as requested by user
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
