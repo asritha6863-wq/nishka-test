@@ -83,8 +83,8 @@ export default function EmployeeFeedback() {
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <BackButton />
-          <Text style={styles.title}>Employee Feedback</Text>
-          <Text style={styles.subtitle}>Your valuable input helps us improve and build a better workplace for everyone</Text>
+          <Text style={styles.title}>We're Listening</Text>
+          <Text style={styles.subtitle}>Help us build a better Nishka</Text>
         </View>
 
         <View style={styles.card}>
@@ -109,7 +109,7 @@ export default function EmployeeFeedback() {
             style={styles.input}
             value={subject}
             onChangeText={(t) => { setSubject(t); setErrorMsg(''); }}
-            placeholder="Brief subject of your feedback"
+            placeholder="What's on your mind?"
             placeholderTextColor={Colors.textDisabled}
             data-testid="feedback-subject-input"
           />
@@ -119,7 +119,7 @@ export default function EmployeeFeedback() {
             style={[styles.input, styles.textArea]}
             value={message}
             onChangeText={(t) => { setMessage(t); setErrorMsg(''); }}
-            placeholder="Share your detailed feedback here..."
+            placeholder="Tell us more..."
             placeholderTextColor={Colors.textDisabled}
             multiline
             numberOfLines={6}
@@ -140,7 +140,7 @@ export default function EmployeeFeedback() {
             activeOpacity={0.7}
             data-testid="submit-feedback-btn"
           >
-            <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : 'Submit Feedback'}</Text>
+            <Text style={styles.submitBtnText}>{submitting ? 'Sending...' : 'Share with Team'}</Text>
           </TouchableOpacity>
         </View>
 

@@ -65,7 +65,7 @@ export default function ChangePassword() {
         <View style={styles.header}>
           <BackButton />
           <Text style={styles.title}>Change Password</Text>
-          <Text style={styles.subtitle}>Keep your account secure</Text>
+          <Text style={styles.subtitle}>Update your security</Text>
         </View>
 
         <View style={styles.card}>
@@ -74,7 +74,7 @@ export default function ChangePassword() {
             style={styles.input}
             value={currentPassword}
             onChangeText={setCurrentPassword}
-            placeholder="Type your current password"
+            placeholder="Current password"
             placeholderTextColor={Colors.textDisabled}
             secureTextEntry
             data-testid="current-password-input"
@@ -129,7 +129,7 @@ export default function ChangePassword() {
             disabled={!allChecksMet || !passwordsMatch || submitting}
             data-testid="update-password-btn"
           >
-            <Text style={styles.submitBtnText}>{submitting ? 'Updating...' : 'Update Password'}</Text>
+            <Text style={styles.submitBtnText}>{submitting ? 'Saving...' : 'Save Changes'}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

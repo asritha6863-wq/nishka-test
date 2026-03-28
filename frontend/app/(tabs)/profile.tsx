@@ -30,20 +30,18 @@ export default function Profile() {
         const file = e.target.files[0];
         if (!file) return;
         if (file.size > 2 * 1024 * 1024) {
-          Alert.alert('Error', 'Image too large (max 2MB)');
+          Alert.alert('Too Large', 'Please choose an image under 2MB');
           return;
         }
         const formData = new FormData();
         formData.append('file', file);
         setUploading(true);
         try {
-          const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-          });
+          const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData);
           setProfilePic(res.data.profile_picture);
-          Alert.alert('Success', 'Profile picture updated');
+          Alert.alert('Done', 'Photo updated successfully');
         } catch (err: any) {
-          Alert.alert('Error', err?.response?.data?.detail || 'Upload failed');
+          Alert.alert('Upload Failed', err?.response?.data?.detail || 'Something went wrong');
         } finally {
           setUploading(false);
         }
@@ -53,19 +51,12 @@ export default function Profile() {
   };
 
   const performLogout = async () => {
-    console.log('Profile: Performing logout...');
     try {
       await logout();
-      console.log('Profile: Logout completed, navigating to login...');
       router.replace('/login');
     } catch (error) {
-      console.error('Profile: Logout error:', error);
       router.replace('/login');
     }
-  };
-
-  const handleLogout = () => {
-    performLogout();
   };
 
   return (
@@ -75,28 +66,35 @@ export default function Profile() {
         <View style={styles.header}>
           <TouchableOpacity onPress={pickImage} style={styles.avatar} data-testid="profile-picture-upload">
             {profilePic ? (
-              <Image source={{ uri: profilePic }} style={{ width: 64, height: 64, borderRadius: 32 }} />
+              <Image source={{ uri: profilePic }} style={styles.avatarImage} />
             ) : (
-              <Text style={{ fontSize: 24, color: Colors.primary }}>👤</Text>
+              <View style={styles.avatarPlaceholder}>
+                <Text style={styles.avatarInitial}>
+                  {user?.name ? user.name.charAt(0).toUpperCase() : '?'}
+                </Text>
+              </View>
             )}
+            <View style={styles.cameraOverlay}>
+              <Text style={styles.cameraIcon}>{uploading ? '...' : '+'}</Text>
+            </View>
           </TouchableOpacity>
-          <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 4 }}>
+          <Text style={styles.tapHint}>
             {uploading ? 'Uploading...' : 'Tap to change photo'}
           </Text>
           <Text style={styles.userName}>{user?.name}</Text>
-          <Text style={styles.userEmail}>{user?.email}</Text>
-          <View style={styles.roleBadge}>
+          <Text style={styles.userEmail}>{user?.email || ''}</Text>
+          <View style={styles.roleBadge} data-testid="designation-badge">
             <Text style={styles.roleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
           </View>
         </View>
 
-        {/* Profile Info */}
+        {/* Personal File */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Account Information</Text>
+          <Text style={styles.sectionTitle}>Personal File</Text>
           
           <View style={styles.infoCard}>
             <View style={styles.infoRow}>
-              <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+              <View style={styles.dotWrap}><View style={styles.dot} /></View>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Employee ID</Text>
                 <Text style={styles.infoValue}>{user?.employee_id}</Text>
@@ -105,7 +103,7 @@ export default function Profile() {
 
             {user?.designation && (
               <View style={styles.infoRow}>
-                <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+                <View style={styles.dotWrap}><View style={styles.dot} /></View>
                 <View style={styles.infoContent}>
                   <Text style={styles.infoLabel}>Designation</Text>
                   <Text style={styles.infoValue}>{user.designation}</Text>
@@ -115,7 +113,7 @@ export default function Profile() {
 
             {user?.department && (
               <View style={styles.infoRow}>
-                <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+                <View style={styles.dotWrap}><View style={styles.dot} /></View>
                 <View style={styles.infoContent}>
                   <Text style={styles.infoLabel}>Department</Text>
                   <Text style={styles.infoValue}>{user.department}</Text>
@@ -125,58 +123,63 @@ export default function Profile() {
 
             {user?.branch_id && (
               <View style={styles.infoRow}>
-                <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+                <View style={styles.dotWrap}><View style={styles.dot} /></View>
                 <View style={styles.infoContent}>
-                  <Text style={styles.infoLabel}>Branch</Text>
+                  <Text style={styles.infoLabel}>Location</Text>
                   <Text style={styles.infoValue}>{user.branch_id}</Text>
                 </View>
               </View>
             )}
 
             <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-              <Text style={{ fontSize: 20, color: Colors.primary }}>•</Text>
+              <View style={styles.dotWrap}><View style={styles.dot} /></View>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Email</Text>
-                <Text style={styles.infoValue}>{user?.email || 'Not set'}</Text>
+                <Text style={[styles.infoValue, !user?.email && styles.infoPlaceholder]}>
+                  {user?.email || 'Add your email'}
+                </Text>
               </View>
             </View>
           </View>
         </View>
 
-        {/* Quick Actions */}
+        {/* Shortcuts */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Quick Actions</Text>
+          <Text style={styles.sectionTitle}>Shortcuts</Text>
           <View style={styles.infoCard}>
             <TouchableOpacity 
               style={styles.menuItem}
               onPress={() => router.push('/employee-feedback')}
+              data-testid="share-thoughts-link"
             >
-              <Text style={{ fontSize: 20, color: Colors.primary }}>*</Text>
-              <Text style={styles.menuItemText}>Employee Feedback</Text>
-              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>></Text>
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
+              <Text style={styles.menuItemText}>Share Your Thoughts</Text>
+              <Text style={styles.chevron}>></Text>
             </TouchableOpacity>
             
             <TouchableOpacity 
               style={styles.menuItem}
               onPress={() => router.push('/change-password')}
+              data-testid="security-settings-link"
             >
-              <Text style={{ fontSize: 20, color: Colors.primary }}>*</Text>
-              <Text style={styles.menuItemText}>Change Password</Text>
-              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>></Text>
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
+              <Text style={styles.menuItemText}>Security Settings</Text>
+              <Text style={styles.chevron}>></Text>
             </TouchableOpacity>
             
             <TouchableOpacity 
               style={[styles.menuItem, { borderBottomWidth: 0 }]}
               onPress={() => router.push('/faq')}
+              data-testid="help-center-link"
             >
-              <Text style={{ fontSize: 20, color: Colors.primary }}>*</Text>
-              <Text style={styles.menuItemText}>FAQ</Text>
-              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>></Text>
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>?</Text></View>
+              <Text style={styles.menuItemText}>Help Center</Text>
+              <Text style={styles.chevron}>></Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* App Info */}
+        {/* About */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>About</Text>
           <View style={styles.infoCard}>
@@ -186,36 +189,33 @@ export default function Profile() {
           </View>
         </View>
 
-        {/* Admin Portal Button - Only for Super Admin */}
+        {/* Admin Portal Button */}
         {user?.role === 'superadmin' && (
           <TouchableOpacity 
             style={styles.adminButton} 
             onPress={() => router.push('/admin')}
+            data-testid="admin-portal-btn"
           >
-            <Text style={{ fontSize: 24, color: Colors.white }}>🛡️</Text>
+            <Text style={styles.adminButtonIcon}>*</Text>
             <Text style={styles.adminButtonText}>Admin Portal</Text>
-            <Text style={{ fontSize: 20, color: Colors.white }}>›</Text>
+            <Text style={styles.adminChevron}>></Text>
           </TouchableOpacity>
         )}
 
-        {/* Logout Button */}
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Text style={{ fontSize: 24, color: Colors.error }}>🚪</Text>
-          <Text style={styles.logoutText}>Logout</Text>
+        {/* Sign Out Button */}
+        <TouchableOpacity style={styles.logoutButton} onPress={performLogout} data-testid="sign-out-btn">
+          <Text style={styles.logoutText}>Sign Out</Text>
         </TouchableOpacity>
+
+        <View style={{ height: 32 }} />
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  container: { flex: 1, backgroundColor: Colors.background },
+  scrollView: { flex: 1 },
   header: {
     alignItems: 'center',
     padding: 32,
@@ -230,52 +230,52 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 8,
     borderWidth: 3,
     borderColor: Colors.primary,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  userName: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: Colors.textPrimary,
-    marginBottom: 4,
+  avatarImage: { width: 100, height: 100, borderRadius: 50 },
+  avatarPlaceholder: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primaryLight,
   },
-  userEmail: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    marginBottom: 12,
+  avatarInitial: { fontSize: 36, fontWeight: '700', color: Colors.primary },
+  cameraOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 28,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  cameraIcon: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  tapHint: { fontSize: 11, color: Colors.textSecondary, marginBottom: 12 },
+  userName: { fontSize: 24, fontWeight: 'bold', color: Colors.textPrimary, marginBottom: 4 },
+  userEmail: { fontSize: 14, color: Colors.textSecondary, marginBottom: 12 },
   roleBadge: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 18,
+    paddingVertical: 6,
     borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
   },
-  roleText: {
-    color: Colors.white,
-    fontWeight: 'bold',
-    fontSize: 12,
-  },
-  section: {
-    padding: 24,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: Colors.textPrimary,
-    marginBottom: 16,
-  },
+  roleText: { color: Colors.primary, fontWeight: '700', fontSize: 12, letterSpacing: 0.5 },
+  section: { paddingHorizontal: 24, paddingTop: 24 },
+  sectionTitle: { fontSize: 17, fontWeight: '700', color: Colors.textPrimary, marginBottom: 14, letterSpacing: 0.2 },
   infoCard: {
     backgroundColor: Colors.cardBackground,
     borderRadius: 16,
-    padding: 20,
+    padding: 18,
     borderWidth: 1,
     borderColor: Colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
   },
   infoRow: {
     flexDirection: 'row',
@@ -284,74 +284,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
-  infoContent: {
-    marginLeft: 16,
-    flex: 1,
-  },
-  infoLabel: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-    marginBottom: 4,
-  },
-  infoValue: {
-    fontSize: 16,
-    color: Colors.textPrimary,
-    fontWeight: '500',
-  },
-  aboutText: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: Colors.primary,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  aboutSubtext: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: 4,
-  },
-  versionText: {
-    fontSize: 12,
-    color: Colors.textDisabled,
-    textAlign: 'center',
-    marginTop: 12,
-  },
-  logoutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.cardBackground,
-    marginHorizontal: 24,
-    marginBottom: 32,
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: Colors.error,
-  },
-  logoutText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: Colors.error,
-    marginLeft: 12,
-  },
-  adminButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: Colors.primary,
-    marginHorizontal: 24,
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 12,
-  },
-  adminButtonText: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: Colors.white,
-    marginLeft: 12,
-  },
+  dotWrap: { width: 24, alignItems: 'center' },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.primary },
+  infoContent: { marginLeft: 12, flex: 1 },
+  infoLabel: { fontSize: 11, color: Colors.textSecondary, marginBottom: 3, textTransform: 'uppercase', letterSpacing: 0.5 },
+  infoValue: { fontSize: 16, color: Colors.textPrimary, fontWeight: '500' },
+  infoPlaceholder: { color: Colors.textDisabled, fontStyle: 'italic' },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -359,11 +297,43 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
-  menuItemText: {
-    flex: 1,
-    fontSize: 16,
-    color: Colors.textPrimary,
-    fontWeight: '500',
-    marginLeft: 12,
+  menuIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  menuIconText: { fontSize: 16, color: Colors.primary, fontWeight: '600' },
+  menuItemText: { flex: 1, fontSize: 15, color: Colors.textPrimary, fontWeight: '500', marginLeft: 12 },
+  chevron: { fontSize: 16, color: Colors.textSecondary },
+  aboutText: { fontSize: 22, fontWeight: 'bold', color: Colors.primary, textAlign: 'center', marginBottom: 4 },
+  aboutSubtext: { fontSize: 14, color: Colors.textSecondary, textAlign: 'center' },
+  versionText: { fontSize: 12, color: Colors.textDisabled, textAlign: 'center', marginTop: 10 },
+  adminButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary,
+    marginHorizontal: 24,
+    marginTop: 24,
+    marginBottom: 12,
+    padding: 16,
+    borderRadius: 12,
+  },
+  adminButtonIcon: { fontSize: 20, color: Colors.white },
+  adminButtonText: { flex: 1, fontSize: 16, fontWeight: '700', color: Colors.white, marginLeft: 12 },
+  adminChevron: { fontSize: 20, color: Colors.white },
+  logoutButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 24,
+    marginTop: 12,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.error,
+    backgroundColor: Colors.cardBackground,
+  },
+  logoutText: { fontSize: 16, fontWeight: '600', color: Colors.error },
 });
