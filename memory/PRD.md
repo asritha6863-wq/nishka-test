@@ -177,6 +177,20 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Prevents duplicate pending requests per employee
     - "Profile Approvals" page in Admin Portal with Pending/Approved/Rejected filters and Approve/Reject buttons
     - Notifications sent to HR/superadmin on submission, and to employee on approval/rejection
+31. **Comprehensive Input Validation** - Completed March 2026
+    - DOB: Calendar picker modal with month/year navigation, year selector (1950-present), day grid
+    - Email: Must contain @ — live warning shown while typing, server-side rejection with 400
+    - Phone: +971 prefix auto-applied, only 9 digits accepted after prefix (UAE format)
+    - Nationality: Searchable dropdown modal with 70+ countries (not free text)
+    - Name fields: Alpha-only filtering (letters, spaces, dots, hyphens, apostrophes)
+    - Employee ID: Numeric-only input (digits only)
+    - Emergency Contact Name: Alpha-only, Emergency Phone: +971 + 9 digits
+    - Applied across: Edit Profile, Create User (HR), User Detail (HR edit), Backend profile_requests.py
+    - Backend server-side validation in profile_requests.py for email/@, phone/+971, name/alpha
+32. **HR Control Panel Stat Cards Clickable** - Completed March 2026
+    - Employees card navigates to /hr/users
+    - Branches card navigates to /hr/branches
+    - Active Forms card navigates to /hr/forms
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
