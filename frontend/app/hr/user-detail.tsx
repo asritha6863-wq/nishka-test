@@ -363,13 +363,21 @@ export default function UserDetailPage() {
               {/* Basic Info */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 12, marginBottom: 4 }}>Basic Information</Text>
               <Text style={styles.editLabel}>Full Name</Text>
-              <TextInput style={styles.editInput} value={editForm.name} onChangeText={v => setEditForm({...editForm, name: v})} />
+              <TextInput style={styles.editInput} value={editForm.name} onChangeText={v => setEditForm({...editForm, name: v.replace(/[^A-Za-z\s.'-]/g, '')})} />
               <Text style={styles.editLabel}>Email</Text>
               <TextInput style={styles.editInput} value={editForm.email} onChangeText={v => setEditForm({...editForm, email: v})} keyboardType="email-address" autoCapitalize="none" />
+              {editForm.email.length > 0 && !editForm.email.includes('@') && (
+                <Text style={{fontSize: 11, color: '#D97706', marginBottom: 4}}>Email must contain @</Text>
+              )}
               <Text style={styles.editLabel}>Designation</Text>
               <TextInput style={styles.editInput} value={editForm.designation} onChangeText={v => setEditForm({...editForm, designation: v})} placeholder="e.g. COO-Operations" />
               <Text style={styles.editLabel}>Mobile Number</Text>
-              <TextInput style={styles.editInput} value={editForm.mobile_number} onChangeText={v => setEditForm({...editForm, mobile_number: v})} keyboardType="phone-pad" placeholder="+971..." />
+              <TextInput style={styles.editInput} value={editForm.mobile_number} onChangeText={v => {
+                let digits = v.replace(/[^0-9+]/g, '');
+                if (!digits.startsWith('+971')) digits = '+971' + digits.replace(/\+/g, '').replace(/^971/, '');
+                const numPart = digits.replace('+971', '').substring(0, 9);
+                setEditForm({...editForm, mobile_number: '+971' + numPart});
+              }} keyboardType="phone-pad" placeholder="+971XXXXXXXXX" />
 
               {/* Personal Details */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Personal Details</Text>
@@ -378,7 +386,7 @@ export default function UserDetailPage() {
               <Text style={styles.editLabel}>Gender</Text>
               <SearchableDropdown label="" options={[{label:'Male',value:'male'},{label:'Female',value:'female'}]} selectedValue={editForm.gender} onSelect={v => setEditForm({...editForm, gender: v})} testID="edit-gender" />
               <Text style={styles.editLabel}>Nationality</Text>
-              <TextInput style={styles.editInput} value={editForm.nationality} onChangeText={v => setEditForm({...editForm, nationality: v})} placeholder="e.g. Indian, UAE" />
+              <TextInput style={styles.editInput} value={editForm.nationality} onChangeText={v => setEditForm({...editForm, nationality: v.replace(/[^A-Za-z\s]/g, '')})} placeholder="e.g. Indian, Emirati" />
               <Text style={styles.editLabel}>Blood Group</Text>
               <SearchableDropdown label="" options={['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(b=>({label:b,value:b}))} selectedValue={editForm.blood_group} onSelect={v => setEditForm({...editForm, blood_group: v})} placeholder="-- Select --" testID="edit-blood" />
               <Text style={styles.editLabel}>Address</Text>
@@ -387,9 +395,14 @@ export default function UserDetailPage() {
               {/* Emergency Contact */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Emergency Contact</Text>
               <Text style={styles.editLabel}>Contact Name</Text>
-              <TextInput style={styles.editInput} value={editForm.emergency_contact_name} onChangeText={v => setEditForm({...editForm, emergency_contact_name: v})} />
+              <TextInput style={styles.editInput} value={editForm.emergency_contact_name} onChangeText={v => setEditForm({...editForm, emergency_contact_name: v.replace(/[^A-Za-z\s.'-]/g, '')})} />
               <Text style={styles.editLabel}>Contact Number</Text>
-              <TextInput style={styles.editInput} value={editForm.emergency_contact_number} onChangeText={v => setEditForm({...editForm, emergency_contact_number: v})} keyboardType="phone-pad" />
+              <TextInput style={styles.editInput} value={editForm.emergency_contact_number} onChangeText={v => {
+                let digits = v.replace(/[^0-9+]/g, '');
+                if (!digits.startsWith('+971')) digits = '+971' + digits.replace(/\+/g, '').replace(/^971/, '');
+                const numPart = digits.replace('+971', '').substring(0, 9);
+                setEditForm({...editForm, emergency_contact_number: '+971' + numPart});
+              }} keyboardType="phone-pad" placeholder="+971XXXXXXXXX" />
 
               {/* Employment */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Employment</Text>

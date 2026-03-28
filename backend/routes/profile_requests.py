@@ -29,6 +29,27 @@ async def submit_profile_update(req: ProfileUpdateRequest):
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
 
+    # Server-side validation
+    import re
+    changes = req.changes
+    if "email" in changes and changes["email"]:
+        if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', changes["email"]):
+            raise HTTPException(status_code=400, detail="Invalid email format - must contain @")
+    if "phone" in changes and changes["phone"]:
+        cleaned = re.sub(r'[\s-]', '', changes["phone"])
+        if not re.match(r'^\+971\d{9}$', cleaned):
+            raise HTTPException(status_code=400, detail="Phone must be +971 followed by 9 digits")
+    if "emergency_phone" in changes and changes["emergency_phone"]:
+        cleaned = re.sub(r'[\s-]', '', changes["emergency_phone"])
+        if not re.match(r'^\+971\d{9}$', cleaned):
+            raise HTTPException(status_code=400, detail="Emergency phone must be +971 followed by 9 digits")
+    if "name" in changes and changes["name"]:
+        if not re.match(r"^[A-Za-z\s.'-]+$", changes["name"]):
+            raise HTTPException(status_code=400, detail="Name must contain only letters")
+    if "emergency_contact" in changes and changes["emergency_contact"]:
+        if not re.match(r"^[A-Za-z\s.'-]+$", changes["emergency_contact"]):
+            raise HTTPException(status_code=400, detail="Contact name must contain only letters")
+
     # Check for pending request
     pending = await db.profile_update_requests.find_one({
         "employee_id": req.employee_id,

@@ -732,20 +732,20 @@ export default function Home() {
         {/* Quick Stats Row - Only for HR/SuperAdmin */}
         {['hr', 'superadmin'].includes(user?.role || '') && hrDashboard && (
           <View style={styles.quickStatsRow}>
-            <View style={styles.quickStatItem}>
+            <TouchableOpacity style={styles.quickStatItem} onPress={() => router.push('/hr/users')} data-testid="hr-stat-employees">
               <Text style={styles.quickStatValue}>{hrDashboard.employee_stats?.total || 0}</Text>
               <Text style={styles.quickStatLabel}>Employees</Text>
-            </View>
+            </TouchableOpacity>
             <View style={styles.quickStatDivider} />
-            <View style={styles.quickStatItem}>
+            <TouchableOpacity style={styles.quickStatItem} onPress={() => router.push('/hr/branches')} data-testid="hr-stat-branches">
               <Text style={styles.quickStatValue}>{hrDashboard.organization?.branches || 0}</Text>
               <Text style={styles.quickStatLabel}>Branches</Text>
-            </View>
+            </TouchableOpacity>
             <View style={styles.quickStatDivider} />
-            <View style={styles.quickStatItem}>
+            <TouchableOpacity style={styles.quickStatItem} onPress={() => router.push('/hr/forms')} data-testid="hr-stat-forms">
               <Text style={styles.quickStatValue}>{hrDashboard.assessment_stats?.published_forms || 0}</Text>
               <Text style={styles.quickStatLabel}>Active Forms</Text>
-            </View>
+            </TouchableOpacity>
           </View>
         )}
 

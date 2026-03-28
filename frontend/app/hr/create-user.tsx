@@ -190,6 +190,10 @@ export default function CreateUser() {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
+      Alert.alert('Invalid Email', 'Email must contain @ and be in valid format');
+      return;
+    }
 
     // Ensure password for new users
     if (!formData.password) {
@@ -271,17 +275,17 @@ export default function CreateUser() {
             <TextInput
               style={styles.input}
               value={formData.employee_id}
-              onChangeText={(text) => setFormData({ ...formData, employee_id: text })}
-              placeholder="e.g., EMP003"
+              onChangeText={(text) => setFormData({ ...formData, employee_id: text.replace(/[^0-9]/g, '') })}
+              placeholder="e.g., 003"
               placeholderTextColor={Colors.textDisabled}
-              autoCapitalize="characters"
+              keyboardType="number-pad"
             />
 
             <Text style={styles.label}>Full Name *</Text>
             <TextInput
               style={styles.input}
               value={formData.name}
-              onChangeText={(text) => setFormData({ ...formData, name: text })}
+              onChangeText={(text) => setFormData({ ...formData, name: text.replace(/[^A-Za-z\s.'-]/g, '') })}
               placeholder="e.g., John Smith"
               placeholderTextColor={Colors.textDisabled}
             />
@@ -296,6 +300,9 @@ export default function CreateUser() {
               keyboardType="email-address"
               autoCapitalize="none"
             />
+            {formData.email.length > 0 && !formData.email.includes('@') && (
+              <Text style={{ fontSize: 12, color: '#D97706', marginTop: 4 }}>Email must contain @</Text>
+            )}
 
             {/* Profile Picture Upload */}
             <Text style={styles.label}>Profile Picture</Text>
