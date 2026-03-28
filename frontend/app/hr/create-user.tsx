@@ -32,6 +32,9 @@ export default function CreateUser() {
 
   const [formData, setFormData] = useState({
     employee_id: '',
+    first_name: '',
+    middle_name: '',
+    last_name: '',
     name: '',
     email: '',
     password: 'test123', // Default password
@@ -186,8 +189,8 @@ export default function CreateUser() {
   };
 
   const handleCreate = async () => {
-    if (!formData.employee_id || !formData.name || !formData.email || !formData.department) {
-      Alert.alert('Error', 'Please fill all required fields');
+    if (!formData.employee_id || !formData.first_name || !formData.last_name || !formData.email || !formData.department) {
+      Alert.alert('Error', 'Please fill all required fields (Employee ID, First Name, Last Name, Email, Department)');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
@@ -281,12 +284,39 @@ export default function CreateUser() {
               keyboardType="number-pad"
             />
 
-            <Text style={styles.label}>Full Name *</Text>
+            <Text style={styles.label}>First Name (As Per Passport) *</Text>
             <TextInput
               style={styles.input}
-              value={formData.name}
-              onChangeText={(text) => setFormData({ ...formData, name: text.replace(/[^A-Za-z\s.'-]/g, '') })}
-              placeholder="e.g., John Smith"
+              value={formData.first_name}
+              onChangeText={(text) => {
+                const cleaned = text.replace(/[^A-Za-z\s.'-]/g, '');
+                setFormData({ ...formData, first_name: cleaned, name: [cleaned, formData.middle_name, formData.last_name].filter(Boolean).join(' ') });
+              }}
+              placeholder="First name"
+              placeholderTextColor={Colors.textDisabled}
+            />
+
+            <Text style={styles.label}>Middle Name</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.middle_name}
+              onChangeText={(text) => {
+                const cleaned = text.replace(/[^A-Za-z\s.'-]/g, '');
+                setFormData({ ...formData, middle_name: cleaned, name: [formData.first_name, cleaned, formData.last_name].filter(Boolean).join(' ') });
+              }}
+              placeholder="Middle name (optional)"
+              placeholderTextColor={Colors.textDisabled}
+            />
+
+            <Text style={styles.label}>Last Name (As Per Passport) *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.last_name}
+              onChangeText={(text) => {
+                const cleaned = text.replace(/[^A-Za-z\s.'-]/g, '');
+                setFormData({ ...formData, last_name: cleaned, name: [formData.first_name, formData.middle_name, cleaned].filter(Boolean).join(' ') });
+              }}
+              placeholder="Last name"
               placeholderTextColor={Colors.textDisabled}
             />
 

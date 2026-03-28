@@ -47,6 +47,7 @@ export default function DepartmentsScreen() {
   const [editingDept, setEditingDept] = useState<DepartmentItem | null>(null);
   const [editingName, setEditingName] = useState('');
   const [editingHodId, setEditingHodId] = useState('');
+  const [hodSearch, setHodSearch] = useState('');
 
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -268,7 +269,14 @@ export default function DepartmentsScreen() {
 
                 {/* HOD Selection */}
                 <Text style={{ fontSize: 14, color: Colors.textSecondary, marginTop: 12, marginBottom: 6 }}>HOD (Head of Department)</Text>
-                <View style={[styles.input, { padding: 0 }]}>
+                <TextInput
+                  style={[styles.input, { marginBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }]}
+                  value={hodSearch}
+                  onChangeText={setHodSearch}
+                  placeholder="Search by name or ID..."
+                  placeholderTextColor={Colors.textDisabled}
+                />
+                <View style={[styles.input, { padding: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTopWidth: 0 }]}>
                   <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled>
                     <TouchableOpacity
                       style={{ padding: 12, backgroundColor: !editingHodId ? Colors.primary + '15' : 'transparent' }}
@@ -278,6 +286,11 @@ export default function DepartmentsScreen() {
                     </TouchableOpacity>
                     {allUsers
                       .filter((u: UserItem) => ['coo', 'director', 'manager'].includes(u.role))
+                      .filter((u: UserItem) => {
+                        if (!hodSearch.trim()) return true;
+                        const q = hodSearch.toLowerCase();
+                        return u.name.toLowerCase().includes(q) || u.employee_id.toLowerCase().includes(q) || u.role.toLowerCase().includes(q);
+                      })
                       .map((u: UserItem) => (
                         <TouchableOpacity
                           key={u.employee_id}
@@ -484,6 +497,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   primaryButton: {
+    flex: 1,
     minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',

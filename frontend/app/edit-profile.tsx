@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView, Alert, Platform, Modal, FlatList } from 'react-native';
+import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView, Alert, Modal, FlatList } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { BackButton } from '../components/BackButton';
@@ -16,121 +16,116 @@ const NATIONALITIES = [
   'Syrian','Thai','Tunisian','Turkish','Ugandan','Ukrainian','Vietnamese','Yemeni','Zimbabwean',
 ];
 
+const RELIGIONS = [
+  'Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say',
+];
+
+const LANGUAGES = [
+  'Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi',
+  'Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese',
+  'Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other',
+];
+
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
-function getDaysInMonth(month: number, year: number) {
-  return new Date(year, month, 0).getDate();
-}
+function getDaysInMonth(month: number, year: number) { return new Date(year, month, 0).getDate(); }
 
-// Simple Calendar Picker Component
 function CalendarPicker({ value, onChange, onClose }: { value: string; onChange: (v: string) => void; onClose: () => void }) {
   const today = new Date();
   const parsed = value ? parseDateStr(value) : null;
   const [year, setYear] = useState(parsed ? parsed.year : 1990);
   const [month, setMonth] = useState(parsed ? parsed.month : 1);
   const [selectedDay, setSelectedDay] = useState(parsed ? parsed.day : 0);
-
   const daysInMonth = getDaysInMonth(month, year);
   const firstDow = new Date(year, month - 1, 1).getDay();
-  const days = [];
+  const days: number[] = [];
   for (let i = 0; i < firstDow; i++) days.push(0);
   for (let d = 1; d <= daysInMonth; d++) days.push(d);
-
-  const years = [];
+  const years: number[] = [];
   for (let y = today.getFullYear(); y >= 1950; y--) years.push(y);
 
-  const confirmDate = () => {
-    if (selectedDay > 0) {
-      const dd = String(selectedDay).padStart(2, '0');
-      const mm = String(month).padStart(2, '0');
-      onChange(`${dd}/${mm}/${year}`);
-      onClose();
-    }
-  };
-
   return (
-    <View style={calStyles.container}>
-      <View style={calStyles.header}>
-        <Text style={calStyles.title}>Select Date of Birth</Text>
-        <TouchableOpacity onPress={onClose}><Text style={calStyles.closeBtn}>Close</Text></TouchableOpacity>
+    <View style={calS.container}>
+      <View style={calS.header}>
+        <Text style={calS.title}>Select Date of Birth</Text>
+        <TouchableOpacity onPress={onClose}><Text style={calS.closeBtn}>Close</Text></TouchableOpacity>
       </View>
-      <View style={calStyles.navRow}>
+      <View style={calS.navRow}>
         <TouchableOpacity onPress={() => { if (month === 1) { setMonth(12); setYear(y => y - 1); } else setMonth(m => m - 1); setSelectedDay(0); }}>
-          <Text style={calStyles.navArrow}>{'<'}</Text>
+          <Text style={calS.navArrow}>{'<'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => {}} style={calStyles.monthLabel}>
-          <Text style={calStyles.monthText}>{MONTHS[month - 1]} {year}</Text>
-        </TouchableOpacity>
+        <Text style={calS.monthText}>{MONTHS[month - 1]} {year}</Text>
         <TouchableOpacity onPress={() => { if (month === 12) { setMonth(1); setYear(y => y + 1); } else setMonth(m => m + 1); setSelectedDay(0); }}>
-          <Text style={calStyles.navArrow}>{'>'}</Text>
+          <Text style={calS.navArrow}>{'>'}</Text>
         </TouchableOpacity>
       </View>
-      {/* Year selector */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={calStyles.yearScroll}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={calS.yearScroll}>
         {years.map(y => (
-          <TouchableOpacity key={y} onPress={() => { setYear(y); setSelectedDay(0); }} style={[calStyles.yearChip, year === y && calStyles.yearChipActive]}>
-            <Text style={[calStyles.yearChipText, year === y && calStyles.yearChipTextActive]}>{y}</Text>
+          <TouchableOpacity key={y} onPress={() => { setYear(y); setSelectedDay(0); }} style={[calS.yearChip, year === y && calS.yearChipActive]}>
+            <Text style={[calS.yearChipText, year === y && calS.yearChipTextActive]}>{y}</Text>
           </TouchableOpacity>
         ))}
       </ScrollView>
-      {/* Day headers */}
-      <View style={calStyles.dayHeaderRow}>
-        {['Su','Mo','Tu','We','Th','Fr','Sa'].map(d => (
-          <Text key={d} style={calStyles.dayHeaderText}>{d}</Text>
-        ))}
+      <View style={calS.dayHeaderRow}>
+        {['Su','Mo','Tu','We','Th','Fr','Sa'].map(d => <Text key={d} style={calS.dayHeaderText}>{d}</Text>)}
       </View>
-      {/* Days grid */}
-      <View style={calStyles.daysGrid}>
+      <View style={calS.daysGrid}>
         {days.map((d, i) => (
-          <TouchableOpacity
-            key={i}
-            style={[calStyles.dayCell, d === selectedDay && d > 0 && calStyles.dayCellSelected]}
-            onPress={() => d > 0 && setSelectedDay(d)}
-            disabled={d === 0}
-          >
-            <Text style={[calStyles.dayText, d === selectedDay && d > 0 && calStyles.dayTextSelected, d === 0 && { color: 'transparent' }]}>
-              {d || ''}
-            </Text>
+          <TouchableOpacity key={i} style={[calS.dayCell, d === selectedDay && d > 0 && calS.dayCellSelected]} onPress={() => d > 0 && setSelectedDay(d)} disabled={d === 0}>
+            <Text style={[calS.dayText, d === selectedDay && d > 0 && calS.dayTextSelected, d === 0 && { color: 'transparent' }]}>{d || ''}</Text>
           </TouchableOpacity>
         ))}
       </View>
-      <TouchableOpacity style={[calStyles.confirmBtn, selectedDay === 0 && { opacity: 0.4 }]} onPress={confirmDate} disabled={selectedDay === 0}>
-        <Text style={calStyles.confirmBtnText}>
-          {selectedDay > 0 ? `Select ${String(selectedDay).padStart(2,'0')}/${String(month).padStart(2,'0')}/${year}` : 'Pick a day'}
-        </Text>
+      <TouchableOpacity style={[calS.confirmBtn, selectedDay === 0 && { opacity: 0.4 }]} onPress={() => { if (selectedDay > 0) { onChange(`${String(selectedDay).padStart(2,'0')}/${String(month).padStart(2,'0')}/${year}`); onClose(); } }} disabled={selectedDay === 0}>
+        <Text style={calS.confirmBtnText}>{selectedDay > 0 ? `Select ${String(selectedDay).padStart(2,'0')}/${String(month).padStart(2,'0')}/${year}` : 'Pick a day'}</Text>
       </TouchableOpacity>
+    </View>
+  );
+}
+
+function SearchableDropdown({ title, data, value, onChange, onClose }: { title: string; data: string[]; value: string; onChange: (v: string) => void; onClose: () => void }) {
+  const [search, setSearch] = useState('');
+  const filtered = useMemo(() => {
+    if (!search) return data;
+    return data.filter(item => item.toLowerCase().includes(search.toLowerCase()));
+  }, [search, data]);
+
+  return (
+    <View style={dropS.modal}>
+      <View style={dropS.header}>
+        <Text style={dropS.title}>{title}</Text>
+        <TouchableOpacity onPress={onClose}><Text style={calS.closeBtn}>Close</Text></TouchableOpacity>
+      </View>
+      <TextInput style={dropS.search} value={search} onChangeText={setSearch} placeholder={`Search ${title.toLowerCase()}...`} placeholderTextColor={Colors.textDisabled} />
+      <FlatList
+        data={filtered}
+        keyExtractor={item => item}
+        style={dropS.list}
+        renderItem={({ item }) => (
+          <TouchableOpacity style={[dropS.item, value === item && dropS.itemActive]} onPress={() => { onChange(item); onClose(); setSearch(''); }}>
+            <Text style={[dropS.itemText, value === item && dropS.itemTextActive]}>{item}</Text>
+          </TouchableOpacity>
+        )}
+      />
     </View>
   );
 }
 
 function parseDateStr(s: string): { day: number; month: number; year: number } | null {
   const parts = s.split('/');
-  if (parts.length === 3) {
-    return { day: parseInt(parts[0]), month: parseInt(parts[1]), year: parseInt(parts[2]) };
-  }
+  if (parts.length === 3) return { day: parseInt(parts[0]), month: parseInt(parts[1]), year: parseInt(parts[2]) };
   return null;
 }
 
-// Validation helpers
-function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
+function isValidEmail(e: string) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
+function isAlphaOnly(s: string) { return /^[A-Za-z\s.'-]+$/.test(s); }
+function isValidUAEPhone(p: string) { return /^\+971\d{9}$/.test(p.replace(/[\s-]/g, '')); }
 
-function isAlphaOnly(s: string): boolean {
-  return /^[A-Za-z\s.'-]+$/.test(s);
-}
-
-function isValidUAEPhone(phone: string): boolean {
-  const cleaned = phone.replace(/[\s-]/g, '');
-  return /^\+971\d{9}$/.test(cleaned);
-}
-
-function formatUAEPhone(input: string): string {
-  let digits = input.replace(/[^0-9]/g, '');
-  if (digits.startsWith('971')) digits = digits.substring(3);
-  if (digits.length > 9) digits = digits.substring(0, 9);
-  return '+971' + digits;
-}
+const ALL_FIELDS = [
+  'first_name','middle_name','last_name','email','phone','address',
+  'nationality','religion','mother_tongue','date_of_birth','hobbies',
+  'emergency_contact','emergency_phone',
+];
 
 export default function EditProfile() {
   const user = useAuthStore((s) => s.user);
@@ -140,16 +135,18 @@ export default function EditProfile() {
   const [submitting, setSubmitting] = useState(false);
   const [pendingRequest, setPendingRequest] = useState<any>(null);
   const [successMsg, setSuccessMsg] = useState('');
-  const [showCalendar, setShowCalendar] = useState(false);
-  const [showNationality, setShowNationality] = useState(false);
-  const [nationalitySearch, setNationalitySearch] = useState('');
+  const [activeModal, setActiveModal] = useState<string>('');
 
   useEffect(() => {
     const init: Record<string, string> = {};
-    ['name','email','phone','address','nationality','date_of_birth','emergency_contact','emergency_phone'].forEach(k => {
-      init[k] = (user as any)?.[k] || '';
-    });
-    // Ensure phone fields have +971 prefix
+    ALL_FIELDS.forEach(k => { init[k] = (user as any)?.[k] || ''; });
+    // Auto-split existing name if first_name is empty
+    if (!init.first_name && (user as any)?.name) {
+      const parts = ((user as any).name || '').split(' ');
+      init.first_name = parts[0] || '';
+      init.middle_name = parts.length > 2 ? parts.slice(1, -1).join(' ') : '';
+      init.last_name = parts.length > 1 ? parts[parts.length - 1] : '';
+    }
     if (init.phone && !init.phone.startsWith('+971')) init.phone = '+971' + init.phone.replace(/[^0-9]/g, '');
     if (init.emergency_phone && !init.emergency_phone.startsWith('+971')) init.emergency_phone = '+971' + init.emergency_phone.replace(/[^0-9]/g, '');
     setFields(init);
@@ -160,28 +157,36 @@ export default function EditProfile() {
   const checkPending = async () => {
     try {
       const res = await api.get(`/profile-update-requests?employee_id=${user?.employee_id}&status=pending`);
-      if (res.data && res.data.length > 0) setPendingRequest(res.data[0]);
+      if (res.data?.length > 0) setPendingRequest(res.data[0]);
     } catch (e) {}
   };
 
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
     const f = fields;
-    if (f.name && !isAlphaOnly(f.name)) errs.name = 'Name must contain only letters';
-    if (f.email && !isValidEmail(f.email)) errs.email = 'Must be a valid email with @';
-    if (f.phone && !isValidUAEPhone(f.phone)) errs.phone = 'Must be +971 followed by 9 digits';
-    if (f.emergency_contact && !isAlphaOnly(f.emergency_contact)) errs.emergency_contact = 'Name must contain only letters';
-    if (f.emergency_phone && !isValidUAEPhone(f.emergency_phone)) errs.emergency_phone = 'Must be +971 followed by 9 digits';
-    if (f.date_of_birth && !parseDateStr(f.date_of_birth)) errs.date_of_birth = 'Use DD/MM/YYYY format';
+    if (f.first_name && !isAlphaOnly(f.first_name)) errs.first_name = 'Letters only';
+    if (f.middle_name && !isAlphaOnly(f.middle_name)) errs.middle_name = 'Letters only';
+    if (f.last_name && !isAlphaOnly(f.last_name)) errs.last_name = 'Letters only';
+    if (f.email && !isValidEmail(f.email)) errs.email = 'Must be valid email with @';
+    if (f.phone && !isValidUAEPhone(f.phone)) errs.phone = '+971 followed by 9 digits';
+    if (f.emergency_contact && !isAlphaOnly(f.emergency_contact)) errs.emergency_contact = 'Letters only';
+    if (f.emergency_phone && !isValidUAEPhone(f.emergency_phone)) errs.emergency_phone = '+971 followed by 9 digits';
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
   const changedFields = () => {
     const changes: Record<string, string> = {};
-    Object.keys(fields).forEach(k => {
-      if (fields[k] !== original[k] && fields[k].trim()) changes[k] = fields[k].trim();
+    ALL_FIELDS.forEach(k => {
+      if ((fields[k] || '') !== (original[k] || '') && (fields[k] || '').trim()) changes[k] = fields[k].trim();
     });
+    // Compute full name if any name part changed
+    if (changes.first_name || changes.middle_name || changes.last_name) {
+      const fn = (changes.first_name || fields.first_name || '').trim();
+      const mn = (changes.middle_name || fields.middle_name || '').trim();
+      const ln = (changes.last_name || fields.last_name || '').trim();
+      changes.name = [fn, mn, ln].filter(Boolean).join(' ');
+    }
     return changes;
   };
 
@@ -189,39 +194,33 @@ export default function EditProfile() {
     if (!validate()) return;
     const changes = changedFields();
     if (Object.keys(changes).length === 0) {
-      Alert.alert('No Changes', 'Please modify at least one field to submit.');
+      Alert.alert('No Changes', 'Please modify at least one field.');
       return;
     }
     setSubmitting(true);
     try {
-      await api.post('/profile-update-requests', {
-        employee_id: user?.employee_id,
-        employee_name: user?.name || '',
-        changes,
-      });
+      await api.post('/profile-update-requests', { employee_id: user?.employee_id, employee_name: user?.name || '', changes });
       setSuccessMsg('Your update request has been submitted for review by HR.');
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || 'Failed to submit request';
+      const msg = err?.response?.data?.detail || 'Submission failed';
       Alert.alert('Error', typeof msg === 'string' ? msg : 'Submission failed');
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { setSubmitting(false); }
   };
 
-  const filteredNationalities = useMemo(() => {
-    if (!nationalitySearch) return NATIONALITIES;
-    return NATIONALITIES.filter(n => n.toLowerCase().includes(nationalitySearch.toLowerCase()));
-  }, [nationalitySearch]);
+  const updateField = (key: string, val: string) => {
+    setFields(prev => ({ ...prev, [key]: val }));
+    setErrors(prev => { const n = { ...prev }; delete n[key]; return n; });
+  };
+
+  const hasChanges = Object.keys(changedFields()).length > 0;
 
   if (successMsg) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.centerWrap}>
-          <Text style={styles.successTitle}>Request Submitted</Text>
-          <Text style={styles.successText}>{successMsg}</Text>
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => router.back()}>
-            <Text style={styles.primaryBtnText}>Back to Profile</Text>
-          </TouchableOpacity>
+      <SafeAreaView style={s.container}>
+        <View style={s.centerWrap}>
+          <Text style={s.successTitle}>Request Submitted</Text>
+          <Text style={s.successText}>{successMsg}</Text>
+          <TouchableOpacity style={s.primaryBtn} onPress={() => router.back()}><Text style={s.primaryBtnText}>Back to Profile</Text></TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -229,245 +228,159 @@ export default function EditProfile() {
 
   if (pendingRequest) {
     return (
-      <SafeAreaView style={styles.container}>
-        <ScrollView style={styles.scroll}>
-          <View style={styles.header}>
-            <BackButton />
-            <Text style={styles.title}>Edit Profile</Text>
-          </View>
-          <View style={styles.pendingCard}>
-            <Text style={styles.pendingTitle}>Pending Review</Text>
-            <Text style={styles.pendingText}>You already have a profile update waiting for HR approval.</Text>
-            <View style={styles.changesList}>
-              {Object.entries(pendingRequest.changes || {}).map(([k, v]) => (
-                <View key={k} style={styles.changeRow}>
-                  <Text style={styles.changeLabel}>{k.replace(/_/g, ' ')}</Text>
-                  <Text style={styles.changeValue}>{String(v)}</Text>
-                </View>
-              ))}
-            </View>
-            <Text style={styles.pendingDate}>Submitted: {new Date(pendingRequest.created_at).toLocaleDateString()}</Text>
+      <SafeAreaView style={s.container}>
+        <ScrollView style={s.scroll}>
+          <View style={s.header}><BackButton /><Text style={s.title}>Edit Profile</Text></View>
+          <View style={s.pendingCard}>
+            <Text style={s.pendingTitle}>Pending Review</Text>
+            <Text style={s.pendingText}>You already have a profile update waiting for HR approval.</Text>
+            {Object.entries(pendingRequest.changes || {}).map(([k, v]) => (
+              <View key={k} style={s.changeRow}>
+                <Text style={s.changeLabel}>{k.replace(/_/g, ' ')}</Text>
+                <Text style={s.changeValue}>{String(v)}</Text>
+              </View>
+            ))}
           </View>
         </ScrollView>
       </SafeAreaView>
     );
   }
 
-  const hasChanges = Object.keys(changedFields()).length > 0;
-
-  const updateField = (key: string, val: string) => {
-    setFields(prev => ({ ...prev, [key]: val }));
-    setErrors(prev => { const n = { ...prev }; delete n[key]; return n; });
-  };
-
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
+    <SafeAreaView style={s.container}>
+      <ScrollView style={s.scroll} keyboardShouldPersistTaps="handled">
+        <View style={s.header}>
           <BackButton />
-          <Text style={styles.title}>Edit Profile</Text>
-          <Text style={styles.subtitle}>Changes will be sent to HR for approval</Text>
+          <Text style={s.title}>Edit Profile</Text>
+          <Text style={s.subtitle}>Changes will be sent to HR for approval</Text>
         </View>
 
-        <View style={styles.card}>
-          {/* Full Name - Alpha only */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Full Name</Text>
-            <TextInput
-              style={[styles.input, errors.name && styles.inputError]}
-              value={fields.name}
-              onChangeText={t => { const cleaned = t.replace(/[^A-Za-z\s.'-]/g, ''); updateField('name', cleaned); }}
-              placeholder="Your full name"
-              placeholderTextColor={Colors.textDisabled}
-              data-testid="edit-name"
-            />
-            {errors.name && <Text style={styles.errorText}>{errors.name}</Text>}
+        <View style={s.card}>
+          <Text style={s.sectionLabel}>Name (As Per Passport)</Text>
+
+          <AlphaField label="First Name" value={fields.first_name} error={errors.first_name} onChange={v => updateField('first_name', v)} />
+          <AlphaField label="Middle Name" value={fields.middle_name} error={errors.middle_name} onChange={v => updateField('middle_name', v)} />
+          <AlphaField label="Last Name" value={fields.last_name} error={errors.last_name} onChange={v => updateField('last_name', v)} />
+
+          <Text style={[s.sectionLabel, { marginTop: 20 }]}>Contact</Text>
+
+          <View style={s.fieldWrap}>
+            <Text style={s.label}>Email</Text>
+            <TextInput style={[s.input, errors.email && s.inputError]} value={fields.email || ''} onChangeText={t => updateField('email', t)} placeholder="your.email@example.com" placeholderTextColor={Colors.textDisabled} keyboardType="email-address" autoCapitalize="none" />
+            {(fields.email || '').length > 0 && !(fields.email || '').includes('@') && <Text style={s.hintText}>Email must contain @</Text>}
+            {errors.email && <Text style={s.errorText}>{errors.email}</Text>}
           </View>
 
-          {/* Email - must have @ */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Email</Text>
-            <TextInput
-              style={[styles.input, errors.email && styles.inputError]}
-              value={fields.email}
-              onChangeText={t => updateField('email', t)}
-              placeholder="your.email@example.com"
-              placeholderTextColor={Colors.textDisabled}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              data-testid="edit-email"
-            />
-            {fields.email && fields.email.length > 0 && !fields.email.includes('@') && (
-              <Text style={styles.hintText}>Email must contain @</Text>
-            )}
-            {errors.email && <Text style={styles.errorText}>{errors.email}</Text>}
+          <PhoneField label="Phone Number" value={fields.phone || ''} error={errors.phone} onChange={v => updateField('phone', v)} />
+          
+          <View style={s.fieldWrap}>
+            <Text style={s.label}>Address</Text>
+            <TextInput style={[s.input, s.multiline]} value={fields.address || ''} onChangeText={t => updateField('address', t)} placeholder="Your current address" placeholderTextColor={Colors.textDisabled} multiline />
           </View>
 
-          {/* Phone - UAE +971 + 9 digits */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Phone Number</Text>
-            <View style={styles.phoneRow}>
-              <View style={styles.phonePrefix}><Text style={styles.phonePrefixText}>+971</Text></View>
-              <TextInput
-                style={[styles.input, styles.phoneInput, errors.phone && styles.inputError]}
-                value={(fields.phone || '').replace('+971', '')}
-                onChangeText={t => {
-                  const digits = t.replace(/[^0-9]/g, '').substring(0, 9);
-                  updateField('phone', '+971' + digits);
-                }}
-                placeholder="XX XXX XXXX"
-                placeholderTextColor={Colors.textDisabled}
-                keyboardType="number-pad"
-                maxLength={9}
-                data-testid="edit-phone"
-              />
-            </View>
-            {fields.phone && fields.phone.length > 4 && fields.phone.replace('+971', '').replace(/[^0-9]/g, '').length !== 9 && (
-              <Text style={styles.hintText}>Enter 9 digits after +971</Text>
-            )}
-            {errors.phone && <Text style={styles.errorText}>{errors.phone}</Text>}
+          <Text style={[s.sectionLabel, { marginTop: 20 }]}>Personal Details</Text>
+
+          <DropdownField label="Nationality" value={fields.nationality || ''} onPress={() => setActiveModal('nationality')} />
+          <DropdownField label="Religion" value={fields.religion || ''} onPress={() => setActiveModal('religion')} />
+          <DropdownField label="Mother Tongue" value={fields.mother_tongue || ''} onPress={() => setActiveModal('mother_tongue')} />
+          <DropdownField label="Date of Birth" value={fields.date_of_birth || ''} onPress={() => setActiveModal('calendar')} icon="*" />
+
+          <View style={s.fieldWrap}>
+            <Text style={s.label}>Hobbies</Text>
+            <TextInput style={[s.input, s.multiline]} value={fields.hobbies || ''} onChangeText={t => updateField('hobbies', t)} placeholder="e.g. Reading, Football, Cooking" placeholderTextColor={Colors.textDisabled} multiline />
           </View>
 
-          {/* Address - Free text */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Address</Text>
-            <TextInput
-              style={[styles.input, styles.multiline]}
-              value={fields.address}
-              onChangeText={t => updateField('address', t)}
-              placeholder="Your current address"
-              placeholderTextColor={Colors.textDisabled}
-              multiline
-              data-testid="edit-address"
-            />
-          </View>
+          <Text style={[s.sectionLabel, { marginTop: 20 }]}>Emergency Contact</Text>
 
-          {/* Nationality - Dropdown */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Nationality</Text>
-            <TouchableOpacity style={styles.dropdownBtn} onPress={() => setShowNationality(true)} data-testid="edit-nationality">
-              <Text style={[styles.dropdownText, !fields.nationality && { color: Colors.textDisabled }]}>
-                {fields.nationality || 'Select nationality'}
-              </Text>
-              <Text style={styles.dropdownArrow}>v</Text>
-            </TouchableOpacity>
-          </View>
+          <AlphaField label="Contact Name" value={fields.emergency_contact} error={errors.emergency_contact} onChange={v => updateField('emergency_contact', v)} />
+          <PhoneField label="Contact Number" value={fields.emergency_phone || ''} error={errors.emergency_phone} onChange={v => updateField('emergency_phone', v)} />
 
-          {/* Date of Birth - Calendar */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Date of Birth</Text>
-            <TouchableOpacity style={styles.dropdownBtn} onPress={() => setShowCalendar(true)} data-testid="edit-dob">
-              <Text style={[styles.dropdownText, !fields.date_of_birth && { color: Colors.textDisabled }]}>
-                {fields.date_of_birth || 'Select date of birth'}
-              </Text>
-              <Text style={styles.dropdownArrow}>*</Text>
-            </TouchableOpacity>
-            {errors.date_of_birth && <Text style={styles.errorText}>{errors.date_of_birth}</Text>}
-          </View>
-
-          {/* Emergency Contact - Alpha only */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Emergency Contact Name</Text>
-            <TextInput
-              style={[styles.input, errors.emergency_contact && styles.inputError]}
-              value={fields.emergency_contact}
-              onChangeText={t => { const cleaned = t.replace(/[^A-Za-z\s.'-]/g, ''); updateField('emergency_contact', cleaned); }}
-              placeholder="Emergency contact person"
-              placeholderTextColor={Colors.textDisabled}
-              data-testid="edit-emergency-contact"
-            />
-            {errors.emergency_contact && <Text style={styles.errorText}>{errors.emergency_contact}</Text>}
-          </View>
-
-          {/* Emergency Phone - +971 + 9 digits */}
-          <View style={styles.fieldWrap}>
-            <Text style={styles.label}>Emergency Phone</Text>
-            <View style={styles.phoneRow}>
-              <View style={styles.phonePrefix}><Text style={styles.phonePrefixText}>+971</Text></View>
-              <TextInput
-                style={[styles.input, styles.phoneInput, errors.emergency_phone && styles.inputError]}
-                value={(fields.emergency_phone || '').replace('+971', '')}
-                onChangeText={t => {
-                  const digits = t.replace(/[^0-9]/g, '').substring(0, 9);
-                  updateField('emergency_phone', '+971' + digits);
-                }}
-                placeholder="XX XXX XXXX"
-                placeholderTextColor={Colors.textDisabled}
-                keyboardType="number-pad"
-                maxLength={9}
-                data-testid="edit-emergency-phone"
-              />
-            </View>
-            {errors.emergency_phone && <Text style={styles.errorText}>{errors.emergency_phone}</Text>}
-          </View>
-
-          <TouchableOpacity
-            style={[styles.submitBtn, (!hasChanges || submitting) && { opacity: 0.5 }]}
-            onPress={handleSubmit}
-            disabled={!hasChanges || submitting}
-            data-testid="submit-profile-update-btn"
-          >
-            <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : 'Submit for Approval'}</Text>
+          <TouchableOpacity style={[s.submitBtn, (!hasChanges || submitting) && { opacity: 0.5 }]} onPress={handleSubmit} disabled={!hasChanges || submitting}>
+            <Text style={s.submitBtnText}>{submitting ? 'Submitting...' : 'Submit for Approval'}</Text>
           </TouchableOpacity>
         </View>
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* Calendar Modal */}
-      <Modal visible={showCalendar} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <CalendarPicker
-            value={fields.date_of_birth}
-            onChange={v => updateField('date_of_birth', v)}
-            onClose={() => setShowCalendar(false)}
-          />
+      <Modal visible={activeModal === 'calendar'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <CalendarPicker value={fields.date_of_birth || ''} onChange={v => updateField('date_of_birth', v)} onClose={() => setActiveModal('')} />
         </View>
       </Modal>
 
-      {/* Nationality Modal */}
-      <Modal visible={showNationality} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.natModal}>
-            <View style={styles.natHeader}>
-              <Text style={styles.natTitle}>Select Nationality</Text>
-              <TouchableOpacity onPress={() => setShowNationality(false)}><Text style={calStyles.closeBtn}>Close</Text></TouchableOpacity>
-            </View>
-            <TextInput
-              style={styles.natSearch}
-              value={nationalitySearch}
-              onChangeText={setNationalitySearch}
-              placeholder="Search nationality..."
-              placeholderTextColor={Colors.textDisabled}
-              data-testid="nationality-search"
-            />
-            <FlatList
-              data={filteredNationalities}
-              keyExtractor={item => item}
-              style={styles.natList}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[styles.natItem, fields.nationality === item && styles.natItemActive]}
-                  onPress={() => { updateField('nationality', item); setShowNationality(false); setNationalitySearch(''); }}
-                >
-                  <Text style={[styles.natItemText, fields.nationality === item && styles.natItemTextActive]}>{item}</Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
+      <Modal visible={activeModal === 'nationality'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <SearchableDropdown title="Nationality" data={NATIONALITIES} value={fields.nationality || ''} onChange={v => updateField('nationality', v)} onClose={() => setActiveModal('')} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'religion'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <SearchableDropdown title="Religion" data={RELIGIONS} value={fields.religion || ''} onChange={v => updateField('religion', v)} onClose={() => setActiveModal('')} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'mother_tongue'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <SearchableDropdown title="Mother Tongue" data={LANGUAGES} value={fields.mother_tongue || ''} onChange={v => updateField('mother_tongue', v)} onClose={() => setActiveModal('')} />
         </View>
       </Modal>
     </SafeAreaView>
   );
 }
 
-const calStyles = StyleSheet.create({
+// Reusable field components
+function AlphaField({ label, value, error, onChange }: { label: string; value: string; error?: string; onChange: (v: string) => void }) {
+  return (
+    <View style={s.fieldWrap}>
+      <Text style={s.label}>{label}</Text>
+      <TextInput style={[s.input, error && s.inputError]} value={value || ''} onChangeText={t => onChange(t.replace(/[^A-Za-z\s.'-]/g, ''))} placeholder={label} placeholderTextColor={Colors.textDisabled} />
+      {error && <Text style={s.errorText}>{error}</Text>}
+    </View>
+  );
+}
+
+function PhoneField({ label, value, error, onChange }: { label: string; value: string; error?: string; onChange: (v: string) => void }) {
+  return (
+    <View style={s.fieldWrap}>
+      <Text style={s.label}>{label}</Text>
+      <View style={s.phoneRow}>
+        <View style={s.phonePrefix}><Text style={s.phonePrefixText}>+971</Text></View>
+        <TextInput
+          style={[s.input, s.phoneInput, error && s.inputError]}
+          value={(value || '').replace('+971', '')}
+          onChangeText={t => { const d = t.replace(/[^0-9]/g, '').substring(0, 9); onChange('+971' + d); }}
+          placeholder="XX XXX XXXX"
+          placeholderTextColor={Colors.textDisabled}
+          keyboardType="number-pad"
+          maxLength={9}
+        />
+      </View>
+      {(value || '').length > 4 && (value || '').replace('+971', '').replace(/[^0-9]/g, '').length !== 9 && <Text style={s.hintText}>Enter 9 digits after +971</Text>}
+      {error && <Text style={s.errorText}>{error}</Text>}
+    </View>
+  );
+}
+
+function DropdownField({ label, value, onPress, icon }: { label: string; value: string; onPress: () => void; icon?: string }) {
+  return (
+    <View style={s.fieldWrap}>
+      <Text style={s.label}>{label}</Text>
+      <TouchableOpacity style={s.dropdownBtn} onPress={onPress}>
+        <Text style={[s.dropdownText, !value && { color: Colors.textDisabled }]}>{value || `Select ${label.toLowerCase()}`}</Text>
+        <Text style={s.dropdownArrow}>{icon || 'v'}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const calS = StyleSheet.create({
   container: { backgroundColor: Colors.cardBackground, borderRadius: 20, padding: 20, margin: 20, maxHeight: '90%' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   title: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
   closeBtn: { fontSize: 15, color: Colors.primary, fontWeight: '600' },
   navRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   navArrow: { fontSize: 20, color: Colors.primary, fontWeight: '700', paddingHorizontal: 12 },
-  monthLabel: { flex: 1, alignItems: 'center' },
   monthText: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
   yearScroll: { maxHeight: 36, marginBottom: 12 },
   yearChip: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: Colors.background, marginRight: 6, borderWidth: 1, borderColor: Colors.border },
@@ -485,29 +398,41 @@ const calStyles = StyleSheet.create({
   confirmBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
 });
 
-const styles = StyleSheet.create({
+const dropS = StyleSheet.create({
+  modal: { backgroundColor: Colors.cardBackground, borderRadius: 20, margin: 20, maxHeight: '80%', padding: 20 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  title: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
+  search: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 12, fontSize: 15, color: Colors.textPrimary, marginBottom: 8 },
+  list: { maxHeight: 300 },
+  item: { paddingVertical: 12, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  itemActive: { backgroundColor: Colors.primaryLight },
+  itemText: { fontSize: 15, color: Colors.textPrimary },
+  itemTextActive: { color: Colors.primary, fontWeight: '600' },
+});
+
+const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   scroll: { flex: 1 },
   header: { padding: 20, paddingTop: 12 },
   title: { fontSize: 24, fontWeight: 'bold', color: Colors.textPrimary, marginBottom: 4 },
   subtitle: { fontSize: 14, color: Colors.textSecondary },
   card: { backgroundColor: Colors.cardBackground, margin: 16, padding: 20, borderRadius: 16, borderWidth: 1, borderColor: Colors.border },
-  fieldWrap: { marginBottom: 18 },
+  sectionLabel: { fontSize: 14, fontWeight: '700', color: Colors.primary, marginBottom: 8, marginTop: 4 },
+  fieldWrap: { marginBottom: 14 },
   label: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
   input: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 14, fontSize: 16, color: Colors.textPrimary },
   inputError: { borderColor: '#DC2626' },
-  multiline: { minHeight: 80, textAlignVertical: 'top' },
+  multiline: { minHeight: 70, textAlignVertical: 'top' },
   errorText: { fontSize: 12, color: '#DC2626', marginTop: 4 },
   hintText: { fontSize: 12, color: '#D97706', marginTop: 4 },
-  changedHint: { fontSize: 11, color: '#2563EB', marginTop: 4, fontWeight: '600' },
   phoneRow: { flexDirection: 'row', alignItems: 'center' },
-  phonePrefix: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 14, marginRight: 8, borderRightWidth: 0, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
+  phonePrefix: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 14, marginRight: -1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
   phonePrefixText: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
   phoneInput: { flex: 1, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 },
   dropdownBtn: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   dropdownText: { fontSize: 16, color: Colors.textPrimary },
   dropdownArrow: { fontSize: 14, color: Colors.textSecondary },
-  submitBtn: { backgroundColor: Colors.primary, padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 8 },
+  submitBtn: { backgroundColor: Colors.primary, padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 16 },
   submitBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   centerWrap: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 32 },
   successTitle: { fontSize: 22, fontWeight: 'bold', color: Colors.textPrimary, marginBottom: 8 },
@@ -517,19 +442,8 @@ const styles = StyleSheet.create({
   pendingCard: { backgroundColor: '#FEF3C7', margin: 16, padding: 20, borderRadius: 16, borderWidth: 1, borderColor: '#FDE68A' },
   pendingTitle: { fontSize: 18, fontWeight: '700', color: '#92400E', marginBottom: 8 },
   pendingText: { fontSize: 14, color: '#78350F', marginBottom: 12, lineHeight: 20 },
-  changesList: { marginBottom: 12 },
   changeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#FDE68A' },
   changeLabel: { fontSize: 13, color: '#92400E', textTransform: 'capitalize', fontWeight: '500' },
   changeValue: { fontSize: 13, color: '#78350F', maxWidth: '60%', textAlign: 'right' },
-  pendingDate: { fontSize: 12, color: '#A16207' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center' },
-  natModal: { backgroundColor: Colors.cardBackground, borderRadius: 20, margin: 20, maxHeight: '80%', padding: 20 },
-  natHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  natTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
-  natSearch: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 12, fontSize: 15, color: Colors.textPrimary, marginBottom: 8 },
-  natList: { maxHeight: 300 },
-  natItem: { paddingVertical: 12, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  natItemActive: { backgroundColor: Colors.primaryLight },
-  natItemText: { fontSize: 15, color: Colors.textPrimary },
-  natItemTextActive: { color: Colors.primary, fontWeight: '600' },
 });

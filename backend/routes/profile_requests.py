@@ -125,7 +125,9 @@ async def review_profile_update(request_id: str, action: ProfileUpdateAction):
     # If approved, apply changes to user document
     if action.action == "approve":
         changes = req.get("changes", {})
-        allowed_fields = ["name", "email", "phone", "address", "emergency_contact", "emergency_phone", "nationality", "date_of_birth"]
+        allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "phone", "address",
+                         "emergency_contact", "emergency_phone", "nationality", "date_of_birth",
+                         "religion", "mother_tongue", "hobbies"]
         safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
         if safe_changes:
             safe_changes["updated_at"] = datetime.utcnow()
