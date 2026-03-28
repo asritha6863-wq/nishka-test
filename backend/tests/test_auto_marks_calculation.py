@@ -6,7 +6,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://performance-hub-255.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://employee-hub-285.preview.emergentagent.com')
 
 class TestAutoMarksCalculation:
     """Test auto-calculated marks based on weightage formula"""

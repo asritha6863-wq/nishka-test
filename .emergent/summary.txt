@@ -1,141 +1,141 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, extensive security/audit logging, custom ticket routing, and specific employee-level admin controls bypassing standard role definitions. Recently, focus shifted to syncing RBAC, Module Permissions, and User Permissions so changes in the admin portal correctly reflect on the frontend, and resolving frontend external deployment (Render) issues causing a Server Offline error.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, custom ticket routing, and specific employee-level admin controls.
 
 **User's preferred language**: English
 (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). The three internal permission systems (RBAC action permissions, frontend module visibility, and per-user overrides) are now bidirectionally synced. The user has set up external hosting on Render using two separate services ( for static site and  for the API).
+A full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). The application features granular RBAC, smart ticket routing based on roles and locations (Store vs Head Office), branch and department management (including HOD tracking), dynamic module visibility, and profile management including picture uploads. The staff role has been entirely consolidated into the employee role.
 
 **Last working item**: 
-    - Last item agent was working: Fixing the user's Render frontend deployment. Render's static site build was failing because it detected a stray  in the  folder and attempted to run backend Python commands instead of frontend node commands. The agent deleted the stray file and instructed the user to manually redeploy.
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y (simulated locally)
-    - Which testing method agent to use?: NA (Waiting for user to confirm their external Render URL goes Live)
+    - Last item agent was working: Filtering the HOD (Head of Department) dropdown in both the Admin Portal () and the Frontend App () to strictly allow only users with roles , , and .
+    - Status: NONE (Completed in the final turn)
+    - Agent Testing Done: Y (Self-tested via bash and screenshot tool)
+    - Which testing method agent to use?: NA
     - User Testing Done: N
 
 **All Pending/In progress Issue list**: 
-  Issue 1: Verify External Render Deployment Success (P0)
-     - Attempted fixes: Deleted  to prevent Render from erroneously running  during the Expo web build. Adjusted Render build command to 
-changed 3 packages, and audited 1029 packages in 3s
-
-191 packages are looking for funding
-  run `npm fund` for details
-
-11 vulnerabilities (1 low, 4 moderate, 6 high)
-
-To address all issues, run:
-  npm audit fix
-
-Run `npm audit` for details..
-     - Next debug checklist: Ask user if the Render deployment successfully moved from Deploying to Live. If it failed, request a screenshot of the Render build logs to diagnose further.
-     - Why fix this issue and what will be achieved with the fix?: Resolves the permanent Server offline issue the user faced when attempting to view the app outside of an active Emergent session.
-     - Status: USER VERIFICATION PENDING
-     - Is recurring issue? N
-     - Should Test frontend/backend/both after fix?: Frontend
-     - Blocked on other issue: None
+  None. The previous agent successfully resolved a massive backlog of user-reported bugs and sync issues.
 
 **In progress Task List**: 
   None active.
 
 **Upcoming and Future Tasks**
   - **P1: Attendance & Leave Management Module**: Track check-in/out, leave requests, approvals.
-  - **P2: Email Notifications/Integration**: Outlook integration for ticket escalations and alerts.
-  - **P2: Custom Workflow Builder**: Visual tool for custom approval chains.
-  - **P2: Reports & Analytics Dashboard**: Advanced data visualization based on custom date filters.
-  - **P2: Production Password Policy**: On go-live, default passwords should be DOB (DDMMYYYY), forcing a change on first login.
+  - **P1: Incentive Auto-Calculator UI**: Build a page in the frontend app where branch directors/managers can simulate incentives by entering sales numbers. Also automate calculations upon sales data upload.
+  - **P2: AI SOP Generator in Admin Portal**: User noted this is missing from the backend portal.
+  - **P2: Task Management Module**: Assign, track, and manage tasks.
+  - **P2: Email & WhatsApp Notifications**: Outlook and WhatsApp integration for ticket escalations and alerts.
+  - **P3: Custom Workflow Builder**: Visual tool for custom approval chains.
+  - **P3: Reports & Analytics Dashboard**: Advanced data visualization based on custom date filters.
+  - **P3: Production Password Policy**: On go-live, default passwords should be DOB (DDMMYYYY), forcing a change on first login.
   - **P3: Incident Reporting System**: Dedicated module for security/HR incidents.
   - **P3: Fix UAE Timezone Display**: Convert UTC to GMT+4 for frontend timestamps.
-  - **P3: Refactoring **: Split the ~3400-line admin portal into modular JS files.
+  - **P4: Refactoring **: Split the ~4100-line admin portal into modular JS files.
 
 **Completed work in this session**
-- Fixed bug in  where RBAC page () returned , making all saved checkboxes appear unchecked (DONE)
-- Implemented bidirectional sync in : Saving RBAC updates Module Permissions, and vice-versa (DONE)
-- Interlinked per-user RBAC overrides with employee module visibility overrides (DONE)
-- Configured frontend  and  to support external production URLs dynamically (DONE)
-- Deleted stray  breaking the user's Render build (DONE)
+- RBAC Manage Users leak fixed (prevented staff from seeing admin tile) (DONE)
+- HR Department Employee Listing Navigation fixed (DONE)
+- Module Visibility Sync: Fixed data-driven override issues so COO/Staff see correct dashboard tiles. Made backend Portal the strict source of truth for frontend modules (DONE)
+- Smart Ticket Routing: Implemented conditional approval chains (Store Staff → Manager/Director, HO Staff → HOD) and auto-assignment based on routing settings (DONE)
+- Branch Edit Form: Granted  permission to COO, MD, Chairman (DONE)
+- HOD Configuration: Added HOD assignment to Departments collection, frontend UI, and Admin Portal (restricted to COO, Director, Manager) (DONE)
+- Profile Picture Upload: Added  endpoint and UI in both Admin Portal and Frontend (DONE)
+- Role Consolidation: Merged 83 staff users into employee role and scrubbed staff from the codebase (DONE)
+- Live-Sync User Role: Fixed Zustand  to silently refresh user data from backend so role changes in the portal reflect instantly in the app without re-login (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-   - Issue 1: UAE Timezone (GMT+4) representation
-     - Debug checklist: Ensure ticket timestamps and audit logs display in local UAE time on the frontend, rather than UTC.
-     - Why to solve this issue and what will be achieved with this?: Better context for Arabic/UAE based employees.
-     - Should Test frontend/backend/both after fix: Frontend
+   - Issue 1: AI SOP generator missing in backend
+     - Debug checklist: Check  to see where the SOP generation tool should live. It likely requires LLM integration via  for text generation.
+     - Why to solve this issue and what will be achieved with this?: User explicitly mentioned ai sop generator is not there in backend.
+     - Should Test frontend/backend/both after fix: Backend (Portal)
      - Is recurring issue? N
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking. Expo web UI tests sometimes fail/timeout.
-  - Recurrence count: 6
-  - Status: IN PROGRESS
-  - Note: Expo frontend runs in CI mode, meaning hot-reload is disabled. Any changes to React Native files  REQUIRE you to manually run expo: ERROR (not running)
-expo: started.
+  - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
+  - Recurrence count: 7
+  - Status: RESOLVED (Mostly mitigated, but remember Expo runs in  mode. You MUST run expo: ERROR (not running)
+expo: started after frontend code edits for changes to reflect).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **3-Tiered Permissions System Sync**: The system now maps  (action-level views),  (frontend dashboard tile visibility), and  (per-user overrides). Changing one automatically propagates to the corresponding visibility states in the others via the  and  backend endpoints.
-- **External Hosting Context**: The user is hosting the backend on Render as a Web Service and the frontend on Render as a Static Site. Do not embed hardcoded Emergent internal URLs in production config files.
+- **Smart Ticket Routing**: Ticket documents now track . Approval hits , which clears the pending flag and automatically assigns the ticket to the Level 1 assignee defined in .
+- **Module Permissions vs RBAC**: Frontend tile visibility relies entirely on  (from the DB or defaults), NOT on RBAC arrays. The two were decoupled to prevent UI bugs.
+- **Frontend Auth Caching**:  uses AsyncStorage to load the app fast, but immediately makes a background  to refresh role/permission data.
+- **Role Merging**: The system no longer uses the role . All standard workers are strictly .
 
 **key DB schema**
-- : Default role-based permissions (action-level).
-- : Default role-based frontend tile visibility toggles.
-- : Custom JSON permissions at the employee level.
-- : Custom visibility tiles at the employee level.
+- : , , , , .
+- : ,  (, , etc),  (stores ID of Manager, Director, or HOD).
+- : ,  (employee, manager, director, coo, etc), .
 
 **changes in tech stack**
 - None.
 
 **All files of reference**
-- : (Updated) Added complex sync logic between RBAC, module permissions, and user overrides.
-- : (Updated) Fixed variable pathing to accurately display saved RBAC data and push empty arrays for untoggled modules.
-- : (Updated) Removed hardcoded emergent dev URLs.
-- : (Updated) Re-configured to safely handle relative and external production URLs.
-- : (Created) Testing subagent results validating the complex RBAC syncing flows.
-- : (Updated) Appended session updates.
+- : (Updated) Added complex routing approval logic.
+- : (Updated) Added  base64 upload endpoint.
+- : (Updated) Added HOD update logic.
+- : (Updated) Fixed module syncing to prevent DB override conflicts.
+- : (Updated) Added HOD dropdown, profile picture upload, removed staff column.
+- : (Updated) Implemented background cache refresh.
+- : (Updated) Added HOD selection UI.
 
 **Areas that need refactoring**:
-- : Exceeds 3,400 lines. Critical tech debt.
+- : Over 4,100 lines. Managing modals, fetches, and UI dynamically is becoming highly prone to syntax errors.
 
 **key api endpoints**
-- : Saves RBAC and triggers auto-sync to module_permissions.
-- : Saves tile visibility and triggers auto-sync to RBAC view permissions.
-- : Determines which tiles render on the frontend dashboard based on the newly synced systems.
+- : Approves a ticket and triggers auto-assignment.
+- : Updates department details (now accepts ).
+- : Handles image uploads for avatars.
 
 **Critical Info for New Agent**
-- **Render Deployment Issue**: The user explicitly requested help setting up their frontend on Render. The agent modified the Render build settings for the frontend static app. A stray  in  was deleted to stop Render from failing. Wait for the user to confirm this resolved their Render deployment before continuing new feature work.
-- **Expo CI Mode Restart**: Remember to restart the Expo supervisor service (expo: stopped
-expo: started) every time you make a frontend code change locally.
+- **Do not use the word staff** when checking or writing roles. Use .
+- If you make changes to frontend UI files (), you **must** run expo: stopped
+expo: started, otherwise the changes will not reflect in screenshots or tests due to Expo's CI mode caching.
+- HODs can only be of role , , or .
+- The user is highly active and tests features rigorously. Always run  for backend API logic changes.
 
 **documents and test reports created in this job**
-- 
+-  (RBAC bug fixes)
+-  (Module visibility fixes)
+-  (Smart ticket routing)
+-  (HOD config & branch UI)
+-  (Sync + Profile Picture)
+-  (Staff -> Employee role merge)
 - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- **User**: Uploaded screenshots showing Render's  failing on a static site build.
-- **Agent**: Diagnosed the issue (a stray  file in the frontend folder), deleted it, and requested the user to click Manual Deploy again.
-- **User**: OK (Provided a screenshot showing the Render project is Deploying).
-- **Agent**: Instructed the user to wait for the status to change to Live and confirm the frontend works.
-- *Pending Human Action*: User needs to report back whether the Render deployment succeeded or share logs if it failed again.
+- **User**: Noted that staff and employee roles were confusing.
+- **Agent**: Merged all staff into employee and cleaned up DB/code.
+- **User**: Complained that changing user 006 from director to COO wasn't reflecting in the app.
+- **Agent**: Fixed  background refresh to bypass stale AsyncStorage.
+- **User**: Asked how to assign an HOD in frontend/backend.
+- **Agent**: Explained frontend flow, then proactively added it to the backend Admin Portal.
+- **User**: Explicitly requested that HOD dropdowns only show COO, Director, and Manager roles.
+- **Agent**: Implemented the restriction in both frontend and admin portal. Finished task.
+- *Pending Human Action*: None. The user is satisfied with the HOD filter. Next step is to consult the upcoming tasks.
 
 **Project Health Check:**
-- Broken: External Render deployment (Waiting on user verification after fix).
+- Broken: None.
 - Mocked: None.
 
 **3rd Party Integrations** 
 - OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Iteration 54 for RBAC Interlink logic)
+  - Testing agent used after significant changes: YES (Extensively used iterations 57 through 62).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: 
-  - Known regressions: None.
+  - Test files created: Iterations 57 through 62.
+  - Known regressions: None detected.
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Chairman:  / 
-- MD:  / 
-- COO:  / 
-- Director:  / 
-- Standard User (Sales):  / 
+- COO:  or  / 
+- HR:  / 
+- Standard Employee:  / 
 
 **What agent forgot to execute**
-The agent correctly executed all logic pertaining to the RBAC syncing issues requested and dynamically supported the user through their external hosting pipeline errors. Nothing overlooked.</analysis>
+- The user mentioned ai sop generator is not there in backend alongside other complaints. The agent fixed the other complaints (sync, profile pics) but added the AI SOP generator to the backlog without implementing it. You should clarify if the user wants this built next.</analysis>
