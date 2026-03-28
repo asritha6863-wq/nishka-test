@@ -1333,15 +1333,20 @@ async function submitEditBranch(id) {
 async function renderDepartments(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading...</p>';
   try {
-    const res = await fetch(API+'/departments?include_inactive=true');
-    const data = await res.json();
+    const [deptRes, usersRes] = await Promise.all([fetch(API+'/departments?include_inactive=true'), fetch(API+'/users')]);
+    const data = await deptRes.json();
+    const allUsers = await usersRes.json();
+    window._deptUsers = allUsers;
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><h3 style="margin:0">Departments ('+data.length+')</h3>';
     html += '<button class="btn btn-primary" onclick="showAddDept()">+ Add Department</button></div>';
-    html += '<table><tr><th>#</th><th>Department ID</th><th>Name</th><th>Employees</th><th>Status</th><th>Actions</th></tr>';
+    html += '<table><tr><th>#</th><th>ID</th><th>Name</th><th>HOD</th><th>Employees</th><th>Status</th><th>Actions</th></tr>';
     data.forEach((d,i) => {
-      html += '<tr><td>'+(i+1)+'</td><td>'+(d.department_id||'-')+'</td><td><strong>'+d.name+'</strong></td><td style="text-align:center">'+(d.employee_count||0)+'</td>';
+      const hodDisplay = d.hod_name ? '<span style="color:#10B981;font-weight:600">'+d.hod_id+' - '+d.hod_name+'</span>' : '<span style="color:#F59E0B">Not Assigned</span>';
+      html += '<tr><td>'+(i+1)+'</td><td style="font-size:11px">'+(d.department_id||'-')+'</td><td><strong>'+d.name+'</strong></td>';
+      html += '<td>'+hodDisplay+'</td>';
+      html += '<td style="text-align:center">'+(d.employee_count||0)+'</td>';
       html += '<td>'+(d.is_active?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#999">Inactive</span>')+'</td>';
-      html += '<td><button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editDept(\''+d.department_id+'\',\''+d.name.replace(/'/g,'')+'\')">Edit</button> ';
+      html += '<td><button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editDeptFull(\''+d.department_id+'\',\''+d.name.replace(/'/g,"\\'")+'\',\''+(d.hod_id||'')+'\')">Edit</button> ';
       if(d.is_active) html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#EF4444;color:#fff" onclick="deactivateDept(\''+d.department_id+'\')">Deactivate</button>';
       html += '</td></tr>';
     });
@@ -1371,14 +1376,49 @@ async function submitDept() {
   } catch(e) { alert('Error: '+e.message); }
 }
 
-function editDept(id, name) {
-  const newName = prompt('Edit department name:', name);
-  if(newName && newName !== name) {
-    fetch(API+'/departments/'+id+'?updated_by='+currentUser.employee_id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:newName})})
-    .then(r => { if(r.ok) { alert('Updated!'); navigate('departments'); } else r.json().then(d=>alert('Error: '+d.detail)); })
-    .catch(e => alert('Error: '+e.message));
-  }
+function editDeptFull(id, name, hodId) {
+  const users = window._deptUsers || [];
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:80vh;overflow-y:auto">';
+  html += '<h3 style="margin:0 0 16px;color:#C04365">Edit Department</h3>';
+  html += '<div class="form-group"><label>Department Name</label><input id="edit-dept-name" value="'+name+'"></div>';
+  html += '<div class="form-group"><label>HOD (Head of Department)</label>';
+  html += '<select id="edit-dept-hod" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  html += '<option value="">-- Not Assigned --</option>';
+  // Show managers, directors, HODs first, then all users in that department
+  const relevant = users.filter(u => u.department === name || ['hod','director','manager'].includes(u.role));
+  relevant.sort((a,b) => {
+    const order = {director:0, manager:1, hod:2, hr:3, employee:4};
+    return (order[a.role]||5) - (order[b.role]||5);
+  });
+  const seen = new Set();
+  relevant.forEach(u => {
+    if(seen.has(u.employee_id)) return;
+    seen.add(u.employee_id);
+    const sel = u.employee_id === hodId ? ' selected' : '';
+    html += '<option value="'+u.employee_id+'"'+sel+'>'+u.employee_id+' - '+u.name+' ('+u.role+')</option>';
+  });
+  html += '</select></div>';
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">';
+  html += '<button class="btn btn-outline" onclick="document.getElementById(\'dept-modal-area\').innerHTML=\'\'">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitEditDept(\''+id+'\')">Save</button>';
+  html += '</div></div></div>';
+  document.getElementById('dept-modal-area').innerHTML = html;
 }
+
+async function submitEditDept(id) {
+  const name = document.getElementById('edit-dept-name').value.trim();
+  const hodId = document.getElementById('edit-dept-hod').value;
+  if(!name) { alert('Department name required'); return; }
+  try {
+    const body = {name: name, hod_id: hodId};
+    const res = await fetch(API+'/departments/'+id+'?updated_by='+currentUser.employee_id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(res.ok) { alert('Department updated!'); navigate('departments'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+function editDept(id, name) { editDeptFull(id, name, ''); }
 
 async function deactivateDept(id) {
   if(!confirm('Deactivate department '+id+'?')) return;
