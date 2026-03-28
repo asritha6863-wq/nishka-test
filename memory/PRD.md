@@ -157,6 +157,12 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Added "Employee Feedback" management page in Admin Portal with stats cards, category/status filters, and action buttons
     - **Notifications**: Submitter receives "Feedback Received" confirmation notification; all admins receive "New [Category] Feedback" notification
     - Uses correct `recipient_employee_id` field for notification delivery
+28. **New Corporate UI Rebrand** - Completed March 2026
+    - Profile: "Account Information" → "Personal File", "Branch" → "Location", "Email: Not set" → "Add your email", "Quick Actions" → "Shortcuts", "Employee Feedback" → "Share Your Thoughts", "Change Password" → "Security Settings", "FAQ" → "Help Center", "Logout" → "Sign Out"
+    - Designation badge: pill-shaped with border (transparent bg, borderRadius:20, borderWidth:1.5) instead of solid fill
+    - Change Password: subtitle "Update your security", placeholder "Current password", button "Save Changes"
+    - Employee Feedback: header "We're Listening", subtitle "Help us build a better Nishka", subject "What's on your mind?", message "Tell us more...", button "Share with Team"
+    - Profile Photo Upload Fix: removed explicit `Content-Type: multipart/form-data` header that broke boundary detection; added camera overlay icon on avatar
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
