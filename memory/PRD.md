@@ -191,6 +191,20 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Employees card navigates to /hr/users
     - Branches card navigates to /hr/branches
     - Active Forms card navigates to /hr/forms
+33. **Name Split (As Per Passport)** - Completed March 2026
+    - Single "name" field split into first_name, middle_name, last_name across Edit Profile, Create User, User Detail (HR)
+    - Auto-computes full "name" field from parts for backward compatibility
+    - Section header "Name (As Per Passport)" on forms
+34. **Profile Personal Details Expansion** - Completed March 2026
+    - Religion: Searchable dropdown (Islam, Christianity, Hinduism, Buddhism, Sikhism, Judaism, Zoroastrianism, Jainism, Bahai, Other)
+    - Mother Tongue: Searchable dropdown (Arabic, Hindi, Malayalam, Tamil, Urdu, Tagalog, Bengali, Telugu, +20 more)
+    - Hobbies: Free text field
+    - All new fields stored in user document and available via profile update requests
+35. **Searchable Dropdowns & Button Fixes** - Completed March 2026
+    - Department edit modal: Cancel and Save buttons now equal size (both flex:1)
+    - HOD dropdown: Added search input ("Search by name or ID...") inside the list
+    - Nationality, Religion, Mother Tongue: All use SearchableDropdown component with search input
+    - Calendar picker: Full month/year navigation with year selector scroll and day grid
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
