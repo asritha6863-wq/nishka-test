@@ -163,6 +163,20 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Change Password: subtitle "Update your security", placeholder "Current password", button "Save Changes"
     - Employee Feedback: header "We're Listening", subtitle "Help us build a better Nishka", subject "What's on your mind?", message "Tell us more...", button "Share with Team"
     - Profile Photo Upload Fix: removed explicit `Content-Type: multipart/form-data` header that broke boundary detection; added camera overlay icon on avatar
+29. **Notification System Overhaul** - Completed March 2026
+    - Bell badge refreshes on tab visibility (web-compatible visibilitychange event)
+    - Backend notification limit increased to 100 (was 50)
+    - Bell shows "99+" cap for >99 unread
+    - Added `GET /api/notifications-report` — per-employee read/unread stats (handles mixed field names)
+    - Added "Notification Report" page in Admin Portal (table with Employee, Dept, Total, Read, Unread, Read %)
+30. **Employee Profile Edit with Approval** - Completed March 2026
+    - Employee can edit: name, email, phone, address, nationality, DOB, emergency contact/phone
+    - Changes submitted as "profile update request" to HR (110) and SuperAdmin
+    - Backend: `POST/GET/PUT /api/profile-update-requests` with approve/reject workflow
+    - On approval, changes applied to user document; rejection includes reason
+    - Prevents duplicate pending requests per employee
+    - "Profile Approvals" page in Admin Portal with Pending/Approved/Rejected filters and Approve/Reject buttons
+    - Notifications sent to HR/superadmin on submission, and to employee on approval/rejection
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
