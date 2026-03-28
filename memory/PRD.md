@@ -142,6 +142,18 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Frontend now auto-refreshes user data from backend on each app open
     - When admin changes a user's role/name/department in the portal, the frontend picks it up immediately (no re-login required)
     - Updated user 006 (VIBIN BABY) from director → coo as requested by user
+26. **FAQ & Change Password Bug Fix** - Completed March 2026
+    - Fixed uncaught error on FAQ page (missing BackButton import)
+    - Fixed uncaught error on Change Password page (missing BackButton import + wrong API endpoint `/change-password` → `/password/change`)
+    - Added live password requirement indicators while typing (8+ chars, uppercase, lowercase, number, special char, match confirmation)
+27. **Employee Feedback Overhaul** - Completed March 2026
+    - Removed "sent directly to COO" text — replaced with welcoming message: "Your valuable input helps us improve and build a better workplace for everyone"
+    - Success message updated to be encouraging without mentioning COO
+    - Backend stores feedback with employee details (department, branch, role, designation)
+    - All 5 categories tracked: general, suggestion, complaint, appreciation, concern
+    - Added `GET /api/feedback/stats` — category breakdown and status summary
+    - Added `PUT /api/feedback/{feedback_id}` — admin can mark reviewed/resolved
+    - Added "Employee Feedback" management page in Admin Portal with stats cards, category/status filters, and action buttons
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
@@ -159,12 +171,20 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `POST /api/incentive-settings?created_by=` - Create new incentive setting
 - `PUT /api/incentive-settings/{id}?updated_by=` - Update incentive setting
 - `GET /api/incentive-settings/calculate/{employee_id}` - Calculate incentive with full breakdown
+- `POST /api/feedback` - Submit employee feedback (general/suggestion/complaint/appreciation/concern)
+- `GET /api/feedback` - List all feedback (optional: ?category=&status=)
+- `GET /api/feedback/stats` - Category + status breakdown for admin dashboard
+- `PUT /api/feedback/{feedback_id}` - Update feedback status/notes
+- `POST /api/password/change` - Change password with strength validation
 
 ## Upcoming Tasks (Prioritized)
 ### P1
 - Attendance & Leave Management Module
+- Incentive Auto-Calculator UI
 
 ### P2
+- AI SOP Generator in Admin Portal (LLM integration needed)
+- Task Management Module
 - Email Notifications/Outlook Integration
 - Custom Workflow Builder
 - Reports & Analytics Dashboard
@@ -173,7 +193,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### P3
 - Incident Reporting System
 - UAE Timezone Fix (UTC -> GMT+4)
-- Refactoring `portal.html` (3,400+ lines)
+- Refactoring `portal.html` (4,200+ lines)
 
 ## Test Credentials
 - SuperAdmin: `superadmin` / `1`
