@@ -258,6 +258,8 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'password-mgmt\')">Password Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'audit-log\')">Audit Log</div>';
     html += '<div class="nav-item" onclick="navigate(\'employee-feedback\')">Employee Feedback</div>';
+    html += '<div class="nav-item" onclick="navigate(\'notification-report\')">Notification Report</div>';
+    html += '<div class="nav-item" onclick="navigate(\'profile-approvals\')">Profile Approvals</div>';
     html += '<div class="nav-item" onclick="navigate(\'db-backup\')">Database Backup</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
@@ -419,7 +421,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','db-backup':'Database Backup'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup'};
   return titles[page] || page;
 }
 
@@ -455,6 +457,8 @@ async function renderPage(page) {
     case 'password-mgmt': await renderPasswordManagement(c); break;
     case 'audit-log': await renderAuditLog(c); break;
     case 'employee-feedback': await renderEmployeeFeedback(c); break;
+    case 'notification-report': await renderNotificationReport(c); break;
+    case 'profile-approvals': await renderProfileApprovals(c); break;
     case 'db-backup': await renderDatabaseBackup(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
@@ -4284,6 +4288,132 @@ async function _fbUpdate(feedbackId, status) {
     });
     if (!res.ok) throw new Error('Failed to update');
     await renderEmployeeFeedback(document.getElementById('content'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ─── Notification Report ───
+async function renderNotificationReport(c) {
+  c.innerHTML = '<div class="placeholder"><div class="icon">...</div><p>Loading notification report...</p></div>';
+  try {
+    const res = await fetch(API+'/notifications-report');
+    const report = await res.json();
+    let html = '<div style="margin-bottom:16px"><p style="color:#666;font-size:14px">Tracks which employees have read their notifications. Sorted by most unread.</p></div>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:14px">';
+    html += '<thead><tr style="background:#f8f9fa;border-bottom:2px solid #dee2e6">';
+    html += '<th style="padding:10px 12px;text-align:left">Employee</th>';
+    html += '<th style="padding:10px 12px;text-align:left">Department</th>';
+    html += '<th style="padding:10px 12px;text-align:center">Total</th>';
+    html += '<th style="padding:10px 12px;text-align:center">Read</th>';
+    html += '<th style="padding:10px 12px;text-align:center">Unread</th>';
+    html += '<th style="padding:10px 12px;text-align:center">Read %</th>';
+    html += '</tr></thead><tbody>';
+    report.forEach((r,i) => {
+      const bg = i%2===0 ? '#fff' : '#f8f9fa';
+      const pctColor = r.read_pct >= 80 ? '#16A34A' : r.read_pct >= 50 ? '#D97706' : '#DC2626';
+      html += '<tr style="background:'+bg+';border-bottom:1px solid #eee">';
+      html += '<td style="padding:10px 12px"><strong>'+_escHtml(r.name||r.employee_id)+'</strong><br><span style="font-size:11px;color:#999">ID: '+_escHtml(r.employee_id)+' &middot; '+_escHtml(r.role)+'</span></td>';
+      html += '<td style="padding:10px 12px">'+_escHtml(r.department||'-')+'</td>';
+      html += '<td style="padding:10px 12px;text-align:center">'+r.total+'</td>';
+      html += '<td style="padding:10px 12px;text-align:center;color:#16A34A;font-weight:600">'+r.read+'</td>';
+      html += '<td style="padding:10px 12px;text-align:center;color:'+(r.unread>0?'#DC2626':'#999')+';font-weight:600">'+r.unread+'</td>';
+      html += '<td style="padding:10px 12px;text-align:center"><span style="display:inline-block;padding:2px 10px;border-radius:12px;background:'+pctColor+'15;color:'+pctColor+';font-weight:600;font-size:12px">'+r.read_pct+'%</span></td>';
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+    if (report.length===0) html = '<div style="text-align:center;padding:40px;color:#999">No notification data yet.</div>';
+    c.innerHTML = html;
+  } catch(e) {
+    c.innerHTML = '<div class="placeholder"><div class="icon">!</div><p>Error: '+e.message+'</p></div>';
+  }
+}
+
+// ─── Profile Approvals ───
+let _profFilter = 'pending';
+
+async function renderProfileApprovals(c) {
+  c.innerHTML = '<div class="placeholder"><div class="icon">...</div><p>Loading profile requests...</p></div>';
+  try {
+    const url = _profFilter === 'all' ? API+'/profile-update-requests' : API+'/profile-update-requests?status='+_profFilter;
+    const res = await fetch(url);
+    const requests = await res.json();
+
+    let html = '<div style="margin-bottom:16px">';
+    html += '<div style="display:flex;gap:8px;margin-bottom:16px">';
+    ['pending','approved','rejected','all'].forEach(f => {
+      const active = _profFilter === f;
+      html += '<button onclick="_profSetFilter(\''+f+'\')" style="padding:6px 16px;border-radius:20px;border:1px solid '+(active?'#C04365':'#ddd')+';background:'+(active?'#C04365':'#fff')+';color:'+(active?'#fff':'#333')+';cursor:pointer;font-size:13px;text-transform:capitalize">'+f+'</button>';
+    });
+    html += '</div>';
+
+    if (requests.length === 0) {
+      html += '<div style="text-align:center;padding:40px;color:#999">No profile update requests found.</div>';
+    } else {
+      requests.forEach(r => {
+        const stColor = r.status==='pending'?'#D97706':r.status==='approved'?'#16A34A':'#DC2626';
+        html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;margin-bottom:12px;border-left:4px solid '+stColor+'">';
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+        html += '<div><strong>'+_escHtml(r.employee_name||r.employee_id)+'</strong> <span style="font-size:12px;color:#999">(ID: '+_escHtml(r.employee_id)+')</span></div>';
+        html += '<span style="padding:2px 10px;border-radius:12px;background:'+stColor+'15;color:'+stColor+';font-size:11px;font-weight:600;text-transform:uppercase">'+r.status+'</span>';
+        html += '</div>';
+        html += '<div style="font-size:12px;color:#999;margin-bottom:8px">'+new Date(r.created_at).toLocaleString()+'</div>';
+        html += '<div style="background:#f8f9fa;border-radius:8px;padding:12px;margin-bottom:10px">';
+        html += '<div style="font-size:12px;color:#666;margin-bottom:6px;font-weight:600">Requested Changes:</div>';
+        Object.entries(r.changes||{}).forEach(([k,v]) => {
+          html += '<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #eee">';
+          html += '<span style="font-size:13px;color:#555;text-transform:capitalize">'+k.replace(/_/g,' ')+'</span>';
+          html += '<span style="font-size:13px;color:#111;font-weight:500">'+_escHtml(String(v))+'</span></div>';
+        });
+        html += '</div>';
+        if (r.status === 'pending') {
+          html += '<div style="display:flex;gap:8px">';
+          html += '<button onclick="_profApprove(\''+r.request_id+'\')" style="flex:1;padding:8px;border-radius:8px;border:1px solid #16A34A;background:#F0FDF4;color:#16A34A;cursor:pointer;font-weight:600">Approve</button>';
+          html += '<button onclick="_profReject(\''+r.request_id+'\')" style="flex:1;padding:8px;border-radius:8px;border:1px solid #DC2626;background:#FEF2F2;color:#DC2626;cursor:pointer;font-weight:600">Reject</button>';
+          html += '</div>';
+        }
+        if (r.reviewed_by) {
+          html += '<div style="font-size:12px;color:#999;margin-top:8px">Reviewed by: '+_escHtml(r.reviewed_by)+' on '+new Date(r.reviewed_at).toLocaleString()+'</div>';
+        }
+        if (r.rejection_reason) {
+          html += '<div style="font-size:12px;color:#DC2626;margin-top:4px">Reason: '+_escHtml(r.rejection_reason)+'</div>';
+        }
+        html += '</div>';
+      });
+    }
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) {
+    c.innerHTML = '<div class="placeholder"><div class="icon">!</div><p>Error: '+e.message+'</p></div>';
+  }
+}
+
+function _profSetFilter(f) {
+  _profFilter = f;
+  renderProfileApprovals(document.getElementById('content'));
+}
+
+async function _profApprove(requestId) {
+  if (!confirm('Approve this profile update?')) return;
+  try {
+    const res = await fetch(API+'/profile-update-requests/'+requestId, {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({action:'approve', reviewed_by: currentUser.employee_id})
+    });
+    if (!res.ok) { const d=await res.json(); throw new Error(d.detail||'Failed'); }
+    await renderProfileApprovals(document.getElementById('content'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function _profReject(requestId) {
+  const reason = prompt('Enter rejection reason (optional):');
+  try {
+    const res = await fetch(API+'/profile-update-requests/'+requestId, {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({action:'reject', reviewed_by: currentUser.employee_id, rejection_reason: reason||''})
+    });
+    if (!res.ok) { const d=await res.json(); throw new Error(d.detail||'Failed'); }
+    await renderProfileApprovals(document.getElementById('content'));
   } catch(e) { alert('Error: '+e.message); }
 }
 </script>

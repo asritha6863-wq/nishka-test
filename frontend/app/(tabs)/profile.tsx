@@ -149,6 +149,16 @@ export default function Profile() {
           <View style={styles.infoCard}>
             <TouchableOpacity 
               style={styles.menuItem}
+              onPress={() => router.push('/edit-profile')}
+              data-testid="edit-profile-link"
+            >
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
+              <Text style={styles.menuItemText}>Edit Profile</Text>
+              <Text style={styles.chevron}>></Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.menuItem}
               onPress={() => router.push('/employee-feedback')}
               data-testid="share-thoughts-link"
             >

@@ -382,6 +382,25 @@ export default function Home() {
     }
   }, [user?.employee_id]);
 
+  // Refresh notification count every time dashboard comes into focus (web-compatible)
+  useEffect(() => {
+    // Initial load
+    loadNotificationCount();
+    
+    // For web: use visibility change event
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          loadNotificationCount();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
+    }
+  }, [loadNotificationCount]);
+
   useEffect(() => {
     loadNotificationCount();
     loadModulePermissions();

@@ -17,8 +17,10 @@ from routes.tickets import TICKET_DEPARTMENT_ROUTING
 router = APIRouter(prefix="/api", tags=["Notifications"])
 
 @router.get("/notifications/{employee_id}")
-async def get_notifications(employee_id: str, limit: int = 50, unread_only: bool = False):
-    """Get notifications for a specific employee"""
+async def get_notifications(employee_id: str, limit: int = 100, unread_only: bool = False):
+    """Get notifications for a specific employee (max 100)"""
+    if limit > 100:
+        limit = 100
     query = {"recipient_employee_id": employee_id}
     if unread_only:
         query["is_read"] = False
@@ -286,6 +288,56 @@ async def get_notification_summary(employee_id: str):
     total = sum(summary.values())
     
     return {"summary": summary, "total_unread": total}
+
+
+
+@router.get("/notifications-report")
+async def get_notification_report():
+    """Admin report: notification read/unread stats per employee."""
+    # Use $ifNull to handle both field names (recipient_employee_id and recipient_id)
+    pipeline = [
+        {"$addFields": {
+            "_emp": {"$ifNull": ["$recipient_employee_id", {"$ifNull": ["$recipient_id", "$employee_id"]}]}
+        }},
+        {"$match": {"_emp": {"$ne": None}}},
+        {"$group": {
+            "_id": {"emp": "$_emp", "read": "$is_read"},
+            "count": {"$sum": 1}
+        }},
+        {"$sort": {"_id.emp": 1}}
+    ]
+    results = await db.notifications.aggregate(pipeline).to_list(2000)
+    
+    emp_map = {}
+    for r in results:
+        emp_id = r["_id"].get("emp")
+        if not emp_id:
+            continue
+        if emp_id not in emp_map:
+            emp_map[emp_id] = {"employee_id": emp_id, "total": 0, "read": 0, "unread": 0}
+        cnt = r["count"]
+        emp_map[emp_id]["total"] += cnt
+        if r["_id"].get("read"):
+            emp_map[emp_id]["read"] += cnt
+        else:
+            emp_map[emp_id]["unread"] += cnt
+    
+    # Enrich with employee names
+    emp_ids = list(emp_map.keys())
+    users = await db.users.find({"employee_id": {"$in": emp_ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1}).to_list(500)
+    name_map = {u["employee_id"]: u for u in users}
+    
+    report = []
+    for eid, data in emp_map.items():
+        u = name_map.get(eid, {})
+        data["name"] = u.get("name", "")
+        data["role"] = u.get("role", "")
+        data["department"] = u.get("department", "")
+        data["read_pct"] = round(data["read"] / data["total"] * 100) if data["total"] > 0 else 0
+        report.append(data)
+    
+    report.sort(key=lambda x: x["unread"], reverse=True)
+    return report
 
 
 # ============ Assessment Routing Helpers ============

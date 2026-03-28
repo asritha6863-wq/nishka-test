@@ -1,0 +1,132 @@
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime
+import uuid
+
+from database import db
+
+router = APIRouter(prefix="/api", tags=["Profile Update Requests"])
+
+
+class ProfileUpdateRequest(BaseModel):
+    employee_id: str
+    employee_name: str = ""
+    changes: dict  # {"field_name": "new_value", ...}
+
+
+class ProfileUpdateAction(BaseModel):
+    action: str  # "approve" or "reject"
+    reviewed_by: str
+    rejection_reason: str = ""
+
+
+@router.post("/profile-update-requests")
+async def submit_profile_update(req: ProfileUpdateRequest):
+    """Employee submits a request to update their profile."""
+    # Validate employee exists
+    emp = await db.users.find_one({"employee_id": req.employee_id}, {"_id": 0, "name": 1, "department": 1, "branch_id": 1})
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    # Check for pending request
+    pending = await db.profile_update_requests.find_one({
+        "employee_id": req.employee_id,
+        "status": "pending"
+    })
+    if pending:
+        raise HTTPException(status_code=400, detail="You already have a pending profile update request. Please wait for it to be reviewed.")
+
+    request_doc = {
+        "request_id": str(uuid.uuid4())[:8],
+        "employee_id": req.employee_id,
+        "employee_name": req.employee_name or emp.get("name", ""),
+        "department": emp.get("department", ""),
+        "branch_id": emp.get("branch_id", ""),
+        "changes": req.changes,
+        "status": "pending",
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "rejection_reason": "",
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    await db.profile_update_requests.insert_one(request_doc)
+
+    # Notify HR (110) and superadmin
+    for approver_id in ["110", "superadmin"]:
+        await db.notifications.insert_one({
+            "notification_id": str(uuid.uuid4()),
+            "recipient_employee_id": approver_id,
+            "type": "profile_update",
+            "title": "Profile Update Request",
+            "message": f"{req.employee_name or emp.get('name', '')} has requested profile changes",
+            "is_read": False,
+            "created_at": datetime.utcnow().isoformat(),
+        })
+
+    return {"success": True, "message": "Profile update request submitted. HR will review your changes."}
+
+
+@router.get("/profile-update-requests")
+async def get_profile_update_requests(status: str = None, employee_id: str = None):
+    """Get profile update requests. HR/SuperAdmin sees all, employees see their own."""
+    query = {}
+    if status:
+        query["status"] = status
+    if employee_id:
+        query["employee_id"] = employee_id
+    requests = await db.profile_update_requests.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return requests
+
+
+@router.put("/profile-update-requests/{request_id}")
+async def review_profile_update(request_id: str, action: ProfileUpdateAction):
+    """HR/SuperAdmin approves or rejects a profile update request."""
+    req = await db.profile_update_requests.find_one({"request_id": request_id}, {"_id": 0})
+    if not req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if req["status"] != "pending":
+        raise HTTPException(status_code=400, detail="Request already reviewed")
+
+    update_fields = {
+        "status": "approved" if action.action == "approve" else "rejected",
+        "reviewed_by": action.reviewed_by,
+        "reviewed_at": datetime.utcnow().isoformat(),
+    }
+    if action.action == "reject":
+        update_fields["rejection_reason"] = action.rejection_reason
+
+    await db.profile_update_requests.update_one(
+        {"request_id": request_id},
+        {"$set": update_fields}
+    )
+
+    # If approved, apply changes to user document
+    if action.action == "approve":
+        changes = req.get("changes", {})
+        allowed_fields = ["name", "email", "phone", "address", "emergency_contact", "emergency_phone", "nationality", "date_of_birth"]
+        safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
+        if safe_changes:
+            safe_changes["updated_at"] = datetime.utcnow()
+            await db.users.update_one(
+                {"employee_id": req["employee_id"]},
+                {"$set": safe_changes}
+            )
+
+    # Notify the employee
+    status_text = "approved" if action.action == "approve" else "rejected"
+    msg = f"Your profile update has been {status_text}."
+    if action.action == "reject" and action.rejection_reason:
+        msg += f" Reason: {action.rejection_reason}"
+
+    await db.notifications.insert_one({
+        "notification_id": str(uuid.uuid4()),
+        "recipient_employee_id": req["employee_id"],
+        "type": "profile_update_result",
+        "title": f"Profile Update {status_text.title()}",
+        "message": msg,
+        "is_read": False,
+        "created_at": datetime.utcnow().isoformat(),
+    })
+
+    return {"success": True, "message": f"Request {status_text}"}
