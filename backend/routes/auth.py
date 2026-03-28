@@ -451,13 +451,27 @@ async def submit_feedback(req: FeedbackRequest, request: Request):
     admins = await db.users.find({"is_admin": True}, {"_id": 0, "employee_id": 1}).to_list(20)
     for a in admins:
         await db.notifications.insert_one({
-            "employee_id": a["employee_id"],
+            "notification_id": str(uuid.uuid4()),
+            "recipient_employee_id": a["employee_id"],
+            "recipient_id": a["employee_id"],
             "type": "feedback",
             "title": f"New {req.category.title()} Feedback",
             "message": req.subject,
             "is_read": False,
             "created_at": datetime.utcnow().isoformat(),
         })
+
+    # Confirmation notification for the submitter
+    await db.notifications.insert_one({
+        "notification_id": str(uuid.uuid4()),
+        "recipient_employee_id": req.from_employee_id,
+        "recipient_id": req.from_employee_id,
+        "type": "feedback_confirmation",
+        "title": "Feedback Received",
+        "message": f"Your {req.category} feedback \"{req.subject}\" has been recorded. Thank you for sharing!",
+        "is_read": False,
+        "created_at": datetime.utcnow().isoformat(),
+    })
 
     return {"success": True, "message": "Feedback submitted successfully"}
 

@@ -147,6 +147,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Fixed uncaught error on Change Password page (missing BackButton import + wrong API endpoint `/change-password` → `/password/change`)
     - Added live password requirement indicators while typing (8+ chars, uppercase, lowercase, number, special char, match confirmation)
 27. **Employee Feedback Overhaul** - Completed March 2026
+    - **Root cause fix**: `import api from` was wrong — `api` is a named export (`export const api`), not default. Changed to `import { api } from`
     - Removed "sent directly to COO" text — replaced with welcoming message: "Your valuable input helps us improve and build a better workplace for everyone"
     - Success message updated to be encouraging without mentioning COO
     - Backend stores feedback with employee details (department, branch, role, designation)
@@ -154,6 +155,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Added `GET /api/feedback/stats` — category breakdown and status summary
     - Added `PUT /api/feedback/{feedback_id}` — admin can mark reviewed/resolved
     - Added "Employee Feedback" management page in Admin Portal with stats cards, category/status filters, and action buttons
+    - **Notifications**: Submitter receives "Feedback Received" confirmation notification; all admins receive "New [Category] Feedback" notification
+    - Uses correct `recipient_employee_id` field for notification delivery
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch

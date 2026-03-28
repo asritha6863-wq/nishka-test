@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { BackButton } from '../components/BackButton';
 import { useAuthStore } from '../store/authStore';
-import api from '../services/api';
+import { api } from '../services/api';
 
 export default function ChangePassword() {
   const user = useAuthStore((state) => state.user);
