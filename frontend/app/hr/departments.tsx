@@ -277,7 +277,7 @@ export default function DepartmentsScreen() {
                       <Text style={{ color: !editingHodId ? Colors.primary : Colors.textSecondary }}>-- None --</Text>
                     </TouchableOpacity>
                     {allUsers
-                      .filter((u: UserItem) => u.department === editingDept?.name || u.role === 'hod' || u.role === 'director' || u.role === 'manager')
+                      .filter((u: UserItem) => ['coo', 'director', 'manager'].includes(u.role))
                       .map((u: UserItem) => (
                         <TouchableOpacity
                           key={u.employee_id}
