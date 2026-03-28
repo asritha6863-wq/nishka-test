@@ -257,6 +257,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'user-perms\')">User Permission Control</div>';
     html += '<div class="nav-item" onclick="navigate(\'password-mgmt\')">Password Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'audit-log\')">Audit Log</div>';
+    html += '<div class="nav-item" onclick="navigate(\'employee-feedback\')">Employee Feedback</div>';
     html += '<div class="nav-item" onclick="navigate(\'db-backup\')">Database Backup</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
@@ -418,7 +419,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','db-backup':'Database Backup'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','db-backup':'Database Backup'};
   return titles[page] || page;
 }
 
@@ -453,6 +454,7 @@ async function renderPage(page) {
     case 'user-perms': await renderUserPermControl(c); break;
     case 'password-mgmt': await renderPasswordManagement(c); break;
     case 'audit-log': await renderAuditLog(c); break;
+    case 'employee-feedback': await renderEmployeeFeedback(c); break;
     case 'db-backup': await renderDatabaseBackup(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
@@ -4168,6 +4170,120 @@ async function _incDeleteSetting(id) {
     const res = await fetch(API+'/incentive-settings/'+id+'?deleted_by='+currentUser.employee_id, {method:'DELETE'});
     if (!res.ok) throw new Error('Failed to delete');
     await renderIncentiveSettings(document.getElementById('content'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ─── Employee Feedback Management ───
+let _fbFilter = 'all';
+let _fbStatusFilter = 'all';
+
+async function renderEmployeeFeedback(c) {
+  c.innerHTML = '<div class="placeholder"><div class="icon">...</div><p>Loading feedback...</p></div>';
+  try {
+    const [statsRes, feedbackRes] = await Promise.all([
+      fetch(API+'/feedback/stats'),
+      fetch(API+'/feedback')
+    ]);
+    const stats = await statsRes.json();
+    const feedbacks = await feedbackRes.json();
+
+    const catColors = {general:'#6B7280',suggestion:'#2563EB',complaint:'#DC2626',appreciation:'#16A34A',concern:'#D97706'};
+    const catIcons = {general:'&#9679;',suggestion:'&#9733;',complaint:'&#9888;',appreciation:'&#10084;',concern:'&#9888;'};
+    const statusColors = {'new':'#C04365',reviewed:'#2563EB',resolved:'#16A34A'};
+
+    let html = '<div style="margin-bottom:24px">';
+    // Stats cards
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px">';
+    html += '<div style="background:#FDF5F7;border-radius:12px;padding:16px;text-align:center;border:1px solid #F8E8EC"><div style="font-size:28px;font-weight:700;color:#C04365">'+stats.total+'</div><div style="font-size:12px;color:#666;margin-top:4px">Total Feedback</div></div>';
+    html += '<div style="background:#FEF3C7;border-radius:12px;padding:16px;text-align:center;border:1px solid #FDE68A"><div style="font-size:28px;font-weight:700;color:#D97706">'+stats.new+'</div><div style="font-size:12px;color:#666;margin-top:4px">New / Unread</div></div>';
+    const cats = stats.categories || {};
+    ['suggestion','complaint','appreciation','concern','general'].forEach(cat => {
+      const cnt = (cats[cat]||{}).total || 0;
+      html += '<div style="background:#fff;border-radius:12px;padding:16px;text-align:center;border:1px solid #e5e7eb"><div style="font-size:28px;font-weight:700;color:'+catColors[cat]+'">'+cnt+'</div><div style="font-size:12px;color:#666;margin-top:4px;text-transform:capitalize">'+cat+'</div></div>';
+    });
+    html += '</div>';
+
+    // Filter row
+    html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">';
+    ['all','general','suggestion','complaint','appreciation','concern'].forEach(f => {
+      const active = _fbFilter === f;
+      html += '<button onclick="_fbSetFilter(\''+f+'\')" style="padding:6px 16px;border-radius:20px;border:1px solid '+(active?'#C04365':'#ddd')+';background:'+(active?'#C04365':'#fff')+';color:'+(active?'#fff':'#333')+';cursor:pointer;font-size:13px;text-transform:capitalize">'+f+'</button>';
+    });
+    html += '<span style="margin-left:auto"></span>';
+    ['all','new','reviewed','resolved'].forEach(f => {
+      const active = _fbStatusFilter === f;
+      html += '<button onclick="_fbSetStatus(\''+f+'\')" style="padding:6px 14px;border-radius:20px;border:1px solid '+(active?'#444':'#ddd')+';background:'+(active?'#444':'#fff')+';color:'+(active?'#fff':'#555')+';cursor:pointer;font-size:12px;text-transform:capitalize">'+f+'</button>';
+    });
+    html += '</div>';
+
+    // Filter data
+    let filtered = feedbacks;
+    if (_fbFilter !== 'all') filtered = filtered.filter(f => f.category === _fbFilter);
+    if (_fbStatusFilter !== 'all') filtered = filtered.filter(f => f.status === _fbStatusFilter);
+
+    if (filtered.length === 0) {
+      html += '<div style="text-align:center;padding:40px;color:#999;font-size:15px">No feedback found for the selected filters.</div>';
+    } else {
+      html += '<div style="display:flex;flex-direction:column;gap:12px">';
+      filtered.forEach(fb => {
+        const catCol = catColors[fb.category] || '#6B7280';
+        const stCol = statusColors[fb.status] || '#999';
+        const dt = fb.created_at ? new Date(fb.created_at).toLocaleString() : '';
+        html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;border-left:4px solid '+catCol+'">';
+        html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">';
+        html += '<div><span style="display:inline-block;padding:2px 10px;border-radius:12px;background:'+catCol+'15;color:'+catCol+';font-size:11px;font-weight:600;text-transform:uppercase">'+fb.category+'</span>';
+        html += ' <span style="display:inline-block;padding:2px 10px;border-radius:12px;background:'+stCol+'15;color:'+stCol+';font-size:11px;font-weight:600;text-transform:uppercase;margin-left:6px">'+fb.status+'</span></div>';
+        html += '<span style="font-size:12px;color:#999">'+dt+'</span></div>';
+        html += '<div style="font-weight:600;font-size:15px;color:#111;margin-bottom:4px">'+_escHtml(fb.subject)+'</div>';
+        html += '<div style="font-size:14px;color:#444;line-height:1.6;margin-bottom:10px;white-space:pre-wrap">'+_escHtml(fb.message)+'</div>';
+        html += '<div style="display:flex;justify-content:space-between;align-items:center">';
+        html += '<div style="font-size:12px;color:#777"><strong>'+_escHtml(fb.from_name||'Unknown')+'</strong> (ID: '+_escHtml(fb.from_employee_id)+')'+(fb.from_department?' &middot; '+_escHtml(fb.from_department):'')+(fb.from_branch?' &middot; Branch: '+_escHtml(fb.from_branch):'')+'</div>';
+        html += '<div style="display:flex;gap:6px">';
+        if (fb.status === 'new') {
+          html += '<button onclick="_fbUpdate(\''+fb.feedback_id+'\',\'reviewed\')" style="padding:4px 12px;border-radius:8px;border:1px solid #2563EB;background:#EFF6FF;color:#2563EB;cursor:pointer;font-size:12px">Mark Reviewed</button>';
+        }
+        if (fb.status !== 'resolved') {
+          html += '<button onclick="_fbUpdate(\''+fb.feedback_id+'\',\'resolved\')" style="padding:4px 12px;border-radius:8px;border:1px solid #16A34A;background:#F0FDF4;color:#16A34A;cursor:pointer;font-size:12px">Resolve</button>';
+        }
+        html += '</div></div>';
+        if (fb.admin_notes) {
+          html += '<div style="margin-top:8px;padding:8px 12px;background:#F9FAFB;border-radius:8px;font-size:13px;color:#555"><strong>Admin Notes:</strong> '+_escHtml(fb.admin_notes)+'</div>';
+        }
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) {
+    c.innerHTML = '<div class="placeholder"><div class="icon">!</div><h3>Error</h3><p>'+e.message+'</p></div>';
+  }
+}
+
+function _escHtml(str) {
+  if (!str) return '';
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function _fbSetFilter(cat) {
+  _fbFilter = cat;
+  renderEmployeeFeedback(document.getElementById('content'));
+}
+
+function _fbSetStatus(st) {
+  _fbStatusFilter = st;
+  renderEmployeeFeedback(document.getElementById('content'));
+}
+
+async function _fbUpdate(feedbackId, status) {
+  try {
+    const res = await fetch(API+'/feedback/'+feedbackId, {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({status: status})
+    });
+    if (!res.ok) throw new Error('Failed to update');
+    await renderEmployeeFeedback(document.getElementById('content'));
   } catch(e) { alert('Error: '+e.message); }
 }
 </script>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, SafeAreaView } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
+import { BackButton } from '../components/BackButton';
 
 const FAQ_DATA = [
   {

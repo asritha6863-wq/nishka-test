@@ -52,9 +52,9 @@ export default function EmployeeFeedback() {
       <SafeAreaView style={styles.container}>
         <View style={styles.successContainer}>
           <Text style={styles.successIcon}>*</Text>
-          <Text style={styles.successTitle}>Feedback Submitted</Text>
+          <Text style={styles.successTitle}>Thank You!</Text>
           <Text style={styles.successText}>
-            Your feedback has been sent to the COO. Thank you for sharing your thoughts.
+            Your voice matters and we truly appreciate you taking the time to share. Every piece of feedback helps us grow stronger together.
           </Text>
           <TouchableOpacity style={styles.primaryBtn} onPress={() => setSubmitted(false)}>
             <Text style={styles.primaryBtnText}>Submit Another</Text>
@@ -73,7 +73,7 @@ export default function EmployeeFeedback() {
         <View style={styles.header}>
           <BackButton />
           <Text style={styles.title}>Employee Feedback</Text>
-          <Text style={styles.subtitle}>Your feedback will be sent directly to COO</Text>
+          <Text style={styles.subtitle}>Your valuable input helps us improve and build a better workplace for everyone</Text>
         </View>
 
         <View style={styles.card}>

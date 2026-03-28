@@ -421,44 +421,100 @@ async def migrate_data(req: EmergencyResetRequest, request: Request):
 class FeedbackRequest(BaseModel):
     from_employee_id: str
     from_name: str = ""
-    to_employee_id: str = "007"
     subject: str
     message: str
     category: str = "general"
 
 @router.post("/feedback")
 async def submit_feedback(req: FeedbackRequest, request: Request):
-    """Submit employee feedback - routed to COO 007."""
+    """Submit employee feedback — stored for admin review."""
+    # Resolve employee details for richer data
+    emp = await db.users.find_one({"employee_id": req.from_employee_id}, {"_id": 0, "name": 1, "department": 1, "branch_id": 1, "role": 1, "designation": 1})
     feedback = {
         "feedback_id": str(uuid.uuid4())[:8],
         "from_employee_id": req.from_employee_id,
-        "from_name": req.from_name,
-        "to_employee_id": req.to_employee_id,
+        "from_name": req.from_name or (emp or {}).get("name", ""),
+        "from_department": (emp or {}).get("department", ""),
+        "from_branch": (emp or {}).get("branch_id", ""),
+        "from_role": (emp or {}).get("role", ""),
+        "from_designation": (emp or {}).get("designation", ""),
         "subject": req.subject,
         "message": req.message,
         "category": req.category,
         "status": "new",
+        "admin_notes": "",
         "created_at": datetime.utcnow().isoformat(),
     }
     await db.feedback.insert_one(feedback)
-    
-    # Also create a notification for COO 007
-    await db.notifications.insert_one({
-        "employee_id": "007",
-        "type": "feedback",
-        "title": f"New Feedback from {req.from_name}",
-        "message": req.subject,
-        "is_read": False,
-        "created_at": datetime.utcnow().isoformat(),
-    })
-    
+
+    # Notify admins
+    admins = await db.users.find({"is_admin": True}, {"_id": 0, "employee_id": 1}).to_list(20)
+    for a in admins:
+        await db.notifications.insert_one({
+            "employee_id": a["employee_id"],
+            "type": "feedback",
+            "title": f"New {req.category.title()} Feedback",
+            "message": req.subject,
+            "is_read": False,
+            "created_at": datetime.utcnow().isoformat(),
+        })
+
     return {"success": True, "message": "Feedback submitted successfully"}
 
 @router.get("/feedback")
-async def get_feedback(employee_id: str = "007"):
-    """Get all feedback for an employee (default COO 007)."""
-    feedbacks = await db.feedback.find(
-        {"to_employee_id": employee_id},
-        {"_id": 0}
-    ).sort("created_at", -1).to_list(500)
+async def get_feedback(employee_id: str = None, category: str = None, status: str = None):
+    """Get feedback. If no filters, returns ALL feedback for admin portal."""
+    query = {}
+    if employee_id:
+        query["from_employee_id"] = employee_id
+    if category:
+        query["category"] = category
+    if status:
+        query["status"] = status
+    feedbacks = await db.feedback.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
     return feedbacks
+
+@router.get("/feedback/stats")
+async def get_feedback_stats():
+    """Get feedback category counts and status summary for admin dashboard."""
+    pipeline = [
+        {"$group": {"_id": {"category": "$category", "status": "$status"}, "count": {"$sum": 1}}},
+    ]
+    results = await db.feedback.aggregate(pipeline).to_list(100)
+
+    cats = {}
+    total = 0
+    new_count = 0
+    for r in results:
+        cat = r["_id"]["category"]
+        st = r["_id"]["status"]
+        cnt = r["count"]
+        total += cnt
+        if st == "new":
+            new_count += cnt
+        if cat not in cats:
+            cats[cat] = {"total": 0, "new": 0, "reviewed": 0, "resolved": 0}
+        cats[cat]["total"] += cnt
+        cats[cat][st] = cats[cat].get(st, 0) + cnt
+
+    return {"total": total, "new": new_count, "categories": cats}
+
+class FeedbackUpdateRequest(BaseModel):
+    status: str = None
+    admin_notes: str = None
+
+@router.put("/feedback/{feedback_id}")
+async def update_feedback(feedback_id: str, req: FeedbackUpdateRequest):
+    """Admin updates feedback status or notes."""
+    update_fields = {}
+    if req.status:
+        update_fields["status"] = req.status
+    if req.admin_notes is not None:
+        update_fields["admin_notes"] = req.admin_notes
+    if not update_fields:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    update_fields["updated_at"] = datetime.utcnow().isoformat()
+    result = await db.feedback.update_one({"feedback_id": feedback_id}, {"$set": update_fields})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Feedback not found")
+    return {"success": True, "message": "Feedback updated"}
