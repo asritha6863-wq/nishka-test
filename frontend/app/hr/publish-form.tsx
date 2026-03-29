@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   TextInput,
   Platform,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
@@ -61,6 +62,13 @@ export default function PublishForm() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
+  // Templates state
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [showTemplateList, setShowTemplateList] = useState(false);
+
   useEffect(() => {
     loadData();
   }, [form_id]);
@@ -99,6 +107,12 @@ export default function PublishForm() {
       futureDate.setDate(today.getDate() + 30);
       setStartDate(today.toISOString().split('T')[0]);
       setEndDate(futureDate.toISOString().split('T')[0]);
+
+      // Load templates
+      try {
+        const templatesRes = await formAPI.getPublishingTemplates();
+        setTemplates(templatesRes.data || []);
+      } catch (_) {}
     } catch (error) {
       console.error('Error loading data:', error);
       Alert.alert('Error', 'Failed to load form data');
@@ -146,22 +160,14 @@ export default function PublishForm() {
 
   const getFilteredEmployees = () => {
     if (filterDepartment === 'all') return [];
-
     let filtered = employees;
-
-    // Filter by department
     filtered = filtered.filter((e) => e.department === filterDepartment);
-
-    // Filter by selected branches (if any selected)
     if (selectedBranches.length > 0) {
       filtered = filtered.filter((e) => selectedBranches.includes(e.branch_id));
     }
-
-    // Filter by selected roles (if any selected)
     if (selectedRoles.length > 0) {
       filtered = filtered.filter((e) => selectedRoles.includes(e.role));
     }
-
     return filtered;
   };
 
@@ -171,6 +177,55 @@ export default function PublishForm() {
       if (onOk) onOk();
     } else {
       Alert.alert(title, message, onOk ? [{ text: 'OK', onPress: onOk }] : undefined);
+    }
+  };
+
+  // Template actions
+  const applyTemplate = (template: any) => {
+    setFilterDepartment(template.department);
+    setSelectedRoles(template.roles || []);
+    setSelectedBranches(template.branches || []);
+    setShowTemplateList(false);
+  };
+
+  const handleSaveTemplate = async () => {
+    if (!templateName.trim()) {
+      showAlert('Error', 'Please enter a template name');
+      return;
+    }
+    if (filterDepartment === 'all') {
+      showAlert('Error', 'Please select a department first');
+      return;
+    }
+    setSavingTemplate(true);
+    try {
+      await formAPI.createPublishingTemplate(
+        {
+          name: templateName.trim(),
+          department: filterDepartment,
+          roles: selectedRoles,
+          branches: selectedBranches,
+        },
+        user?.employee_id || ''
+      );
+      const templatesRes = await formAPI.getPublishingTemplates();
+      setTemplates(templatesRes.data || []);
+      setTemplateName('');
+      setShowSaveModal(false);
+      showAlert('Saved', 'Template saved successfully');
+    } catch (error: any) {
+      showAlert('Error', error.response?.data?.detail || 'Failed to save template');
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    try {
+      await formAPI.deletePublishingTemplate(templateId);
+      setTemplates(templates.filter((t) => t.template_id !== templateId));
+    } catch (_) {
+      showAlert('Error', 'Failed to delete template');
     }
   };
 
@@ -229,9 +284,10 @@ export default function PublishForm() {
     await performPublish();
   };
 
-  // Count helpers
   const getBranchCount = (branchId: string) => {
-    let list = employees.filter((e) => e.department === filterDepartment && e.branch_id === branchId);
+    let list = employees.filter(
+      (e) => e.department === filterDepartment && e.branch_id === branchId
+    );
     if (selectedRoles.length > 0) {
       list = list.filter((e) => selectedRoles.includes(e.role));
     }
@@ -239,7 +295,9 @@ export default function PublishForm() {
   };
 
   const getRoleCount = (roleKey: string) => {
-    let list = employees.filter((e) => e.department === filterDepartment && e.role === roleKey);
+    let list = employees.filter(
+      (e) => e.department === filterDepartment && e.role === roleKey
+    );
     if (selectedBranches.length > 0) {
       list = list.filter((e) => selectedBranches.includes(e.branch_id));
     }
@@ -257,11 +315,11 @@ export default function PublishForm() {
   }
 
   const filteredEmployees = getFilteredEmployees();
-
-  // Build active filter summary chips
   const filterSummary: string[] = [];
   if (selectedBranches.length > 0) filterSummary.push(`${selectedBranches.length} branch(es)`);
   if (selectedRoles.length > 0) filterSummary.push(`${selectedRoles.length} role(s)`);
+
+  const canSaveTemplate = filterDepartment !== 'all';
 
   return (
     <SafeAreaView style={styles.container}>
@@ -277,12 +335,16 @@ export default function PublishForm() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Form Details</Text>
           <View style={styles.formCard}>
-            <Text style={styles.formTitle} data-testid="publish-form-title">{form?.title}</Text>
+            <Text style={styles.formTitle} data-testid="publish-form-title">
+              {form?.title}
+            </Text>
             <Text style={styles.formDescription}>{form?.description}</Text>
             <View style={styles.formMeta}>
               <View style={styles.metaItem}>
                 <Text style={{ fontSize: 16, color: Colors.textSecondary }}>?</Text>
-                <Text style={styles.metaText}>{form?.questions?.length || 0} Questions</Text>
+                <Text style={styles.metaText}>
+                  {form?.questions?.length || 0} Questions
+                </Text>
               </View>
               <View style={styles.metaItem}>
                 <Text style={{ fontSize: 16, color: Colors.textSecondary }}>T</Text>
@@ -339,9 +401,62 @@ export default function PublishForm() {
             </TouchableOpacity>
           </View>
 
+          {/* Saved Templates */}
+          {templates.length > 0 && (
+            <View style={styles.templateSection} data-testid="template-section">
+              <TouchableOpacity
+                style={styles.templateToggle}
+                onPress={() => setShowTemplateList(!showTemplateList)}
+                data-testid="template-toggle-btn"
+              >
+                <Text style={styles.templateToggleText}>
+                  Saved Templates ({templates.length})
+                </Text>
+                <Text style={{ color: Colors.primary, fontSize: 14 }}>
+                  {showTemplateList ? 'Hide' : 'Show'}
+                </Text>
+              </TouchableOpacity>
+              {showTemplateList && (
+                <View style={styles.templateList}>
+                  {templates.map((tmpl) => (
+                    <View key={tmpl.template_id} style={styles.templateCard} data-testid={`template-card-${tmpl.template_id}`}>
+                      <TouchableOpacity
+                        style={styles.templateInfo}
+                        onPress={() => applyTemplate(tmpl)}
+                        data-testid={`template-apply-${tmpl.template_id}`}
+                      >
+                        <Text style={styles.templateCardName}>{tmpl.name}</Text>
+                        <Text style={styles.templateCardDetail}>
+                          {tmpl.department}
+                          {tmpl.roles?.length > 0
+                            ? ` \u00B7 ${tmpl.roles.map((r: string) => r.charAt(0).toUpperCase() + r.slice(1)).join(', ')}`
+                            : ''}
+                          {tmpl.branches?.length > 0
+                            ? ` \u00B7 ${tmpl.branches.join(', ')}`
+                            : ''}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.templateDeleteBtn}
+                        onPress={() => handleDeleteTemplate(tmpl.template_id)}
+                        data-testid={`template-delete-${tmpl.template_id}`}
+                      >
+                        <Text style={styles.templateDeleteText}>X</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
           {/* STEP 1: Department (Required) */}
           <Text style={styles.filterLabel}>Step 1: Department (Required)</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={true} style={styles.filterContainer}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={true}
+            style={styles.filterContainer}
+          >
             {departments
               .map((dept) => ({
                 name: dept,
@@ -401,11 +516,21 @@ export default function PublishForm() {
                       onPress={() => toggleRole(key)}
                       data-testid={`role-chip-${key}`}
                     >
-                      <View style={[styles.multiChipCheck, isActive && styles.multiChipCheckActive]}>
-                        {isActive && <Text style={{ fontSize: 12, color: '#fff' }}>&#10003;</Text>}
+                      <View
+                        style={[
+                          styles.multiChipCheck,
+                          isActive && styles.multiChipCheckActive,
+                        ]}
+                      >
+                        {isActive && (
+                          <Text style={{ fontSize: 12, color: '#fff' }}>&#10003;</Text>
+                        )}
                       </View>
                       <Text
-                        style={[styles.multiChipText, isActive && styles.multiChipTextActive]}
+                        style={[
+                          styles.multiChipText,
+                          isActive && styles.multiChipTextActive,
+                        ]}
                       >
                         {label} ({count})
                       </Text>
@@ -443,11 +568,21 @@ export default function PublishForm() {
                       onPress={() => toggleBranch(branchId)}
                       data-testid={`branch-chip-${branchId}`}
                     >
-                      <View style={[styles.multiChipCheck, isActive && styles.multiChipCheckActive]}>
-                        {isActive && <Text style={{ fontSize: 12, color: '#fff' }}>&#10003;</Text>}
+                      <View
+                        style={[
+                          styles.multiChipCheck,
+                          isActive && styles.multiChipCheckActive,
+                        ]}
+                      >
+                        {isActive && (
+                          <Text style={{ fontSize: 12, color: '#fff' }}>&#10003;</Text>
+                        )}
                       </View>
                       <Text
-                        style={[styles.multiChipText, isActive && styles.multiChipTextActive]}
+                        style={[
+                          styles.multiChipText,
+                          isActive && styles.multiChipTextActive,
+                        ]}
                       >
                         {branchId} ({count})
                       </Text>
@@ -476,6 +611,17 @@ export default function PublishForm() {
             </View>
           )}
 
+          {/* Save as Template */}
+          {canSaveTemplate && (
+            <TouchableOpacity
+              style={styles.saveTemplateBtn}
+              onPress={() => setShowSaveModal(true)}
+              data-testid="save-template-btn"
+            >
+              <Text style={styles.saveTemplateBtnText}>Save as Template</Text>
+            </TouchableOpacity>
+          )}
+
           <Text style={styles.showingText} data-testid="showing-count-text">
             Showing {filteredEmployees.length} user(s)
             {filterDepartment !== 'all' ? ` in ${filterDepartment}` : ''}
@@ -500,7 +646,8 @@ export default function PublishForm() {
                   <View style={styles.employeeDetails}>
                     <Text style={styles.employeeName}>{employee.name}</Text>
                     <Text style={styles.employeeMeta}>
-                      {employee.employee_id} &bull; {employee.role?.toUpperCase() || 'EMPLOYEE'}
+                      {employee.employee_id} &bull;{' '}
+                      {employee.role?.toUpperCase() || 'EMPLOYEE'}
                       {employee.branch_id ? ` \u00B7 ${employee.branch_id}` : ''}
                     </Text>
                   </View>
@@ -522,7 +669,9 @@ export default function PublishForm() {
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>Targeted Roles:</Text>
               <Text style={styles.summaryValue}>
-                {selectedRoles.map((r) => r.charAt(0).toUpperCase() + r.slice(1)).join(', ')}
+                {selectedRoles
+                  .map((r) => r.charAt(0).toUpperCase() + r.slice(1))
+                  .join(', ')}
               </Text>
             </View>
           )}
@@ -561,6 +710,77 @@ export default function PublishForm() {
           </Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* Save Template Modal */}
+      <Modal visible={showSaveModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent} data-testid="save-template-modal">
+            <Text style={styles.modalTitle}>Save Audience Template</Text>
+            <Text style={styles.modalSubtitle}>
+              Save the current filters so you can reuse them later.
+            </Text>
+
+            <View style={styles.modalPreview}>
+              <Text style={styles.modalPreviewLabel}>Department</Text>
+              <Text style={styles.modalPreviewValue}>{filterDepartment}</Text>
+              {selectedRoles.length > 0 && (
+                <>
+                  <Text style={styles.modalPreviewLabel}>Roles</Text>
+                  <Text style={styles.modalPreviewValue}>
+                    {selectedRoles
+                      .map((r) => r.charAt(0).toUpperCase() + r.slice(1))
+                      .join(', ')}
+                  </Text>
+                </>
+              )}
+              {selectedBranches.length > 0 && (
+                <>
+                  <Text style={styles.modalPreviewLabel}>Branches</Text>
+                  <Text style={styles.modalPreviewValue}>
+                    {selectedBranches.join(', ')}
+                  </Text>
+                </>
+              )}
+            </View>
+
+            <Text style={styles.label}>Template Name</Text>
+            <TextInput
+              style={styles.input}
+              value={templateName}
+              onChangeText={setTemplateName}
+              placeholder="e.g. All Retail Employees"
+              placeholderTextColor={Colors.textDisabled}
+              data-testid="template-name-input"
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => {
+                  setShowSaveModal(false);
+                  setTemplateName('');
+                }}
+                data-testid="template-modal-cancel-btn"
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.modalSaveBtn,
+                  savingTemplate && { opacity: 0.6 },
+                ]}
+                onPress={handleSaveTemplate}
+                disabled={savingTemplate}
+                data-testid="template-modal-save-btn"
+              >
+                <Text style={styles.modalSaveText}>
+                  {savingTemplate ? 'Saving...' : 'Save Template'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -600,18 +820,9 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: Colors.textPrimary,
   },
-  scrollView: {
-    flex: 1,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  section: {
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-  },
+  scrollView: { flex: 1 },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  section: { paddingHorizontal: 24, paddingVertical: 16 },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -643,25 +854,10 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     lineHeight: 20,
   },
-  formMeta: {
-    flexDirection: 'row',
-    gap: 16,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  metaText: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-  },
-  label: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    marginBottom: 8,
-    marginTop: 12,
-  },
+  formMeta: { flexDirection: 'row', gap: 16 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaText: { fontSize: 13, color: Colors.textSecondary },
+  label: { fontSize: 14, color: Colors.textSecondary, marginBottom: 8, marginTop: 12 },
   input: {
     backgroundColor: Colors.cardBackground,
     borderWidth: 1,
@@ -682,28 +878,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.info,
   },
-  dateInfoText: {
-    fontSize: 13,
-    color: Colors.info,
-    flex: 1,
-  },
+  dateInfoText: { fontSize: 13, color: Colors.info, flex: 1 },
   selectAllButton: {
     paddingHorizontal: 12,
     paddingVertical: 6,
     backgroundColor: Colors.primary,
     borderRadius: 6,
   },
-  selectAllText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.white,
-  },
-  selectAllButtonDisabled: {
-    opacity: 0.5,
-  },
-  filterContainer: {
-    marginBottom: 16,
-  },
+  selectAllText: { fontSize: 13, fontWeight: '600', color: Colors.white },
+  selectAllButtonDisabled: { opacity: 0.5 },
+  filterContainer: { marginBottom: 16 },
   filterChip: {
     paddingHorizontal: 16,
     paddingVertical: 8,
@@ -713,18 +897,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  filterChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  filterChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  filterChipTextActive: {
-    color: Colors.white,
-  },
+  filterChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  filterChipText: { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
+  filterChipTextActive: { color: Colors.white },
   filterLabel: {
     fontSize: 14,
     fontWeight: '600',
@@ -743,23 +918,10 @@ const styles = StyleSheet.create({
     borderColor: Colors.warning,
     marginBottom: 12,
   },
-  requiredNoticeText: {
-    fontSize: 13,
-    color: Colors.warning,
-    flex: 1,
-  },
-  showingText: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginBottom: 8,
-  },
-  // Multi-select chips (for branches and roles)
-  multiSelectContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 8,
-  },
+  requiredNoticeText: { fontSize: 13, color: Colors.warning, flex: 1 },
+  showingText: { fontSize: 13, color: Colors.textSecondary, marginBottom: 8 },
+  // Multi-select chips
+  multiSelectContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   multiChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -770,10 +932,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: Colors.border,
   },
-  multiChipActive: {
-    backgroundColor: '#E8F5E9',
-    borderColor: '#4CAF50',
-  },
+  multiChipActive: { backgroundColor: '#E8F5E9', borderColor: '#4CAF50' },
   multiChipCheck: {
     width: 18,
     height: 18,
@@ -784,29 +943,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 6,
   },
-  multiChipCheckActive: {
-    backgroundColor: '#4CAF50',
-    borderColor: '#4CAF50',
-  },
-  multiChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  multiChipTextActive: {
-    color: '#2E7D32',
-  },
-  clearFilterBtn: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginBottom: 8,
-  },
-  clearFilterText: {
-    fontSize: 12,
-    color: Colors.primary,
-    textDecorationLine: 'underline',
-  },
+  multiChipCheckActive: { backgroundColor: '#4CAF50', borderColor: '#4CAF50' },
+  multiChipText: { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
+  multiChipTextActive: { color: '#2E7D32' },
+  clearFilterBtn: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, marginBottom: 8 },
+  clearFilterText: { fontSize: 12, color: Colors.primary, textDecorationLine: 'underline' },
   activeFiltersBar: {
     backgroundColor: '#E3F2FD',
     paddingHorizontal: 12,
@@ -814,11 +955,54 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginBottom: 8,
   },
-  activeFiltersText: {
-    fontSize: 12,
-    color: '#1565C0',
-    fontWeight: '600',
+  activeFiltersText: { fontSize: 12, color: '#1565C0', fontWeight: '600' },
+  // Templates
+  templateSection: { marginBottom: 16 },
+  templateToggle: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFF8E1',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FFD54F',
   },
+  templateToggleText: { fontSize: 14, fontWeight: '600', color: '#F57F17' },
+  templateList: { marginTop: 8, gap: 8 },
+  templateCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: 'hidden',
+  },
+  templateInfo: { flex: 1, paddingHorizontal: 14, paddingVertical: 10 },
+  templateCardName: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary, marginBottom: 2 },
+  templateCardDetail: { fontSize: 12, color: Colors.textSecondary },
+  templateDeleteBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: '#FFEBEE',
+  },
+  templateDeleteText: { fontSize: 14, fontWeight: '700', color: '#C62828' },
+  saveTemplateBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF8E1',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FFD54F',
+    marginBottom: 12,
+  },
+  saveTemplateBtnText: { fontSize: 13, fontWeight: '600', color: '#F57F17' },
+  // Employee cards
   employeeCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -830,15 +1014,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  employeeCardSelected: {
-    borderColor: Colors.primary,
-    borderWidth: 2,
-  },
-  employeeInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
+  employeeCardSelected: { borderColor: Colors.primary, borderWidth: 2 },
+  employeeInfo: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   checkbox: {
     width: 24,
     height: 24,
@@ -849,23 +1026,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 12,
   },
-  checkboxSelected: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  employeeDetails: {
-    flex: 1,
-  },
-  employeeName: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-    marginBottom: 4,
-  },
-  employeeMeta: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-  },
+  checkboxSelected: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  employeeDetails: { flex: 1 },
+  employeeName: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary, marginBottom: 4 },
+  employeeMeta: { fontSize: 12, color: Colors.textSecondary },
+  // Summary
   summaryCard: {
     backgroundColor: Colors.cardBackground,
     marginHorizontal: 24,
@@ -882,10 +1047,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
-  summaryLabel: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-  },
+  summaryLabel: { fontSize: 14, color: Colors.textSecondary },
   summaryValue: {
     fontSize: 14,
     fontWeight: 'bold',
@@ -910,12 +1072,52 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 4,
   },
-  publishButtonDisabled: {
-    opacity: 0.6,
+  publishButtonDisabled: { opacity: 0.6 },
+  publishButtonText: { color: Colors.white, fontSize: 18, fontWeight: 'bold' },
+  // Modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
   },
-  publishButtonText: {
-    color: Colors.white,
-    fontSize: 18,
-    fontWeight: 'bold',
+  modalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 440,
   },
+  modalTitle: { fontSize: 18, fontWeight: 'bold', color: Colors.textPrimary, marginBottom: 4 },
+  modalSubtitle: { fontSize: 13, color: Colors.textSecondary, marginBottom: 16 },
+  modalPreview: {
+    backgroundColor: '#F5F5F5',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 8,
+  },
+  modalPreviewLabel: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary, marginTop: 6 },
+  modalPreviewValue: { fontSize: 14, color: Colors.textPrimary },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: '#F5F5F5',
+    alignItems: 'center',
+  },
+  modalCancelText: { fontSize: 14, fontWeight: '600', color: Colors.textSecondary },
+  modalSaveBtn: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+  },
+  modalSaveText: { fontSize: 14, fontWeight: '600', color: Colors.white },
 });

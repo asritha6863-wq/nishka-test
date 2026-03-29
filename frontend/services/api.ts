@@ -182,6 +182,13 @@ export const formAPI = {
     api.post(`/forms/${form_id}/recall?coo_id=${coo_id}`, { reason }),
   resubmitForm: (form_id: string, submitted_by: string) =>
     api.post(`/forms/${form_id}/resubmit?submitted_by=${submitted_by}`),
+
+  // Publishing templates
+  getPublishingTemplates: () => api.get('/publishing-templates'),
+  createPublishingTemplate: (data: any, created_by: string) =>
+    api.post(`/publishing-templates?created_by=${created_by}`, data),
+  deletePublishingTemplate: (template_id: string) =>
+    api.delete(`/publishing-templates/${template_id}`),
 };
 
 // Response API

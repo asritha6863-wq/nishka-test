@@ -641,3 +641,43 @@ async def resubmit_form(form_id: str, submitted_by: str):
     
     return {"message": "Form resubmitted for approval", "status": "pending_approval"}
 
+
+
+
+# ========== Publishing Templates ==========
+
+class PublishingTemplateCreate(BaseModel):
+    name: str
+    department: str
+    roles: Optional[List[str]] = []
+    branches: Optional[List[str]] = []
+
+@router.post("/publishing-templates")
+async def create_publishing_template(template: PublishingTemplateCreate, created_by: str):
+    """Save an audience configuration as a reusable template"""
+    doc = {
+        "template_id": str(uuid.uuid4()),
+        "name": template.name,
+        "department": template.department,
+        "roles": template.roles or [],
+        "branches": template.branches or [],
+        "created_by": created_by,
+        "created_at": datetime.utcnow(),
+    }
+    await db.publishing_templates.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@router.get("/publishing-templates")
+async def list_publishing_templates():
+    """List all publishing templates"""
+    templates = await db.publishing_templates.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return templates
+
+@router.delete("/publishing-templates/{template_id}")
+async def delete_publishing_template(template_id: str):
+    """Delete a publishing template"""
+    result = await db.publishing_templates.delete_one({"template_id": template_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return {"message": "Template deleted"}
