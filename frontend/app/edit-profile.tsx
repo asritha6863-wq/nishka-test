@@ -155,6 +155,7 @@ export default function EditProfile() {
   }, [user]);
 
   const checkPending = async () => {
+    if (isSuperAdmin) return; // SuperAdmin doesn't need approval
     try {
       const res = await api.get(`/profile-update-requests?employee_id=${user?.employee_id}&status=pending`);
       if (res.data?.length > 0) setPendingRequest(res.data[0]);
@@ -190,6 +191,8 @@ export default function EditProfile() {
     return changes;
   };
 
+  const isSuperAdmin = user?.role === 'superadmin';
+
   const handleSubmit = async () => {
     if (!validate()) return;
     const changes = changedFields();
@@ -199,8 +202,14 @@ export default function EditProfile() {
     }
     setSubmitting(true);
     try {
-      await api.post('/profile-update-requests', { employee_id: user?.employee_id, employee_name: user?.name || '', changes });
-      setSuccessMsg('Your update request has been submitted for review by HR.');
+      if (isSuperAdmin) {
+        // SuperAdmin: save directly without approval
+        await api.put(`/users/${user?.employee_id}/profile-direct`, changes);
+        setSuccessMsg('Profile updated successfully.');
+      } else {
+        await api.post('/profile-update-requests', { employee_id: user?.employee_id, employee_name: user?.name || '', changes });
+        setSuccessMsg('Your update request has been submitted for review by HR.');
+      }
     } catch (err: any) {
       const msg = err?.response?.data?.detail || 'Submission failed';
       Alert.alert('Error', typeof msg === 'string' ? msg : 'Submission failed');
@@ -252,7 +261,7 @@ export default function EditProfile() {
         <View style={s.header}>
           <BackButton />
           <Text style={s.title}>Edit Profile</Text>
-          <Text style={s.subtitle}>Changes will be sent to HR for approval</Text>
+          <Text style={s.subtitle}>{isSuperAdmin ? 'Changes will be saved directly' : 'Changes will be sent to HR for approval'}</Text>
         </View>
 
         <View style={s.card}>
@@ -296,7 +305,7 @@ export default function EditProfile() {
           <PhoneField label="Contact Number" value={fields.emergency_phone || ''} error={errors.emergency_phone} onChange={v => updateField('emergency_phone', v)} />
 
           <TouchableOpacity style={[s.submitBtn, (!hasChanges || submitting) && { opacity: 0.5 }]} onPress={handleSubmit} disabled={!hasChanges || submitting}>
-            <Text style={s.submitBtnText}>{submitting ? 'Submitting...' : 'Submit for Approval'}</Text>
+            <Text style={s.submitBtnText}>{submitting ? 'Saving...' : (isSuperAdmin ? 'Save & Publish' : 'Submit for Approval')}</Text>
           </TouchableOpacity>
         </View>
         <View style={{ height: 40 }} />

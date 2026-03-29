@@ -945,6 +945,25 @@ async def upload_profile_picture(employee_id: str, file: UploadFile = File(...))
     return {"success": True, "profile_picture": data_uri}
 
 
+
+@router.put("/users/{employee_id}/profile-direct")
+async def direct_profile_update(employee_id: str, changes: dict):
+    """SuperAdmin: directly update user profile without approval workflow."""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "phone", "address",
+                     "emergency_contact", "emergency_phone", "nationality", "date_of_birth",
+                     "religion", "mother_tongue", "hobbies"]
+    safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
+    if not safe_changes:
+        raise HTTPException(status_code=400, detail="No valid fields to update")
+    safe_changes["updated_at"] = datetime.utcnow()
+    await db.users.update_one({"employee_id": employee_id}, {"$set": safe_changes})
+    return {"success": True, "message": "Profile updated successfully"}
+
+
 @router.delete("/users/{employee_id}")
 async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
     """Deactivate a user (soft delete - sets is_active to false)"""

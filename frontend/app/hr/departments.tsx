@@ -394,12 +394,12 @@ export default function DepartmentsScreen() {
 
                 {canEdit && (
                 <TouchableOpacity style={styles.iconBtn} onPress={() => rename(d)} disabled={saving}>
-                  <Text style={{ fontSize: 20, color: Colors.textPrimary }}>📝</Text>
+                  <Text style={{ fontSize: 16, color: Colors.textPrimary }}>Edit</Text>
                 </TouchableOpacity>
                 )}
                 {canEdit && (
-                <TouchableOpacity style={styles.iconBtn} onPress={() => deactivate(d)} disabled={saving}>
-                  <Text style={{ fontSize: 20, color: Colors.error }}>•</Text>
+                <TouchableOpacity style={[styles.iconBtn, { backgroundColor: '#FEF2F2', borderRadius: 8, paddingHorizontal: 8 }]} onPress={() => deactivate(d)} disabled={saving}>
+                  <Text style={{ fontSize: 12, color: Colors.error, fontWeight: '600' }}>Deactivate</Text>
                 </TouchableOpacity>
                 )}
               </TouchableOpacity>
