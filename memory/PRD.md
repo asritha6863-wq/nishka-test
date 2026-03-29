@@ -224,6 +224,15 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Backend `FormAssignmentCreate` model extended with `target_departments`, `target_roles`, `target_branches` fields
     - Backend stores all targeting metadata in the `form_assignments` collection
     - Backend `get_assigned_forms` endpoint checks `target_roles` and `target_branches` for assignment lookup
+39. **Publishing Audience Templates (Save as Template)** - Completed March 2026
+    - HR can save audience configurations (department + roles + branches) as reusable templates
+    - "Saved Templates (N)" yellow bar appears when templates exist, with Show/Hide toggle
+    - Template cards show name, department, roles, and branches at a glance
+    - Clicking a template auto-fills department, role, and branch filters instantly
+    - X button deletes templates; count updates in real-time
+    - "Save as Template" button appears after department selection; opens modal with filter preview and name input
+    - Backend: `POST/GET/DELETE /api/publishing-templates` endpoints using `publishing_templates` MongoDB collection
+    - Templates persist across sessions and are sorted newest-first
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
