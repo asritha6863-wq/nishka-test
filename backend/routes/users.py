@@ -745,6 +745,31 @@ async def get_employee_full(employee_id: str):
     
     employee["document_expiry_alerts"] = expiry_alerts
     
+    # Add ISO-format date fields for HTML date inputs (YYYY-MM-DD)
+    def to_iso(date_str):
+        if not date_str:
+            return ''
+        # Try DD/MM/YYYY format
+        try:
+            parts = date_str.split('/')
+            if len(parts) == 3:
+                return f'{parts[2]}-{parts[1].zfill(2)}-{parts[0].zfill(2)}'
+        except:
+            pass
+        # Try ISO format already
+        try:
+            if '-' in date_str and len(date_str) >= 10:
+                return date_str[:10]
+        except:
+            pass
+        return ''
+    
+    date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
+                   'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
+                   'labour_card_expiry']
+    for df in date_fields:
+        employee[df + '_iso'] = to_iso(employee.get(df, ''))
+    
     return employee
 
 @router.put("/employees/{employee_id}/full")

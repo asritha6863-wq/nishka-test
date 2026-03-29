@@ -26,14 +26,26 @@ const LANGUAGES = [
   'Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other',
 ];
 
+const COUNTRY_CODES = [
+  {code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},
+  {code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},
+  {code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},
+  {code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},
+  {code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},
+  {code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11},
+];
+
+const EMPLOYMENT_TYPES = ['Full-time','Part-time','Contract','Temporary','Intern'];
+
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 function getDaysInMonth(month: number, year: number) { return new Date(year, month, 0).getDate(); }
 
-function CalendarPicker({ value, onChange, onClose }: { value: string; onChange: (v: string) => void; onClose: () => void }) {
+function CalendarPicker({ label, value, onChange, onClose, startYear, futureYears }: { label?: string; value: string; onChange: (v: string) => void; onClose: () => void; startYear?: number; futureYears?: number }) {
   const today = new Date();
   const parsed = value ? parseDateStr(value) : null;
-  const [year, setYear] = useState(parsed ? parsed.year : 1990);
+  const defaultYear = parsed ? parsed.year : (startYear || 1990);
+  const [year, setYear] = useState(defaultYear);
   const [month, setMonth] = useState(parsed ? parsed.month : 1);
   const [selectedDay, setSelectedDay] = useState(parsed ? parsed.day : 0);
   const daysInMonth = getDaysInMonth(month, year);
@@ -41,13 +53,15 @@ function CalendarPicker({ value, onChange, onClose }: { value: string; onChange:
   const days: number[] = [];
   for (let i = 0; i < firstDow; i++) days.push(0);
   for (let d = 1; d <= daysInMonth; d++) days.push(d);
+  const maxYear = today.getFullYear() + (futureYears || 0);
+  const minYear = startYear || 1950;
   const years: number[] = [];
-  for (let y = today.getFullYear(); y >= 1950; y--) years.push(y);
+  for (let y = maxYear; y >= minYear; y--) years.push(y);
 
   return (
     <View style={calS.container}>
       <View style={calS.header}>
-        <Text style={calS.title}>Select Date of Birth</Text>
+        <Text style={calS.title}>{label || 'Select Date'}</Text>
         <TouchableOpacity onPress={onClose}><Text style={calS.closeBtn}>Close</Text></TouchableOpacity>
       </View>
       <View style={calS.navRow}>
@@ -119,12 +133,33 @@ function parseDateStr(s: string): { day: number; month: number; year: number } |
 
 function isValidEmail(e: string) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
 function isAlphaOnly(s: string) { return /^[A-Za-z\s.'-]+$/.test(s); }
-function isValidUAEPhone(p: string) { return /^\+971\d{9}$/.test(p.replace(/[\s-]/g, '')); }
+function isValidPhone(p: string): boolean {
+  const cleaned = p.replace(/[\s-]/g, '');
+  for (const cc of COUNTRY_CODES) {
+    if (cleaned.startsWith(cc.code)) {
+      const digits = cleaned.slice(cc.code.length);
+      if (/^\d+$/.test(digits) && digits.length === cc.digits) return true;
+    }
+  }
+  return false;
+}
+function getPhoneError(p: string): string {
+  const cleaned = p.replace(/[\s-]/g, '');
+  for (const cc of COUNTRY_CODES) {
+    if (cleaned.startsWith(cc.code)) {
+      const digits = cleaned.slice(cc.code.length);
+      return `${cc.code} (${cc.name}) requires ${cc.digits} digits after code`;
+    }
+  }
+  return 'Use country code (e.g. +971, +91) followed by digits';
+}
 
 const ALL_FIELDS = [
   'first_name','middle_name','last_name','email','phone','address',
   'nationality','religion','mother_tongue','date_of_birth','hobbies',
   'emergency_contact','emergency_phone',
+  'passport_number','passport_issue_date','passport_expiry',
+  'visa_number','visa_issue_date','visa_expiry',
 ];
 
 export default function EditProfile() {
@@ -147,8 +182,8 @@ export default function EditProfile() {
       init.middle_name = parts.length > 2 ? parts.slice(1, -1).join(' ') : '';
       init.last_name = parts.length > 1 ? parts[parts.length - 1] : '';
     }
-    if (init.phone && !init.phone.startsWith('+971')) init.phone = '+971' + init.phone.replace(/[^0-9]/g, '');
-    if (init.emergency_phone && !init.emergency_phone.startsWith('+971')) init.emergency_phone = '+971' + init.emergency_phone.replace(/[^0-9]/g, '');
+    if (init.phone && !init.phone.startsWith('+')) init.phone = '+971' + init.phone.replace(/[^0-9]/g, '');
+    if (init.emergency_phone && !init.emergency_phone.startsWith('+')) init.emergency_phone = '+971' + init.emergency_phone.replace(/[^0-9]/g, '');
     setFields(init);
     setOriginal(init);
     checkPending();
@@ -169,9 +204,9 @@ export default function EditProfile() {
     if (f.middle_name && !isAlphaOnly(f.middle_name)) errs.middle_name = 'Letters only';
     if (f.last_name && !isAlphaOnly(f.last_name)) errs.last_name = 'Letters only';
     if (f.email && !isValidEmail(f.email)) errs.email = 'Must be valid email with @';
-    if (f.phone && !isValidUAEPhone(f.phone)) errs.phone = '+971 followed by 9 digits';
+    if (f.phone && !isValidPhone(f.phone)) errs.phone = getPhoneError(f.phone);
     if (f.emergency_contact && !isAlphaOnly(f.emergency_contact)) errs.emergency_contact = 'Letters only';
-    if (f.emergency_phone && !isValidUAEPhone(f.emergency_phone)) errs.emergency_phone = '+971 followed by 9 digits';
+    if (f.emergency_phone && !isValidPhone(f.emergency_phone)) errs.emergency_phone = getPhoneError(f.emergency_phone);
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -299,6 +334,22 @@ export default function EditProfile() {
             <TextInput style={[s.input, s.multiline]} value={fields.hobbies || ''} onChangeText={t => updateField('hobbies', t)} placeholder="e.g. Reading, Football, Cooking" placeholderTextColor={Colors.textDisabled} multiline />
           </View>
 
+          <Text style={[s.sectionLabel, { marginTop: 20 }]}>Documents</Text>
+
+          <View style={s.fieldWrap}>
+            <Text style={s.label}>Passport Number</Text>
+            <TextInput style={s.input} value={fields.passport_number || ''} onChangeText={t => updateField('passport_number', t)} placeholder="Passport Number" placeholderTextColor={Colors.textDisabled} />
+          </View>
+          <DropdownField label="Passport Issue Date" value={fields.passport_issue_date || ''} onPress={() => setActiveModal('passport_issue_date')} icon="*" />
+          <DropdownField label="Passport Expiry" value={fields.passport_expiry || ''} onPress={() => setActiveModal('passport_expiry')} icon="*" />
+
+          <View style={s.fieldWrap}>
+            <Text style={s.label}>Visa Number</Text>
+            <TextInput style={s.input} value={fields.visa_number || ''} onChangeText={t => updateField('visa_number', t)} placeholder="Visa Number" placeholderTextColor={Colors.textDisabled} />
+          </View>
+          <DropdownField label="Visa Issue Date" value={fields.visa_issue_date || ''} onPress={() => setActiveModal('visa_issue_date')} icon="*" />
+          <DropdownField label="Visa Expiry" value={fields.visa_expiry || ''} onPress={() => setActiveModal('visa_expiry')} icon="*" />
+
           <Text style={[s.sectionLabel, { marginTop: 20 }]}>Emergency Contact</Text>
 
           <AlphaField label="Contact Name" value={fields.emergency_contact} error={errors.emergency_contact} onChange={v => updateField('emergency_contact', v)} />
@@ -313,7 +364,31 @@ export default function EditProfile() {
 
       <Modal visible={activeModal === 'calendar'} transparent animationType="slide">
         <View style={s.modalOverlay}>
-          <CalendarPicker value={fields.date_of_birth || ''} onChange={v => updateField('date_of_birth', v)} onClose={() => setActiveModal('')} />
+          <CalendarPicker label="Date of Birth" value={fields.date_of_birth || ''} onChange={v => updateField('date_of_birth', v)} onClose={() => setActiveModal('')} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'passport_issue_date'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <CalendarPicker label="Passport Issue Date" value={fields.passport_issue_date || ''} onChange={v => updateField('passport_issue_date', v)} onClose={() => setActiveModal('')} startYear={2000} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'passport_expiry'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <CalendarPicker label="Passport Expiry" value={fields.passport_expiry || ''} onChange={v => updateField('passport_expiry', v)} onClose={() => setActiveModal('')} startYear={2000} futureYears={15} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'visa_issue_date'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <CalendarPicker label="Visa Issue Date" value={fields.visa_issue_date || ''} onChange={v => updateField('visa_issue_date', v)} onClose={() => setActiveModal('')} startYear={2000} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'visa_expiry'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <CalendarPicker label="Visa Expiry" value={fields.visa_expiry || ''} onChange={v => updateField('visa_expiry', v)} onClose={() => setActiveModal('')} startYear={2000} futureYears={15} />
         </View>
       </Modal>
 
