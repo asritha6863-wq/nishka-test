@@ -234,6 +234,25 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Backend: `POST/GET/DELETE /api/publishing-templates` endpoints using `publishing_templates` MongoDB collection
     - Templates persist across sessions and are sorted newest-first
 
+40. **Admin Portal & Mobile App Form Field Upgrades** - Completed March 2026
+    **Admin Portal (Edit + Add Employee):**
+    - Name split into First Name / Middle Name / Last Name (as per passport) — replaces single "Name" field
+    - ALL date fields converted to `type="date"` calendar pickers: DOB, Date of Joining, Passport Issue/Expiry, Emirates ID Issue/Expiry, Visa Issue/Expiry, Labour Card Expiry
+    - Religion → Dropdown (12 options: Islam, Christianity, Hinduism, etc.)
+    - Nationality → Dropdown (68+ nationalities)
+    - Mother Tongue → Dropdown (30+ languages)
+    - Employment Type → Dropdown (Full-time, Part-time, Contract, Temporary, Intern)
+    - Mobile Number → Country code selector (17 countries: UAE, India, Saudi, Oman, Bahrain, Qatar, Kuwait, UK, US/CA, Philippines, Pakistan, Bangladesh, Nepal, Sri Lanka, Indonesia, Egypt, China) + digit validation per country
+    - Save function composes full name from parts and mobile with country code
+    **Backend:**
+    - `GET /api/employees/{id}/full` returns ISO date fields (`date_of_birth_iso`, `passport_issue_date_iso`, etc.) for HTML `type="date"` compatibility
+    - Stores `first_name`, `middle_name`, `last_name`, `employment_type`, `religion`, `mother_tongue`, `nationality` properly
+    **Mobile App (Edit Profile):**
+    - PhoneField upgraded from hardcoded +971 to country code selector dropdown (17 countries)
+    - Documents section added: Passport Number, Passport Issue Date (calendar), Passport Expiry (calendar), Visa Number, Visa Issue Date (calendar), Visa Expiry (calendar)
+    - CalendarPicker component now supports `label`, `startYear`, `futureYears` props for document dates
+    - International phone validation: validates digit count per country code
+
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
 - `GET /api/sales/total-retail` - Total retail with store breakdown

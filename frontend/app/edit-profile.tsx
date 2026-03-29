@@ -425,22 +425,48 @@ function AlphaField({ label, value, error, onChange }: { label: string; value: s
 }
 
 function PhoneField({ label, value, error, onChange }: { label: string; value: string; error?: string; onChange: (v: string) => void }) {
+  // Detect current country code from value
+  let detectedCC = COUNTRY_CODES[0]; // default UAE
+  let digits = (value || '').replace(/[\s-]/g, '');
+  for (const cc of COUNTRY_CODES) {
+    if (digits.startsWith(cc.code)) {
+      detectedCC = cc;
+      digits = digits.slice(cc.code.length);
+      break;
+    }
+  }
+  const [selectedCC, setSelectedCC] = React.useState(detectedCC);
+  const [showCCPicker, setShowCCPicker] = React.useState(false);
+
   return (
     <View style={s.fieldWrap}>
       <Text style={s.label}>{label}</Text>
       <View style={s.phoneRow}>
-        <View style={s.phonePrefix}><Text style={s.phonePrefixText}>+971</Text></View>
+        <TouchableOpacity style={s.phonePrefix} onPress={() => setShowCCPicker(!showCCPicker)}>
+          <Text style={s.phonePrefixText}>{selectedCC.code} {selectedCC.name} &#9662;</Text>
+        </TouchableOpacity>
         <TextInput
           style={[s.input, s.phoneInput, error && s.inputError]}
-          value={(value || '').replace('+971', '')}
-          onChangeText={t => { const d = t.replace(/[^0-9]/g, '').substring(0, 9); onChange('+971' + d); }}
-          placeholder="XX XXX XXXX"
+          value={digits}
+          onChangeText={t => { const d = t.replace(/[^0-9]/g, '').substring(0, selectedCC.digits); onChange(selectedCC.code + d); }}
+          placeholder={`${selectedCC.digits} digits`}
           placeholderTextColor={Colors.textDisabled}
           keyboardType="number-pad"
-          maxLength={9}
+          maxLength={selectedCC.digits}
         />
       </View>
-      {(value || '').length > 4 && (value || '').replace('+971', '').replace(/[^0-9]/g, '').length !== 9 && <Text style={s.hintText}>Enter 9 digits after +971</Text>}
+      {showCCPicker && (
+        <View style={{ backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, borderRadius: 8, marginTop: 4, maxHeight: 200 }}>
+          <ScrollView>
+            {COUNTRY_CODES.map(cc => (
+              <TouchableOpacity key={cc.code} style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: Colors.border }} onPress={() => { setSelectedCC(cc); setShowCCPicker(false); onChange(cc.code + digits.substring(0, cc.digits)); }}>
+                <Text style={{ fontSize: 14, color: Colors.textPrimary }}>{cc.code} {cc.name} ({cc.digits} digits)</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+      {digits.length > 0 && digits.length !== selectedCC.digits && <Text style={s.hintText}>Enter {selectedCC.digits} digits after {selectedCC.code}</Text>}
       {error && <Text style={s.errorText}>{error}</Text>}
     </View>
   );
