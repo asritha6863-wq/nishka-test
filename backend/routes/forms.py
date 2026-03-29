@@ -90,6 +90,9 @@ class FormAssignmentCreate(BaseModel):
     assigned_to: Union[List[str], str]  # List of employee_ids or "all"
     start_date: datetime
     end_date: datetime
+    target_departments: Optional[List[str]] = None
+    target_roles: Optional[List[str]] = None
+    target_branches: Optional[List[str]] = None
 
 class FormAssignment(BaseModel):
     id: Optional[str] = None
@@ -321,6 +324,8 @@ async def get_assigned_forms(employee_id: str):
     for assignment in assignments:
         assigned_to = assignment.get("assigned_to", [])
         target_departments = assignment.get("target_departments", [])
+        target_roles = assignment.get("target_roles", [])
+        target_branches = assignment.get("target_branches", [])
         
         # Check if user is in the assigned list
         is_assigned = False
@@ -334,6 +339,16 @@ async def get_assigned_forms(employee_id: str):
         # Also check by department if target_departments is specified
         if target_departments and user_department:
             if user_department in target_departments:
+                is_assigned = True
+        
+        # Also check by role if target_roles is specified
+        if target_roles and user_role:
+            if user_role in target_roles:
+                is_assigned = True
+        
+        # Also check by branch if target_branches is specified
+        if target_branches and user_branch:
+            if user_branch in target_branches:
                 is_assigned = True
         
         if not is_assigned:
@@ -412,6 +427,9 @@ async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assi
         "assignment_id": str(uuid.uuid4()),
         "form_id": form_id,
         "assigned_to": employee_ids,
+        "target_departments": assignment_data.target_departments or [],
+        "target_roles": assignment_data.target_roles or [],
+        "target_branches": assignment_data.target_branches or [],
         "start_date": assignment_data.start_date,
         "end_date": assignment_data.end_date,
         "status": "active",
