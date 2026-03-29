@@ -205,6 +205,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - HOD dropdown: Added search input ("Search by name or ID...") inside the list
     - Nationality, Religion, Mother Tongue: All use SearchableDropdown component with search input
     - Calendar picker: Full month/year navigation with year selector scroll and day grid
+36. **SuperAdmin Direct Profile Edit** - Completed March 2026
+    - SuperAdmin sees "Save & Publish" button (saves directly via PUT /api/users/{id}/profile-direct)
+    - Regular employees see "Submit for Approval" (goes through HR approval workflow)
+    - SuperAdmin subtitle: "Changes will be saved directly" vs "Changes will be sent to HR for approval"
+37. **Department Edit UI Fix** - Completed March 2026
+    - Removed red dot bullet (`•`) characters next to department edit buttons
+    - Replaced with proper "Edit" and "Deactivate" text buttons (Deactivate has pink background chip)
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
