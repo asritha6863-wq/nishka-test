@@ -212,6 +212,18 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 37. **Department Edit UI Fix** - Completed March 2026
     - Removed red dot bullet (`•`) characters next to department edit buttons
     - Replaced with proper "Edit" and "Deactivate" text buttons (Deactivate has pink background chip)
+38. **Multi-Select Branch & Role-Based Form Publishing** - Completed March 2026
+    - Publish Form page now uses a 3-step audience targeting flow: Department (required) → Role filter (optional multi-select) → Branch filter (optional multi-select)
+    - Role chips show all roles present in the selected department with counts (Employee, Manager, Director, COO, etc.)
+    - Branch chips show all branches present in the selected department with counts
+    - Both role and branch filters support multi-select with green checkmark chips
+    - "Clear role filter" and "Clear branch filter" links to reset individual filters
+    - Active filters bar shows summary (e.g., "2 branch(es), 1 role(s)")
+    - Employee list dynamically filters based on the intersection of department + selected roles + selected branches
+    - Summary card shows department, targeted roles, targeted branches, selected employees, and assessment period
+    - Backend `FormAssignmentCreate` model extended with `target_departments`, `target_roles`, `target_branches` fields
+    - Backend stores all targeting metadata in the `form_assignments` collection
+    - Backend `get_assigned_forms` endpoint checks `target_roles` and `target_branches` for assignment lookup
 
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
