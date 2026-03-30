@@ -48,6 +48,10 @@ class EmployeeCreateFull(BaseModel):
     work_email: str
     mobile_number: str
     alternate_phone: Optional[str] = None
+    mobile_country_code: Optional[str] = None
+    alternate_country_code: Optional[str] = None
+    emergency_country_code: Optional[str] = None
+    hobbies: Optional[List[str]] = None
     date_of_birth: Optional[str] = None  # ISO date string
     gender: Optional[str] = None  # Male, Female, Other
     nationality: Optional[str] = None
@@ -63,6 +67,9 @@ class EmployeeCreateFull(BaseModel):
     postal_code: Optional[str] = None
     permanent_address: Optional[str] = None
     home_country_address: Optional[str] = None
+    # Structured address fields (frontend sends these as dicts)
+    uae_address: Optional[dict] = None  # {house_no, building, street, area, emirate, landmark, postal_code}
+    home_address: Optional[dict] = None  # {address_line1, address_line2, city, state, country, postal_code}
     
     # === IDENTITY DOCUMENTS (UAE) ===
     passport_number: Optional[str] = None
@@ -1112,11 +1119,32 @@ async def get_my_team(employee_id: str):
         else:
             team = []
     elif role == "manager":
-        # Managers see their branch team
-        team = await db.users.find(
-            {"branch_id": my_branch, "employee_id": {"$ne": employee_id}},
-            {"_id": 0, "password": 0}
-        ).to_list(2000) if my_branch else []
+        # Managers see their branch employees + direct reports, but NOT senior roles
+        senior_roles = {"director", "cluster_director", "zonal_director", "coo", "md", "chairman", "hr", "superadmin"}
+        if my_branch:
+            team = await db.users.find(
+                {
+                    "$or": [
+                        # Same branch, excluding senior roles
+                        {"branch_id": my_branch, "employee_id": {"$ne": employee_id}, "role": {"$nin": list(senior_roles)}},
+                        # Direct reports (manager_id points to me) regardless of branch
+                        {"manager_id": employee_id, "employee_id": {"$ne": employee_id}},
+                        # Reviewer chain (reviewer_1 points to me)
+                        {"reviewer_1": employee_id, "employee_id": {"$ne": employee_id}},
+                    ]
+                },
+                {"_id": 0, "password": 0}
+            ).to_list(2000)
+            # Deduplicate by employee_id
+            seen = set()
+            unique_team = []
+            for t in team:
+                if t["employee_id"] not in seen:
+                    seen.add(t["employee_id"])
+                    unique_team.append(t)
+            team = unique_team
+        else:
+            team = []
     elif role == "hod":
         # HODs see their department
         dept = user.get("department")

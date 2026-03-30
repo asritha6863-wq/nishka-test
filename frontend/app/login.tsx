@@ -339,7 +339,7 @@ export default function Login() {
               <Text style={styles.inputIcon}>👤</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Your ID (3-4 digits)"
+                placeholder="Your ID"
                 placeholderTextColor={Colors.textDisabled}
                 value={employeeId}
                 onChangeText={(text) => {

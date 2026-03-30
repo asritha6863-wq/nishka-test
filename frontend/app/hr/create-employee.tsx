@@ -366,6 +366,8 @@ export default function CreateEmployeePage() {
   const [directors, setDirectors] = useState<any[]>([]);
   const [hods, setHods] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
+  // Masters data (loaded from backend)
+  const [mastersData, setMastersData] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -382,24 +384,33 @@ export default function CreateEmployeePage() {
 
   const loadDropdownData = async () => {
     try {
-      const [branchRes, deptRes, desigRes, mgrRes, dirRes, hodRes, allUsersRes] = await Promise.all([
+      const [branchRes, deptRes, mgrRes, dirRes, hodRes, allUsersRes, mastersRes] = await Promise.all([
         api.get('/branches'),
         api.get('/departments'),
-        api.get('/designations'),
         api.get('/users?role=manager'),
         api.get('/users?role=director'),
         api.get('/users?role=hod'),
         api.get('/users'),
+        api.get('/masters'),
       ]);
       setBranches(branchRes.data || []);
       setDepartments(deptRes.data || []);
-      // API returns {designations: [], ...} so extract designations array
-      const desigData = desigRes.data?.designations || desigRes.data || [];
-      setDesignations(Array.isArray(desigData) ? desigData : []);
       setManagers(mgrRes.data || []);
       setDirectors(dirRes.data || []);
       setHods(hodRes.data || []);
       setAllUsers(allUsersRes.data || []);
+      
+      // Parse masters data - API returns {type: [{item_id, value, ...}], ...}
+      const masters = mastersRes.data || {};
+      const parsed: Record<string, string[]> = {};
+      for (const [key, items] of Object.entries(masters)) {
+        if (Array.isArray(items)) {
+          parsed[key] = (items as any[]).map((x: any) => x.value || '').filter(Boolean).sort();
+        }
+      }
+      setMastersData(parsed);
+      // Set designations from masters
+      setDesignations(parsed.designation || []);
     } catch (error) {
       console.error('Error loading dropdown data:', error);
     } finally {
@@ -1030,10 +1041,10 @@ export default function CreateEmployeePage() {
       
       {renderDateInput('Date of Birth', 'date_of_birth')}
       {renderPicker('Gender', 'gender', GENDER_OPTIONS)}
-      {renderPicker('Nationality', 'nationality', NATIONALITIES)}
-      {renderPicker('Blood Group', 'blood_group', BLOOD_GROUPS)}
+      {renderPicker('Nationality', 'nationality', mastersData.nationality || NATIONALITIES)}
+      {renderPicker('Blood Group', 'blood_group', mastersData.blood_group || BLOOD_GROUPS)}
       {renderPicker('Marital Status', 'marital_status', MARITAL_STATUS)}
-      {renderPicker('Religion', 'religion', RELIGIONS)}
+      {renderPicker('Religion', 'religion', mastersData.religion || RELIGIONS)}
     </View>
   );
 
@@ -1110,7 +1121,7 @@ export default function CreateEmployeePage() {
       <View style={styles.subSection}>
         <Text style={styles.subSectionTitle}>Visa Details</Text>
         {renderInput('Visa Number', 'visa_number')}
-        {renderPicker('Visa Type', 'visa_type', VISA_TYPES)}
+        {renderPicker('Visa Type', 'visa_type', mastersData.visa_type || VISA_TYPES)}
         {renderDateInput('Issue Date', 'visa_issue_date')}
         {renderDateInput('Expiry Date', 'visa_expiry')}
         <Text style={styles.expiryNote}>Alert 60 days before expiry</Text>
@@ -1135,11 +1146,11 @@ export default function CreateEmployeePage() {
       {renderPicker('Department', 'department', departments.map(d => ({ label: d.name, value: d.name })))}
       {renderPicker('Designation', 'designation', designations)}
       {renderDateInput('Date of Joining', 'date_of_joining')}
-      {renderPicker('Employment Type', 'employment_type', [
-        { label: 'Full Time', value: 'full_time' },
-        { label: 'Part Time', value: 'part_time' },
-        { label: 'Contract', value: 'contract' },
-        { label: 'Intern', value: 'intern' },
+      {renderPicker('Employment Type', 'employment_type', mastersData.employment_type || [
+        { label: 'Full Time', value: 'FULL-TIME' },
+        { label: 'Part Time', value: 'PART-TIME' },
+        { label: 'Contract', value: 'CONTRACT' },
+        { label: 'Intern', value: 'INTERN' },
       ])}
       {renderInput('Probation Period (months)', 'probation_months', { keyboardType: 'numeric' })}
       {renderPicker('Work Schedule', 'work_schedule', WORK_SCHEDULES)}
@@ -1181,10 +1192,10 @@ export default function CreateEmployeePage() {
         <Text style={styles.grossSalaryValue}>AED {calculateGrossSalary().toLocaleString()}</Text>
       </View>
 
-      {renderPicker('Payment Mode', 'payment_mode', [
-        { label: 'Bank Transfer', value: 'bank_transfer' },
-        { label: 'Cash', value: 'cash' },
-        { label: 'WPS (UAE)', value: 'wps' },
+      {renderPicker('Payment Mode', 'payment_mode', mastersData.payment_mode || [
+        { label: 'Bank Transfer', value: 'BANK TRANSFER' },
+        { label: 'Cash', value: 'CASH' },
+        { label: 'WPS (UAE)', value: 'WPS' },
       ])}
       {renderPicker('Pay Frequency', 'pay_frequency', [
         { label: 'Monthly', value: 'monthly' },
