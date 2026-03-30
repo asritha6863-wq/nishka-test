@@ -13,10 +13,10 @@ const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; c
 // Role-based tab configuration
 const getTabsForRole = (role: string) => {
   const roleConfig: Record<string, { tabs: string[], labels: Record<string, string> }> = {
-    // Employee: Home, Assignments, SOPs, Incentives, Profile
+    // Employee: Home, Assessments, SOPs, Incentives, Profile
     employee: {
-      tabs: ['index', 'tasks', 'sops', 'incentives', 'profile'],
-      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
+      tabs: ['index', 'assessments', 'sops', 'incentives', 'profile'],
+      labels: { index: 'Home', assessments: 'Assessments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
     },
     // MD: Home, Analytics, Team, Admin, Profile
     md: {
@@ -196,11 +196,11 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="assessments"
         options={{
-          title: 'Assessments',
+          title: getTabLabel('assessments'),
           tabBarIcon: ({ color, focused }) => (
             <TabIcon emoji={tabIcons.assessments} focused={focused} color={color} />
           ),
-          href: null, // Hidden - accessed from Home dashboard
+          href: isTabVisible('assessments') ? '/assessments' : null,
         }}
       />
       <Tabs.Screen

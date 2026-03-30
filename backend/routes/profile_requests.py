@@ -37,12 +37,12 @@ async def submit_profile_update(req: ProfileUpdateRequest):
             raise HTTPException(status_code=400, detail="Invalid email format - must contain @")
     if "phone" in changes and changes["phone"]:
         cleaned = re.sub(r'[\s-]', '', changes["phone"])
-        if not re.match(r'^\+971\d{9}$', cleaned):
-            raise HTTPException(status_code=400, detail="Phone must be +971 followed by 9 digits")
+        if not re.match(r'^\+\d{7,15}$', cleaned):
+            raise HTTPException(status_code=400, detail="Phone must start with + followed by 7-15 digits")
     if "emergency_phone" in changes and changes["emergency_phone"]:
         cleaned = re.sub(r'[\s-]', '', changes["emergency_phone"])
-        if not re.match(r'^\+971\d{9}$', cleaned):
-            raise HTTPException(status_code=400, detail="Emergency phone must be +971 followed by 9 digits")
+        if not re.match(r'^\+\d{7,15}$', cleaned):
+            raise HTTPException(status_code=400, detail="Emergency phone must start with + followed by 7-15 digits")
     if "name" in changes and changes["name"]:
         if not re.match(r"^[A-Za-z\s.'-]+$", changes["name"]):
             raise HTTPException(status_code=400, detail="Name must contain only letters")
@@ -140,7 +140,7 @@ async def review_profile_update(request_id: str, action: ProfileUpdateAction):
         changes = req.get("changes", {})
         allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "phone", "address",
                          "emergency_contact", "emergency_phone", "nationality", "date_of_birth",
-                         "religion", "mother_tongue", "hobbies"]
+                         "religion", "mother_tongue", "hobbies", "profile_picture"]
         safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
         if safe_changes:
             safe_changes["updated_at"] = datetime.utcnow()

@@ -33,18 +33,36 @@ export default function Profile() {
           Alert.alert('Too Large', 'Please choose an image under 2MB');
           return;
         }
-        const formData = new FormData();
-        formData.append('file', file);
-        setUploading(true);
-        try {
-          const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData);
-          setProfilePic(res.data.profile_picture);
-          Alert.alert('Done', 'Photo updated successfully');
-        } catch (err: any) {
-          Alert.alert('Upload Failed', err?.response?.data?.detail || 'Something went wrong');
-        } finally {
-          setUploading(false);
-        }
+        // Convert to base64 for approval request
+        const reader = new FileReader();
+        reader.onload = async () => {
+          const base64Data = reader.result as string;
+          setUploading(true);
+          try {
+            if (user?.role === 'superadmin') {
+              // SuperAdmin: upload directly
+              const formData = new FormData();
+              formData.append('file', file);
+              const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData);
+              setProfilePic(res.data.profile_picture);
+              Alert.alert('Done', 'Photo updated successfully');
+            } else {
+              // Other users: submit for HR approval
+              await api.post('/profile-update-requests', {
+                employee_id: user?.employee_id,
+                employee_name: user?.name || '',
+                changes: { profile_picture: base64Data }
+              });
+              Alert.alert('Submitted', 'Your profile picture has been submitted for HR approval.');
+            }
+          } catch (err: any) {
+            const detail = err?.response?.data?.detail;
+            Alert.alert('Error', typeof detail === 'string' ? detail : 'Something went wrong');
+          } finally {
+            setUploading(false);
+          }
+        };
+        reader.readAsDataURL(file);
       };
       input.click();
     }
@@ -79,7 +97,7 @@ export default function Profile() {
             </View>
           </TouchableOpacity>
           <Text style={styles.tapHint}>
-            {uploading ? 'Uploading...' : 'Tap to change photo'}
+            {uploading ? 'Uploading...' : (user?.role === 'superadmin' ? 'Tap to change photo' : 'Tap to change (requires HR approval)')}
           </Text>
           <Text style={styles.userName}>{user?.name}</Text>
           <Text style={styles.userEmail}>{user?.email || ''}</Text>
@@ -131,15 +149,16 @@ export default function Profile() {
               </View>
             )}
 
-            <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
+            <TouchableOpacity style={[styles.infoRow, { borderBottomWidth: 0 }]} onPress={() => router.push('/edit-profile')} data-testid="email-tap-to-edit">
               <View style={styles.dotWrap}><View style={styles.dot} /></View>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Email</Text>
                 <Text style={[styles.infoValue, !user?.email && styles.infoPlaceholder]}>
-                  {user?.email || 'Add your email'}
+                  {user?.email || 'Tap to add your email'}
                 </Text>
               </View>
-            </View>
+              {!user?.email && <Text style={{ fontSize: 16, color: Colors.primary }}>{'>'}</Text>}
+            </TouchableOpacity>
           </View>
         </View>
 

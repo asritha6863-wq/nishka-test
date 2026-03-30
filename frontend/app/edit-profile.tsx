@@ -1,30 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView, Alert, Modal, FlatList } from 'react-native';
+import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView, Alert, Modal, FlatList, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { BackButton } from '../components/BackButton';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
-const NATIONALITIES = [
-  'Afghan','Albanian','Algerian','American','Argentinian','Australian','Bahraini','Bangladeshi','Belgian','Brazilian',
-  'British','Canadian','Chinese','Colombian','Dutch','Egyptian','Emirati','Ethiopian','Filipino','French',
-  'German','Ghanaian','Greek','Indian','Indonesian','Iranian','Iraqi','Irish','Italian','Japanese',
-  'Jordanian','Kenyan','Korean','Kuwaiti','Lebanese','Malaysian','Mexican','Moroccan','Nepalese','New Zealander',
-  'Nigerian','Norwegian','Omani','Pakistani','Palestinian','Peruvian','Polish','Portuguese','Qatari','Romanian',
-  'Russian','Saudi','Singaporean','Somali','South African','Spanish','Sri Lankan','Sudanese','Swedish','Swiss',
-  'Syrian','Thai','Tunisian','Turkish','Ugandan','Ukrainian','Vietnamese','Yemeni','Zimbabwean',
-];
-
-const RELIGIONS = [
-  'Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say',
-];
-
-const LANGUAGES = [
-  'Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi',
-  'Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese',
-  'Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other',
-];
+// Fallbacks only used if masters API fails
+const FALLBACK_NATIONALITIES = ['Emirati','Indian','Filipino','Pakistani','Bangladeshi','Other'];
+const FALLBACK_RELIGIONS = ['Islam','Christianity','Hinduism','Buddhism','Other','Prefer not to say'];
+const FALLBACK_LANGUAGES = ['Arabic','Hindi','Malayalam','English','Tagalog','Urdu','Other'];
+const FALLBACK_HOBBIES = ['Reading','Sports','Music','Travel','Cooking','Photography','Fitness'];
 
 const COUNTRY_CODES = [
   {code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},
@@ -34,8 +20,6 @@ const COUNTRY_CODES = [
   {code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},
   {code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11},
 ];
-
-const EMPLOYMENT_TYPES = ['Full-time','Part-time','Contract','Temporary','Intern'];
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -125,6 +109,58 @@ function SearchableDropdown({ title, data, value, onChange, onClose }: { title: 
   );
 }
 
+function MultiSelectDropdown({ title, data, value, onChange, onClose }: { title: string; data: string[]; value: string; onChange: (v: string) => void; onClose: () => void }) {
+  const [search, setSearch] = useState('');
+  const selected = useMemo(() => value ? value.split(',').map(s => s.trim()).filter(Boolean) : [], [value]);
+  const filtered = useMemo(() => {
+    if (!search) return data;
+    return data.filter(item => item.toLowerCase().includes(search.toLowerCase()));
+  }, [search, data]);
+
+  const toggleItem = (item: string) => {
+    let newList: string[];
+    if (selected.includes(item)) {
+      newList = selected.filter(s => s !== item);
+    } else {
+      newList = [...selected, item];
+    }
+    onChange(newList.join(', '));
+  };
+
+  return (
+    <View style={dropS.modal}>
+      <View style={dropS.header}>
+        <Text style={dropS.title}>{title}</Text>
+        <TouchableOpacity onPress={onClose}><Text style={calS.closeBtn}>Done ({selected.length})</Text></TouchableOpacity>
+      </View>
+      {selected.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+          {selected.map(item => (
+            <TouchableOpacity key={item} onPress={() => toggleItem(item)} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.primaryLight, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5 }}>
+              <Text style={{ fontSize: 13, color: Colors.primaryDark, marginRight: 4 }}>{item}</Text>
+              <Text style={{ fontSize: 14, color: Colors.primary, fontWeight: '700' }}>x</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      <TextInput style={dropS.search} value={search} onChangeText={setSearch} placeholder={`Search ${title.toLowerCase()}...`} placeholderTextColor={Colors.textDisabled} />
+      <FlatList
+        data={filtered}
+        keyExtractor={item => item}
+        style={dropS.list}
+        renderItem={({ item }) => {
+          const isSelected = selected.includes(item);
+          return (
+            <TouchableOpacity style={[dropS.item, isSelected && dropS.itemActive]} onPress={() => toggleItem(item)}>
+              <Text style={[dropS.itemText, isSelected && dropS.itemTextActive]}>{isSelected ? '\u2713 ' : ''}{item}</Text>
+            </TouchableOpacity>
+          );
+        }}
+      />
+    </View>
+  );
+}
+
 function parseDateStr(s: string): { day: number; month: number; year: number } | null {
   const parts = s.split('/');
   if (parts.length === 3) return { day: parseInt(parts[0]), month: parseInt(parts[1]), year: parseInt(parts[2]) };
@@ -171,6 +207,29 @@ export default function EditProfile() {
   const [pendingRequest, setPendingRequest] = useState<any>(null);
   const [successMsg, setSuccessMsg] = useState('');
   const [activeModal, setActiveModal] = useState<string>('');
+
+  // Master settings from backend
+  const [masterNationalities, setMasterNationalities] = useState<string[]>(FALLBACK_NATIONALITIES);
+  const [masterReligions, setMasterReligions] = useState<string[]>(FALLBACK_RELIGIONS);
+  const [masterLanguages, setMasterLanguages] = useState<string[]>(FALLBACK_LANGUAGES);
+  const [masterHobbies, setMasterHobbies] = useState<string[]>(FALLBACK_HOBBIES);
+
+  // Fetch master settings from backend
+  useEffect(() => {
+    const fetchMasters = async () => {
+      try {
+        const res = await api.get('/masters');
+        const data = res.data;
+        if (data.nationality?.length) setMasterNationalities(data.nationality.map((i: any) => i.value));
+        if (data.religion?.length) setMasterReligions(data.religion.map((i: any) => i.value));
+        if (data.mother_tongue?.length) setMasterLanguages(data.mother_tongue.map((i: any) => i.value));
+        if (data.hobbies?.length) setMasterHobbies(data.hobbies.map((i: any) => i.value));
+      } catch (e) {
+        console.log('Failed to load masters, using fallbacks');
+      }
+    };
+    fetchMasters();
+  }, []);
 
   useEffect(() => {
     const init: Record<string, string> = {};
@@ -341,10 +400,7 @@ export default function EditProfile() {
           <DropdownField label="Mother Tongue" value={fields.mother_tongue || ''} onPress={() => setActiveModal('mother_tongue')} />
           <DropdownField label="Date of Birth" value={fields.date_of_birth || ''} onPress={() => setActiveModal('calendar')} icon="*" />
 
-          <View style={s.fieldWrap}>
-            <Text style={s.label}>Hobbies</Text>
-            <TextInput style={[s.input, s.multiline]} value={fields.hobbies || ''} onChangeText={t => updateField('hobbies', t)} placeholder="e.g. Reading, Football, Cooking" placeholderTextColor={Colors.textDisabled} multiline />
-          </View>
+          <DropdownField label="Hobbies" value={fields.hobbies || ''} onPress={() => setActiveModal('hobbies')} />
 
           <Text style={[s.sectionLabel, { marginTop: 20 }]}>Documents</Text>
 
@@ -406,19 +462,25 @@ export default function EditProfile() {
 
       <Modal visible={activeModal === 'nationality'} transparent animationType="slide">
         <View style={s.modalOverlay}>
-          <SearchableDropdown title="Nationality" data={NATIONALITIES} value={fields.nationality || ''} onChange={v => updateField('nationality', v)} onClose={() => setActiveModal('')} />
+          <SearchableDropdown title="Nationality" data={masterNationalities} value={fields.nationality || ''} onChange={v => updateField('nationality', v)} onClose={() => setActiveModal('')} />
         </View>
       </Modal>
 
       <Modal visible={activeModal === 'religion'} transparent animationType="slide">
         <View style={s.modalOverlay}>
-          <SearchableDropdown title="Religion" data={RELIGIONS} value={fields.religion || ''} onChange={v => updateField('religion', v)} onClose={() => setActiveModal('')} />
+          <SearchableDropdown title="Religion" data={masterReligions} value={fields.religion || ''} onChange={v => updateField('religion', v)} onClose={() => setActiveModal('')} />
         </View>
       </Modal>
 
       <Modal visible={activeModal === 'mother_tongue'} transparent animationType="slide">
         <View style={s.modalOverlay}>
-          <SearchableDropdown title="Mother Tongue" data={LANGUAGES} value={fields.mother_tongue || ''} onChange={v => updateField('mother_tongue', v)} onClose={() => setActiveModal('')} />
+          <SearchableDropdown title="Mother Tongue" data={masterLanguages} value={fields.mother_tongue || ''} onChange={v => updateField('mother_tongue', v)} onClose={() => setActiveModal('')} />
+        </View>
+      </Modal>
+
+      <Modal visible={activeModal === 'hobbies'} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <MultiSelectDropdown title="Hobbies" data={masterHobbies} value={fields.hobbies || ''} onChange={v => updateField('hobbies', v)} onClose={() => setActiveModal('')} />
         </View>
       </Modal>
     </SafeAreaView>

@@ -10,7 +10,7 @@ import logging
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import verify_permission
-from helpers.notifications import create_notification
+from helpers.notifications import create_notification, create_bulk_notifications
 
 router = APIRouter(prefix="/api", tags=["Forms"])
 
