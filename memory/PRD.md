@@ -367,6 +367,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - **Admin Portal Detail View**: Added UAE Address, Home Country Address, Insurance, Company Assets, Marital Status, Alternate Phone, Bank Branch, SWIFT Code, WPS Person ID sections.
     - **Data Sync**: All fields saved from mobile app or admin portal are now visible in both interfaces.
 
+27. **Branches & Departments Consolidated into Masters** - Completed March 2026
+    - **Masters Schema Extended**: Added `branch` and `department` as master types with optional `metadata` field for rich data (branch: location, manager_id, director_id; department: hod_id, is_active, created_by).
+    - **Migration**: Existing data from separate `branches` and `departments` collections migrated to `masters` collection via `/api/masters/migrate` endpoint.
+    - **Backward-Compatible APIs**: `/api/branches` and `/api/departments` rewritten to read/write from `masters` collection — all existing code (forms, users, incentives, reports) continues to work unchanged.
+    - **Admin Portal Master Settings**: Branches and Departments now appear as the first two tabs in Master Settings page with full CRUD (Add/Edit/Delete branches with location, manager, director; Add/Edit/Deactivate departments with HOD assignment).
+    - **Sidebar Cleanup**: Removed standalone "Branches" and "Departments" nav items — consolidated under "Master Settings".
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
