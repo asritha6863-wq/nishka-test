@@ -351,6 +351,22 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - `review-form.tsx` and `fill-form.tsx`: Back button now uses `router.replace('/(tabs)/assessments')` instead of `router.back()` for consistent, predictable navigation.
     - All post-action redirects (submit success, already reviewed, already approved) use `router.replace` to avoid stale navigation stack.
 
+24. **Login Placeholder Cleaned** - Completed March 2026
+    - Removed "3-4 digits" hint from login input placeholder. Shows "Your ID" on mobile and "Enter your Employee ID" on admin portal.
+    - Backend still enforces 3-4 digit validation silently (except superadmin).
+
+25. **Manager Team Visibility Fix** - Completed March 2026
+    - Manager 065 was seeing directors and COO in team list.
+    - Fixed `/api/users/my-team/{id}`: Managers now only see same-branch employees (excluding senior roles: director, cluster_director, zonal_director, coo, chairman, hr, superadmin) + their direct reports (`manager_id` or `reviewer_1` pointing to them).
+
+26. **Frontend/Backend Employee Fields Sync** - Completed March 2026
+    - **Backend Model Updated**: Added `uae_address` (dict), `home_address` (dict), `mobile_country_code`, `alternate_country_code`, `emergency_country_code`, `hobbies` fields to `EmployeeCreateFull` model.
+    - **Mobile App Dropdowns from Masters**: Nationality, Designation, Visa Type, Employment Type, Payment Mode, Blood Group, Religion dropdowns now load dynamically from `/api/masters` instead of hardcoded arrays.
+    - **Admin Portal Edit Employee**: Added 20+ missing fields: Personal Email, Alternate Phone, Marital Status, UAE Address (structured: house_no/building/street/area/emirate/postal_code/landmark), Home Country Address, Food Allowance, Phone Allowance, Bank Branch, SWIFT Code, WPS Person ID, Insurance (medical number/provider/expiry/coverage), Company Assets (laptop/phone IMEI/locker/uniform/access card).
+    - **Admin Portal Create Employee**: Added Personal Email, Alternate Phone, Marital Status, UAE Address, Bank Branch, SWIFT Code, WPS Person ID, Insurance, Company Assets sections. Designation changed from text input to dropdown from masters.
+    - **Admin Portal Detail View**: Added UAE Address, Home Country Address, Insurance, Company Assets, Marital Status, Alternate Phone, Bank Branch, SWIFT Code, WPS Person ID sections.
+    - **Data Sync**: All fields saved from mobile app or admin portal are now visible in both interfaces.
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
