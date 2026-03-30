@@ -7,10 +7,10 @@ import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
 // Fallbacks only used if masters API fails
-const FALLBACK_NATIONALITIES = ['Emirati','Indian','Filipino','Pakistani','Bangladeshi','Other'];
-const FALLBACK_RELIGIONS = ['Islam','Christianity','Hinduism','Buddhism','Other','Prefer not to say'];
-const FALLBACK_LANGUAGES = ['Arabic','Hindi','Malayalam','English','Tagalog','Urdu','Other'];
-const FALLBACK_HOBBIES = ['Reading','Sports','Music','Travel','Cooking','Photography','Fitness'];
+const FALLBACK_NATIONALITIES = ['EMIRATI','INDIAN','FILIPINO','PAKISTANI','BANGLADESHI','OTHER'];
+const FALLBACK_RELIGIONS = ['ISLAM','CHRISTIANITY','HINDUISM','BUDDHISM','OTHER','PREFER NOT TO SAY'];
+const FALLBACK_LANGUAGES = ['ARABIC','HINDI','MALAYALAM','ENGLISH','TAGALOG','URDU','OTHER'];
+const FALLBACK_HOBBIES = ['READING','SPORTS','MUSIC','TRAVEL','COOKING','PHOTOGRAPHY','FITNESS'];
 
 const COUNTRY_CODES = [
   {code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},
@@ -311,7 +311,9 @@ export default function EditProfile() {
   };
 
   const updateField = (key: string, val: string) => {
-    setFields(prev => ({ ...prev, [key]: val }));
+    // Email: force lowercase. Everything else: force UPPERCASE
+    const normalized = key === 'email' ? val.toLowerCase() : val.toUpperCase();
+    setFields(prev => ({ ...prev, [key]: normalized }));
     setErrors(prev => { const n = { ...prev }; delete n[key]; return n; });
   };
 
@@ -382,7 +384,6 @@ export default function EditProfile() {
           <View style={s.fieldWrap}>
             <Text style={s.label}>Email</Text>
             <TextInput style={[s.input, errors.email && s.inputError]} value={fields.email || ''} onChangeText={t => updateField('email', t)} placeholder="your.email@example.com" placeholderTextColor={Colors.textDisabled} keyboardType="email-address" autoCapitalize="none" />
-            {(fields.email || '').length > 0 && !(fields.email || '').includes('@') && <Text style={s.hintText}>Email must contain @</Text>}
             {errors.email && <Text style={s.errorText}>{errors.email}</Text>}
           </View>
 
@@ -390,7 +391,7 @@ export default function EditProfile() {
           
           <View style={s.fieldWrap}>
             <Text style={s.label}>Address</Text>
-            <TextInput style={[s.input, s.multiline]} value={fields.address || ''} onChangeText={t => updateField('address', t)} placeholder="Your current address" placeholderTextColor={Colors.textDisabled} multiline />
+            <TextInput style={[s.input, s.multiline]} value={fields.address || ''} onChangeText={t => updateField('address', t)} placeholder="Your current address" placeholderTextColor={Colors.textDisabled} multiline autoCapitalize="characters" />
           </View>
 
           <Text style={[s.sectionLabel, { marginTop: 20 }]}>Personal Details</Text>
@@ -406,14 +407,14 @@ export default function EditProfile() {
 
           <View style={s.fieldWrap}>
             <Text style={s.label}>Passport Number</Text>
-            <TextInput style={s.input} value={fields.passport_number || ''} onChangeText={t => updateField('passport_number', t)} placeholder="Passport Number" placeholderTextColor={Colors.textDisabled} />
+            <TextInput style={s.input} value={fields.passport_number || ''} onChangeText={t => updateField('passport_number', t)} placeholder="Passport Number" placeholderTextColor={Colors.textDisabled} autoCapitalize="characters" />
           </View>
           <DropdownField label="Passport Issue Date" value={fields.passport_issue_date || ''} onPress={() => setActiveModal('passport_issue_date')} icon="*" />
           <DropdownField label="Passport Expiry" value={fields.passport_expiry || ''} onPress={() => setActiveModal('passport_expiry')} icon="*" />
 
           <View style={s.fieldWrap}>
             <Text style={s.label}>Visa Number</Text>
-            <TextInput style={s.input} value={fields.visa_number || ''} onChangeText={t => updateField('visa_number', t)} placeholder="Visa Number" placeholderTextColor={Colors.textDisabled} />
+            <TextInput style={s.input} value={fields.visa_number || ''} onChangeText={t => updateField('visa_number', t)} placeholder="Visa Number" placeholderTextColor={Colors.textDisabled} autoCapitalize="characters" />
           </View>
           <DropdownField label="Visa Issue Date" value={fields.visa_issue_date || ''} onPress={() => setActiveModal('visa_issue_date')} icon="*" />
           <DropdownField label="Visa Expiry" value={fields.visa_expiry || ''} onPress={() => setActiveModal('visa_expiry')} icon="*" />
@@ -492,7 +493,7 @@ function AlphaField({ label, value, error, onChange }: { label: string; value: s
   return (
     <View style={s.fieldWrap}>
       <Text style={s.label}>{label}</Text>
-      <TextInput style={[s.input, error && s.inputError]} value={value || ''} onChangeText={t => onChange(t.replace(/[^A-Za-z\s.'-]/g, ''))} placeholder={label} placeholderTextColor={Colors.textDisabled} />
+      <TextInput style={[s.input, error && s.inputError]} value={value || ''} onChangeText={t => onChange(t.replace(/[^A-Za-z\s.'-]/g, ''))} placeholder={label} placeholderTextColor={Colors.textDisabled} autoCapitalize="characters" />
       {error && <Text style={s.errorText}>{error}</Text>}
     </View>
   );

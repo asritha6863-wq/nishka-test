@@ -788,6 +788,18 @@ async def update_employee_full(employee_id: str, update_data: dict):
     update_data.pop("password", None)
     update_data.pop("_id", None)
     
+    # Enforce UPPERCASE for all text fields except email (lowercase)
+    TEXT_FIELDS_UPPER = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
+                         "mother_tongue", "blood_group", "address", "passport_name", "designation",
+                         "department", "emergency_contact"}
+    for field in TEXT_FIELDS_UPPER:
+        if field in update_data and isinstance(update_data[field], str):
+            update_data[field] = update_data[field].strip().upper()
+    if "email" in update_data and isinstance(update_data["email"], str):
+        update_data["email"] = update_data["email"].strip().lower()
+    if "hobbies" in update_data and isinstance(update_data["hobbies"], list):
+        update_data["hobbies"] = [h.strip().upper() for h in update_data["hobbies"] if isinstance(h, str)]
+    
     # Recalculate name if name parts are updated
     if any(k in update_data for k in ["first_name", "middle_name", "last_name"]):
         first = update_data.get("first_name", existing.get("first_name", ""))

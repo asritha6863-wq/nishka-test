@@ -60,13 +60,15 @@ async def create_master_item(item: MasterItemCreate):
     """Add a new master item"""
     if item.master_type not in MASTER_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid master type. Valid types: {', '.join(MASTER_TYPES)}")
-    existing = await db.masters.find_one({"master_type": item.master_type, "value": {"$regex": f"^{item.value}$", "$options": "i"}})
+    # Always store in UPPERCASE
+    upper_value = item.value.strip().upper()
+    existing = await db.masters.find_one({"master_type": item.master_type, "value": upper_value})
     if existing:
-        raise HTTPException(status_code=400, detail=f"'{item.value}' already exists in {item.master_type}")
+        raise HTTPException(status_code=400, detail=f"'{upper_value}' already exists in {item.master_type}")
     doc = {
         "item_id": str(uuid.uuid4()),
         "master_type": item.master_type,
-        "value": item.value.strip(),
+        "value": upper_value,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.masters.insert_one(doc)
@@ -80,7 +82,7 @@ async def update_master_item(item_id: str, update: MasterItemUpdate):
     existing = await db.masters.find_one({"item_id": item_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Master item not found")
-    await db.masters.update_one({"item_id": item_id}, {"$set": {"value": update.value.strip()}})
+    await db.masters.update_one({"item_id": item_id}, {"$set": {"value": update.value.strip().upper()}})
     return {"success": True, "message": "Master item updated"}
 
 

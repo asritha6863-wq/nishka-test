@@ -32,6 +32,19 @@ async def submit_profile_update(req: ProfileUpdateRequest):
     # Server-side validation
     import re
     changes = req.changes
+    
+    # Enforce UPPERCASE for all text fields except email (lowercase) and profile_picture (base64)
+    TEXT_FIELDS_TO_UPPER = {'name', 'emergency_contact', 'nationality', 'religion', 'mother_tongue', 
+                           'blood_group', 'address', 'passport_name', 'designation', 'department'}
+    for field in TEXT_FIELDS_TO_UPPER:
+        if field in changes and isinstance(changes[field], str):
+            changes[field] = changes[field].strip().upper()
+    if 'email' in changes and isinstance(changes['email'], str):
+        changes['email'] = changes['email'].strip().lower()
+    # Hobbies array - uppercase each item
+    if 'hobbies' in changes and isinstance(changes['hobbies'], list):
+        changes['hobbies'] = [h.strip().upper() for h in changes['hobbies'] if isinstance(h, str)]
+    
     if "email" in changes and changes["email"]:
         if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', changes["email"]):
             raise HTTPException(status_code=400, detail="Invalid email format - must contain @")

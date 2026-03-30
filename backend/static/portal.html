@@ -4542,8 +4542,9 @@ function renderMasterContent() {
 async function addMasterItem() {
   const inp = document.getElementById('master-new-value');
   if(!inp || !inp.value.trim()) return alert('Please enter a value');
+  const val = inp.value.trim().toUpperCase();
   try {
-    const res = await fetch(API+'/masters', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({master_type:_activeMasterTab, value:inp.value.trim()}) });
+    const res = await fetch(API+'/masters', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({master_type:_activeMasterTab, value:val}) });
     const data = await res.json();
     if(!res.ok) return alert(data.detail || 'Failed to add');
     if(!_masterData[_activeMasterTab]) _masterData[_activeMasterTab] = [];
@@ -4557,11 +4558,12 @@ async function addMasterItem() {
 async function saveMasterItem(itemId) {
   const inp = document.getElementById('master-val-'+itemId);
   if(!inp || !inp.value.trim()) return alert('Value cannot be empty');
+  const val = inp.value.trim().toUpperCase();
   try {
-    const res = await fetch(API+'/masters/'+itemId, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({value:inp.value.trim()}) });
+    const res = await fetch(API+'/masters/'+itemId, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({value:val}) });
     if(!res.ok) { const d = await res.json(); return alert(d.detail || 'Failed to save'); }
     const item = (_masterData[_activeMasterTab]||[]).find(i => i.item_id === itemId);
-    if(item) item.value = inp.value.trim();
+    if(item) item.value = val;
     renderMasterContent();
   } catch(e) { alert('Error saving item'); }
 }
