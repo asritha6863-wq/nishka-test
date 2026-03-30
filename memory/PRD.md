@@ -253,6 +253,20 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - CalendarPicker component now supports `label`, `startYear`, `futureYears` props for document dates
     - International phone validation: validates digit count per country code
 
+41. **Master Settings Page** - Completed March 2026
+    - New admin portal page under **Masters → Master Settings** for managing ALL dropdown options
+    - 13 master categories: Employment Type, Designation, Grade, Section, Religion, Mother Tongue, Nationality, Blood Group, Employment Category, Payroll Group, Visa Type, Payment Mode, Hobbies
+    - CRUD operations: Add new values, inline edit (Save), delete (X) for each item
+    - Seeded 160+ default values across all categories
+    - Edit Employee form now loads dropdowns dynamically from masters API (no more hardcoded lists)
+    - Dynamic dropdowns: Designation, Nationality, Religion, Mother Tongue, Employment Type, Blood Group, Grade, Visa Type, Payment Mode
+    - Backend: `/app/backend/routes/masters.py` with `GET /api/masters`, `POST /api/masters`, `PUT /api/masters/{id}`, `DELETE /api/masters/{id}`, `POST /api/masters/seed`
+
+42. **Bug Fixes (March 2026)**
+    - Fixed 6-digit year bug in date fields: `to_iso()` function now validates years 1900-2100 and handles DD/MM/YYYY, YYYY-MM-DD, DD-MM-YYYY formats
+    - Fixed "Pending Review" blocking re-edits: Added "Cancel Request & Re-edit" button with `DELETE /api/profile-update-requests/{id}` endpoint
+    - Fixed PhoneField unlimited digits: Now enforces maxLength per country code
+
 ## Key API Endpoints
 - `GET /api/sales/branch-drilldown/{branch_id}` - Employee sales for a branch
 - `GET /api/sales/total-retail` - Total retail with store breakdown
