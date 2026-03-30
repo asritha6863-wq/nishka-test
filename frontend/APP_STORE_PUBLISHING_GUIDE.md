@@ -158,7 +158,7 @@ Save to `frontend/assets/images/`:
 
 Your production backend URL is already configured:
 ```
-EXPO_PUBLIC_BACKEND_URL=https://emp-dashboard-19.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://nishka-hr-suite.preview.emergentagent.com
 ```
 
 **Important**: Once you deploy the backend to production, update this URL in:

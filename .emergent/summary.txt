@@ -1,13 +1,13 @@
-<analysis>original_problem_statement: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, custom ticket routing, specific employee-level admin controls, and dynamic master settings for system-wide dropdowns.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, custom ticket routing, specific employee-level admin controls, and dynamic master settings for system-wide dropdowns.
 
 **User's preferred language**: English
 (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Settings, strict role/branch-based form publishing, employee profile management with HR-approval workflows, and dynamic branch assignments.
+A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Settings (synchronized and enforced in UPPERCASE), strict role/branch-based form publishing, complex approval hierarchies with branch-management fallbacks, and director-level branch isolation for team visibility.
 
 **Last working item**: 
-    - Last item agent was working: Fixing 6 user-reported frontend and backend issues including (1) employees unable to view assigned forms, (2) form publish failures due to missing notification imports, (3) disconnected UI dropdowns for profile data, (4) missing Hobbies multi-select, (5) unable to tap email in profile, and (6) missing HR approval workflow for profile picture uploads.
+    - Last item agent was working: Implementing branch-based team visibility and new Director roles (Cluster Director, Zonal Director). Modified backend team endpoints so directors only see employees within their explicitly . Updated admin portal to include multi-select branches for directors.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
     - Which testing method agent to use?: NA (already verified via )
@@ -29,15 +29,16 @@ None active.
   - 🟢 P3: Reports & Analytics Dashboard.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
   - 🟢 P3: Fix UAE Timezone Display.
-  - ⚪ P4: Refactoring  (Split the massive 4,500+ line monolith into modular files).
+  - ⚪ P4: Refactoring  (Split the massive 4,600+ line monolith into modular files).
 
 **Completed work in this session**
-- Fixed missing  import in  that was crashing form publishing (DONE)
-- Connected Religion, Nationality, Mother Tongue, and Hobbies to backend  in  (DONE)
-- Converted the Hobbies field from text input to a dynamic Multi-select dropdown in  (DONE)
-- Integrated profile picture upload into the standard HR approval workflow ( and ) (DONE)
-- Fixed bug preventing employees from seeing forms by unhiding the Assessments tab () (DONE)
-- Made the Email row tappable to redirect to edit profile in  (DONE)
+- Form submission branch management approval chain fallback ( →  →  → branch manager) (DONE)
+- Cleared out inconsistent  database and re-seeded with 255 UPPERCASE values (DONE)
+- Enforced strict UPPERCASE on all profile text fields and LOWERCASE on emails across frontend and backend (DONE)
+- Converted all frontend and admin portal date displays to  format (DONE)
+- Unblocked profile picture uploads so they no longer fail if a user has a pending text-based profile change request (DONE)
+- Added new CLUSTER DIRECTOR and ZONAL DIRECTOR roles to RBAC, forms, and UI (DONE)
+- Configured backend team endpoints so directors only see employees from their  instead of the whole company (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -46,54 +47,60 @@ None.
   - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
   - Recurrence count: 10+
   - Status: RESOLVED (Mitigated by process. You MUST run expo: ERROR (not running)
-expo: started after modifying frontend code, otherwise your UI changes will not reflect).
+expo: ERROR (abnormal termination) after modifying frontend code, otherwise your UI changes will not reflect).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Strict Form Workflow**: Forms must traverse specific states ( →  →  → ). 
-- **Profile Change Workflow**: Changes to user profiles (email, phone, profile picture) do not reflect immediately. They route to  and require HR/Admin approval first.
-- **Dynamic Masters**: Core categorical data (hobbies, religions, employment types) are retrieved dynamically from the  route rather than hardcoded in the frontend.
+- **Strict Uppercase Rule**: Every text field input related to users or masters (except email) is intercepted and converted to UPPERCASE on the backend.
+- **Date Formatting**: The database stores dates in ISO . Frontend and  formatters explicitly map this to  for UI display.
+- **Branch-isolated Visibility**: Endpoints like  check a director's  array to return isolated employee lists.
 
 **key DB schema**
+  - : ,  (Array for directors), , 
+  - , , 
   - : , 
-  - : , ,  (now supports ), 
-  - : , , 
-  - : , , 
+  - : , ,  (all strictly UPPERCASE)
+  - : Stores JSON mapping of role capabilities.
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
-- : Restructured to dynamically fetch options from the masters API and added multi-select logic for hobbies.
-- : Updated to route profile picture changes to the HR approval system instead of immediately overwriting.
-- : Removed the  block from the assessments tab, restoring visibility for employees.
-- : Added  as a supported field and removed incompatible phone regex checking for base64 images.
-- : Corrected missing notification helper import.
+- : Handles uppercase coercion,  director filtering endpoint.
+- : Huge HTML monolith. Updated with Assigned Branches multiselect for directors and DD/MM/YYYY date functions.
+- : Enforces uppercase keyboard text entry, handles new  conversion logic.
+- : Adjusted to fetch strictly from  to enforce visibility limits.
+- : Separated picture uploads so they bypass pending text updates.
+- : Updated logic to include branch manager/director fallbacks for approval chains.
 
 **Areas that need refactoring**: 
-- : Massive 4,500+ line monolith file that drastically needs splitting into modular files.
+- : Massive 4,600+ line monolith file that drastically needs splitting into modular files.
 
 **key api endpoints**
+- : Fetch branch-filtered colleagues/subordinates.
+- : Retrieves dynamic form approval targets depending on branch config.
 - : Fetch dropdown configurations.
-- : Submit a profile modification for HR approval.
-- : Publish an approved form and notify assigned users.
+- : Upload avatar (returns data URI).
 
 **Critical Info for New Agent** 
-- **Expo Hot-Reloading**: If you edit  files in  and the UI doesn't update, explicitly run expo: stopped
+- **Expo Hot-Reloading**: If you edit  files in  and the UI doesn't update, explicitly run expo: ERROR (not running)
 expo: started.
-- **Profile Picture Handling**: Profile pictures are submitted via base64. Ensure regex validation designed for text inputs (like UAE phone numbers) isn't accidentally applied to the image data payload. 
+- **Text Case Enforcement**: Make sure you don't introduce lowercase form fields (except for email) or save lowercase string enums in MongoDB, as this breaks the UI matching for dropdowns. 
+- **Date Format Rule**: Stick to UAE standard  on all UI surfaces.
 
 **documents and test reports created in this job** 
-  - /app/test_reports/iteration_74.json
+  - /app/test_reports/iteration_75.json
+  - /app/test_reports/iteration_76.json
+  - /app/test_reports/iteration_77.json
   - /app/memory/PRD.md
-  - /app/memory/test_credentials.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Please use ask_human tool and confirm your plan now. (Completed)
-2. **User**: Provided screenshots and outlined 6 frontend/backend issues (Forms invisible to employees, forms failing to publish, missing hobbies dropdown, email non-editable, profile picture missing HR approval, front-end dropdowns not connected to backend masters). (Completed)
-3. **User**: Confirmed plan with YES. (Completed)
+1. **User**: Reported that employee 014 form submissions didn't route to branch assignees. (Completed)
+2. **User**: Pointed out live-typing email  validation annoyance, requested all text fields be UPPERCASE, and asked to sync frontend dropdowns to the backend masters table. (Completed)
+3. **User**: Flagged one specific user (054) having mixed casing, noted passport expiry uses YYYY-MM-DD instead of DD/MM/YYYY, and highlighted profile pictures couldn't be updated. (Completed)
+4. **User**: Confirmed YES/NO answers to agent's plan regarding Director view scope. Instructed that directors only view branch employees. Demanded new roles (Cluster Director, Zonal Director) and admin assignment UI. (Completed)
 
 **Project Health Check:**
 - Broken: None
@@ -103,17 +110,17 @@ expo: started.
 	 •	OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES ( confirms 6/6 bugs fixed successfully)
+  - Testing agent used after significant changes: YES (, , )
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: 
+  - Test files created: , , 
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Chairman:  / 
-- COO:  / 
+- Director (Store):  / 
 - HR:  / 
 - Standard Employee:  /  or  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully addressed and rigorously tested all requested frontend UI connection tasks and backend flow bugs.</analysis>
+- Nothing. The agent successfully addressed and tested all workflow blockages, casing rules, format consistencies, and visibility hierarchies.</analysis>
