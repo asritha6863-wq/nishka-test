@@ -249,10 +249,8 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'forms\')">Form Management</div>';
     html += '<div class="nav-item" onclick="toggleMenu(\'masters\')">Masters <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-masters">';
-    html += '<div class="sub-item" onclick="navigate(\'branches\')">Branches</div>';
-    html += '<div class="sub-item" onclick="navigate(\'departments\')">Departments</div>';
-    html += '<div class="sub-item" onclick="navigate(\'categories\')">Categories</div>';
     html += '<div class="sub-item" onclick="navigate(\'master-settings\')">Master Settings</div>';
+    html += '<div class="sub-item" onclick="navigate(\'categories\')">Categories</div>';
     html += '</div>';
     html += '<div class="nav-item" onclick="toggleMenu(\'integration\')">External Integration <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-integration">';
@@ -455,8 +453,8 @@ async function renderPage(page) {
     case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); break;
     case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
     case 'users': await renderUsers(c); break;
-    case 'branches': await renderBranches(c); break;
-    case 'departments': await renderDepartments(c); break;
+    case 'branches': _activeMasterTab='branch'; await renderMasterSettings(c); break;
+    case 'departments': _activeMasterTab='department'; await renderMasterSettings(c); break;
     case 'categories': c.innerHTML = categoriesPage(); break;
     case 'master-settings': await renderMasterSettings(c); break;
     case 'api-config': c.innerHTML = apiConfigPage(); break;
@@ -4640,6 +4638,8 @@ async function _profReject(requestId) {
 
 // ========== MASTER SETTINGS ==========
 const MASTER_LABELS = {
+  branch: 'Branches',
+  department: 'Departments',
   employment_type: 'Employment Type',
   designation: 'Designation',
   grade: 'Grade',
@@ -4655,14 +4655,16 @@ const MASTER_LABELS = {
   hobbies: 'Hobbies',
 };
 
+const RICH_MASTER_TYPES = ['branch', 'department'];
 let _masterData = {};
-let _activeMasterTab = 'employment_type';
+let _activeMasterTab = 'branch';
 
 async function renderMasterSettings(c) {
-  c.innerHTML = '<div style="padding:24px"><h2 style="color:#C04365;margin-bottom:20px">Master Settings</h2><p style="color:#666;margin-bottom:20px">Manage dropdown options used across the system. Add, edit, or delete values for each category.</p><div id="master-content"><div style="text-align:center;padding:40px"><span style="color:#C04365">Loading...</span></div></div></div>';
+  c.innerHTML = '<div style="padding:24px"><h2 style="color:#C04365;margin-bottom:20px">Master Settings</h2><p style="color:#666;margin-bottom:20px">Manage all system configuration from one place. Branches, Departments, and dropdown options used across the system.</p><div id="master-content"><div style="text-align:center;padding:40px"><span style="color:#C04365">Loading...</span></div></div></div>';
   try {
-    const res = await fetch(API+'/masters');
-    _masterData = await res.json();
+    const [masRes, usrRes] = await Promise.all([fetch(API+'/masters'), fetch(API+'/users')]);
+    _masterData = await masRes.json();
+    window._masterUsers = await usrRes.json();
   } catch(e) { _masterData = {}; }
   renderMasterContent();
 }
@@ -4675,21 +4677,268 @@ function renderMasterContent() {
   for(const [key, label] of Object.entries(MASTER_LABELS)) {
     const count = (_masterData[key] || []).length;
     const isActive = _activeMasterTab === key;
-    html += '<div onclick="_activeMasterTab=\''+key+'\';renderMasterContent()" style="cursor:pointer;padding:8px 14px;border-radius:20px;font-size:13px;font-weight:600;border:1.5px solid '+(isActive?'#C04365':'#E0C4CB')+';background:'+(isActive?'#C04365':'#fff')+';color:'+(isActive?'#fff':'#666')+';transition:all 0.15s">'+label+' ('+count+')</div>';
+    const isRich = RICH_MASTER_TYPES.includes(key);
+    html += '<div onclick="_activeMasterTab=\''+key+'\';renderMasterContent()" style="cursor:pointer;padding:8px 14px;border-radius:20px;font-size:13px;font-weight:600;border:1.5px solid '+(isActive?'#C04365':'#E0C4CB')+';background:'+(isActive?'#C04365':'#fff')+';color:'+(isActive?'#fff':'#666')+';transition:all 0.15s'+(isRich?';border-style:solid':'')+'">'+(isRich?'&#9733; ':'')+label+' ('+count+')</div>';
   }
   html += '</div>';
 
-  // Active tab content
+  if(_activeMasterTab === 'branch') {
+    html += renderBranchMasterTab();
+  } else if(_activeMasterTab === 'department') {
+    html += renderDepartmentMasterTab();
+  } else {
+    html += renderSimpleMasterTab();
+  }
+  mc.innerHTML = html;
+}
+
+// ---- BRANCH TAB ----
+function renderBranchMasterTab() {
+  const items = _masterData['branch'] || [];
+  const users = window._masterUsers || [];
+  let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+  html += '<h3 style="margin:0;color:#333">Branches / Stores ('+items.length+')</h3>';
+  html += '<button onclick="showAddBranchMaster()" style="padding:10px 20px;background:#C04365;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">+ Add Branch</button>';
+  html += '</div>';
+
+  if(items.length === 0) {
+    html += '<div style="text-align:center;padding:30px;color:#999">No branches yet.</div>';
+  } else {
+    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr style="background:#FDF2F4"><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">#</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Branch ID</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Name</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Location</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Manager</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Director</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Actions</th></tr>';
+    items.forEach((item, i) => {
+      const meta = item.metadata || {};
+      const mgr = meta.manager_id ? users.find(u=>u.employee_id===meta.manager_id) : null;
+      const dir = meta.director_id ? users.find(u=>u.employee_id===meta.director_id) : null;
+      html += '<tr style="border-bottom:1px solid #f0f0f0"><td style="padding:10px;font-size:13px">'+(i+1)+'</td>';
+      html += '<td style="padding:10px;font-weight:600;font-size:13px">'+(meta.branch_id||'-')+'</td>';
+      html += '<td style="padding:10px;font-size:13px">'+item.value+'</td>';
+      html += '<td style="padding:10px;font-size:13px">'+(meta.location||'-')+'</td>';
+      html += '<td style="padding:10px;font-size:13px">'+(mgr ? mgr.name+' <span style="color:#999">('+mgr.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
+      html += '<td style="padding:10px;font-size:13px">'+(dir ? dir.name+' <span style="color:#999">('+dir.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
+      html += '<td style="padding:10px"><button onclick="editBranchMaster(\''+item.item_id+'\')" style="padding:4px 10px;background:#C04365;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer;margin-right:4px">Edit</button>';
+      html += '<button onclick="deleteMasterItem(\''+item.item_id+'\')" style="padding:4px 10px;background:#EF5350;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">Delete</button></td></tr>';
+    });
+    html += '</table></div>';
+  }
+  html += '<div id="branch-master-modal"></div>';
+  return html;
+}
+
+function showAddBranchMaster() {
+  const users = (window._masterUsers || []).filter(u => u.is_active !== false);
+  let mgrOpts = '<option value="">-- Select Manager --</option>';
+  let dirOpts = '<option value="">-- Select Director --</option>';
+  users.forEach(u => {
+    const lbl = u.name + ' (' + u.employee_id + ')';
+    mgrOpts += '<option value="'+u.employee_id+'">'+lbl+'</option>';
+    dirOpts += '<option value="'+u.employee_id+'">'+lbl+'</option>';
+  });
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:90vh;overflow-y:auto">';
+  html += '<h3 style="margin:0 0 16px;color:#C04365">Add New Branch</h3>';
+  html += '<div class="form-group"><label>Branch ID *</label><input id="mbr-id" placeholder="e.g. BR005"></div>';
+  html += '<div class="form-group"><label>Branch Name *</label><input id="mbr-name" placeholder="e.g. Dubai Mall Store"></div>';
+  html += '<div class="form-group"><label>Location</label><input id="mbr-location" placeholder="e.g. Dubai, UAE"></div>';
+  html += '<div class="form-group"><label>Manager</label><select id="mbr-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+mgrOpts+'</select></div>';
+  html += '<div class="form-group"><label>Director</label><select id="mbr-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+dirOpts+'</select></div>';
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-master-modal\').innerHTML=\'\'">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitAddBranchMaster()">Create Branch</button></div></div></div>';
+  document.getElementById('branch-master-modal').innerHTML = html;
+}
+
+async function submitAddBranchMaster() {
+  const brId = (document.getElementById('mbr-id').value||'').trim();
+  const brName = (document.getElementById('mbr-name').value||'').trim();
+  const brLoc = (document.getElementById('mbr-location').value||'').trim();
+  const mgrId = document.getElementById('mbr-manager').value;
+  const dirId = document.getElementById('mbr-director').value;
+  if(!brId || !brName) return alert('Branch ID and Name are required');
+  try {
+    const res = await fetch(API+'/branches', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({branch_id:brId,name:brName,location:brLoc,manager_id:mgrId||null,director_id:dirId||null}) });
+    if(res.ok) {
+      alert('Branch created!');
+      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
+      document.getElementById('branch-master-modal').innerHTML = '';
+      renderMasterContent();
+    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+function editBranchMaster(itemId) {
+  const item = (_masterData['branch']||[]).find(i=>i.item_id===itemId);
+  if(!item) return;
+  const meta = item.metadata || {};
+  const users = (window._masterUsers || []).filter(u => u.is_active !== false);
+  let mgrOpts = '<option value="">-- No Manager --</option>';
+  let dirOpts = '<option value="">-- No Director --</option>';
+  users.forEach(u => {
+    const lbl = u.name + ' (' + u.employee_id + ')';
+    mgrOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===meta.manager_id?' selected':'')+'>'+lbl+'</option>';
+    dirOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===meta.director_id?' selected':'')+'>'+lbl+'</option>';
+  });
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:90vh;overflow-y:auto">';
+  html += '<h3 style="margin:0 0 16px;color:#C04365">Edit Branch: '+(meta.branch_id||'')+'</h3>';
+  html += '<div class="form-group"><label>Branch Name</label><input id="mbr-edit-name" value="'+item.value+'"></div>';
+  html += '<div class="form-group"><label>Location</label><input id="mbr-edit-location" value="'+(meta.location||'')+'"></div>';
+  html += '<div class="form-group"><label>Manager</label><select id="mbr-edit-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+mgrOpts+'</select></div>';
+  html += '<div class="form-group"><label>Director</label><select id="mbr-edit-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+dirOpts+'</select></div>';
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-master-modal\').innerHTML=\'\'">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitEditBranchMaster(\''+meta.branch_id+'\')">Save</button></div></div></div>';
+  document.getElementById('branch-master-modal').innerHTML = html;
+}
+
+async function submitEditBranchMaster(branchId) {
+  const body = {
+    name: (document.getElementById('mbr-edit-name').value||'').trim(),
+    location: (document.getElementById('mbr-edit-location').value||'').trim(),
+    manager_id: document.getElementById('mbr-edit-manager').value || null,
+    director_id: document.getElementById('mbr-edit-director').value || null
+  };
+  try {
+    const res = await fetch(API+'/branches/'+branchId, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+    if(res.ok) {
+      alert('Branch updated!');
+      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
+      document.getElementById('branch-master-modal').innerHTML = '';
+      renderMasterContent();
+    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ---- DEPARTMENT TAB ----
+function renderDepartmentMasterTab() {
+  const items = _masterData['department'] || [];
+  const users = window._masterUsers || [];
+  // Count employees per department
+  const deptCounts = {};
+  users.forEach(u => { if(u.department) deptCounts[u.department] = (deptCounts[u.department]||0)+1; });
+
+  let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+  html += '<h3 style="margin:0;color:#333">Departments ('+items.length+')</h3>';
+  html += '<button onclick="showAddDeptMaster()" style="padding:10px 20px;background:#C04365;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">+ Add Department</button>';
+  html += '</div>';
+
+  if(items.length === 0) {
+    html += '<div style="text-align:center;padding:30px;color:#999">No departments yet.</div>';
+  } else {
+    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr style="background:#FDF2F4"><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">#</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Name</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">HOD</th><th style="padding:10px;text-align:center;font-size:13px;border-bottom:2px solid #F0D4DB">Employees</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Status</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Actions</th></tr>';
+    items.forEach((item, i) => {
+      const meta = item.metadata || {};
+      const hodUser = meta.hod_id ? users.find(u=>u.employee_id===meta.hod_id) : null;
+      const empCount = deptCounts[item.value] || 0;
+      const isActive = meta.is_active !== false;
+      html += '<tr style="border-bottom:1px solid #f0f0f0'+ (!isActive?';opacity:0.5':'') +'">';
+      html += '<td style="padding:10px;font-size:13px">'+(i+1)+'</td>';
+      html += '<td style="padding:10px;font-weight:600;font-size:13px">'+item.value+'</td>';
+      html += '<td style="padding:10px;font-size:13px">'+(hodUser ? '<span style="color:#10B981;font-weight:600">'+hodUser.employee_id+' - '+hodUser.name+'</span>' : '<span style="color:#F59E0B">Not Assigned</span>')+'</td>';
+      html += '<td style="padding:10px;text-align:center;font-size:13px">'+empCount+'</td>';
+      html += '<td style="padding:10px;font-size:13px">'+(isActive ? '<span style="color:#10B981;font-weight:600">Active</span>' : '<span style="color:#999">Inactive</span>')+'</td>';
+      html += '<td style="padding:10px">';
+      html += '<button onclick="editDeptMaster(\''+item.item_id+'\')" style="padding:4px 10px;background:#C04365;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer;margin-right:4px">Edit</button>';
+      if(isActive) html += '<button onclick="deactivateDeptMaster(\''+item.item_id+'\')" style="padding:4px 10px;background:#EF4444;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">Deactivate</button>';
+      html += '</td></tr>';
+    });
+    html += '</table></div>';
+  }
+  html += '<div id="dept-master-modal"></div>';
+  return html;
+}
+
+function showAddDeptMaster() {
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:400px">';
+  html += '<h3 style="margin:0 0 16px;color:#C04365">Add Department</h3>';
+  html += '<div class="form-group"><label>Department Name *</label><input id="mdept-name" placeholder="e.g. Marketing"></div>';
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'dept-master-modal\').innerHTML=\'\'">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitAddDeptMaster()">Create</button></div></div></div>';
+  document.getElementById('dept-master-modal').innerHTML = html;
+}
+
+async function submitAddDeptMaster() {
+  const name = (document.getElementById('mdept-name').value||'').trim();
+  if(!name) return alert('Department name is required');
+  try {
+    const res = await fetch(API+'/departments?created_by='+currentUser.employee_id, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name}) });
+    if(res.ok) {
+      alert('Department created!');
+      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
+      document.getElementById('dept-master-modal').innerHTML = '';
+      renderMasterContent();
+    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+function editDeptMaster(itemId) {
+  const item = (_masterData['department']||[]).find(i=>i.item_id===itemId);
+  if(!item) return;
+  const meta = item.metadata || {};
+  const users = (window._masterUsers || []).filter(u => u.is_active !== false);
+  const relevant = users.filter(u => ['coo','director','manager','hod'].includes(u.role));
+  relevant.sort((a,b) => { const order = {coo:0,director:1,manager:2,hod:3}; return (order[a.role]||5)-(order[b.role]||5); });
+  let hodOpts = '<option value="">-- Not Assigned --</option>';
+  const seen = new Set();
+  relevant.forEach(u => {
+    if(seen.has(u.employee_id)) return;
+    seen.add(u.employee_id);
+    hodOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===meta.hod_id?' selected':'')+'>'+u.employee_id+' - '+u.name+' ('+u.role+')</option>';
+  });
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
+  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:80vh;overflow-y:auto">';
+  html += '<h3 style="margin:0 0 16px;color:#C04365">Edit Department</h3>';
+  html += '<div class="form-group"><label>Department Name</label><input id="mdept-edit-name" value="'+item.value+'"></div>';
+  html += '<div class="form-group"><label>HOD (Head of Department)</label><select id="mdept-edit-hod" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">'+hodOpts+'</select></div>';
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'dept-master-modal\').innerHTML=\'\'">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitEditDeptMaster(\''+itemId+'\')">Save</button></div></div></div>';
+  document.getElementById('dept-master-modal').innerHTML = html;
+}
+
+async function submitEditDeptMaster(itemId) {
+  const item = (_masterData['department']||[]).find(i=>i.item_id===itemId);
+  if(!item) return;
+  const meta = item.metadata || {};
+  const deptId = meta.department_id || itemId;
+  const name = (document.getElementById('mdept-edit-name').value||'').trim();
+  const hodId = document.getElementById('mdept-edit-hod').value;
+  if(!name) return alert('Department name required');
+  try {
+    const body = {name:name, hod_id:hodId};
+    const res = await fetch(API+'/departments/'+deptId+'?updated_by='+currentUser.employee_id, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+    if(res.ok) {
+      alert('Department updated!');
+      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
+      document.getElementById('dept-master-modal').innerHTML = '';
+      renderMasterContent();
+    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function deactivateDeptMaster(itemId) {
+  if(!confirm('Deactivate this department?')) return;
+  const item = (_masterData['department']||[]).find(i=>i.item_id===itemId);
+  if(!item) return;
+  const meta = item.metadata || {};
+  const deptId = meta.department_id || itemId;
+  try {
+    const res = await fetch(API+'/departments/'+deptId+'/deactivate?updated_by='+currentUser.employee_id, { method:'POST' });
+    if(res.ok) {
+      alert('Department deactivated');
+      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
+      renderMasterContent();
+    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ---- SIMPLE MASTER TAB (for employment_type, designation, etc.) ----
+function renderSimpleMasterTab() {
   const items = _masterData[_activeMasterTab] || [];
   const label = MASTER_LABELS[_activeMasterTab] || _activeMasterTab;
-
+  let html = '';
   // Add form
   html += '<div style="display:flex;gap:8px;margin-bottom:16px;align-items:center">';
   html += '<input id="master-new-value" placeholder="Add new '+label+' value..." style="flex:1;padding:10px 14px;border:1px solid #E0C4CB;border-radius:8px;font-size:14px;outline:none">';
   html += '<button onclick="addMasterItem()" style="padding:10px 20px;background:#C04365;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">+ Add</button>';
   html += '</div>';
-
-  // Items list
   if(items.length === 0) {
     html += '<div style="text-align:center;padding:30px;color:#999;font-size:14px">No items in this category yet. Add one above.</div>';
   } else {
@@ -4703,7 +4952,7 @@ function renderMasterContent() {
     }
     html += '</div>';
   }
-  mc.innerHTML = html;
+  return html;
 }
 
 async function addMasterItem() {

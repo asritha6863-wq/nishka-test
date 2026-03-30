@@ -1,54 +1,73 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
-from fastapi.responses import StreamingResponse
+"""
+Departments API - Now backed by the masters collection (master_type='department').
+Keeps the same API contract for backward compatibility.
+"""
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
-from bson import ObjectId
+from datetime import datetime, timezone
 import uuid
-import logging
 
 from database import db
-from helpers.serialize import serialize_doc
 from helpers.permissions import verify_permission
 
 router = APIRouter(prefix="/api", tags=["Departments"])
 
+
 class DepartmentCreate(BaseModel):
     name: str
+
 
 class DepartmentUpdate(BaseModel):
     name: Optional[str] = None
     is_active: Optional[bool] = None
     hod_id: Optional[str] = None
 
+
 class Department(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: Optional[str] = None
-    department_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    name: str
+    department_id: str = ""
+    name: str = ""
     hod_id: Optional[str] = None
     hod_name: Optional[str] = None
     is_active: bool = True
-    created_by: str = "system"  # employee_id
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_by: str = "system"
+    created_at: Optional[Any] = None
     updated_by: Optional[str] = None
-    updated_at: Optional[datetime] = None
-    employee_count: int = 0  # Count of employees in this department
+    updated_at: Optional[Any] = None
+    employee_count: int = 0
 
-# Audit Log Models (for COO notifications)
+
 class AuditLog(BaseModel):
     id: Optional[str] = None
     log_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    actor_employee_id: str
-    actor_role: str
-    action: str  # create/update/deactivate
-    entity_type: str  # department
-    entity_id: str
+    actor_employee_id: str = ""
+    actor_role: str = ""
+    action: str = ""
+    entity_type: str = ""
+    entity_id: str = ""
     details: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: Optional[Any] = None
 
 
-# ============ Departments Master Routes ============
+def _master_to_dept(m: dict) -> dict:
+    """Convert a masters document to legacy department format."""
+    meta = m.get("metadata") or {}
+    return {
+        "id": m.get("item_id", ""),
+        "department_id": meta.get("department_id", m.get("item_id", "")),
+        "name": m.get("value", ""),
+        "hod_id": meta.get("hod_id"),
+        "hod_name": None,
+        "is_active": meta.get("is_active", True),
+        "created_by": meta.get("created_by", "system"),
+        "created_at": m.get("created_at", ""),
+        "updated_by": meta.get("updated_by"),
+        "updated_at": meta.get("updated_at"),
+        "employee_count": 0,
+    }
+
 
 async def _create_audit_log(
     actor_employee_id: str,
@@ -66,28 +85,32 @@ async def _create_audit_log(
         "entity_type": entity_type,
         "entity_id": entity_id,
         "details": details or {},
-        "created_at": datetime.utcnow(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.audit_logs.insert_one(log)
 
-@router.get("/departments", response_model=List[Department])
-async def list_departments(include_inactive: bool = False):
-    query: Dict[str, Any] = {}
-    if not include_inactive:
-        query["is_active"] = True
 
-    docs = await db.departments.find(query).sort("name", 1).to_list(2000)
-    
-    # Get employee counts per department
+@router.get("/departments")
+async def list_departments(include_inactive: bool = False):
+    query: Dict[str, Any] = {"master_type": "department"}
+    if not include_inactive:
+        query["$or"] = [
+            {"metadata.is_active": True},
+            {"metadata.is_active": {"$exists": False}},
+        ]
+
+    docs = await db.masters.find(query, {"_id": 0}).sort("value", 1).to_list(2000)
+
+    # Employee counts per department name
     pipeline = [
         {"$match": {"department": {"$exists": True, "$ne": None, "$ne": ""}}},
         {"$group": {"_id": "$department", "count": {"$sum": 1}}}
     ]
     dept_counts_cursor = await db.users.aggregate(pipeline).to_list(1000)
     dept_counts = {item["_id"]: item["count"] for item in dept_counts_cursor}
-    
+
     # Resolve HOD names
-    hod_ids = [d.get("hod_id") for d in docs if d.get("hod_id")]
+    hod_ids = [d.get("metadata", {}).get("hod_id") for d in docs if d.get("metadata", {}).get("hod_id")]
     hod_map = {}
     if hod_ids:
         hod_users = await db.users.find(
@@ -95,127 +118,127 @@ async def list_departments(include_inactive: bool = False):
             {"_id": 0, "employee_id": 1, "name": 1}
         ).to_list(100)
         hod_map = {u["employee_id"]: u["name"] for u in hod_users}
-    
-    result: List[Department] = []
+
+    result = []
     for d in docs:
-        d["id"] = str(d["_id"])
-        d.pop("_id")
-        # Add employee count - match by department name
-        d["employee_count"] = dept_counts.get(d["name"], 0)
-        # Resolve HOD name
-        d["hod_name"] = hod_map.get(d.get("hod_id", ""), None)
-        d.pop("_id", None); result.append(d)
+        dept = _master_to_dept(d)
+        dept["employee_count"] = dept_counts.get(dept["name"], 0)
+        dept["hod_name"] = hod_map.get(dept.get("hod_id") or "", None)
+        result.append(dept)
     return result
 
-@router.post("/departments", response_model=Department)
+
+@router.post("/departments")
 async def create_department(data: DepartmentCreate, created_by: str):
-    # Use RBAC permission system
     await verify_permission(created_by, "departments", "add")
-    
-    name = data.name.strip()
+
+    name = data.name.strip().upper()
     if not name:
         raise HTTPException(status_code=400, detail="Department name is required")
 
-    existing = await db.departments.find_one({"name": {"$regex": f"^{name}$", "$options": "i"}})
+    existing = await db.masters.find_one({"master_type": "department", "value": {"$regex": f"^{name}$", "$options": "i"}})
     if existing:
-        # If it exists but inactive, reactivate it.
-        if not existing.get("is_active", True):
-            await db.departments.update_one(
-                {"_id": existing["_id"]},
-                {
-                    "$set": {
-                        "is_active": True,
-                        "updated_by": created_by,
-                        "updated_at": datetime.utcnow(),
-                    }
-                },
+        meta = existing.get("metadata") or {}
+        if not meta.get("is_active", True):
+            # Reactivate
+            await db.masters.update_one(
+                {"item_id": existing["item_id"]},
+                {"$set": {
+                    "metadata.is_active": True,
+                    "metadata.updated_by": created_by,
+                    "metadata.updated_at": datetime.now(timezone.utc).isoformat(),
+                }}
             )
-            updated = await db.departments.find_one({"_id": existing["_id"]})
-            updated["id"] = str(updated["_id"])
-            updated.pop("_id")
+            updated = await db.masters.find_one({"item_id": existing["item_id"]}, {"_id": 0})
+            dept = _master_to_dept(updated)
 
             await _create_audit_log(
                 actor_employee_id=created_by,
                 actor_role="hr",
                 action="reactivate",
                 entity_type="department",
-                entity_id=updated["department_id"],
-                details={"name": updated["name"]},
+                entity_id=dept["department_id"],
+                details={"name": dept["name"]},
             )
-            updated.pop("_id", None); return updated
+            return dept
 
         raise HTTPException(status_code=400, detail="Department already exists")
 
+    dept_id = str(uuid.uuid4())
     doc = {
-        "department_id": str(uuid.uuid4()),
-        "name": name,
-        "is_active": True,
-        "created_by": created_by,
-        "created_at": datetime.utcnow(),
+        "item_id": str(uuid.uuid4()),
+        "master_type": "department",
+        "value": name,
+        "metadata": {
+            "department_id": dept_id,
+            "hod_id": None,
+            "is_active": True,
+            "created_by": created_by,
+        },
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    res = await db.departments.insert_one(doc)
-    doc["id"] = str(res.inserted_id)
+    await db.masters.insert_one(doc)
+    doc.pop("_id", None)
+    dept = _master_to_dept(doc)
 
     await _create_audit_log(
         actor_employee_id=created_by,
         actor_role="hr",
         action="create",
         entity_type="department",
-        entity_id=doc["department_id"],
+        entity_id=dept_id,
         details={"name": name},
     )
+    return dept
 
-    doc.pop("_id", None); return doc
 
-@router.put("/departments/{department_id}", response_model=Department)
+@router.put("/departments/{department_id}")
 async def update_department(department_id: str, data: DepartmentUpdate, updated_by: str):
-    # Allow HR, COO, SuperAdmin to manage departments
     updater = await db.users.find_one({"employee_id": updated_by})
     if not updater or updater.get("role") not in ["hr", "coo", "superadmin", "chairman", "md"]:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    existing = await db.departments.find_one({"department_id": department_id})
+
+    existing = await db.masters.find_one({
+        "master_type": "department",
+        "metadata.department_id": department_id
+    })
     if not existing:
         raise HTTPException(status_code=404, detail="Department not found")
 
-    update: Dict[str, Any] = {}
+    set_fields: Dict[str, Any] = {}
     if data.name is not None:
-        name = data.name.strip()
+        name = data.name.strip().upper()
         if not name:
             raise HTTPException(status_code=400, detail="Department name cannot be empty")
-
-        dup = await db.departments.find_one(
-            {"department_id": {"$ne": department_id}, "name": {"$regex": f"^{name}$", "$options": "i"}}
-        )
+        dup = await db.masters.find_one({
+            "master_type": "department",
+            "metadata.department_id": {"$ne": department_id},
+            "value": {"$regex": f"^{name}$", "$options": "i"}
+        })
         if dup:
             raise HTTPException(status_code=400, detail="Another department with same name exists")
-
-        update["name"] = name
+        set_fields["value"] = name
 
     if data.is_active is not None:
-        update["is_active"] = data.is_active
-    
+        set_fields["metadata.is_active"] = data.is_active
     if data.hod_id is not None:
-        # Allow setting HOD to empty string to clear
-        update["hod_id"] = data.hod_id if data.hod_id else None
+        set_fields["metadata.hod_id"] = data.hod_id if data.hod_id else None
 
-    if not update:
+    if not set_fields:
         raise HTTPException(status_code=400, detail="No changes provided")
 
-    update["updated_by"] = updated_by
-    update["updated_at"] = datetime.utcnow()
+    set_fields["metadata.updated_by"] = updated_by
+    set_fields["metadata.updated_at"] = datetime.now(timezone.utc).isoformat()
 
-    await db.departments.update_one({"department_id": department_id}, {"$set": update})
-    updated = await db.departments.find_one({"department_id": department_id})
-    updated["id"] = str(updated["_id"])
-    updated.pop("_id")
-    
+    await db.masters.update_one({"item_id": existing["item_id"]}, {"$set": set_fields})
+    updated = await db.masters.find_one({"item_id": existing["item_id"]}, {"_id": 0})
+    dept = _master_to_dept(updated)
+
     # Resolve HOD name
-    hod_id = updated.get("hod_id")
+    hod_id = (updated.get("metadata") or {}).get("hod_id")
     if hod_id:
         hod_user = await db.users.find_one({"employee_id": hod_id}, {"_id": 0, "name": 1})
-        updated["hod_name"] = hod_user.get("name") if hod_user else None
-    else:
-        updated["hod_name"] = None
+        dept["hod_name"] = hod_user.get("name") if hod_user else None
 
     await _create_audit_log(
         actor_employee_id=updated_by,
@@ -223,29 +246,34 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
         action="update",
         entity_type="department",
         entity_id=department_id,
-        details=update,
+        details=set_fields,
     )
+    return dept
 
-    updated.pop("_id", None); return updated
 
-@router.post("/departments/{department_id}/deactivate", response_model=Department)
+@router.post("/departments/{department_id}/deactivate")
 async def deactivate_department(department_id: str, updated_by: str):
-    # Only HR can manage departments
     hr_user = await db.users.find_one({"employee_id": updated_by})
-    if not hr_user or hr_user.get("role") != "hr":
+    if not hr_user or hr_user.get("role") not in ["hr", "superadmin"]:
         raise HTTPException(status_code=403, detail="Only HR can manage departments")
-    existing = await db.departments.find_one({"department_id": department_id})
+
+    existing = await db.masters.find_one({
+        "master_type": "department",
+        "metadata.department_id": department_id
+    })
     if not existing:
         raise HTTPException(status_code=404, detail="Department not found")
 
-    await db.departments.update_one(
-        {"department_id": department_id},
-        {"$set": {"is_active": False, "updated_by": updated_by, "updated_at": datetime.utcnow()}},
+    await db.masters.update_one(
+        {"item_id": existing["item_id"]},
+        {"$set": {
+            "metadata.is_active": False,
+            "metadata.updated_by": updated_by,
+            "metadata.updated_at": datetime.now(timezone.utc).isoformat(),
+        }}
     )
-
-    updated = await db.departments.find_one({"department_id": department_id})
-    updated["id"] = str(updated["_id"])
-    updated.pop("_id")
+    updated = await db.masters.find_one({"item_id": existing["item_id"]}, {"_id": 0})
+    dept = _master_to_dept(updated)
 
     await _create_audit_log(
         actor_employee_id=updated_by,
@@ -253,23 +281,20 @@ async def deactivate_department(department_id: str, updated_by: str):
         action="deactivate",
         entity_type="department",
         entity_id=department_id,
-        details={"name": updated["name"]},
+        details={"name": dept["name"]},
     )
+    return dept
 
-    updated.pop("_id", None); return updated
 
-@router.get("/audit-logs", response_model=List[AuditLog])
+@router.get("/audit-logs")
 async def list_audit_logs(entity_type: Optional[str] = None, limit: int = 50):
     query: Dict[str, Any] = {}
     if entity_type:
         query["entity_type"] = entity_type
-
     docs = await db.audit_logs.find(query).sort("created_at", -1).to_list(max(1, min(limit, 200)))
-    result: List[AuditLog] = []
+    result = []
     for d in docs:
         d["id"] = str(d["_id"])
         d.pop("_id")
-        result.append(AuditLog(**d))
+        result.append(d)
     return result
-
-

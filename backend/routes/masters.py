@@ -1,13 +1,14 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 from database import db
 
 router = APIRouter(prefix="/api", tags=["Masters"])
 
-MASTER_TYPES = [
+# Simple master types (just value)
+SIMPLE_MASTER_TYPES = [
     "employment_type",
     "designation",
     "grade",
@@ -23,14 +24,21 @@ MASTER_TYPES = [
     "hobbies",
 ]
 
+# Rich master types (value + metadata)
+RICH_MASTER_TYPES = ["branch", "department"]
+
+MASTER_TYPES = SIMPLE_MASTER_TYPES + RICH_MASTER_TYPES
+
 
 class MasterItemCreate(BaseModel):
     master_type: str
     value: str
+    metadata: Optional[Dict[str, Any]] = None
 
 
 class MasterItemUpdate(BaseModel):
-    value: str
+    value: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 
 @router.get("/masters")
@@ -57,10 +65,9 @@ async def list_masters_by_type(master_type: str):
 
 @router.post("/masters")
 async def create_master_item(item: MasterItemCreate):
-    """Add a new master item"""
+    """Add a new master item (supports metadata for rich types like branch/department)"""
     if item.master_type not in MASTER_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid master type. Valid types: {', '.join(MASTER_TYPES)}")
-    # Always store in UPPERCASE
     upper_value = item.value.strip().upper()
     existing = await db.masters.find_one({"master_type": item.master_type, "value": upper_value})
     if existing:
@@ -71,6 +78,8 @@ async def create_master_item(item: MasterItemCreate):
         "value": upper_value,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
+    if item.metadata:
+        doc["metadata"] = item.metadata
     await db.masters.insert_one(doc)
     doc.pop("_id", None)
     return doc
@@ -78,12 +87,20 @@ async def create_master_item(item: MasterItemCreate):
 
 @router.put("/masters/{item_id}")
 async def update_master_item(item_id: str, update: MasterItemUpdate):
-    """Update a master item's value"""
+    """Update a master item's value and/or metadata"""
     existing = await db.masters.find_one({"item_id": item_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Master item not found")
-    await db.masters.update_one({"item_id": item_id}, {"$set": {"value": update.value.strip().upper()}})
-    return {"success": True, "message": "Master item updated"}
+    set_fields = {}
+    if update.value is not None:
+        set_fields["value"] = update.value.strip().upper()
+    if update.metadata is not None:
+        set_fields["metadata"] = update.metadata
+    if not set_fields:
+        raise HTTPException(status_code=400, detail="No changes provided")
+    await db.masters.update_one({"item_id": item_id}, {"$set": set_fields})
+    updated = await db.masters.find_one({"item_id": item_id}, {"_id": 0})
+    return updated
 
 
 @router.delete("/masters/{item_id}")
@@ -93,6 +110,88 @@ async def delete_master_item(item_id: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Master item not found")
     return {"success": True, "message": "Master item deleted"}
+
+
+@router.post("/masters/migrate")
+async def migrate_branches_departments_to_masters():
+    """Migrate existing branches and departments from their separate collections into masters."""
+    count = 0
+
+    # Migrate branches
+    branches = await db.branches.find({}, {"_id": 0}).to_list(1000)
+    for b in branches:
+        branch_id = b.get("branch_id", "")
+        name = (b.get("name", "") or "").strip().upper()
+        if not name:
+            continue
+        existing = await db.masters.find_one({"master_type": "branch", "value": name})
+        if existing:
+            # Update metadata if it already exists
+            await db.masters.update_one(
+                {"item_id": existing["item_id"]},
+                {"$set": {"metadata": {
+                    "branch_id": branch_id,
+                    "location": b.get("location", ""),
+                    "city": b.get("city", ""),
+                    "country": b.get("country", ""),
+                    "manager_id": b.get("manager_id", ""),
+                    "director_id": b.get("director_id", ""),
+                    "is_active": b.get("is_active", True),
+                }}}
+            )
+        else:
+            doc = {
+                "item_id": str(uuid.uuid4()),
+                "master_type": "branch",
+                "value": name,
+                "metadata": {
+                    "branch_id": branch_id,
+                    "location": b.get("location", ""),
+                    "city": b.get("city", ""),
+                    "country": b.get("country", ""),
+                    "manager_id": b.get("manager_id", ""),
+                    "director_id": b.get("director_id", ""),
+                    "is_active": b.get("is_active", True),
+                },
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await db.masters.insert_one(doc)
+            count += 1
+
+    # Migrate departments
+    departments = await db.departments.find({}, {"_id": 0}).to_list(2000)
+    for d in departments:
+        name = (d.get("name", "") or "").strip().upper()
+        if not name:
+            continue
+        existing = await db.masters.find_one({"master_type": "department", "value": name})
+        if existing:
+            await db.masters.update_one(
+                {"item_id": existing["item_id"]},
+                {"$set": {"metadata": {
+                    "department_id": d.get("department_id", ""),
+                    "hod_id": d.get("hod_id", ""),
+                    "is_active": d.get("is_active", True),
+                    "created_by": d.get("created_by", "system"),
+                }}}
+            )
+        else:
+            doc = {
+                "item_id": str(uuid.uuid4()),
+                "master_type": "department",
+                "value": name,
+                "metadata": {
+                    "department_id": d.get("department_id", ""),
+                    "hod_id": d.get("hod_id", ""),
+                    "is_active": d.get("is_active", True),
+                    "created_by": d.get("created_by", "system"),
+                },
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await db.masters.insert_one(doc)
+            count += 1
+
+    return {"success": True, "message": f"Migrated {count} new items to masters", "branches": len(branches), "departments": len(departments)}
 
 
 @router.post("/masters/seed")
