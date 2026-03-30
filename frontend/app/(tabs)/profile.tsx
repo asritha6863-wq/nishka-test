@@ -33,36 +33,20 @@ export default function Profile() {
           Alert.alert('Too Large', 'Please choose an image under 2MB');
           return;
         }
-        // Convert to base64 for approval request
-        const reader = new FileReader();
-        reader.onload = async () => {
-          const base64Data = reader.result as string;
-          setUploading(true);
-          try {
-            if (user?.role === 'superadmin') {
-              // SuperAdmin: upload directly
-              const formData = new FormData();
-              formData.append('file', file);
-              const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData);
-              setProfilePic(res.data.profile_picture);
-              Alert.alert('Done', 'Photo updated successfully');
-            } else {
-              // Other users: submit for HR approval
-              await api.post('/profile-update-requests', {
-                employee_id: user?.employee_id,
-                employee_name: user?.name || '',
-                changes: { profile_picture: base64Data }
-              });
-              Alert.alert('Submitted', 'Your profile picture has been submitted for HR approval.');
-            }
-          } catch (err: any) {
-            const detail = err?.response?.data?.detail;
-            Alert.alert('Error', typeof detail === 'string' ? detail : 'Something went wrong');
-          } finally {
-            setUploading(false);
-          }
-        };
-        reader.readAsDataURL(file);
+        setUploading(true);
+        try {
+          // All users: upload directly via FormData
+          const formData = new FormData();
+          formData.append('file', file);
+          const res = await api.post(`/users/${user?.employee_id}/profile-picture`, formData);
+          setProfilePic(res.data.profile_picture);
+          Alert.alert('Done', 'Photo updated successfully');
+        } catch (err: any) {
+          const detail = err?.response?.data?.detail;
+          Alert.alert('Error', typeof detail === 'string' ? detail : 'Something went wrong');
+        } finally {
+          setUploading(false);
+        }
       };
       input.click();
     }
@@ -97,7 +81,7 @@ export default function Profile() {
             </View>
           </TouchableOpacity>
           <Text style={styles.tapHint}>
-            {uploading ? 'Uploading...' : (user?.role === 'superadmin' ? 'Tap to change photo' : 'Tap to change (requires HR approval)')}
+            {uploading ? 'Uploading...' : 'Tap to change photo'}
           </Text>
           <Text style={styles.userName}>{user?.name}</Text>
           <Text style={styles.userEmail}>{user?.email || ''}</Text>

@@ -162,9 +162,23 @@ function MultiSelectDropdown({ title, data, value, onChange, onClose }: { title:
 }
 
 function parseDateStr(s: string): { day: number; month: number; year: number } | null {
-  const parts = s.split('/');
-  if (parts.length === 3) return { day: parseInt(parts[0]), month: parseInt(parts[1]), year: parseInt(parts[2]) };
+  if (!s) return null;
+  // Handle DD/MM/YYYY
+  const slashParts = s.split('/');
+  if (slashParts.length === 3) return { day: parseInt(slashParts[0]), month: parseInt(slashParts[1]), year: parseInt(slashParts[2]) };
+  // Handle YYYY-MM-DD (ISO format from DB)
+  const dashParts = s.split('-');
+  if (dashParts.length === 3 && dashParts[0].length === 4) return { day: parseInt(dashParts[2]), month: parseInt(dashParts[1]), year: parseInt(dashParts[0]) };
+  // Handle DD-MM-YYYY
+  if (dashParts.length === 3 && dashParts[2].length === 4) return { day: parseInt(dashParts[0]), month: parseInt(dashParts[1]), year: parseInt(dashParts[2]) };
   return null;
+}
+
+function formatDateDisplay(s: string): string {
+  if (!s) return '';
+  const parsed = parseDateStr(s);
+  if (parsed) return `${String(parsed.day).padStart(2,'0')}/${String(parsed.month).padStart(2,'0')}/${parsed.year}`;
+  return s;
 }
 
 function isValidEmail(e: string) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
@@ -241,6 +255,14 @@ export default function EditProfile() {
       init.middle_name = parts.length > 2 ? parts.slice(1, -1).join(' ') : '';
       init.last_name = parts.length > 1 ? parts[parts.length - 1] : '';
     }
+    // Convert date fields from any format (YYYY-MM-DD) to DD/MM/YYYY display
+    const dateFields = ['date_of_birth', 'passport_issue_date', 'passport_expiry', 'visa_issue_date', 'visa_expiry'];
+    dateFields.forEach(f => {
+      if (init[f]) {
+        const parsed = parseDateStr(init[f]);
+        if (parsed) init[f] = `${String(parsed.day).padStart(2,'0')}/${String(parsed.month).padStart(2,'0')}/${parsed.year}`;
+      }
+    });
     if (init.phone && !init.phone.startsWith('+')) init.phone = '+971' + init.phone.replace(/[^0-9]/g, '');
     if (init.emergency_phone && !init.emergency_phone.startsWith('+')) init.emergency_phone = '+971' + init.emergency_phone.replace(/[^0-9]/g, '');
     setFields(init);
@@ -399,7 +421,7 @@ export default function EditProfile() {
           <DropdownField label="Nationality" value={fields.nationality || ''} onPress={() => setActiveModal('nationality')} />
           <DropdownField label="Religion" value={fields.religion || ''} onPress={() => setActiveModal('religion')} />
           <DropdownField label="Mother Tongue" value={fields.mother_tongue || ''} onPress={() => setActiveModal('mother_tongue')} />
-          <DropdownField label="Date of Birth" value={fields.date_of_birth || ''} onPress={() => setActiveModal('calendar')} icon="*" />
+          <DropdownField label="Date of Birth" value={formatDateDisplay(fields.date_of_birth || '')} onPress={() => setActiveModal('calendar')} icon="*" />
 
           <DropdownField label="Hobbies" value={fields.hobbies || ''} onPress={() => setActiveModal('hobbies')} />
 
@@ -409,15 +431,15 @@ export default function EditProfile() {
             <Text style={s.label}>Passport Number</Text>
             <TextInput style={s.input} value={fields.passport_number || ''} onChangeText={t => updateField('passport_number', t)} placeholder="Passport Number" placeholderTextColor={Colors.textDisabled} autoCapitalize="characters" />
           </View>
-          <DropdownField label="Passport Issue Date" value={fields.passport_issue_date || ''} onPress={() => setActiveModal('passport_issue_date')} icon="*" />
-          <DropdownField label="Passport Expiry" value={fields.passport_expiry || ''} onPress={() => setActiveModal('passport_expiry')} icon="*" />
+          <DropdownField label="Passport Issue Date" value={formatDateDisplay(fields.passport_issue_date || '')} onPress={() => setActiveModal('passport_issue_date')} icon="*" />
+          <DropdownField label="Passport Expiry" value={formatDateDisplay(fields.passport_expiry || '')} onPress={() => setActiveModal('passport_expiry')} icon="*" />
 
           <View style={s.fieldWrap}>
             <Text style={s.label}>Visa Number</Text>
             <TextInput style={s.input} value={fields.visa_number || ''} onChangeText={t => updateField('visa_number', t)} placeholder="Visa Number" placeholderTextColor={Colors.textDisabled} autoCapitalize="characters" />
           </View>
-          <DropdownField label="Visa Issue Date" value={fields.visa_issue_date || ''} onPress={() => setActiveModal('visa_issue_date')} icon="*" />
-          <DropdownField label="Visa Expiry" value={fields.visa_expiry || ''} onPress={() => setActiveModal('visa_expiry')} icon="*" />
+          <DropdownField label="Visa Issue Date" value={formatDateDisplay(fields.visa_issue_date || '')} onPress={() => setActiveModal('visa_issue_date')} icon="*" />
+          <DropdownField label="Visa Expiry" value={formatDateDisplay(fields.visa_expiry || '')} onPress={() => setActiveModal('visa_expiry')} icon="*" />
 
           <Text style={[s.sectionLabel, { marginTop: 20 }]}>Emergency Contact</Text>
 

@@ -178,6 +178,21 @@ tr:hover{background:#FDF5F7}
 
 <script>
 const API = window.location.origin + '/api';
+
+// Format date from any format to DD/MM/YYYY
+function fmtDate(d) {
+  if (!d) return '-';
+  // Handle YYYY-MM-DD
+  if (typeof d === 'string' && d.match(/^\d{4}-\d{2}-\d{2}/)) {
+    const p = d.split('-');
+    return p[2].substring(0,2) + '/' + p[1] + '/' + p[0];
+  }
+  // Handle DD/MM/YYYY (already correct)
+  if (typeof d === 'string' && d.match(/^\d{2}\/\d{2}\/\d{4}/)) return d;
+  // Handle ISO datetime
+  try { const dt = new Date(d); if(!isNaN(dt)) return dt.toLocaleDateString('en-GB'); } catch(e) {}
+  return d || '-';
+}
 const now = new Date();
 const curMonth = now.getMonth()+1;
 const curYear = now.getFullYear();
@@ -833,7 +848,7 @@ async function viewEmployee(eid) {
       ['Grade', u.grade],
       ['Designation', u.designation],
       ['Role', u.role ? u.role.charAt(0).toUpperCase()+u.role.slice(1) : null],
-      ['Date of Joining', u.date_of_joining],
+      ['Date of Joining', fmtDate(u.date_of_joining)],
       ['Employment Category', u.employment_category],
       ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
       ['Years of Service', u.years_of_service],
@@ -852,7 +867,7 @@ async function viewEmployee(eid) {
 
     // Personal Details
     html += section('Personal Details', [
-      ['Date of Birth', u.date_of_birth],
+      ['Date of Birth', fmtDate(u.date_of_birth)],
       ['Gender', u.gender],
       ['Age', u.age],
       ['Nationality', u.nationality],
@@ -865,23 +880,23 @@ async function viewEmployee(eid) {
     // Identity Documents
     html += section('Identity Documents (UAE)', [
       ['Passport Number', u.passport_number],
-      ['Passport Issue Date', u.passport_issue_date],
-      ['Passport Expiry', u.passport_expiry],
+      ['Passport Issue Date', fmtDate(u.passport_issue_date)],
+      ['Passport Expiry', fmtDate(u.passport_expiry)],
       ['Emirates ID', u.emirates_id],
-      ['Emirates ID Issue Date', u.emirates_id_issue_date],
-      ['Emirates ID Expiry', u.emirates_id_expiry],
+      ['Emirates ID Issue Date', fmtDate(u.emirates_id_issue_date)],
+      ['Emirates ID Expiry', fmtDate(u.emirates_id_expiry)],
       ['Visa Type', u.visa_type],
       ['Visa Company', u.visa_company],
       ['Visa Number', u.visa_number],
-      ['Visa Issue Date', u.visa_issue_date],
-      ['Visa Expiry', u.visa_expiry],
+      ['Visa Issue Date', fmtDate(u.visa_issue_date)],
+      ['Visa Expiry', fmtDate(u.visa_expiry)],
     ]);
 
     // Labour Card
     html += section('Labour Card Details', [
       ['Labour ID', u.labour_id],
-      ['Labour Card Issue Date', u.labour_card_issue],
-      ['Labour Card Expiry Date', u.labour_card_expiry],
+      ['Labour Card Issue Date', fmtDate(u.labour_card_issue)],
+      ['Labour Card Expiry Date', fmtDate(u.labour_card_expiry)],
       ['MOL Number', u.mol_number],
     ]);
 
