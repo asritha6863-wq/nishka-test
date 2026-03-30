@@ -289,7 +289,7 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
     { label: 'Employees', value: data?.total_employees || 0, icon: 'people', color: '#C04365', tab: 'employees' },
     { label: 'Branches', value: data?.total_branches || 0, icon: 'business', color: '#795548', route: '/hr/branches' },
     { label: 'Departments', value: data?.total_departments || 0, icon: 'grid', color: '#3F51B5', tab: 'departments' },
-    { label: 'Forms', value: data?.active_forms || 0, icon: 'document-text', color: '#4CAF50', tab: 'forms' },
+    { label: 'Forms', value: data?.total_forms || 0, icon: 'document-text', color: '#4CAF50', tab: 'forms' },
   ];
 
   // Redesigned Quick Actions - filtered by permissions
@@ -680,6 +680,7 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
   // Categorize forms by status
   const draftForms = forms.filter(f => f.status === 'draft');
   const pendingApprovalForms = forms.filter(f => f.status === 'pending_approval');
+  const approvedForms = forms.filter(f => f.status === 'approved');
   const publishedForms = forms.filter(f => f.status === 'published');
   const rejectedForms = forms.filter(f => f.status === 'rejected');
 
@@ -687,13 +688,14 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
     switch (status) {
       case 'draft': return '#6B7280';
       case 'pending_approval': return '#F59E0B';
+      case 'approved': return '#8BC34A';
       case 'published': return '#10B981';
       case 'rejected': return '#EF4444';
       default: return Colors.textSecondary;
     }
   };
 
-  const renderFormCard = (form: any, showPublishBtn = false) => (
+  const renderFormCard = (form: any) => (
     <TouchableOpacity
       key={form.form_id}
       style={styles.listCard}
@@ -713,7 +715,7 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
         </View>
         <Text style={styles.listCardSubtitle}>{form.questions?.length || 0} questions • {form.form_type}</Text>
       </View>
-      {showPublishBtn && form.status === 'draft' ? (
+      {form.status === 'approved' ? (
         <TouchableOpacity 
           style={{ backgroundColor: '#10B981', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 }}
           onPress={(e) => { e.stopPropagation(); router.push(`/hr/publish-form?form_id=${form.form_id}`); }}
@@ -747,26 +749,30 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
       </View>
 
       {/* Summary Stats */}
-      <View style={{ flexDirection: 'row', marginBottom: 16, gap: 8 }}>
-        <View style={{ flex: 1, backgroundColor: '#F3F4F6', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+      <View style={{ flexDirection: 'row', marginBottom: 16, gap: 8, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 70, backgroundColor: '#F3F4F6', padding: 12, borderRadius: 8, alignItems: 'center' }}>
           <Text style={{ fontSize: 20, fontWeight: '700', color: '#6B7280' }}>{draftForms.length}</Text>
           <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Drafts</Text>
         </View>
-        <View style={{ flex: 1, backgroundColor: '#FEF3C7', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+        <View style={{ flex: 1, minWidth: 70, backgroundColor: '#FEF3C7', padding: 12, borderRadius: 8, alignItems: 'center' }}>
           <Text style={{ fontSize: 20, fontWeight: '700', color: '#F59E0B' }}>{pendingApprovalForms.length}</Text>
           <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Pending</Text>
         </View>
-        <View style={{ flex: 1, backgroundColor: '#D1FAE5', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+        <View style={{ flex: 1, minWidth: 70, backgroundColor: '#F1F8E9', padding: 12, borderRadius: 8, alignItems: 'center' }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: '#8BC34A' }}>{approvedForms.length}</Text>
+          <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Approved</Text>
+        </View>
+        <View style={{ flex: 1, minWidth: 70, backgroundColor: '#D1FAE5', padding: 12, borderRadius: 8, alignItems: 'center' }}>
           <Text style={{ fontSize: 20, fontWeight: '700', color: '#10B981' }}>{publishedForms.length}</Text>
           <Text style={{ fontSize: 11, color: Colors.textSecondary }}>Published</Text>
         </View>
       </View>
 
-      {/* Draft Forms - Need to Publish */}
+      {/* Draft Forms - Need to Submit for Approval first */}
       {draftForms.length > 0 && (
         <>
-          <Text style={styles.sectionHeader}>Draft Forms (Ready to Publish)</Text>
-          {draftForms.slice(0, 5).map((form: any) => renderFormCard(form, true))}
+          <Text style={styles.sectionHeader}>Draft Forms (Submit for COO Approval)</Text>
+          {draftForms.slice(0, 5).map((form: any) => renderFormCard(form))}
           {draftForms.length > 5 && (
             <TouchableOpacity onPress={() => router.push('/hr/forms?status=draft')} style={{ paddingVertical: 8, alignItems: 'center' }}>
               <Text style={{ color: Colors.primary, fontSize: 13 }}>View all {draftForms.length} drafts →</Text>
@@ -778,8 +784,16 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
       {/* Pending Approval Forms */}
       {pendingApprovalForms.length > 0 && (
         <>
-          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Awaiting Approval</Text>
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>Awaiting COO Approval</Text>
           {pendingApprovalForms.slice(0, 5).map((form: any) => renderFormCard(form))}
+        </>
+      )}
+
+      {/* Approved Forms - Ready to Publish */}
+      {approvedForms.length > 0 && (
+        <>
+          <Text style={[styles.sectionHeader, { marginTop: 16, color: '#8BC34A' }]}>Approved (Ready to Publish)</Text>
+          {approvedForms.slice(0, 5).map((form: any) => renderFormCard(form))}
         </>
       )}
 

@@ -121,7 +121,9 @@ export default function FormsList() {
       loadForms();
     } catch (error: any) {
       console.error('Error submitting for approval:', error);
-      showMessage('error', error.response?.data?.detail || 'Failed to submit for approval');
+      const detail = error.response?.data?.detail;
+      const errorMsg = typeof detail === 'string' ? detail : (Array.isArray(detail) ? detail.map((d: any) => d.msg || JSON.stringify(d)).join(', ') : 'Failed to submit for approval');
+      showMessage('error', errorMsg);
     } finally {
       setActionLoading(null);
     }
@@ -135,7 +137,9 @@ export default function FormsList() {
       loadForms();
     } catch (error: any) {
       console.error('Error resubmitting form:', error);
-      showMessage('error', error.response?.data?.detail || 'Failed to resubmit');
+      const detail = error.response?.data?.detail;
+      const errorMsg = typeof detail === 'string' ? detail : (Array.isArray(detail) ? detail.map((d: any) => d.msg || JSON.stringify(d)).join(', ') : 'Failed to resubmit');
+      showMessage('error', errorMsg);
     } finally {
       setActionLoading(null);
     }
@@ -144,12 +148,14 @@ export default function FormsList() {
   const handleApproveForm = async (form: any) => {
     setActionLoading(form.form_id);
     try {
-      await formAPI.approveForm(form.form_id, user?.employee_id || '');
+      await formAPI.approveForm(form.form_id, user?.employee_id || '', 'approve');
       showMessage('success', `"${form.title}" approved successfully!`);
       loadForms();
     } catch (error: any) {
       console.error('Error approving form:', error);
-      showMessage('error', error.response?.data?.detail || 'Failed to approve form');
+      const detail = error.response?.data?.detail;
+      const errorMsg = typeof detail === 'string' ? detail : (Array.isArray(detail) ? detail.map((d: any) => d.msg || JSON.stringify(d)).join(', ') : 'Failed to approve form');
+      showMessage('error', errorMsg);
     } finally {
       setActionLoading(null);
     }

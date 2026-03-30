@@ -126,6 +126,7 @@ interface User {
   name: string;
   role: string;
   branch_id?: string;
+  is_active?: boolean;
 }
 
 export default function BranchesScreen() {
@@ -173,9 +174,10 @@ export default function BranchesScreen() {
       setBranches(branchesRes.data || []);
       setAllUsers(usersRes.data || []);
       
-      // Filter managers and directors
-      setManagers((usersRes.data || []).filter((u: User) => u.role === 'manager'));
-      setDirectors((usersRes.data || []).filter((u: User) => u.role === 'director'));
+      // Allow any active user to be assigned as branch manager or director
+      const activeUsers = (usersRes.data || []).filter((u: User) => u.is_active !== false);
+      setManagers(activeUsers);
+      setDirectors(activeUsers);
     } catch (error) {
       console.error('Error loading branches:', error);
       Alert.alert('Error', 'Failed to load branches');

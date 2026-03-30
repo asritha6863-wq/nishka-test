@@ -254,8 +254,8 @@ export default function PublishForm() {
       );
     } catch (error: any) {
       console.error('Publish error:', error);
-      const errorMsg =
-        error.response?.data?.detail || error.message || 'Failed to publish form';
+      const detail = error.response?.data?.detail;
+      const errorMsg = typeof detail === 'string' ? detail : (Array.isArray(detail) ? detail.map((d: any) => d.msg || JSON.stringify(d)).join(', ') : (error.message || 'Failed to publish form'));
       showAlert('Error', errorMsg);
     } finally {
       setPublishing(false);
