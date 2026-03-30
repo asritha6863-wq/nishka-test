@@ -1,14 +1,17 @@
-# Test Credentials
+# Test Credentials - Nishka One
 
-## Nishka One - Performance Management System
+## User Accounts
+| Role | Employee ID | Password |
+|------|-------------|----------|
+| SuperAdmin | superadmin | 1 |
+| Chairman | 001 | 1 |
+| COO | 007 | 1 |
+| HR | 110 | 1 |
+| Employee | 037 | 1 |
+| Employee | 014 | 1 |
+| Employee | 036 | 1 |
 
-| Role | Employee ID | Password | Notes |
-|------|-------------|----------|-------|
-| SuperAdmin | superadmin | 1 | Full access |
-| Chairman | 001 | 1 | Executive - sees all store sales + drill-down |
-| MD | 002 | 1 | Executive - sees all store sales + drill-down |
-| COO | 003 | 1 | Executive - sees all store sales + drill-down (no personal sales) |
-| Director | 006 | 1 | Sees their branch sales |
-| Standard Sales | 110 | 1 | HR role - can access Admin tab, Manage Users, Departments |
-| Employee | 036 | 1 | Employee role - SOP, Incentives, Attendance, Tasks, Helpdesk |
-| Employee (Store) | 032 | 1 | Employee at Mussafah branch |
+## Notes
+- All passwords are currently set to `1` for testing
+- SuperAdmin can upload profile pictures directly (no HR approval)
+- Non-superadmin users profile changes go through HR approval

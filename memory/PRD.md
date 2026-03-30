@@ -296,6 +296,15 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 4. **Head Office Branch Assignment** - Branch manager/director dropdowns now show ALL active users (not just role-filtered)
 5. **Approved Forms Section** - Added "Approved (Ready to Publish)" section in HR Hub FormsContent with distinct color
 
+## Bug Fixes - March 2026 (Session 3)
+6. **Frontend Dropdowns Connected to Backend Masters** - Nationality, Religion, Mother Tongue, Hobbies dropdowns in Edit Profile now fetch from `/api/masters` instead of hardcoded arrays. Falls back to defaults if API fails.
+7. **Hobbies Multi-Select Dropdown** - Converted Hobbies from plain TextInput to MultiSelectDropdown component with chip-based selection UI. Connected to backend masters (`hobbies` type).
+8. **Profile Picture HR Approval** - Non-superadmin users now submit profile picture changes for HR approval via `/api/profile-update-requests`. SuperAdmin still saves directly. UI shows "(requires HR approval)" hint.
+9. **Email Field Tappable** - Email row in Profile tab is now a TouchableOpacity that navigates to Edit Profile. Shows "Tap to add your email" with arrow indicator.
+10. **Employee Assessments Tab Visible** - Replaced hidden `assessments` tab with visible one for employee role. Employee tab layout now: Home, Assessments, SOPs, Incentives, Profile. Employees can now see and fill published forms.
+11. **Form Publishing Fix** - Added missing `create_bulk_notifications` import in `forms.py` that was causing form publishing to fail with server error.
+12. **Phone Validation Relaxed** - Profile update requests now accept any international phone format (`+` followed by 7-15 digits) instead of UAE-only `+971` format.
+
 ## Upcoming Tasks (Prioritized)
 ### P1
 - Attendance & Leave Management Module
