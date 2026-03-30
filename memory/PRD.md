@@ -310,6 +310,14 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Updated: `/api/next-approver/{employee_id}`, `POST /api/responses`, `POST /api/responses/{response_id}/review`, `POST /api/responses/fix-reviewers/{employee_id}`, `GET /api/responses/pending/{employee_id}`
     - Frontend: `fill-form.tsx` now normalizes `staff` → `employee` for status determination
 
+14. **Masters Data Sync & UPPERCASE Enforcement** - Rebuilt masters collection with 255 UPPERCASE items synced from both seed defaults AND actual user data. All 13 categories (nationality, religion, mother_tongue, hobbies, blood_group, designation, grade, section, employment_type, employment_category, payroll_group, visa_type, payment_mode) now fully populated and consistent.
+    - Frontend dropdowns (edit-profile.tsx) now show UPPERCASE values from masters API
+    - Backend enforces UPPERCASE on all text fields (name, nationality, religion, etc.) and lowercase on email — across all save endpoints (users.py, profile_requests.py, masters.py)
+    - Portal (portal.html) auto-uppercases master item creation and editing
+    - 115 existing users normalized to UPPERCASE in DB
+    - Removed email "@" validation hint while typing (only validates on submit)
+    - Email field auto-lowercases, all other text fields auto-capitalize to UPPERCASE in frontend
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
