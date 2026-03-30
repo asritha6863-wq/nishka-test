@@ -210,16 +210,17 @@ export default function FillForm() {
     console.log('[FillForm] submitForm started');
     setSubmitting(true);
     try {
-      // Determine next reviewer based on user role
+      // Determine next reviewer based on user role (staff = employee)
+      const userRole = user?.role === 'staff' ? 'employee' : user?.role;
       let nextStatus = 'pending_manager_review';
       
-      if (user?.role === 'manager') {
+      if (userRole === 'manager') {
         nextStatus = 'pending_director_review';
-      } else if (user?.role === 'director') {
+      } else if (userRole === 'director') {
         nextStatus = 'pending_coo_review';
-      } else if (user?.role === 'hod') {
+      } else if (userRole === 'hod') {
         nextStatus = 'pending_coo_review';
-      } else if (user?.role === 'coo') {
+      } else if (userRole === 'coo') {
         nextStatus = 'pending_chairman_review';
       }
 

@@ -7,7 +7,7 @@ import requests
 import json
 
 # Base URL for API testing
-BASE_URL = "https://hr-workflow-hub-11.preview.emergentagent.com/api"
+BASE_URL = "https://emp-dashboard-19.preview.emergentagent.com/api"
 
 def login_hr():
     """Login as HR user"""

@@ -110,7 +110,7 @@ The following test accounts have been created for testing:
 
 - **Web Preview**: Check your Expo console for the web URL
 - **Mobile**: Scan QR code with Expo Go app
-- **Backend API**: https://hr-workflow-hub-11.preview.emergentagent.com/api
+- **Backend API**: https://emp-dashboard-19.preview.emergentagent.com/api
 
 ---
 

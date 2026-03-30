@@ -111,7 +111,7 @@ async def get_my_forms(employee_id: str, role: str):
 @router.post("/responses/submit")
 async def submit_response(response_data: ResponseCreate, responder_id: str, responder_role: str):
     # Validate responder role to avoid invalid workflow states
-    allowed_roles = {"employee", "manager", "director", "hod", "coo", "chairman", "hr"}
+    allowed_roles = {"employee", "staff", "manager", "director", "hod", "coo", "chairman", "hr"}
     if responder_role not in allowed_roles:
         raise HTTPException(status_code=400, detail="Invalid responder_role")
     # Check if already submitted
@@ -155,6 +155,14 @@ async def create_response(response_data: dict):
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     
+    # Resolve reviewer chain from branch management
+    mgr = await _resolve_branch_manager(employee)
+    director = await _resolve_branch_director(employee)
+    
+    reviewer_1_id = mgr["employee_id"] if mgr else None
+    reviewer_2_id = director["employee_id"] if director else None
+    reviewer_3_id = employee.get("reviewer_3") or None
+
     response_dict = {
         "response_id": str(uuid.uuid4()),
         "form_id": response_data.get("form_id"),
@@ -166,10 +174,10 @@ async def create_response(response_data: dict):
         "comments": response_data.get("comments", ""),
         "total_score": response_data.get("total_score", 0),
         "status": response_data.get("status", "pending_manager_review"),
-        # Copy reviewer chain from employee for proper workflow
-        "reviewer_1": employee.get("reviewer_1") or employee.get("manager_id"),
-        "reviewer_2": employee.get("reviewer_2") or employee.get("director_id"),
-        "reviewer_3": employee.get("reviewer_3"),
+        # Copy reviewer chain resolved from branch management
+        "reviewer_1": reviewer_1_id,
+        "reviewer_2": reviewer_2_id,
+        "reviewer_3": reviewer_3_id,
         "submitted_at": datetime.utcnow(),
         "created_at": datetime.utcnow()
     }
@@ -219,13 +227,16 @@ async def get_response(response_id: str):
 
 @router.post("/responses/fix-reviewers/{employee_id}")
 async def fix_response_reviewers(employee_id: str):
-    """Fix reviewer fields for existing responses (utility endpoint)"""
+    """Fix reviewer fields for existing responses (utility endpoint) - uses branch management resolution"""
     employee = await db.users.find_one({"employee_id": employee_id})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     
-    reviewer_1 = employee.get("reviewer_1") or employee.get("manager_id")
-    reviewer_2 = employee.get("reviewer_2") or employee.get("director_id")
+    mgr = await _resolve_branch_manager(employee)
+    director = await _resolve_branch_director(employee)
+    
+    reviewer_1 = mgr["employee_id"] if mgr else None
+    reviewer_2 = director["employee_id"] if director else None
     reviewer_3 = employee.get("reviewer_3")
     
     result = await db.responses.update_many(
@@ -274,7 +285,7 @@ async def submit_review(response_id: str, review_data: dict):
     reviewer_role = review_data.get("reviewer_role", "").lower()
     
     # Determine next status based on assessed user's role and current reviewer's role
-    assessed_role = assessed_user.get("role", "employee") if assessed_user else "employee"
+    assessed_role = _normalize_role(assessed_user.get("role", "employee")) if assessed_user else "employee"
     
     # Check custom reviewers first
     reviewer_1 = assessed_user.get("reviewer_1") if assessed_user else None
@@ -334,7 +345,7 @@ async def submit_review(response_id: str, review_data: dict):
         
         # Get employee role
         employee = await db.users.find_one({"employee_id": response.get("employee_id")})
-        employee_role = employee.get("role", "employee") if employee else "employee"
+        employee_role = _normalize_role(employee.get("role", "employee")) if employee else "employee"
         
         # Extract scores
         self_score = response.get("total_score", 0)
@@ -397,6 +408,95 @@ async def get_response_reviews(response_id: str):
 # ============ Assessment Routing Helpers ============
 
 
+async def _resolve_branch_manager(user: dict) -> Optional[dict]:
+    """Resolve the manager for an employee by checking:
+    1. user.reviewer_1
+    2. user.manager_id
+    3. branch.manager_id (branch management assignee 1)
+    4. Any user with role 'manager' in the same branch
+    """
+    # 1. Custom reviewer_1
+    reviewer_1 = user.get("reviewer_1")
+    if reviewer_1:
+        rev = await db.users.find_one({"employee_id": reviewer_1}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if rev:
+            return rev
+    
+    # 2. Direct manager_id on user
+    mgr_id = user.get("manager_id")
+    if mgr_id:
+        mgr = await db.users.find_one({"employee_id": mgr_id}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if mgr:
+            return mgr
+    
+    # 3. Branch management - branch's manager_id
+    branch_id = user.get("branch_id")
+    if branch_id:
+        branch = await db.branches.find_one({"branch_id": branch_id})
+        if branch and branch.get("manager_id"):
+            mgr = await db.users.find_one({"employee_id": branch["manager_id"]}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+            if mgr:
+                return mgr
+        
+        # 4. Fallback: find any user with role 'manager' in the same branch
+        mgr = await db.users.find_one(
+            {"branch_id": branch_id, "role": "manager", "employee_id": {"$ne": user.get("employee_id")}},
+            {"_id": 0, "name": 1, "role": 1, "employee_id": 1}
+        )
+        if mgr:
+            return mgr
+    
+    return None
+
+
+async def _resolve_branch_director(user: dict) -> Optional[dict]:
+    """Resolve the director for an employee by checking:
+    1. user.reviewer_2
+    2. user.director_id
+    3. branch.director_id (branch management assignee 2)
+    4. Any user with role 'director' in the same branch
+    """
+    # 1. Custom reviewer_2
+    reviewer_2 = user.get("reviewer_2")
+    if reviewer_2:
+        rev = await db.users.find_one({"employee_id": reviewer_2}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if rev:
+            return rev
+    
+    # 2. Direct director_id on user
+    dir_id = user.get("director_id")
+    if dir_id:
+        director = await db.users.find_one({"employee_id": dir_id}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        if director:
+            return director
+    
+    # 3. Branch management - branch's director_id
+    branch_id = user.get("branch_id")
+    if branch_id:
+        branch = await db.branches.find_one({"branch_id": branch_id})
+        if branch and branch.get("director_id"):
+            director = await db.users.find_one({"employee_id": branch["director_id"]}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+            if director:
+                return director
+        
+        # 4. Fallback: find any user with role 'director' in the same branch
+        director = await db.users.find_one(
+            {"branch_id": branch_id, "role": "director", "employee_id": {"$ne": user.get("employee_id")}},
+            {"_id": 0, "name": 1, "role": 1, "employee_id": 1}
+        )
+        if director:
+            return director
+    
+    return None
+
+
+def _normalize_role(role: str) -> str:
+    """Normalize role - treat 'staff' the same as 'employee'"""
+    if role in ("staff", "employee"):
+        return "employee"
+    return role
+
+
 @router.get("/next-approver/{employee_id}")
 async def get_next_approver(employee_id: str):
     """Get the next approver name and designation for an employee"""
@@ -404,29 +504,18 @@ async def get_next_approver(employee_id: str):
     if not user:
         return {"name": "Unknown", "role": "unknown", "employee_id": ""}
     
-    # First check if custom reviewers are defined
-    reviewer_1 = user.get("reviewer_1")
-    if reviewer_1:
-        reviewer = await db.users.find_one({"employee_id": reviewer_1}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
-        if reviewer:
-            return {"name": reviewer["name"], "role": reviewer["role"].title(), "employee_id": reviewer["employee_id"]}
-    
-    # Fallback to role-based logic
-    role = user.get("role", "")
+    role = _normalize_role(user.get("role", ""))
     
     if role == "employee":
-        # Employee -> Manager
-        mgr_id = user.get("manager_id")
-        if mgr_id:
-            mgr = await db.users.find_one({"employee_id": mgr_id}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
-            if mgr:
-                return {"name": mgr["name"], "role": "Manager", "employee_id": mgr["employee_id"]}
+        # Employee/Staff -> Manager (resolve from branch management)
+        mgr = await _resolve_branch_manager(user)
+        if mgr:
+            return {"name": mgr["name"], "role": mgr.get("role", "Manager").title(), "employee_id": mgr["employee_id"]}
         return {"name": "Manager", "role": "Manager", "employee_id": ""}
     
     elif role == "manager":
-        # Manager -> Director
-        branch = user.get("branch_id")
-        director = await db.users.find_one({"branch_id": branch, "role": "director"}, {"_id": 0, "name": 1, "role": 1, "employee_id": 1})
+        # Manager -> Director (resolve from branch management)
+        director = await _resolve_branch_director(user)
         if director:
             return {"name": director["name"], "role": "Director", "employee_id": director["employee_id"]}
         return {"name": "Director", "role": "Director", "employee_id": ""}
@@ -465,7 +554,7 @@ def _get_next_reviewer_roles_for_assessed_user(assessed_user: Dict[str, Any]) ->
         return ["_custom_reviewer"]  # Signal to use custom reviewers
     
     # Fallback to role-based defaults if no custom reviewers set
-    role = assessed_user.get("role")
+    role = _normalize_role(assessed_user.get("role"))
 
     if role == "employee":
         return ["manager", "director"]
@@ -547,7 +636,8 @@ async def get_pending_responses(employee_id: str):
     
     if user["role"] == "manager":
         # Get team members (employees who report to this manager)
-        team = await db.users.find({"manager_id": employee_id, "role": "employee"}).to_list(1000)
+        # Check both role: "employee" and role: "staff" (actual employee role in DB)
+        team = await db.users.find({"manager_id": employee_id, "role": {"$in": ["employee", "staff"]}}).to_list(1000)
         employee_ids = [u["employee_id"] for u in team]
         
         # ALSO check reviewer_1 field for employees assigned to this manager
@@ -555,6 +645,32 @@ async def get_pending_responses(employee_id: str):
         for u in reviewer_team:
             if u["employee_id"] not in employee_ids:
                 employee_ids.append(u["employee_id"])
+        
+        # ALSO check branch management: find staff in same branch where this user is branch manager
+        branch_id = user.get("branch_id")
+        if branch_id:
+            # Check if this manager is the branch's assigned manager
+            branch = await db.branches.find_one({"branch_id": branch_id})
+            is_branch_manager = (branch and branch.get("manager_id") == employee_id)
+            
+            if is_branch_manager or True:  # Manager should see all staff in their branch
+                branch_staff = await db.users.find({
+                    "branch_id": branch_id, 
+                    "role": {"$in": ["employee", "staff"]},
+                    "employee_id": {"$ne": employee_id}
+                }).to_list(1000)
+                for u in branch_staff:
+                    if u["employee_id"] not in employee_ids:
+                        employee_ids.append(u["employee_id"])
+        
+        # Also check responses that have this manager as reviewer_1
+        reviewer_responses = await db.responses.find({
+            "reviewer_1": employee_id,
+            "status": {"$in": ["submitted", "pending_manager_review"]}
+        }).to_list(1000)
+        for r in reviewer_responses:
+            if r.get("employee_id") not in employee_ids:
+                employee_ids.append(r["employee_id"])
 
         # Get responses pending manager review from team members
         for emp_id in employee_ids:

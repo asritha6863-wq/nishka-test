@@ -305,9 +305,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 11. **Form Publishing Fix** - Added missing `create_bulk_notifications` import in `forms.py` that was causing form publishing to fail with server error.
 12. **Phone Validation Relaxed** - Profile update requests now accept any international phone format (`+` followed by 7-15 digits) instead of UAE-only `+971` format.
 
+## Bug Fixes - March 2026 (Session 4)
+13. **Branch Management Approval Chain Fix** - Fixed approval chain resolution for form submissions. Previously, if an employee had no `reviewer_1`/`manager_id` set, the system showed generic "Manager (Manager)". Now it resolves through: user.reviewer_1 → user.manager_id → branch.manager_id → any manager in same branch. Same cascade for director. Also fixed `staff` role not being recognized (treated same as `employee` throughout approval workflows).
+    - Updated: `/api/next-approver/{employee_id}`, `POST /api/responses`, `POST /api/responses/{response_id}/review`, `POST /api/responses/fix-reviewers/{employee_id}`, `GET /api/responses/pending/{employee_id}`
+    - Frontend: `fill-form.tsx` now normalizes `staff` → `employee` for status determination
+
 ## Upcoming Tasks (Prioritized)
-### P1
+### P0
 - Attendance & Leave Management Module
+
+### P1
 - Incentive Auto-Calculator UI
 
 ### P2
