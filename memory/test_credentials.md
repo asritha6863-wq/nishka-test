@@ -6,6 +6,8 @@
 | SuperAdmin | superadmin | 1 |
 | Chairman | 001 | 1 |
 | COO | 007 | 1 |
+| Director | 043 | 1 |
+| Manager | 065 | 1 |
 | HR | 110 | 1 |
 | Employee | 037 | 1 |
 | Employee | 014 | 1 |

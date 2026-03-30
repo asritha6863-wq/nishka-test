@@ -328,6 +328,29 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 
 19. **Assigned Branches in Admin Portal** - Employee edit form now has "Assigned Branches" checkbox section for director roles. Allows multi-branch assignment for directors, cluster directors, and zonal directors.
 
+20. **Employee ID Validation (3-4 Digits Only)** - Completed March 2026
+    - Frontend login: Input filters non-digits, limits to 4 chars, validates 3-4 digit pattern before submission. `superadmin` allowed as exception.
+    - Backend login (`auth.py`): Regex validation rejects non-3-4-digit IDs with 400 status.
+    - Backend employee creation (`users.py`): Validates employee_id on `POST /api/employees/full`.
+    - Admin portal login: `oninput` filter strips non-digits and limits to 4 chars; `portalLogin()` validates before API call.
+    - Admin portal employee form: Input has `pattern`, `maxlength`, `oninput` filter; `submitCreateEmployee()` validates.
+
+21. **Manager Review Shows Name Instead of Employee Code** - Completed March 2026
+    - Review submission now stores `reviewer_name` alongside `reviewer_id` in the `reviews` collection.
+    - `GET /api/responses/{id}/reviews` enriches `reviewer_name` from users collection for existing reviews missing it.
+    - Frontend `review-form.tsx`: "Reviewed by:" and score comparison sections show `reviewer_name` with fallback to `reviewer_id`.
+
+22. **Review Status Pending Bug Fix (Cluster/Zonal Director)** - Completed March 2026
+    - `reviewer_role` is now normalized via `_normalize_role()` in `submit_review` endpoint — `cluster_director` and `zonal_director` correctly map to `director` for status transition logic.
+    - `get_pending_responses` now handles `cluster_director` and `zonal_director` roles (was only matching exact `director`).
+    - Director review check uses `$in` query for all director variants when checking if already reviewed.
+    - Branch-based pending reviews now includes director's `assigned_branches` scope.
+    - `assessments.tsx`: `canReview` includes `cluster_director` and `zonal_director`.
+
+23. **Back Button Navigation Fix** - Completed March 2026
+    - `review-form.tsx` and `fill-form.tsx`: Back button now uses `router.replace('/(tabs)/assessments')` instead of `router.back()` for consistent, predictable navigation.
+    - All post-action redirects (submit success, already reviewed, already approved) use `router.replace` to avoid stale navigation stack.
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
