@@ -100,6 +100,19 @@ async def get_profile_update_requests(status: str = None, employee_id: str = Non
     return requests
 
 
+@router.delete("/profile-update-requests/{request_id}")
+async def cancel_profile_update(request_id: str):
+    """Employee cancels their own pending profile update request."""
+    req = await db.profile_update_requests.find_one({"request_id": request_id}, {"_id": 0})
+    if not req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if req["status"] != "pending":
+        raise HTTPException(status_code=400, detail="Only pending requests can be cancelled")
+    await db.profile_update_requests.delete_one({"request_id": request_id})
+    return {"success": True, "message": "Profile update request cancelled"}
+
+
+
 @router.put("/profile-update-requests/{request_id}")
 async def review_profile_update(request_id: str, action: ProfileUpdateAction):
     """HR/SuperAdmin approves or rejects a profile update request."""

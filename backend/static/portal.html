@@ -237,6 +237,7 @@ function renderSidebar() {
     html += '<div class="sub-item" onclick="navigate(\'branches\')">Branches</div>';
     html += '<div class="sub-item" onclick="navigate(\'departments\')">Departments</div>';
     html += '<div class="sub-item" onclick="navigate(\'categories\')">Categories</div>';
+    html += '<div class="sub-item" onclick="navigate(\'master-settings\')">Master Settings</div>';
     html += '</div>';
     html += '<div class="nav-item" onclick="toggleMenu(\'integration\')">External Integration <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-integration">';
@@ -435,6 +436,7 @@ async function renderPage(page) {
     case 'branches': await renderBranches(c); break;
     case 'departments': await renderDepartments(c); break;
     case 'categories': c.innerHTML = categoriesPage(); break;
+    case 'master-settings': await renderMasterSettings(c); break;
     case 'api-config': c.innerHTML = apiConfigPage(); break;
     case 'api-docs': c.innerHTML = apiDocsPage(); break;
     case 'forms': await renderForms(c); break;
@@ -1046,6 +1048,11 @@ async function editEmployee(eid) {
   const depts = window._portalDepts || [];
   const users = window._portalUsers || [];
   
+  // Load masters for dynamic dropdowns
+  let mastersData = {};
+  try { const mres = await fetch(API+'/masters'); mastersData = await mres.json(); } catch(e) {}
+  const mGet = (type) => (mastersData[type]||[]).map(i=>i.value);
+  
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
   html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
   html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0;color:#C04365">Edit: '+u.name+' ('+eid+')</h3><button onclick="closeEmployeeModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
@@ -1060,6 +1067,18 @@ async function editEmployee(eid) {
   html += '<div><input type="file" id="edit-profile-pic-input" accept="image/*" onchange="previewProfilePic(this)" style="font-size:12px"><p style="font-size:11px;color:#999;margin:4px 0 0">Max 2MB. JPG/PNG recommended.</p></div>';
   html += '</div>';
   
+  // Load all master lists first (before using them in HTML)
+  const _natList = mGet('nationality');
+  const _relList = mGet('religion');
+  const _langList = mGet('mother_tongue');
+  const _ccList = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
+  const _empTypes = mGet('employment_type');
+  const _bgList = mGet('blood_group');
+  const _gradeList = mGet('grade');
+  const _desList = mGet('designation');
+  const _visaTypes = mGet('visa_type');
+  const _payModes = mGet('payment_mode');
+  
   // Basic Info - Name As Per Passport
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information (Name As Per Passport)</h4>';
   const _fn = u.first_name || (u.name||'').split(' ')[0] || '';
@@ -1067,16 +1086,11 @@ async function editEmployee(eid) {
   const _mn = u.middle_name || (_nameParts.length > 2 ? _nameParts.slice(1,-1).join(' ') : '');
   const _ln = u.last_name || (_nameParts.length > 1 ? _nameParts[_nameParts.length-1] : '');
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div><div class="form-group"><label>Designation</label><input id="edit-designation" value="'+(u.designation||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'')===d?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+['employee','manager','director','hod','hr','coo','chairman','superadmin'].map(r=>'<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r.toUpperCase()+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="edit-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'"'+(u.branch_id===b.branch_id?' selected':'')+'>'+b.name+'</option>').join('')+'</select></div><div class="form-group"></div></div>';
   
   // Personal Details
-  const _natList = ['Afghan','Albanian','Algerian','American','Argentinian','Australian','Bahraini','Bangladeshi','Belgian','Brazilian','British','Canadian','Chinese','Colombian','Dutch','Egyptian','Emirati','Ethiopian','Filipino','French','German','Ghanaian','Greek','Indian','Indonesian','Iranian','Iraqi','Irish','Italian','Japanese','Jordanian','Kenyan','Korean','Kuwaiti','Lebanese','Malaysian','Mexican','Moroccan','Nepalese','New Zealander','Nigerian','Norwegian','Omani','Pakistani','Palestinian','Peruvian','Polish','Portuguese','Qatari','Romanian','Russian','Saudi','Singaporean','Somali','South African','Spanish','Sri Lankan','Sudanese','Swedish','Swiss','Syrian','Thai','Tunisian','Turkish','Ugandan','Ukrainian','Vietnamese','Yemeni','Zimbabwean'];
-  const _relList = ['Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say'];
-  const _langList = ['Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi','Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese','Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other'];
-  const _ccList = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
-  const _empTypes = ['Full-time','Part-time','Contract','Temporary','Intern'];
   
   // Parse existing mobile: detect country code
   let _mobCC = '+971', _mobNum = u.mobile_number || '';
@@ -1087,13 +1101,13 @@ async function editEmployee(eid) {
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Personal Details</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Mobile Number</label><div style="display:flex;gap:4px"><select id="edit-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_mobCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-mobile_number" value="'+_mobNum+'" placeholder="Phone digits" style="flex:1"></div></div><div class="form-group"><label>Date of Birth</label><input type="date" id="edit-date_of_birth" value="'+(u.date_of_birth_iso||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Gender</label><select id="edit-gender"><option value="">--</option>'+['Male','Female'].map(g=>'<option value="'+g+'"'+(u.gender===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="edit-nationality"><option value="">--</option>'+_natList.map(n=>'<option value="'+n+'"'+((u.nationality||'').toLowerCase()===n.toLowerCase()?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Blood Group</label><select id="edit-blood_group"><option value="">--</option>'+['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(g=>'<option value="'+g+'"'+(u.blood_group===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Address</label><input id="edit-address" value="'+(u.address||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Blood Group</label><select id="edit-blood_group"><option value="">--</option>'+_bgList.map(g=>'<option value="'+g+'"'+(u.blood_group===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Address</label><input id="edit-address" value="'+(u.address||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="edit-religion"><option value="">--</option>'+_relList.map(r=>'<option value="'+r+'"'+((u.religion||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="edit-mother_tongue"><option value="">--</option>'+_langList.map(l=>'<option value="'+l+'"'+((u.mother_tongue||'').toLowerCase()===l.toLowerCase()?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>';
   
   // Employment
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Employment Details</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label><input type="date" id="edit-date_of_joining" value="'+(u.date_of_joining_iso||'')+'"></div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'')===t?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Grade</label><input id="edit-grade" value="'+(u.grade||'')+'"></div><div class="form-group"><label>Section</label><input id="edit-section" value="'+(u.section||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'')===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><input id="edit-section" value="'+(u.section||'')+'"></div></div>';
   
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
@@ -1101,7 +1115,7 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label><input type="date" id="edit-passport_expiry" value="'+(u.passport_expiry_iso||'')+'"></div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label><input type="date" id="edit-emirates_id_issue_date" value="'+(u.emirates_id_issue_date_iso||'')+'"></div><div class="form-group"><label>Emirates ID Expiry</label><input type="date" id="edit-emirates_id_expiry" value="'+(u.emirates_id_expiry_iso||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="edit-visa_number" value="'+(u.visa_number||'')+'"></div><div class="form-group"><label>Visa Issue Date</label><input type="date" id="edit-visa_issue_date" value="'+(u.visa_issue_date_iso||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label><input type="date" id="edit-visa_expiry" value="'+(u.visa_expiry_iso||'')+'"></div><div class="form-group"><label>Visa Type</label><input id="edit-visa_type" value="'+(u.visa_type||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label><input type="date" id="edit-visa_expiry" value="'+(u.visa_expiry_iso||'')+'"></div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'')===v?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label><input type="date" id="edit-labour_card_expiry" value="'+(u.labour_card_expiry_iso||'')+'"></div></div>';
   
   // Emergency Contact
@@ -1117,7 +1131,7 @@ async function editEmployee(eid) {
   // Bank
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Bank Details</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><input id="edit-bank_name" value="'+(u.bank_name||'')+'"></div><div class="form-group"><label>Account Number</label><input id="edit-bank_account_number" value="'+(u.bank_account_number||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>IBAN</label><input id="edit-iban" value="'+(u.iban||'')+'"></div><div class="form-group"><label>Payment Mode</label><input id="edit-payment_mode" value="'+(u.payment_mode||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>IBAN</label><input id="edit-iban" value="'+(u.iban||'')+'"></div><div class="form-group"><label>Payment Mode</label><select id="edit-payment_mode"><option value="">--</option>'+_payModes.map(p=>'<option value="'+p+'"'+((u.payment_mode||'')===p?' selected':'')+'>'+p+'</option>').join('')+'</select></div></div>';
   
   // Reporting
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Reporting Hierarchy</h4>';
@@ -4456,6 +4470,112 @@ async function _profReject(requestId) {
     await renderProfileApprovals(document.getElementById('content'));
   } catch(e) { alert('Error: '+e.message); }
 }
+
+// ========== MASTER SETTINGS ==========
+const MASTER_LABELS = {
+  employment_type: 'Employment Type',
+  designation: 'Designation',
+  grade: 'Grade',
+  section: 'Section',
+  religion: 'Religion',
+  mother_tongue: 'Mother Tongue',
+  nationality: 'Nationality',
+  blood_group: 'Blood Group',
+  employment_category: 'Employment Category',
+  payroll_group: 'Payroll Group',
+  visa_type: 'Visa Type',
+  payment_mode: 'Payment Mode',
+  hobbies: 'Hobbies',
+};
+
+let _masterData = {};
+let _activeMasterTab = 'employment_type';
+
+async function renderMasterSettings(c) {
+  c.innerHTML = '<div style="padding:24px"><h2 style="color:#C04365;margin-bottom:20px">Master Settings</h2><p style="color:#666;margin-bottom:20px">Manage dropdown options used across the system. Add, edit, or delete values for each category.</p><div id="master-content"><div style="text-align:center;padding:40px"><span style="color:#C04365">Loading...</span></div></div></div>';
+  try {
+    const res = await fetch(API+'/masters');
+    _masterData = await res.json();
+  } catch(e) { _masterData = {}; }
+  renderMasterContent();
+}
+
+function renderMasterContent() {
+  const mc = document.getElementById('master-content');
+  if(!mc) return;
+  // Tabs
+  let html = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">';
+  for(const [key, label] of Object.entries(MASTER_LABELS)) {
+    const count = (_masterData[key] || []).length;
+    const isActive = _activeMasterTab === key;
+    html += '<div onclick="_activeMasterTab=\''+key+'\';renderMasterContent()" style="cursor:pointer;padding:8px 14px;border-radius:20px;font-size:13px;font-weight:600;border:1.5px solid '+(isActive?'#C04365':'#E0C4CB')+';background:'+(isActive?'#C04365':'#fff')+';color:'+(isActive?'#fff':'#666')+';transition:all 0.15s">'+label+' ('+count+')</div>';
+  }
+  html += '</div>';
+
+  // Active tab content
+  const items = _masterData[_activeMasterTab] || [];
+  const label = MASTER_LABELS[_activeMasterTab] || _activeMasterTab;
+
+  // Add form
+  html += '<div style="display:flex;gap:8px;margin-bottom:16px;align-items:center">';
+  html += '<input id="master-new-value" placeholder="Add new '+label+' value..." style="flex:1;padding:10px 14px;border:1px solid #E0C4CB;border-radius:8px;font-size:14px;outline:none">';
+  html += '<button onclick="addMasterItem()" style="padding:10px 20px;background:#C04365;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">+ Add</button>';
+  html += '</div>';
+
+  // Items list
+  if(items.length === 0) {
+    html += '<div style="text-align:center;padding:30px;color:#999;font-size:14px">No items in this category yet. Add one above.</div>';
+  } else {
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px">';
+    for(const item of items) {
+      html += '<div id="master-item-'+item.item_id+'" style="display:flex;align-items:center;gap:8px;background:#FDF5F7;padding:10px 14px;border-radius:10px;border:1px solid #F0D4DB">';
+      html += '<input id="master-val-'+item.item_id+'" value="'+item.value+'" style="flex:1;border:1px solid transparent;background:transparent;font-size:14px;padding:4px 6px;border-radius:4px;outline:none;color:#333" onfocus="this.style.borderColor=\'#C04365\';this.style.background=\'#fff\'" onblur="this.style.borderColor=\'transparent\';this.style.background=\'transparent\'">';
+      html += '<button onclick="saveMasterItem(\''+item.item_id+'\')" style="padding:4px 10px;background:#4CAF50;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer" title="Save">Save</button>';
+      html += '<button onclick="deleteMasterItem(\''+item.item_id+'\')" style="padding:4px 10px;background:#EF5350;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer" title="Delete">X</button>';
+      html += '</div>';
+    }
+    html += '</div>';
+  }
+  mc.innerHTML = html;
+}
+
+async function addMasterItem() {
+  const inp = document.getElementById('master-new-value');
+  if(!inp || !inp.value.trim()) return alert('Please enter a value');
+  try {
+    const res = await fetch(API+'/masters', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({master_type:_activeMasterTab, value:inp.value.trim()}) });
+    const data = await res.json();
+    if(!res.ok) return alert(data.detail || 'Failed to add');
+    if(!_masterData[_activeMasterTab]) _masterData[_activeMasterTab] = [];
+    _masterData[_activeMasterTab].push(data);
+    _masterData[_activeMasterTab].sort((a,b) => a.value.localeCompare(b.value));
+    inp.value = '';
+    renderMasterContent();
+  } catch(e) { alert('Error adding item'); }
+}
+
+async function saveMasterItem(itemId) {
+  const inp = document.getElementById('master-val-'+itemId);
+  if(!inp || !inp.value.trim()) return alert('Value cannot be empty');
+  try {
+    const res = await fetch(API+'/masters/'+itemId, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({value:inp.value.trim()}) });
+    if(!res.ok) { const d = await res.json(); return alert(d.detail || 'Failed to save'); }
+    const item = (_masterData[_activeMasterTab]||[]).find(i => i.item_id === itemId);
+    if(item) item.value = inp.value.trim();
+    renderMasterContent();
+  } catch(e) { alert('Error saving item'); }
+}
+
+async function deleteMasterItem(itemId) {
+  if(!confirm('Delete this item?')) return;
+  try {
+    const res = await fetch(API+'/masters/'+itemId, { method:'DELETE' });
+    if(!res.ok) return alert('Failed to delete');
+    _masterData[_activeMasterTab] = (_masterData[_activeMasterTab]||[]).filter(i => i.item_id !== itemId);
+    renderMasterContent();
+  } catch(e) { alert('Error deleting item'); }
+}
+
 </script>
 </body>
 </html>

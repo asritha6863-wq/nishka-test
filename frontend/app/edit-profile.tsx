@@ -271,6 +271,15 @@ export default function EditProfile() {
   }
 
   if (pendingRequest) {
+    const cancelRequest = async () => {
+      try {
+        await api.delete(`/profile-update-requests/${pendingRequest.request_id}`);
+        setPendingRequest(null);
+      } catch (e: any) {
+        if (Platform.OS === 'web') window.alert('Failed to cancel request');
+        else Alert.alert('Error', 'Failed to cancel request');
+      }
+    };
     return (
       <SafeAreaView style={s.container}>
         <ScrollView style={s.scroll}>
@@ -284,6 +293,9 @@ export default function EditProfile() {
                 <Text style={s.changeValue}>{String(v)}</Text>
               </View>
             ))}
+            <TouchableOpacity style={s.cancelBtn} onPress={cancelRequest} data-testid="cancel-pending-request-btn">
+              <Text style={s.cancelBtnText}>Cancel Request & Re-edit</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -552,6 +564,8 @@ const s = StyleSheet.create({
   pendingCard: { backgroundColor: '#FEF3C7', margin: 16, padding: 20, borderRadius: 16, borderWidth: 1, borderColor: '#FDE68A' },
   pendingTitle: { fontSize: 18, fontWeight: '700', color: '#92400E', marginBottom: 8 },
   pendingText: { fontSize: 14, color: '#78350F', marginBottom: 12, lineHeight: 20 },
+  cancelBtn: { backgroundColor: '#DC2626', paddingVertical: 12, paddingHorizontal: 20, borderRadius: 10, alignItems: 'center', marginTop: 12 },
+  cancelBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   changeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#FDE68A' },
   changeLabel: { fontSize: 13, color: '#92400E', textTransform: 'capitalize', fontWeight: '500' },
   changeValue: { fontSize: 13, color: '#78350F', maxWidth: '60%', textAlign: 'right' },

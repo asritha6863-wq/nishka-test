@@ -749,19 +749,24 @@ async def get_employee_full(employee_id: str):
     def to_iso(date_str):
         if not date_str:
             return ''
-        # Try DD/MM/YYYY format
-        try:
-            parts = date_str.split('/')
-            if len(parts) == 3:
-                return f'{parts[2]}-{parts[1].zfill(2)}-{parts[0].zfill(2)}'
-        except:
-            pass
-        # Try ISO format already
-        try:
-            if '-' in date_str and len(date_str) >= 10:
-                return date_str[:10]
-        except:
-            pass
+        s = str(date_str).strip()
+        # Already ISO YYYY-MM-DD
+        if len(s) >= 10 and s[4] == '-' and s[7] == '-':
+            y = s[:4]
+            if y.isdigit() and 1900 <= int(y) <= 2100:
+                return s[:10]
+        # DD/MM/YYYY
+        parts = s.split('/')
+        if len(parts) == 3:
+            d, m, y = parts[0].strip(), parts[1].strip(), parts[2].strip()
+            if y.isdigit() and len(y) == 4 and 1900 <= int(y) <= 2100:
+                return f'{y}-{m.zfill(2)}-{d.zfill(2)}'
+        # DD-MM-YYYY
+        parts = s.split('-')
+        if len(parts) == 3:
+            d, m, y = parts[0].strip(), parts[1].strip(), parts[2].strip()
+            if y.isdigit() and len(y) == 4 and 1900 <= int(y) <= 2100:
+                return f'{y}-{m.zfill(2)}-{d.zfill(2)}'
         return ''
     
     date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',

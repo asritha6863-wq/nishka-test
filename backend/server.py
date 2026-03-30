@@ -17,7 +17,7 @@ from routes import (
     auth, permissions, audit, users, branches, departments, designations,
     forms, responses, schemes, notifications, settings, sops, tasks,
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
-    profile_requests
+    profile_requests, masters
 )
 
 # API documentation metadata
@@ -79,6 +79,7 @@ app.include_router(portal.router)
 app.include_router(backup.router)
 app.include_router(incentive_settings.router)
 app.include_router(profile_requests.router)
+app.include_router(masters.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])

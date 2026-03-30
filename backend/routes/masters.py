@@ -1,0 +1,126 @@
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import List, Optional
+from datetime import datetime, timezone
+import uuid
+from database import db
+
+router = APIRouter(prefix="/api", tags=["Masters"])
+
+MASTER_TYPES = [
+    "employment_type",
+    "designation",
+    "grade",
+    "section",
+    "religion",
+    "mother_tongue",
+    "nationality",
+    "blood_group",
+    "employment_category",
+    "payroll_group",
+    "visa_type",
+    "payment_mode",
+    "hobbies",
+]
+
+
+class MasterItemCreate(BaseModel):
+    master_type: str
+    value: str
+
+
+class MasterItemUpdate(BaseModel):
+    value: str
+
+
+@router.get("/masters")
+async def list_all_masters():
+    """Get all master items grouped by type"""
+    items = await db.masters.find({}, {"_id": 0}).sort("value", 1).to_list(5000)
+    grouped = {}
+    for t in MASTER_TYPES:
+        grouped[t] = []
+    for item in items:
+        mt = item.get("master_type", "")
+        if mt not in grouped:
+            grouped[mt] = []
+        grouped[mt].append(item)
+    return grouped
+
+
+@router.get("/masters/{master_type}")
+async def list_masters_by_type(master_type: str):
+    """Get all values for a specific master type"""
+    items = await db.masters.find({"master_type": master_type}, {"_id": 0}).sort("value", 1).to_list(500)
+    return items
+
+
+@router.post("/masters")
+async def create_master_item(item: MasterItemCreate):
+    """Add a new master item"""
+    if item.master_type not in MASTER_TYPES:
+        raise HTTPException(status_code=400, detail=f"Invalid master type. Valid types: {', '.join(MASTER_TYPES)}")
+    existing = await db.masters.find_one({"master_type": item.master_type, "value": {"$regex": f"^{item.value}$", "$options": "i"}})
+    if existing:
+        raise HTTPException(status_code=400, detail=f"'{item.value}' already exists in {item.master_type}")
+    doc = {
+        "item_id": str(uuid.uuid4()),
+        "master_type": item.master_type,
+        "value": item.value.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.masters.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@router.put("/masters/{item_id}")
+async def update_master_item(item_id: str, update: MasterItemUpdate):
+    """Update a master item's value"""
+    existing = await db.masters.find_one({"item_id": item_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Master item not found")
+    await db.masters.update_one({"item_id": item_id}, {"$set": {"value": update.value.strip()}})
+    return {"success": True, "message": "Master item updated"}
+
+
+@router.delete("/masters/{item_id}")
+async def delete_master_item(item_id: str):
+    """Delete a master item"""
+    result = await db.masters.delete_one({"item_id": item_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Master item not found")
+    return {"success": True, "message": "Master item deleted"}
+
+
+@router.post("/masters/seed")
+async def seed_masters():
+    """Seed default master data (only adds items that don't exist)"""
+    defaults = {
+        "employment_type": ["Full-time", "Part-time", "Contract", "Temporary", "Intern"],
+        "designation": ["Chairman", "COO", "Director", "Manager", "Team Lead", "Senior Executive", "Executive", "Trainee"],
+        "grade": ["A", "B", "C", "D", "E"],
+        "section": ["Administration", "Sales", "Operations", "Accounts", "Workshop", "Marketing"],
+        "religion": ["Islam", "Christianity", "Hinduism", "Buddhism", "Sikhism", "Judaism", "Zoroastrianism", "Jainism", "Bahai", "Other", "Prefer not to say"],
+        "mother_tongue": ["Arabic", "Hindi", "Malayalam", "Tamil", "Urdu", "Tagalog", "Bengali", "Telugu", "Kannada", "Marathi", "Gujarati", "Punjabi", "Nepali", "Sinhala", "English", "French", "Spanish", "Portuguese", "Other"],
+        "nationality": ["Afghan", "Albanian", "Algerian", "American", "Argentinian", "Australian", "Bahraini", "Bangladeshi", "Belgian", "Brazilian", "British", "Canadian", "Chinese", "Colombian", "Dutch", "Egyptian", "Emirati", "Ethiopian", "Filipino", "French", "German", "Ghanaian", "Greek", "Indian", "Indonesian", "Iranian", "Iraqi", "Irish", "Italian", "Japanese", "Jordanian", "Kenyan", "Korean", "Kuwaiti", "Lebanese", "Malaysian", "Mexican", "Moroccan", "Nepalese", "New Zealander", "Nigerian", "Norwegian", "Omani", "Pakistani", "Palestinian", "Peruvian", "Polish", "Portuguese", "Qatari", "Romanian", "Russian", "Saudi", "Singaporean", "Somali", "South African", "Spanish", "Sri Lankan", "Sudanese", "Swedish", "Swiss", "Syrian", "Thai", "Tunisian", "Turkish", "Ugandan", "Ukrainian", "Vietnamese", "Yemeni", "Zimbabwean"],
+        "blood_group": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
+        "employment_category": ["Confirmed", "Probation", "Notice Period", "Terminated", "Resigned"],
+        "payroll_group": ["General", "Management", "Sales Staff", "Support Staff"],
+        "visa_type": ["Employment Visa", "Visit Visa", "Residence Visa", "Mission Visa", "Transit Visa", "Student Visa"],
+        "payment_mode": ["Bank Transfer", "Cash", "WPS", "Cheque"],
+        "hobbies": ["Reading", "Sports", "Music", "Travel", "Cooking", "Photography", "Painting", "Gaming", "Gardening", "Fitness"],
+    }
+    count = 0
+    for master_type, values in defaults.items():
+        for val in values:
+            existing = await db.masters.find_one({"master_type": master_type, "value": {"$regex": f"^{val}$", "$options": "i"}})
+            if not existing:
+                await db.masters.insert_one({
+                    "item_id": str(uuid.uuid4()),
+                    "master_type": master_type,
+                    "value": val,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+                count += 1
+    return {"success": True, "message": f"Seeded {count} new master items"}
