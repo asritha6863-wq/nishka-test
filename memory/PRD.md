@@ -322,6 +322,12 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 
 16. **Profile Picture Direct Upload** - Profile picture upload now works directly for ALL users via `POST /users/{id}/profile-picture` with FormData. Removed HR approval workflow for profile pictures. No more blocking from pending text change requests.
 
+17. **Branch-Based Team Visibility** - Directors now ONLY see employees from their assigned branches (not all employees). Server-side filtering via `GET /api/users/my-team/{employee_id}`. Resolution: own branch + branches where director_id matches + explicit assigned_branches array.
+
+18. **New Roles: Cluster Director & Zonal Director** - Added `cluster_director` and `zonal_director` to the role system with full RBAC permissions, module permissions, tab configurations (same as director), and dashboard integration. Can be assigned multiple branches via portal.
+
+19. **Assigned Branches in Admin Portal** - Employee edit form now has "Assigned Branches" checkbox section for director roles. Allows multi-branch assignment for directors, cluster directors, and zonal directors.
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
