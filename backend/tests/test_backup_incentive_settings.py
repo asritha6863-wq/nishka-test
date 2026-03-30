@@ -10,7 +10,7 @@ import json
 import zipfile
 import io
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://nishka-hr-suite.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://employee-assess-hub-3.preview.emergentagent.com')
 
 # Test credentials
 SUPERADMIN_ID = "superadmin"

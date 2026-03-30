@@ -1,20 +1,20 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, custom ticket routing, specific employee-level admin controls, and dynamic master settings for system-wide dropdowns.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, custom ticket routing, specific employee-level admin controls, dynamic master settings for system-wide dropdowns, and robust, synchronized employee profile management across both mobile and admin portals.
 
 **User's preferred language**: English
 (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Settings (synchronized and enforced in UPPERCASE), strict role/branch-based form publishing, complex approval hierarchies with branch-management fallbacks, and director-level branch isolation for team visibility.
+A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Settings (synchronized and enforced in UPPERCASE), strict role/branch-based form publishing, and complex approval hierarchies. Recently, the mobile frontend, backend models, and admin portal were perfectly synchronized to handle extensive employee profile data (structured addresses, insurance, assets, bank SWIFT/WPS) using dynamic master dropdowns.
 
 **Last working item**: 
-    - Last item agent was working: Implementing branch-based team visibility and new Director roles (Cluster Director, Zonal Director). Modified backend team endpoints so directors only see employees within their explicitly . Updated admin portal to include multi-select branches for directors.
+    - Last item agent was working: Synchronizing data fields between the mobile app's Add Employee form, the backend database model, and the Admin Portal's Create/Edit forms. This included fetching all dropdowns (Nationality, Designation, Religion, etc.) directly from the dynamic  API, silently enforcing 3-4 digit Employee IDs, and fixing a bug where managers could see directors in their team view.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
     - Which testing method agent to use?: NA (already verified via )
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None active. All bugs from the previous session were successfully resolved, verified, and merged.
+None active. All field synchronization gaps, dropdown bugs, and team visibility issues were successfully resolved and tested.
 
 **In progress Task List**: 
 None active.
@@ -29,16 +29,16 @@ None active.
   - 🟢 P3: Reports & Analytics Dashboard.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
   - 🟢 P3: Fix UAE Timezone Display.
-  - ⚪ P4: Refactoring  (Split the massive 4,600+ line monolith into modular files).
+  - ⚪ P4: Refactoring  (Split the massive 4,700+ line monolith into modular files).
 
 **Completed work in this session**
-- Form submission branch management approval chain fallback ( →  →  → branch manager) (DONE)
-- Cleared out inconsistent  database and re-seeded with 255 UPPERCASE values (DONE)
-- Enforced strict UPPERCASE on all profile text fields and LOWERCASE on emails across frontend and backend (DONE)
-- Converted all frontend and admin portal date displays to  format (DONE)
-- Unblocked profile picture uploads so they no longer fail if a user has a pending text-based profile change request (DONE)
-- Added new CLUSTER DIRECTOR and ZONAL DIRECTOR roles to RBAC, forms, and UI (DONE)
-- Configured backend team endpoints so directors only see employees from their  instead of the whole company (DONE)
+- Enforced silent 3-4 digit Employee ID validation across frontend, admin portal, and backend (removed the ugly placeholder texts as requested by user) (DONE)
+- Fixed Manager team visibility:  now filters out Directors, COO, etc., so managers only see subordinate staff (DONE)
+- Updated Review forms to display actual Manager/Director Names instead of numeric IDs (DONE)
+- Replaced buggy  calls with  to fix mobile navigation flow post-form submission (DONE)
+- Replaced hardcoded frontend lists with dynamic  API integration for Nationality, Designation, Religion, Blood Group, Employment Type, Visa Type, and Payment Mode (DONE)
+- Updated backend  model to accept structured data (UAE/Home addresses, Company Assets, Insurance, SWIFT, WPS, Personal Email, Hobbies) (DONE)
+- Updated Admin Portal () to display, edit, and save all the newly added profile fields, ensuring total parity with the mobile app (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -54,13 +54,12 @@ expo: ERROR (abnormal termination) after modifying frontend code, otherwise your
 
 **Key Technical Concepts**
 - **Strict Uppercase Rule**: Every text field input related to users or masters (except email) is intercepted and converted to UPPERCASE on the backend.
-- **Date Formatting**: The database stores dates in ISO . Frontend and  formatters explicitly map this to  for UI display.
-- **Branch-isolated Visibility**: Endpoints like  check a director's  array to return isolated employee lists.
+- **Dynamic Masters UI Sync**: Forms on both the React Native app and the Vanilla HTML admin portal pull dropdown data (Nationality, Designation, etc.) dynamically from the backend  collection. 
+- **Admin Portal State**:  relies heavily on window globals (e.g., , ).
 
 **key DB schema**
-  - : ,  (Array for directors), , 
+  - : Extensively expanded profile fields (, , , , , ).
   - , , 
-  - : , 
   - : , ,  (all strictly UPPERCASE)
   - : Stores JSON mapping of role capabilities.
 
@@ -68,39 +67,35 @@ expo: ERROR (abnormal termination) after modifying frontend code, otherwise your
   - None 
 
 **All files of reference** 
-- : Handles uppercase coercion,  director filtering endpoint.
-- : Huge HTML monolith. Updated with Assigned Branches multiselect for directors and DD/MM/YYYY date functions.
-- : Enforces uppercase keyboard text entry, handles new  conversion logic.
-- : Adjusted to fetch strictly from  to enforce visibility limits.
-- : Separated picture uploads so they bypass pending text updates.
-- : Updated logic to include branch manager/director fallbacks for approval chains.
+- : Updated to fetch dropdowns from Masters API and send structured JSON payloads.
+- : Updated  model to accept new payload fields. Fixed  logic for managers.
+- : Heavily updated Create/Edit employee forms and detail views to include new address/asset fields and use dynamic masters data.
+- : Updated to save and return  alongside IDs.
+- : Updated to display reviewer names and handle safe navigation replacements.
 
 **Areas that need refactoring**: 
-- : Massive 4,600+ line monolith file that drastically needs splitting into modular files.
+- : Massive 4,700+ line monolith file that drastically needs splitting into modular files.
 
 **key api endpoints**
-- : Fetch branch-filtered colleagues/subordinates.
-- : Retrieves dynamic form approval targets depending on branch config.
-- : Fetch dropdown configurations.
-- : Upload avatar (returns data URI).
+- : Fetches team members. (Recently fixed to prevent managers from seeing directors).
+- : Fetch dropdown configurations. (Now utilized by all employee creation forms).
+-  & : Handles extensive employee profile data.
 
 **Critical Info for New Agent** 
+- **Admin Portal Global Variables**: In , data fetched on load is assigned to  objects (e.g. , ). If you add new data requirements to the portal, ensure they are fetched in the initial load sequence and assigned safely.
 - **Expo Hot-Reloading**: If you edit  files in  and the UI doesn't update, explicitly run expo: ERROR (not running)
 expo: started.
-- **Text Case Enforcement**: Make sure you don't introduce lowercase form fields (except for email) or save lowercase string enums in MongoDB, as this breaks the UI matching for dropdowns. 
 - **Date Format Rule**: Stick to UAE standard  on all UI surfaces.
 
 **documents and test reports created in this job** 
-  - /app/test_reports/iteration_75.json
-  - /app/test_reports/iteration_76.json
-  - /app/test_reports/iteration_77.json
+  - /app/test_reports/iteration_78.json
+  - /app/test_reports/iteration_79.json
   - /app/memory/PRD.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Reported that employee 014 form submissions didn't route to branch assignees. (Completed)
-2. **User**: Pointed out live-typing email  validation annoyance, requested all text fields be UPPERCASE, and asked to sync frontend dropdowns to the backend masters table. (Completed)
-3. **User**: Flagged one specific user (054) having mixed casing, noted passport expiry uses YYYY-MM-DD instead of DD/MM/YYYY, and highlighted profile pictures couldn't be updated. (Completed)
-4. **User**: Confirmed YES/NO answers to agent's plan regarding Director view scope. Instructed that directors only view branch employees. Demanded new roles (Cluster Director, Zonal Director) and admin assignment UI. (Completed)
+1. **User**: Requested to enforce 3-4 digit Employee IDs (no alphabets), display manager names instead of codes on reviews, fix a bug where pending reviews stayed stuck for user 065, and fix erratic back-button behavior on the mobile app. (Completed)
+2. **User**: Complained that 3-4 digits text was visible on the frontend (wanted it handled silently), and pointed out that Manager 065 was seeing the COO/Directors in their team view. (Completed)
+3. **User**: Sent screenshots/video complaining that Frontend dropdowns (Nationality, Designation) were missing, and that data entered in the Frontend (UAE Address, Personal Email, Assets, Insurance) was not saving to the backend or reflecting in the Admin portal. (Completed - full sync achieved).
 
 **Project Health Check:**
 - Broken: None
@@ -110,17 +105,18 @@ expo: started.
 	 •	OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (, , )
+  - Testing agent used after significant changes: YES (, )
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: , , 
+  - Test files created: , 
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Chairman:  / 
 - Director (Store):  / 
+- Manager:  / 
 - HR:  / 
 - Standard Employee:  /  or  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully addressed and tested all workflow blockages, casing rules, format consistencies, and visibility hierarchies.</analysis>
+- Nothing. The agent successfully addressed and rigorously tested all requested logic fixes, UI cleanup, and deep data synchronizations between the mobile app, database, and admin portal.</analysis>
