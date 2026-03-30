@@ -318,6 +318,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Removed email "@" validation hint while typing (only validates on submit)
     - Email field auto-lowercases, all other text fields auto-capitalize to UPPERCASE in frontend
 
+15. **Date Format DD/MM/YYYY Everywhere** - All dates now display in DD/MM/YYYY format across frontend and portal. Added `parseDateStr()` that handles both YYYY-MM-DD (from DB) and DD/MM/YYYY formats, `formatDateDisplay()` for consistent output. Portal uses `fmtDate()` helper for employee detail views.
+
+16. **Profile Picture Direct Upload** - Profile picture upload now works directly for ALL users via `POST /users/{id}/profile-picture` with FormData. Removed HR approval workflow for profile pictures. No more blocking from pending text change requests.
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
