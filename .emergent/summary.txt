@@ -1,0 +1,113 @@
+<analysis>original_problem_statement: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, detailed document expiry tracking, custom ticket routing, specific employee-level admin controls, and dynamic master settings for system-wide dropdowns.
+
+**User's preferred language**: English
+(INSTRUCT next agent to respond in the user's preferred language only)
+
+**what currently exists?** 
+A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Settings, role/branch-based form publishing, international phone validation, and an employee profile management system with HR-approval workflows. The form approval workflow is strictly enforced (Draft → Submit for Approval → Approved → Published) and branch assignments dynamically accept all active users rather than being limited by strict system roles.
+
+**Last working item**: 
+    - Last item agent was working: Fixing 5 user-reported bugs (Branch manager/director dropdown filters preventing assignment of HR/COO, dashboard forms count mismatch, React render error during form publishing, and workflow bypasses allowing drafts to be published directly without COO approval).
+    - Status: NONE (Completed and verified by testing agent, waiting for user's next request).
+    - Agent Testing Done: Y
+    - Which testing method agent to use?: NA (already done via testing_agent_v3_fork)
+    - User Testing Done: N
+
+**All Pending/In progress Issue list**:
+  None. All user-reported bugs in the previous session were successfully resolved and verified.
+
+**In progress Task List**: 
+  None active.
+
+**Upcoming and Future Tasks**
+  - 🔴 P0: Attendance & Leave Management Module (Track check-in/out, leave requests, approvals).
+  - 🔴 P1: Incentive Auto-Calculator UI (Frontend page for branch directors/managers to simulate incentives by entering sales numbers).
+  - 🟡 P2: AI SOP Generator in Admin Portal.
+  - 🟡 P2: Task Management Module (Assign, track, and manage tasks).
+  - 🟡 P2: Email & WhatsApp Notifications.
+  - 🟢 P3: Custom Workflow Builder.
+  - 🟢 P3: Reports & Analytics Dashboard.
+  - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
+  - 🟢 P3: Fix UAE Timezone Display.
+  - ⚪ P4: Refactoring  (Split the massive 4,500+ line monolith into modular files).
+
+**Completed work in this session**
+- Removed restrictive / filters in branch assignments to allow any active user (e.g., HR, COO) to be mapped as a branch head (DONE)
+- Fixed dashboard stat card mismatch by correctly mapping  instead of  (DONE)
+- Resolved React invalid child rendering crash by properly stringifying error detail messages in  and  (DONE)
+- Enforced Form Approval Workflows in : Draft forms can no longer be published directly. Added UI states for Draft (Submit for Approval), Pending, Approved (Publish), and Rejected (Resubmit) (DONE)
+
+**Earlier issues found/mentioned but not fixed**
+   - None.
+
+**Known issue recurrence from previous fork**
+  - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
+  - Recurrence count: 10+
+  - Status: RESOLVED (Mitigated by process. You MUST run expo: ERROR (not running)
+expo: started after modifying frontend code, otherwise your UI changes will not reflect).
+
+**Code Architecture**
+
+
+**Key Technical Concepts**
+- **Strict Form Workflow**: Forms must traverse specific states ( →  →  → ). Role-based visibility dictates who can push states (e.g., COO/Chairman can approve, HR can publish once approved).
+- **Dynamic Branch Assignment**: Branch managers and directors are no longer filtered strictly by predefined roles, allowing complex real-world org structures (like an HR manager heading the Head Office).
+
+**key DB schema**
+- : ,  (draft/pending_approval/approved/rejected/published).
+- : , , , .
+- : Includes roles and  boolean.
+
+**changes in tech stack**
+  - None.
+
+**All files of reference** 
+- : Updated manager/director assignment dropdowns to include all active users.
+- : Fixed stats mapping and overhauled  component to prevent drafts from showing the Publish button. Added Approved section.
+-  & : Fixed React rendering crashes triggered by raw error objects.
+- : Verified branch logic here aligns with the frontend fixes.
+
+**Areas that need refactoring**:
+- : Now exceeds 4,500 lines. Breaking this into modular JS components is highly recommended to prevent regressions.
+
+**key api endpoints**
+- : Dashboard stats overview.
+- : Triggers approval workflow.
+- : Action for COO to approve/reject.
+
+**Critical Info for New Agent** 
+- **Expo CI Mode:** If you change a  file, run expo: stopped
+expo: started and monitor bundler logs.
+- **Form Publishing:** Ensure you are testing publishing workflows with the correct user role. Only COO () or Chairman can approve forms before an HR user () can publish them.
+
+**documents and test reports created in this job** 
+  - /app/test_reports/iteration_73.json
+  - /app/memory/PRD.md
+
+**Last 10 User Messages and any pending HUMAN messages** 
+1. **User**: Sent details and screenshots of 5 specific bugs: inability to assign Head Office managers properly, form count mismatch, React errors on form publish, form workflow bypassing (publishing without approval), and general failure to publish. (Resolved)
+2. **User**: Confirmed and approved the plan to fix all 5 reported workflow and UI bugs. (Resolved)
+*(No pending human messages).*
+
+**Project Health Check:**
+- Broken: None
+- Mocked: None
+
+**3rd Party Integrations** 
+- OpenAI GPT-4o — requires User API Key
+
+**Testing status**
+  - Testing agent used after significant changes: YES (iteration_73.json verified 5/5 fixes successfully).
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: 
+  - Known regressions: None detected.
+
+**Credentials to test flow:**
+- SuperAdmin:  / 
+- Chairman:  / 
+- COO:  / 
+- HR:  / 
+- Standard Employee:  / 
+
+**What agent forgot to execute**
+- Nothing. The agent identified the core causes of all 5 reported bugs and successfully implemented/tested fixes for all of them. The workspace is clean for the next major feature request.</analysis>

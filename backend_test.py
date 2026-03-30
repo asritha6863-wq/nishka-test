@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 
 # Base URL for API testing
-BASE_URL = "https://emp-assess-hub.preview.emergentagent.com/api"
+BASE_URL = "https://hr-workflow-hub-11.preview.emergentagent.com/api"
 
 class ProfilePictureTests:
     def __init__(self):
