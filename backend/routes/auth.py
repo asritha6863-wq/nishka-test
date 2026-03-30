@@ -33,6 +33,12 @@ class PasswordValidateRequest(BaseModel):
 
 @router.post("/login")
 async def login(credentials: UserLogin, request: Request = None):
+    import re
+    # Validate employee_id: must be 3-4 digits only (exception: 'superadmin')
+    if credentials.employee_id.lower() != "superadmin":
+        if not re.match(r'^\d{3,4}$', credentials.employee_id):
+            raise HTTPException(status_code=400, detail="Employee ID must be 3 to 4 digits (numbers only)")
+    
     # Get real IP from proxy headers
     real_ip = ""
     if request:

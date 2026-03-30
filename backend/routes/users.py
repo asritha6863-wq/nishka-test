@@ -379,6 +379,11 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
 @router.post("/employees/full")
 async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: Optional[str] = None):
     """Create an employee with full personal, employment, and salary details"""
+    import re
+    # Validate employee_id: must be 3-4 digits
+    if not re.match(r'^\d{3,4}$', employee_data.employee_id):
+        raise HTTPException(status_code=400, detail="Employee ID must be 3 to 4 digits (numbers only)")
+    
     # Enforce RBAC permission if requested_by is provided
     if requested_by:
         await verify_permission(requested_by, "employees", "add")

@@ -266,10 +266,12 @@ async def submit_review(response_id: str, review_data: dict):
         raise HTTPException(status_code=404, detail="Response not found")
     
     # Store reviewer's review data
+    reviewer_user = await db.users.find_one({"employee_id": review_data.get("reviewer_id")}, {"_id": 0, "name": 1})
     review_record = {
         "review_id": str(uuid.uuid4()),
         "response_id": response_id,
         "reviewer_id": review_data.get("reviewer_id"),
+        "reviewer_name": reviewer_user.get("name", "") if reviewer_user else "",
         "reviewer_role": review_data.get("reviewer_role"),
         "reviewer_answers": review_data.get("reviewer_answers", []),
         "reviewer_comments": review_data.get("reviewer_comments", ""),
@@ -282,7 +284,7 @@ async def submit_review(response_id: str, review_data: dict):
     
     # Calculate next status based on workflow (backend determines, not frontend)
     assessed_user = await db.users.find_one({"employee_id": response.get("employee_id")})
-    reviewer_role = review_data.get("reviewer_role", "").lower()
+    reviewer_role = _normalize_role(review_data.get("reviewer_role", "").lower())
     
     # Determine next status based on assessed user's role and current reviewer's role
     assessed_role = _normalize_role(assessed_user.get("role", "employee")) if assessed_user else "employee"
@@ -394,12 +396,16 @@ async def submit_review(response_id: str, review_data: dict):
 
 @router.get("/responses/{response_id}/reviews")
 async def get_response_reviews(response_id: str):
-    """Get all reviews for a response"""
+    """Get all reviews for a response, enriched with reviewer names"""
     reviews = await db.reviews.find({"response_id": response_id}).to_list(20)
     result = []
     for r in reviews:
         r["id"] = str(r["_id"])
         r.pop("_id")
+        # Enrich with reviewer name if not already present
+        if not r.get("reviewer_name") and r.get("reviewer_id"):
+            reviewer_user = await db.users.find_one({"employee_id": r["reviewer_id"]}, {"_id": 0, "name": 1})
+            r["reviewer_name"] = reviewer_user.get("name", r["reviewer_id"]) if reviewer_user else r["reviewer_id"]
         result.append(r)
     return result
 
@@ -636,7 +642,10 @@ async def get_pending_responses(employee_id: str):
     
     pending = []
     
-    if user["role"] == "manager":
+    # Normalize role for routing logic
+    normalized_role = _normalize_role(user["role"])
+    
+    if normalized_role == "manager" and user["role"] not in ("director", "cluster_director", "zonal_director"):
         # Get team members (employees who report to this manager)
         # Check both role: "employee" and role: "staff" (actual employee role in DB)
         team = await db.users.find({"manager_id": employee_id, "role": {"$in": ["employee", "staff"]}}).to_list(1000)
@@ -708,15 +717,39 @@ async def get_pending_responses(employee_id: str):
                             }
                         })
     
-    elif user["role"] == "director":
+    elif user["role"] in ("director", "cluster_director", "zonal_director"):
         # Director: See forms where employees/managers have submitted and need director review
         # Get employees who have this director as reviewer_2
         team = await db.users.find({"reviewer_2": employee_id}).to_list(1000)
         # Also get by director_id field
         team2 = await db.users.find({"director_id": employee_id}).to_list(1000)
         
+        # Also check responses that have this director as reviewer_2
+        reviewer2_responses = await db.responses.find({
+            "reviewer_2": employee_id,
+            "status": "pending_director_review"
+        }).to_list(1000)
+        
         # Combine and dedupe
         all_people = {u["employee_id"]: u for u in team + team2}
+        # Add employees from direct response assignment
+        for r in reviewer2_responses:
+            emp_id = r.get("employee_id")
+            if emp_id and emp_id not in all_people:
+                emp_user = await db.users.find_one({"employee_id": emp_id})
+                if emp_user:
+                    all_people[emp_id] = emp_user
+        
+        # Also check branch-based assignment: director's assigned branches
+        assigned_branches = user.get("assigned_branches", [])
+        if assigned_branches:
+            branch_staff = await db.users.find({
+                "branch_id": {"$in": assigned_branches},
+                "employee_id": {"$ne": employee_id}
+            }).to_list(1000)
+            for u in branch_staff:
+                if u["employee_id"] not in all_people:
+                    all_people[u["employee_id"]] = u
         
         for emp_id, emp_user in all_people.items():
             # Find responses with status pending_director_review
@@ -726,11 +759,11 @@ async def get_pending_responses(employee_id: str):
             }).to_list(100)
             
             for emp_response in emp_responses:
-                # Check if director has already reviewed
+                # Check if director has already reviewed (check both exact and normalized roles)
                 dir_review = await db.reviews.find_one({
                     "response_id": emp_response.get("response_id"),
                     "reviewer_id": employee_id,
-                    "reviewer_role": "director"
+                    "reviewer_role": {"$in": ["director", "cluster_director", "zonal_director", user["role"]]}
                 })
                 
                 if dir_review:

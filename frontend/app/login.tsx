@@ -152,6 +152,12 @@ export default function Login() {
       setErrorMessage('Please enter employee ID and password');
       return;
     }
+    
+    // Validate employee ID: 3-4 digits only (except superadmin)
+    if (employeeId.toLowerCase() !== 'superadmin' && !/^\d{3,4}$/.test(employeeId)) {
+      setErrorMessage('Employee ID must be 3 to 4 digits (numbers only)');
+      return;
+    }
 
     // Re-check server status if offline
     if (serverStatus === 'offline') {
@@ -333,16 +339,26 @@ export default function Login() {
               <Text style={styles.inputIcon}>👤</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Your ID"
+                placeholder="Your ID (3-4 digits)"
                 placeholderTextColor={Colors.textDisabled}
                 value={employeeId}
                 onChangeText={(text) => {
-                  setEmployeeId(text);
+                  // Allow only digits, max 4 characters (exception for 'superadmin')
+                  const cleaned = text.replace(/[^0-9]/g, '');
+                  // If user types 'superadmin', allow it through
+                  if (text.toLowerCase().startsWith('s') || employeeId.toLowerCase().startsWith('s')) {
+                    setEmployeeId(text);
+                  } else {
+                    setEmployeeId(cleaned.slice(0, 4));
+                  }
                   setErrorMessage('');
                 }}
                 autoCapitalize="none"
+                keyboardType="default"
+                maxLength={10}
                 editable={!loading}
                 onSubmitEditing={() => {/* Focus password field */}}
+                data-testid="employee-id-input"
               />
             </View>
 

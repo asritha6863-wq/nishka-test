@@ -22,13 +22,9 @@ export default function ReviewForm() {
   const params = useLocalSearchParams();
   const user = useAuthStore((state) => state.user);
   
-  // Safe back navigation
+  // Consistent back navigation - always go to assessments tab
   const handleBack = () => {
-    if (navigation.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(tabs)/assessments');
-    }
+    router.replace('/(tabs)/assessments');
   };
   
   const [loading, setLoading] = useState(true);
@@ -71,7 +67,7 @@ export default function ReviewForm() {
       const status = responseRes.data.status?.toLowerCase();
       if (status === 'approved' || status === 'completed') {
         showMessage('error', 'This assessment has already been approved and finalized.', false);
-        setTimeout(() => router.back(), 2000);
+        setTimeout(() => router.replace('/(tabs)/assessments'), 2000);
         setLoading(false);
         return;
       }
@@ -111,7 +107,7 @@ export default function ReviewForm() {
       );
       if (userAlreadyReviewed) {
         showMessage('error', 'You have already reviewed this assessment.', false);
-        setTimeout(() => router.back(), 2000);
+        setTimeout(() => router.replace('/(tabs)/assessments'), 2000);
         setLoading(false);
         return;
       }
@@ -301,7 +297,7 @@ export default function ReviewForm() {
       
       showMessage('success', successMsg, false);
       setTimeout(() => {
-        router.back();
+        router.replace('/(tabs)/assessments');
       }, 1500);
     } catch (error: any) {
       console.error('[ReviewForm] Error submitting review:', error);
@@ -651,7 +647,7 @@ export default function ReviewForm() {
                 <Text style={styles.employeeCommentsText}>{managerReview.reviewer_comments}</Text>
                 <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: Colors.border }}>
                   <Text style={{ fontSize: 11, color: Colors.textSecondary }}>
-                    Reviewed by: <Text style={{ fontWeight: '600', color: Colors.warning }}>{managerReview.reviewer_id || 'Manager'}</Text>
+                    Reviewed by: <Text style={{ fontWeight: '600', color: Colors.warning }}>{managerReview.reviewer_name || managerReview.reviewer_id || 'Manager'}</Text>
                   </Text>
                   {managerReview.reviewer_total_score !== undefined && (
                     <Text style={{ fontSize: 11, color: Colors.textSecondary, marginTop: 2 }}>
@@ -702,7 +698,7 @@ export default function ReviewForm() {
                       {managerReview?.reviewer_total_score || 0}
                     </Text>
                     <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
-                      ({managerReview?.reviewer_id})
+                      ({managerReview?.reviewer_name || managerReview?.reviewer_id})
                     </Text>
                   </View>
                 </>
@@ -718,7 +714,7 @@ export default function ReviewForm() {
                       {directorReview?.reviewer_total_score || 0}
                     </Text>
                     <Text style={{fontSize: 8, color: Colors.textSecondary, textAlign: 'center'}}>
-                      ({directorReview?.reviewer_id})
+                      ({directorReview?.reviewer_name || directorReview?.reviewer_id})
                     </Text>
                   </View>
                 </>

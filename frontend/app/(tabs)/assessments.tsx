@@ -76,7 +76,7 @@ export default function Assessments() {
   const [activeTab, setActiveTab] = useState<'my' | 'review'>('my');
 
   // Check if user can review others' assessments
-  const canReview = ['manager', 'director', 'hod', 'coo', 'chairman', 'hr'].includes(user?.role || '');
+  const canReview = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'chairman', 'hr'].includes(user?.role || '');
 
   const loadAssignedForms = async () => {
     if (!user) return;

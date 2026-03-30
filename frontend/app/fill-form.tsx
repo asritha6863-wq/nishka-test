@@ -23,13 +23,9 @@ export default function FillForm() {
   const params = useLocalSearchParams();
   const user = useAuthStore((state) => state.user);
   
-  // Safe back navigation
+  // Consistent back navigation - always go to assessments tab
   const handleBack = () => {
-    if (navigation.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(tabs)/assessments');
-    }
+    router.replace('/(tabs)/assessments');
   };
   
   const [loading, setLoading] = useState(true);

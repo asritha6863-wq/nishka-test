@@ -126,7 +126,7 @@ tr:hover{background:#FDF5F7}
     <div class="error" id="login-error"></div>
     <div class="form-group">
       <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Employee ID</label>
-      <input type="text" id="login-emp-id" placeholder="Enter your Employee ID">
+      <input type="text" id="login-emp-id" placeholder="Enter your Employee ID (3-4 digits)" maxlength="10" oninput="if(this.value.toLowerCase()!=='superadmin'&&this.value.toLowerCase().indexOf('s')!==0){this.value=this.value.replace(/[^0-9]/g,'').slice(0,4)}">
     </div>
     <div class="form-group">
       <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Password</label>
@@ -370,6 +370,13 @@ async function portalLogin() {
   const error = document.getElementById('login-error');
   
   if (!empId || !pwd) { error.textContent = 'Please enter Employee ID and Password'; error.style.display = 'block'; return; }
+  
+  // Validate employee ID: 3-4 digits, no alphabets (except superadmin)
+  if (empId.toLowerCase() !== 'superadmin' && !/^\d{3,4}$/.test(empId)) {
+    error.textContent = 'Employee ID must be 3 to 4 digits (numbers only)';
+    error.style.display = 'block';
+    return;
+  }
   
   btn.disabled = true;
   btn.innerHTML = '<span class="loading"></span> Logging in...';
@@ -953,7 +960,7 @@ function showCreateEmployeeForm() {
   
   // Personal Info
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Personal Information</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Employee ID *</label><input id="emp-employee_id" required></div><div class="form-group"><label>Password *</label><input id="emp-password" type="password" value="test123"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Employee ID * (3-4 digits)</label><input id="emp-employee_id" required pattern="\\d{3,4}" maxlength="4" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" placeholder="e.g. 065"></div><div class="form-group"><label>Password *</label><input id="emp-password" type="password" value="test123"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="emp-first_name"></div><div class="form-group"><label>Middle Name</label><input id="emp-middle_name"></div><div class="form-group"><label>Last Name *</label><input id="emp-last_name"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Work Email *</label><input id="emp-work_email" type="email"></div><div class="form-group"><label>Personal Email</label><input id="emp-personal_email"></div></div>';
   const _ccListAdd = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
@@ -1045,6 +1052,10 @@ async function submitCreateEmployee() {
   
   if(!body.employee_id || !body.first_name || !body.last_name || !body.work_email || !body.mobile_number) {
     alert('Please fill required fields: Employee ID, First Name, Last Name, Work Email, Mobile'); return;
+  }
+  // Validate employee ID: 3-4 digits only
+  if(!/^\d{3,4}$/.test(body.employee_id)) {
+    alert('Employee ID must be 3 to 4 digits (numbers only)'); return;
   }
   if(!body.password) body.password = 'test123';
   
