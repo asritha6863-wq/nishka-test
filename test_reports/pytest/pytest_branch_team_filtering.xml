@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="18" time="11.234" timestamp="2026-03-30T13:09:59.657097+00:00" hostname="agent-env-37c155d4-6f41-491b-bcd1-a00bbbc2218d"><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_superadmin_sees_all_employees" time="1.497" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_director_043_login" time="0.650" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_director_043_sees_only_assigned_branches" time="0.781" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_manager_017_login" time="0.656" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_manager_017_sees_only_branch_employees" time="0.567" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_staff_014_login" time="0.622" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_staff_014_sees_branch_colleagues" time="0.456" /><testcase classname="backend.tests.test_branch_team_filtering.TestBranchTeamFiltering" name="test_hr_110_sees_all_employees" time="0.722" /><testcase classname="backend.tests.test_branch_team_filtering.TestNewRolesExist" name="test_permissions_endpoint_includes_new_roles" time="0.324" /><testcase classname="backend.tests.test_branch_team_filtering.TestNewRolesExist" name="test_rbac_permissions_include_new_roles" time="0.403"><failure message="requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)">/root/.venv/lib/python3.11/site-packages/requests/models.py:976: in json
+    return complexjson.loads(self.text, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/__init__.py:346: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:337: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:355: in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+E   json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+During handling of the above exception, another exception occurred:
+backend/tests/test_branch_team_filtering.py:201: in test_rbac_permissions_include_new_roles
+    data = response.json()
+           ^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/requests/models.py:980: in json
+    raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+E   requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)</failure></testcase><testcase classname="backend.tests.test_branch_team_filtering.TestNewRolesExist" name="test_login_accepts_cluster_director_role" time="0.302" /><testcase classname="backend.tests.test_branch_team_filtering.TestNewRolesExist" name="test_login_accepts_zonal_director_role" time="0.304" /><testcase classname="backend.tests.test_branch_team_filtering.TestDirectorBranchAssignment" name="test_get_branches_with_director_id" time="0.401" /><testcase classname="backend.tests.test_branch_team_filtering.TestDirectorBranchAssignment" name="test_director_043_branch_assignments" time="0.905" /><testcase classname="backend.tests.test_branch_team_filtering.TestFrontendTeamTabIntegration" name="test_my_team_endpoint_exists" time="0.673" /><testcase classname="backend.tests.test_branch_team_filtering.TestFrontendTeamTabIntegration" name="test_my_team_returns_list" time="0.777" /><testcase classname="backend.tests.test_branch_team_filtering.TestFrontendTeamTabIntegration" name="test_my_team_excludes_self" time="0.453" /><testcase classname="backend.tests.test_branch_team_filtering.TestFrontendTeamTabIntegration" name="test_my_team_returns_user_fields" time="0.588" /></testsuite></testsuites>

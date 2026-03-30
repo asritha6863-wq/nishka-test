@@ -210,8 +210,9 @@ export default function FillForm() {
     console.log('[FillForm] submitForm started');
     setSubmitting(true);
     try {
-      // Determine next reviewer based on user role (staff = employee)
-      const userRole = user?.role === 'staff' ? 'employee' : user?.role;
+      // Determine next reviewer based on user role (staff = employee, cluster/zonal_director = director)
+      const userRole = user?.role === 'staff' ? 'employee' : 
+                       (user?.role === 'cluster_director' || user?.role === 'zonal_director') ? 'director' : user?.role;
       let nextStatus = 'pending_manager_review';
       
       if (userRole === 'manager') {

@@ -25,36 +25,9 @@ export default function Team() {
     if (!user) return;
     setLoading(true);
     try {
-      const res = await api.get('/users');
-      const allUsers: TeamMember[] = res.data;
-      
-      let filtered: TeamMember[] = [];
-      const myRole = user.role;
-      const myBranch = user.branch_id;
-      const myDept = user.department;
-      const myId = user.employee_id;
-      
-      if (['superadmin', 'chairman', 'md', 'coo'].includes(myRole)) {
-        // Senior leadership sees all employees
-        filtered = allUsers.filter(u => u.employee_id !== myId);
-      } else if (myRole === 'director') {
-        // Directors see their branch team (manager + all staff)
-        filtered = allUsers.filter(u => u.branch_id === myBranch && u.employee_id !== myId);
-      } else if (myRole === 'hod') {
-        // HODs see their department
-        filtered = allUsers.filter(u => u.department === myDept && u.employee_id !== myId);
-      } else if (myRole === 'manager') {
-        // Managers see their branch team
-        filtered = allUsers.filter(u => u.branch_id === myBranch && u.employee_id !== myId);
-      } else if (myRole === 'hr') {
-        // HR sees all employees
-        filtered = allUsers.filter(u => u.employee_id !== myId);
-      } else {
-        // Staff see their branch colleagues
-        filtered = allUsers.filter(u => u.branch_id === myBranch && u.employee_id !== myId);
-      }
-      
-      setTeamMembers(filtered);
+      // Server-side filtering based on role + assigned branches
+      const res = await api.get(`/users/my-team/${user.employee_id}`);
+      setTeamMembers(res.data);
     } catch (error) {
       console.error('Failed to load team:', error);
     } finally {

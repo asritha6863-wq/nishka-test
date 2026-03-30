@@ -33,6 +33,16 @@ const getTabsForRole = (role: string) => {
       tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
       labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
+    // Cluster Director: Home, Assignments, SOPs, Team, Profile
+    cluster_director: {
+      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+    },
+    // Zonal Director: Home, Assignments, SOPs, Team, Profile
+    zonal_director: {
+      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+    },
     // HR/Admin: Home, Team, Admin, Reports, Profile
     hr: {
       tabs: ['index', 'team', 'hr', 'reports', 'profile'],

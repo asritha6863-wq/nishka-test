@@ -111,7 +111,7 @@ async def get_my_forms(employee_id: str, role: str):
 @router.post("/responses/submit")
 async def submit_response(response_data: ResponseCreate, responder_id: str, responder_role: str):
     # Validate responder role to avoid invalid workflow states
-    allowed_roles = {"employee", "staff", "manager", "director", "hod", "coo", "chairman", "hr"}
+    allowed_roles = {"employee", "staff", "manager", "director", "cluster_director", "zonal_director", "hod", "coo", "chairman", "hr"}
     if responder_role not in allowed_roles:
         raise HTTPException(status_code=400, detail="Invalid responder_role")
     # Check if already submitted
@@ -491,9 +491,11 @@ async def _resolve_branch_director(user: dict) -> Optional[dict]:
 
 
 def _normalize_role(role: str) -> str:
-    """Normalize role - treat 'staff' the same as 'employee'"""
+    """Normalize role - treat 'staff' the same as 'employee', cluster/zonal director as 'director'"""
     if role in ("staff", "employee"):
         return "employee"
+    if role in ("cluster_director", "zonal_director"):
+        return "director"
     return role
 
 

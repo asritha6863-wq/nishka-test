@@ -1064,6 +1064,71 @@ async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     
     return {"message": f"Admin access {'granted' if is_admin else 'revoked'} for {employee_id}", "is_admin": is_admin}
 
+@router.get("/users/my-team/{employee_id}")
+async def get_my_team(employee_id: str):
+    """Get team members visible to this employee based on role + assigned branches.
+    - Directors/cluster_director/zonal_director: see employees from ALL their assigned branches
+    - Managers: see employees from their branch
+    - Senior roles (superadmin, chairman, md, coo, hr): see all
+    - Staff/employees: see their branch colleagues
+    """
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    role = user.get("role", "employee")
+    my_branch = user.get("branch_id")
+    
+    if role in ("superadmin", "chairman", "md", "coo", "hr"):
+        # Senior leadership + HR sees all employees
+        team = await db.users.find(
+            {"employee_id": {"$ne": employee_id}},
+            {"_id": 0, "password": 0}
+        ).to_list(2000)
+    elif role in ("director", "cluster_director", "zonal_director"):
+        # Get ALL branches this director is assigned to
+        assigned_branches = set()
+        # 1. Their own branch
+        if my_branch:
+            assigned_branches.add(my_branch)
+        # 2. Branches where they are listed as director
+        dir_branches = await db.branches.find({"director_id": employee_id}).to_list(100)
+        for b in dir_branches:
+            assigned_branches.add(b["branch_id"])
+        # 3. Explicit assigned_branches array on user
+        for b in user.get("assigned_branches", []):
+            assigned_branches.add(b)
+        
+        if assigned_branches:
+            team = await db.users.find(
+                {"branch_id": {"$in": list(assigned_branches)}, "employee_id": {"$ne": employee_id}},
+                {"_id": 0, "password": 0}
+            ).to_list(2000)
+        else:
+            team = []
+    elif role == "manager":
+        # Managers see their branch team
+        team = await db.users.find(
+            {"branch_id": my_branch, "employee_id": {"$ne": employee_id}},
+            {"_id": 0, "password": 0}
+        ).to_list(2000) if my_branch else []
+    elif role == "hod":
+        # HODs see their department
+        dept = user.get("department")
+        team = await db.users.find(
+            {"department": dept, "employee_id": {"$ne": employee_id}},
+            {"_id": 0, "password": 0}
+        ).to_list(2000) if dept else []
+    else:
+        # Staff/employees see their branch colleagues
+        team = await db.users.find(
+            {"branch_id": my_branch, "employee_id": {"$ne": employee_id}},
+            {"_id": 0, "password": 0}
+        ).to_list(2000) if my_branch else []
+    
+    return team
+
+
 @router.get("/users/branch/{branch_id}")
 async def get_branch_users(branch_id: str):
     users = await db.users.find({"branch_id": branch_id}).to_list(1000)

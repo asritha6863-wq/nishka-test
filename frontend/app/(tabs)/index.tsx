@@ -81,7 +81,7 @@ const PLATFORM_MODULES = [
     color: '#4CAF50', 
     bgGradient: ['#4CAF50', '#81C784'],
     route: '/hr/score-dashboard', 
-    roles: ['hr', 'superadmin', 'coo', 'chairman', 'director'],
+    roles: ['hr', 'superadmin', 'coo', 'chairman', 'director', 'cluster_director', 'zonal_director'],
     priority: 5
   },
   { 
@@ -115,7 +115,7 @@ const PLATFORM_MODULES = [
     color: '#00897B', 
     bgGradient: ['#00897B', '#4DB6AC'],
     route: '/director/scheme-performance', 
-    roles: ['director'],
+    roles: ['director', 'cluster_director', 'zonal_director'],
     priority: 6.5
   },
   { 
@@ -494,7 +494,7 @@ export default function Home() {
       }
       
       // Director Dashboard - Store Sales
-      if (role === 'director' && user.branch_id && modulePermissions.incentives !== false) {
+      if (['director', 'cluster_director', 'zonal_director'].includes(role) && user.branch_id && modulePermissions.incentives !== false) {
         const storeRes = await api.get(`/sales/store/${user.branch_id}?period=${period}`);
         setStoreSales(storeRes.data);
         
@@ -555,7 +555,7 @@ export default function Home() {
       }
       
       // Director/Manager - Load scoped sales if sales module is enabled
-      if (['director', 'manager'].includes(role) && modulePermissions.sales !== false && modulePermissions.incentives !== false) {
+      if (['director', 'cluster_director', 'zonal_director', 'manager'].includes(role) && modulePermissions.sales !== false && modulePermissions.incentives !== false) {
         const totalRes = await api.get(`/sales/total-retail?period=${period}&employee_id=${user?.employee_id}`);
         setTotalRetailSales(totalRes.data);
         
@@ -588,7 +588,7 @@ export default function Home() {
   };
 
   // Check if user can see period filters (Director, COO, HOD, Chairman)
-  const canSeePeriodFilters = ['director', 'coo', 'hod', 'chairman', 'md'].includes(user?.role || '');
+  const canSeePeriodFilters = ['director', 'cluster_director', 'zonal_director', 'coo', 'hod', 'chairman', 'md'].includes(user?.role || '');
 
   if (loading) {
     return (
@@ -998,7 +998,7 @@ export default function Home() {
         )}
 
         {/* ============ DIRECTOR DASHBOARD ============ */}
-        {user?.role === 'director' && storeSales && (
+        {['director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && storeSales && (
           <>
             {/* Store Overview */}
             <View style={styles.section}>
