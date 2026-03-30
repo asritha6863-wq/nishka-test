@@ -289,6 +289,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `PUT /api/feedback/{feedback_id}` - Update feedback status/notes
 - `POST /api/password/change` - Change password with strength validation
 
+## Bug Fixes - March 2026 (Session 2)
+1. **Forms Workflow Fix** - Draft forms no longer show "Publish" button. Corrected to: Draft → Submit for Approval → COO Approves → Publish
+2. **Forms Count Mismatch** - Organization Overview "Forms" stat card now uses `total_forms` instead of `published_forms`
+3. **React Error Fix** - Fixed handleApproveForm missing `action` parameter causing Pydantic validation error rendered as React child. Added safe error string conversion across all form handlers.
+4. **Head Office Branch Assignment** - Branch manager/director dropdowns now show ALL active users (not just role-filtered)
+5. **Approved Forms Section** - Added "Approved (Ready to Publish)" section in HR Hub FormsContent with distinct color
+
 ## Upcoming Tasks (Prioritized)
 ### P1
 - Attendance & Leave Management Module
@@ -305,7 +312,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### P3
 - Incident Reporting System
 - UAE Timezone Fix (UTC -> GMT+4)
-- Refactoring `portal.html` (4,200+ lines)
+- Refactoring `portal.html` (4,500+ lines)
 
 ## Test Credentials
 - SuperAdmin: `superadmin` / `1`
