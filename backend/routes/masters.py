@@ -23,6 +23,10 @@ SIMPLE_MASTER_TYPES = [
     "visa_type",
     "payment_mode",
     "hobbies",
+    "country",
+    "state_province",
+    "relationship",
+    "bank",
 ]
 
 # Rich master types (value + metadata)
@@ -69,14 +73,18 @@ async def create_master_item(item: MasterItemCreate):
     """Add a new master item (supports metadata for rich types like branch/department)"""
     if item.master_type not in MASTER_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid master type. Valid types: {', '.join(MASTER_TYPES)}")
-    upper_value = item.value.strip().upper()
-    existing = await db.masters.find_one({"master_type": item.master_type, "value": upper_value})
+    # Role values stay lowercase with underscores; state_province keeps pipe format
+    if item.master_type == "role":
+        processed_value = item.value.strip().lower().replace(" ", "_")
+    else:
+        processed_value = item.value.strip().upper()
+    existing = await db.masters.find_one({"master_type": item.master_type, "value": processed_value})
     if existing:
-        raise HTTPException(status_code=400, detail=f"'{upper_value}' already exists in {item.master_type}")
+        raise HTTPException(status_code=400, detail=f"'{processed_value}' already exists in {item.master_type}")
     doc = {
         "item_id": str(uuid.uuid4()),
         "master_type": item.master_type,
-        "value": upper_value,
+        "value": processed_value,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     if item.metadata:
@@ -94,7 +102,11 @@ async def update_master_item(item_id: str, update: MasterItemUpdate):
         raise HTTPException(status_code=404, detail="Master item not found")
     set_fields = {}
     if update.value is not None:
-        set_fields["value"] = update.value.strip().upper()
+        master_type = existing.get("master_type", "")
+        if master_type == "role":
+            set_fields["value"] = update.value.strip().lower().replace(" ", "_")
+        else:
+            set_fields["value"] = update.value.strip().upper()
     if update.metadata is not None:
         set_fields["metadata"] = update.metadata
     if not set_fields:
@@ -213,11 +225,28 @@ async def seed_masters():
         "visa_type": ["Employment Visa", "Visit Visa", "Residence Visa", "Mission Visa", "Transit Visa", "Student Visa"],
         "payment_mode": ["Bank Transfer", "Cash", "WPS", "Cheque"],
         "hobbies": ["Reading", "Sports", "Music", "Travel", "Cooking", "Photography", "Painting", "Gaming", "Gardening", "Fitness"],
+        "country": ["INDIA", "UAE", "PAKISTAN", "BANGLADESH", "NEPAL", "SRI LANKA", "PHILIPPINES", "EGYPT", "JORDAN", "LEBANON", "IRAQ", "IRAN", "SYRIA", "YEMEN", "OMAN", "SAUDI ARABIA", "QATAR", "BAHRAIN", "KUWAIT", "ETHIOPIA", "KENYA", "NIGERIA", "SOUTH AFRICA", "UGANDA", "GHANA"],
+        "state_province": [
+            "KARNATAKA|INDIA", "KERALA|INDIA", "ANDHRA PRADESH|INDIA", "TAMIL NADU|INDIA", "TELANGANA|INDIA", "MAHARASHTRA|INDIA", "GUJARAT|INDIA", "RAJASTHAN|INDIA", "UTTAR PRADESH|INDIA", "MADHYA PRADESH|INDIA", "WEST BENGAL|INDIA", "BIHAR|INDIA", "PUNJAB|INDIA", "HARYANA|INDIA", "ODISHA|INDIA", "ASSAM|INDIA", "JHARKHAND|INDIA", "CHHATTISGARH|INDIA", "UTTARAKHAND|INDIA", "GOA|INDIA", "HIMACHAL PRADESH|INDIA", "JAMMU AND KASHMIR|INDIA", "DELHI|INDIA", "MANIPUR|INDIA", "MEGHALAYA|INDIA", "MIZORAM|INDIA", "NAGALAND|INDIA", "TRIPURA|INDIA", "SIKKIM|INDIA", "ARUNACHAL PRADESH|INDIA",
+            "ABU DHABI|UAE", "DUBAI|UAE", "SHARJAH|UAE", "AJMAN|UAE", "UMM AL QUWAIN|UAE", "RAS AL KHAIMAH|UAE", "FUJAIRAH|UAE",
+            "PUNJAB|PAKISTAN", "SINDH|PAKISTAN", "KHYBER PAKHTUNKHWA|PAKISTAN", "BALOCHISTAN|PAKISTAN",
+            "DHAKA|BANGLADESH", "CHITTAGONG|BANGLADESH", "RAJSHAHI|BANGLADESH", "KHULNA|BANGLADESH", "SYLHET|BANGLADESH",
+            "PROVINCE 1|NEPAL", "MADHESH|NEPAL", "BAGMATI|NEPAL", "GANDAKI|NEPAL", "LUMBINI|NEPAL",
+            "WESTERN|SRI LANKA", "CENTRAL|SRI LANKA", "SOUTHERN|SRI LANKA", "NORTH WESTERN|SRI LANKA",
+            "LUZON|PHILIPPINES", "VISAYAS|PHILIPPINES", "MINDANAO|PHILIPPINES",
+            "CAIRO|EGYPT", "ALEXANDRIA|EGYPT", "GIZA|EGYPT",
+            "AMMAN|JORDAN", "IRBID|JORDAN", "ZARQA|JORDAN",
+            "RIYADH|SAUDI ARABIA", "JEDDAH|SAUDI ARABIA", "MECCA|SAUDI ARABIA", "MEDINA|SAUDI ARABIA", "DAMMAM|SAUDI ARABIA"
+        ],
+        "relationship": ["FATHER", "MOTHER", "SPOUSE", "BROTHER", "SISTER", "SON", "DAUGHTER", "UNCLE", "AUNT", "COUSIN", "FRIEND", "GUARDIAN", "OTHER"],
+        "bank": ["EMIRATES NBD", "ABU DHABI COMMERCIAL BANK", "FIRST ABU DHABI BANK", "DUBAI ISLAMIC BANK", "MASHREQ BANK", "COMMERCIAL BANK OF DUBAI", "RAK BANK", "SHARJAH ISLAMIC BANK", "AJMAN BANK", "AL HILAL BANK", "NATIONAL BANK OF FUJAIRAH", "UNITED ARAB BANK", "AL MASRAF", "INVEST BANK", "NOOR BANK"],
     }
     count = 0
     for master_type, values in defaults.items():
         for val in values:
-            existing = await db.masters.find_one({"master_type": master_type, "value": {"$regex": f"^{val}$", "$options": "i"}})
+            import re as re_module
+            escaped_val = re_module.escape(val)
+            existing = await db.masters.find_one({"master_type": master_type, "value": {"$regex": f"^{escaped_val}$", "$options": "i"}})
             if not existing:
                 await db.masters.insert_one({
                     "item_id": str(uuid.uuid4()),

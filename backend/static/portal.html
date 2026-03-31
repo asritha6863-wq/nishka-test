@@ -1050,7 +1050,7 @@ function showCreateEmployeeForm() {
   // Personal Info
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Personal Information</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Employee ID * (3-4 digits)</label><input id="emp-employee_id" required pattern="\\d{3,4}" maxlength="4" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" placeholder="e.g. 065"></div><div class="form-group"><label>Password *</label><input id="emp-password" type="password" value="test123"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="emp-first_name"></div><div class="form-group"><label>Middle Name</label><input id="emp-middle_name"></div><div class="form-group"><label>Last Name *</label><input id="emp-last_name"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="emp-first_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="emp-middle_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="emp-last_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Work Email *</label><input id="emp-work_email" type="email"></div><div class="form-group"><label>Personal Email</label><input id="emp-personal_email"></div></div>';
   const _ccListAdd = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
   const _natListAdd = nationalities.length > 0 ? nationalities : ['Afghan','Albanian','Algerian','American','Argentinian','Australian','Bahraini','Bangladeshi','Belgian','Brazilian','British','Canadian','Chinese','Colombian','Dutch','Egyptian','Emirati','Ethiopian','Filipino','French','German','Ghanaian','Greek','Indian','Indonesian','Iranian','Iraqi','Irish','Italian','Japanese','Jordanian','Kenyan','Korean','Kuwaiti','Lebanese','Malaysian','Mexican','Moroccan','Nepalese','New Zealander','Nigerian','Norwegian','Omani','Pakistani','Palestinian','Peruvian','Polish','Portuguese','Qatari','Romanian','Russian','Saudi','Singaporean','Somali','South African','Spanish','Sri Lankan','Sudanese','Swedish','Swiss','Syrian','Thai','Tunisian','Turkish','Ugandan','Ukrainian','Vietnamese','Yemeni','Zimbabwean'];
@@ -1064,6 +1064,13 @@ function showCreateEmployeeForm() {
   html += '<h4 style="color:#C04365;margin:16px 0 8px">UAE Address</h4>';
   html += '<div class="form-row"><div class="form-group"><label>House/Flat No</label><input id="emp-uae_house_no"></div><div class="form-group"><label>Building Name</label><input id="emp-uae_building"></div><div class="form-group"><label>Street</label><input id="emp-uae_street"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Area/Locality</label><input id="emp-uae_area"></div><div class="form-group"><label>Emirate</label><select id="emp-uae_emirate"><option value="">--</option><option>ABU DHABI</option><option>DUBAI</option><option>SHARJAH</option><option>AJMAN</option><option>UMM AL QUWAIN</option><option>RAS AL KHAIMAH</option><option>FUJAIRAH</option></select></div><div class="form-group"><label>Postal Code</label><input id="emp-uae_postal_code"></div></div>';
+  // Home Country Address
+  const _createCountries = (mastersData.country||[]).map(i=>i.value);
+  const _createStateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Home Country Address</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Address Line 1</label><input id="emp-home_line1"></div><div class="form-group"><label>Address Line 2</label><input id="emp-home_line2"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country</label><select id="emp-home_country" onchange="updateCreateStateDropdown()"><option value="">--</option>'+_createCountries.map(c=>'<option value="'+c+'">'+c+'</option>').join('')+'</select></div><div class="form-group"><label>State/Province/Emirate</label><select id="emp-home_state"><option value="">--</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>City</label><input id="emp-home_city"></div><div class="form-group"><label>Postal Code</label><input id="emp-home_postal_code"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="emp-religion"><option value="">--</option>'+(religions.length>0?religions:_relListAdd).map(r=>'<option value="'+r+'">'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="emp-mother_tongue"><option value="">--</option>'+(motherTongues.length>0?motherTongues:_langListAdd).map(l=>'<option value="'+l+'">'+l+'</option>').join('')+'</select></div><div class="form-group"><label>Blood Group</label><select id="emp-blood_group"><option value="">--</option>'+(bloodGroups.length>0?bloodGroups:['A+','A-','B+','B-','AB+','AB-','O+','O-']).map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div></div>';
   
   // Employment Info
@@ -1101,7 +1108,8 @@ function showCreateEmployeeForm() {
   
   // Bank
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Bank Details</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><input id="emp-bank_name"></div><div class="form-group"><label>Account Number</label><input id="emp-bank_account_number"></div><div class="form-group"><label>IBAN</label><input id="emp-iban"></div></div>';
+  const _createBanks = (mastersData.bank||[]).map(i=>i.value);
+  html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><select id="emp-bank_name"><option value="">--</option>'+_createBanks.map(b=>'<option value="'+b+'">'+b+'</option>').join('')+'</select></div><div class="form-group"><label>Account Number</label><input id="emp-bank_account_number"></div><div class="form-group"><label>IBAN</label><input id="emp-iban"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Bank Branch</label><input id="emp-bank_branch"></div><div class="form-group"><label>SWIFT Code</label><input id="emp-swift_code"></div><div class="form-group"><label>WPS Person ID</label><input id="emp-wps_person_id"></div></div>';
   
   // Insurance
@@ -1115,7 +1123,13 @@ function showCreateEmployeeForm() {
   
   // Emergency Contact
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Emergency Contact</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Contact Name</label><input id="emp-emergency_contact_name"></div><div class="form-group"><label>Relationship</label><input id="emp-emergency_contact_relationship"></div><div class="form-group"><label>Phone</label><input id="emp-emergency_contact_phone"></div></div>';
+  // Emergency Contact
+  const _createRelationships = (mastersData.relationship||[]).map(i=>i.value);
+  const _createCountryCodes = [{c:'UAE',code:'+971'},{c:'INDIA',code:'+91'},{c:'PAKISTAN',code:'+92'},{c:'BANGLADESH',code:'+880'},{c:'NEPAL',code:'+977'},{c:'SRI LANKA',code:'+94'},{c:'PHILIPPINES',code:'+63'},{c:'EGYPT',code:'+20'},{c:'JORDAN',code:'+962'},{c:'LEBANON',code:'+961'},{c:'SAUDI ARABIA',code:'+966'},{c:'QATAR',code:'+974'},{c:'OMAN',code:'+968'},{c:'BAHRAIN',code:'+973'},{c:'KUWAIT',code:'+965'}];
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Emergency Contact</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Contact Name</label><input id="emp-emergency_contact_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()" placeholder="Letters only"></div><div class="form-group"><label>Relationship</label><select id="emp-emergency_contact_relationship"><option value="">--</option>'+_createRelationships.map(r=>'<option value="'+r+'">'+r+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country Code</label><select id="emp-emergency_country_code" onchange="validateCreateEmergencyPhone()">'+_createCountryCodes.map(c=>'<option value="'+c.code+'"'+(c.code==='+971'?' selected':'')+'>'+c.code+' ('+c.c+')</option>').join('')+'</select></div><div class="form-group"><label>Phone Number</label><input id="emp-emergency_contact_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateCreateEmergencyPhone()" placeholder="Digits only"></div></div>';
+  html += '<div id="create-emergency-phone-hint" style="font-size:11px;color:#888;margin:-8px 0 8px 0">+971 requires 9 digits</div>';
   
   // Document Uploads
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Document Uploads</h4>';
@@ -1157,10 +1171,21 @@ async function submitCreateEmployee() {
   const uae_address = {};
   uae_fields.forEach(f => { const el = document.getElementById('emp-uae_'+f); if(el && el.value) uae_address[f] = el.value; });
   if(Object.keys(uae_address).length > 0) body.uae_address = uae_address;
+  // Home Country Address (structured)
+  const home_fields = ['line1','line2','country','state','city','postal_code'];
+  const home_address = {};
+  home_fields.forEach(f => { const el = document.getElementById('emp-home_'+f); if(el && el.value) { const key = f==='line1'?'address_line1':f==='line2'?'address_line2':f; home_address[key] = el.value; } });
+  if(Object.keys(home_address).length > 0) body.home_address = home_address;
   // Compose mobile with country code
   const ccElAdd = document.getElementById('emp-mobile_cc');
   if(ccElAdd && body.mobile_number) {
     body.mobile_number = ccElAdd.value + body.mobile_number.replace(/[^0-9]/g,'');
+  }
+  // Combine emergency phone with country code
+  const emergCcEl = document.getElementById('emp-emergency_country_code');
+  const emergPhEl = document.getElementById('emp-emergency_contact_phone');
+  if(emergCcEl && emergPhEl && emergPhEl.value) {
+    body.emergency_contact_phone = emergCcEl.value + ' ' + emergPhEl.value;
   }
   // Compose full name
   body.name = [body.first_name||'', body.middle_name||'', body.last_name||''].filter(Boolean).join(' ');
@@ -1224,6 +1249,25 @@ async function editEmployee(eid) {
   const _payModes = mGet('payment_mode');
   
   const _roleList = mGet('role');
+  const _countryList = mGet('country');
+  const _stateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  const _relationshipList = mGet('relationship');
+  const _bankList = mGet('bank');
+  
+  // Build country->states mapping from state_province "STATE|COUNTRY" format
+  const _statesByCountry = {};
+  _stateProvinces.forEach(sp => {
+    const parts = sp.split('|');
+    if(parts.length === 2) {
+      const state = parts[0], country = parts[1];
+      if(!_statesByCountry[country]) _statesByCountry[country] = [];
+      _statesByCountry[country].push(state);
+    }
+  });
+  
+  // Country code mapping for phone validation
+  const COUNTRY_CODES = {UAE:'+971',INDIA:'+91',PAKISTAN:'+92',BANGLADESH:'+880',NEPAL:'+977','SRI LANKA':'+94',PHILIPPINES:'+63',EGYPT:'+20',JORDAN:'+962',LEBANON:'+961',IRAQ:'+964',IRAN:'+98',SYRIA:'+963',YEMEN:'+967',OMAN:'+968','SAUDI ARABIA':'+966',QATAR:'+974',BAHRAIN:'+973',KUWAIT:'+965',ETHIOPIA:'+251',KENYA:'+254',NIGERIA:'+234','SOUTH AFRICA':'+27',UGANDA:'+256',GHANA:'+233'};
+  const CODE_DIGITS = {'+971':9,'+91':10,'+92':10,'+880':10,'+977':10,'+94':9,'+63':10,'+20':10,'+962':9,'+961':8,'+964':10,'+98':10,'+963':9,'+967':9,'+968':8,'+966':9,'+974':8,'+973':8,'+965':8,'+251':9,'+254':9,'+234':10,'+27':9,'+256':9,'+233':9};
   
   // Basic Info - Name As Per Passport
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information (Name As Per Passport)</h4>';
@@ -1231,7 +1275,7 @@ async function editEmployee(eid) {
   const _nameParts = (u.name||'').split(' ');
   const _mn = u.middle_name || (_nameParts.length > 2 ? _nameParts.slice(1,-1).join(' ') : '');
   const _ln = u.last_name || (_nameParts.length > 1 ? _nameParts[_nameParts.length-1] : '');
-  html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'')===d?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="edit-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'"'+(u.branch_id===b.branch_id?' selected':'')+'>'+b.name+'</option>').join('')+'</select></div><div class="form-group"></div></div>';
@@ -1264,8 +1308,8 @@ async function editEmployee(eid) {
   const _homeAddr = u.home_address || {};
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Home Country Address</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Address Line 1</label><input id="edit-home_line1" value="'+(_homeAddr.address_line1||'')+'"></div><div class="form-group"><label>Address Line 2</label><input id="edit-home_line2" value="'+(_homeAddr.address_line2||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>City</label><input id="edit-home_city" value="'+(_homeAddr.city||'')+'"></div><div class="form-group"><label>State/Province</label><input id="edit-home_state" value="'+(_homeAddr.state||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Country</label><input id="edit-home_country" value="'+(_homeAddr.country||'')+'"></div><div class="form-group"><label>Postal Code</label><input id="edit-home_postal_code" value="'+(_homeAddr.postal_code||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country</label><select id="edit-home_country" onchange="updateStateDropdown()"><option value="">--</option>'+_countryList.map(c=>'<option value="'+c+'"'+((_homeAddr.country||'')===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div><div class="form-group"><label>State/Province/Emirate</label><select id="edit-home_state"><option value="">--</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>City</label><input id="edit-home_city" value="'+(_homeAddr.city||'')+'"></div><div class="form-group"><label>Postal Code</label><input id="edit-home_postal_code" value="'+(_homeAddr.postal_code||'')+'"></div></div>';
   
   // Employment
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Employment Details</h4>';
@@ -1283,8 +1327,15 @@ async function editEmployee(eid) {
   
   // Emergency Contact
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Emergency Contact</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Contact Name</label><input id="edit-emergency_contact_name" value="'+(u.emergency_contact_name||'')+'"></div><div class="form-group"><label>Contact Phone</label><input id="edit-emergency_contact_number" value="'+(u.emergency_contact_phone||u.emergency_contact_number||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Relationship</label><input id="edit-emergency_contact_relationship" value="'+(u.emergency_contact_relationship||'')+'"></div><div class="form-group"></div></div>';
+  const _emergPhone = u.emergency_contact_phone||u.emergency_contact_number||'';
+  let _emergCode = '+971', _emergNum = _emergPhone;
+  // Parse existing phone to extract country code
+  const _codeMatch = _emergPhone.match(/^(\+\d{1,3})\s*(.*)$/);
+  if(_codeMatch) { _emergCode = _codeMatch[1]; _emergNum = _codeMatch[2]; }
+  const _allCodes = Object.entries(COUNTRY_CODES).map(([c,code])=>({country:c,code}));
+  html += '<div class="form-row"><div class="form-group"><label>Contact Name</label><input id="edit-emergency_contact_name" value="'+(u.emergency_contact_name||'')+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()" placeholder="Letters only"></div><div class="form-group"><label>Relationship</label><select id="edit-emergency_contact_relationship"><option value="">--</option>'+_relationshipList.map(r=>'<option value="'+r+'"'+((u.emergency_contact_relationship||'')===r?' selected':'')+'>'+r+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country Code</label><select id="edit-emergency_country_code" onchange="validateEmergencyPhone()" style="min-width:120px">'+_allCodes.map(c=>'<option value="'+c.code+'"'+(c.code===_emergCode?' selected':'')+'>'+c.code+' ('+c.country+')</option>').join('')+'</select></div><div class="form-group"><label>Phone Number</label><input id="edit-emergency_contact_number" value="'+_emergNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateEmergencyPhone()" placeholder="Digits only"></div></div>';
+  html += '<div id="emergency-phone-hint" style="font-size:11px;color:#888;margin:-8px 0 8px 0"></div>';
   
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Salary & Compensation</h4>';
@@ -1294,7 +1345,7 @@ async function editEmployee(eid) {
   
   // Bank
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Bank Details</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><input id="edit-bank_name" value="'+(u.bank_name||'')+'"></div><div class="form-group"><label>Account Number</label><input id="edit-bank_account_number" value="'+(u.bank_account_number||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><select id="edit-bank_name"><option value="">--</option>'+_bankList.map(b=>'<option value="'+b+'"'+((u.bank_name||'')===b?' selected':'')+'>'+b+'</option>').join('')+'</select></div><div class="form-group"><label>Account Number</label><input id="edit-bank_account_number" value="'+(u.bank_account_number||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>IBAN</label><input id="edit-iban" value="'+(u.iban||'')+'"></div><div class="form-group"><label>Payment Mode</label><select id="edit-payment_mode"><option value="">--</option>'+_payModes.map(p=>'<option value="'+p+'"'+((u.payment_mode||'')===p?' selected':'')+'>'+p+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Bank Branch</label><input id="edit-bank_branch" value="'+(u.bank_branch||'')+'"></div><div class="form-group"><label>SWIFT Code</label><input id="edit-swift_code" value="'+(u.swift_code||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>WPS Person ID</label><input id="edit-wps_person_id" value="'+(u.wps_person_id||'')+'"></div><div class="form-group"></div></div>';
@@ -1320,7 +1371,7 @@ async function editEmployee(eid) {
   
   // Assigned Branches (for director, cluster_director, zonal_director)
   const assignedBranches = u.assigned_branches || [];
-  const allBranches = (window._branchData || []).map(b => b.branch_id || b.name);
+  const allBranches = (window._portalBranches || []).map(b => b.branch_id || b.name);
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Assigned Branches (Directors)</h4>';
   html += '<p style="font-size:12px;color:#888;margin-bottom:8px">Select branches this employee manages. Applies to Director, Cluster Director, Zonal Director roles.</p>';
   html += '<div id="assigned-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">';
@@ -1335,6 +1386,13 @@ async function editEmployee(eid) {
   html += '<button class="btn btn-primary" onclick="submitEditEmployee(\''+eid+'\')">Save Changes</button></div>';
   html += '</div></div>';
   document.getElementById('employee-modal-area').innerHTML = html;
+  // Initialize dependent dropdowns after modal renders
+  setTimeout(() => {
+    const stateEl = document.getElementById('edit-home_state');
+    if(stateEl) stateEl.setAttribute('data-saved', (_homeAddr.state||''));
+    updateStateDropdown();
+    validateEmergencyPhone();
+  }, 100);
 }
 
 async function submitEditEmployee(eid) {
@@ -1378,6 +1436,15 @@ async function submitEditEmployee(eid) {
     if(el && el.value) home_address[key] = el.value;
   });
   if(Object.keys(home_address).length > 0) body.home_address = home_address;
+  
+  // Combine emergency phone with country code
+  const emergCode = document.getElementById('edit-emergency_country_code');
+  const emergNum = document.getElementById('edit-emergency_contact_number');
+  if(emergCode && emergNum && emergNum.value) {
+    body.emergency_contact_phone = emergCode.value + ' ' + emergNum.value;
+    body.emergency_contact_number = emergCode.value + ' ' + emergNum.value;
+  }
+  
   // Collect assigned branches from checkboxes
   const assignedBranchCbs = document.querySelectorAll('.assigned-branch-cb');
   const assignedBranches = [];
@@ -1465,6 +1532,82 @@ async function resetPasswordPrompt(eid) {
 
 
 function closeEmployeeModal() { document.getElementById('employee-modal-area').innerHTML = ''; window._docUploads = {}; }
+
+// State/Province dependent dropdown - update when country changes
+function updateStateDropdown() {
+  const countryEl = document.getElementById('edit-home_country');
+  const stateEl = document.getElementById('edit-home_state');
+  if(!countryEl || !stateEl) return;
+  const selectedCountry = countryEl.value;
+  const mastersData = window._portalMasters || {};
+  const stateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  const states = [];
+  stateProvinces.forEach(sp => {
+    const parts = sp.split('|');
+    if(parts.length === 2 && parts[1] === selectedCountry) states.push(parts[0]);
+  });
+  stateEl.innerHTML = '<option value="">--</option>' + states.map(s => '<option value="'+s+'">'+s+'</option>').join('');
+  // Try to re-select previously saved state if it matches
+  const savedState = stateEl.getAttribute('data-saved');
+  if(savedState) { stateEl.value = savedState; }
+}
+
+// Phone validation based on country code digit rules
+const PHONE_DIGITS = {'+971':9,'+91':10,'+92':10,'+880':10,'+977':10,'+94':9,'+63':10,'+20':10,'+962':9,'+961':8,'+964':10,'+98':10,'+963':9,'+967':9,'+968':8,'+966':9,'+974':8,'+973':8,'+965':8,'+251':9,'+254':9,'+234':10,'+27':9,'+256':9,'+233':9};
+function validateEmergencyPhone() {
+  const codeEl = document.getElementById('edit-emergency_country_code');
+  const numEl = document.getElementById('edit-emergency_contact_number');
+  const hintEl = document.getElementById('emergency-phone-hint');
+  if(!codeEl || !numEl || !hintEl) return;
+  const code = codeEl.value;
+  const expectedDigits = PHONE_DIGITS[code] || 10;
+  const num = numEl.value.replace(/[^0-9]/g,'');
+  numEl.value = num;
+  if(num.length > 0 && num.length !== expectedDigits) {
+    hintEl.style.color = '#C04365';
+    hintEl.textContent = code + ' requires exactly ' + expectedDigits + ' digits. Currently: ' + num.length;
+  } else if(num.length === expectedDigits) {
+    hintEl.style.color = '#4CAF50';
+    hintEl.textContent = 'Valid: ' + code + ' ' + num;
+  } else {
+    hintEl.textContent = code + ' requires ' + expectedDigits + ' digits';
+    hintEl.style.color = '#888';
+  }
+}
+function validateCreateEmergencyPhone() {
+  const codeEl = document.getElementById('emp-emergency_country_code');
+  const numEl = document.getElementById('emp-emergency_contact_phone');
+  const hintEl = document.getElementById('create-emergency-phone-hint');
+  if(!codeEl || !numEl || !hintEl) return;
+  const code = codeEl.value;
+  const expectedDigits = PHONE_DIGITS[code] || 10;
+  const num = numEl.value.replace(/[^0-9]/g,'');
+  numEl.value = num;
+  if(num.length > 0 && num.length !== expectedDigits) {
+    hintEl.style.color = '#C04365';
+    hintEl.textContent = code + ' requires exactly ' + expectedDigits + ' digits. Currently: ' + num.length;
+  } else if(num.length === expectedDigits) {
+    hintEl.style.color = '#4CAF50';
+    hintEl.textContent = 'Valid: ' + code + ' ' + num;
+  } else {
+    hintEl.textContent = code + ' requires ' + expectedDigits + ' digits';
+    hintEl.style.color = '#888';
+  }
+}
+function updateCreateStateDropdown() {
+  const countryEl = document.getElementById('emp-home_country');
+  const stateEl = document.getElementById('emp-home_state');
+  if(!countryEl || !stateEl) return;
+  const selectedCountry = countryEl.value;
+  const mastersData = window._portalMasters || {};
+  const stateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  const states = [];
+  stateProvinces.forEach(sp => {
+    const parts = sp.split('|');
+    if(parts.length === 2 && parts[1] === selectedCountry) states.push(parts[0]);
+  });
+  stateEl.innerHTML = '<option value="">--</option>' + states.map(s => '<option value="'+s+'">'+s+'</option>').join('');
+}
 
 function previewProfilePic(input) {
   if (input.files && input.files[0]) {
@@ -4702,6 +4845,10 @@ const MASTER_LABELS = {
   visa_type: 'Visa Type',
   payment_mode: 'Payment Mode',
   hobbies: 'Hobbies',
+  country: 'Country',
+  state_province: 'State / Province',
+  relationship: 'Relationship',
+  bank: 'Bank',
 };
 
 const RICH_MASTER_TYPES = ['branch', 'department'];

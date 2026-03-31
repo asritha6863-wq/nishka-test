@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from bson import ObjectId
 import uuid
 import logging
+import re
 
 from database import db
 from helpers.serialize import serialize_doc
@@ -413,6 +414,11 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     for field in TEXT_FIELDS_UPPER_CREATE:
         if field in employee_dict and isinstance(employee_dict[field], str):
             employee_dict[field] = employee_dict[field].strip().upper()
+    # Strip numbers from name fields
+    NAME_FIELDS = {"name", "first_name", "middle_name", "last_name", "emergency_contact_name"}
+    for field in NAME_FIELDS:
+        if field in employee_dict and isinstance(employee_dict[field], str):
+            employee_dict[field] = re.sub(r'[0-9]', '', employee_dict[field]).strip()
     if "work_email" in employee_dict and isinstance(employee_dict["work_email"], str):
         employee_dict["work_email"] = employee_dict["work_email"].strip().lower()
     if "personal_email" in employee_dict and isinstance(employee_dict["personal_email"], str):
@@ -829,6 +835,11 @@ async def update_employee_full(employee_id: str, update_data: dict):
     for field in TEXT_FIELDS_UPPER:
         if field in update_data and isinstance(update_data[field], str):
             update_data[field] = update_data[field].strip().upper()
+    # Strip numbers from name fields
+    NAME_FIELDS_UPDATE = {"name", "first_name", "middle_name", "last_name", "emergency_contact_name"}
+    for field in NAME_FIELDS_UPDATE:
+        if field in update_data and isinstance(update_data[field], str):
+            update_data[field] = re.sub(r'[0-9]', '', update_data[field]).strip()
     if "email" in update_data and isinstance(update_data["email"], str):
         update_data["email"] = update_data["email"].strip().lower()
     if "hobbies" in update_data and isinstance(update_data["hobbies"], list):
