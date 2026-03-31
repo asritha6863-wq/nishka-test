@@ -651,6 +651,7 @@ const TargetsContent: React.FC<{ router: any }> = ({ router }) => {
 
 // ==================== Forms Content ====================
 const FormsContent: React.FC<{ router: any }> = ({ router }) => {
+  const { hasPermission } = useAuthStore();
   const [forms, setForms] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -730,22 +731,28 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
 
   return (
     <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false}>
-      {/* Quick Actions */}
+      {/* Quick Actions - RBAC filtered */}
       <View style={styles.quickActions}>
+        {hasPermission('forms', 'add') && (
         <TouchableOpacity
           style={[styles.quickActionBtn, { backgroundColor: '#C04365' }]}
           onPress={() => router.push('/hr/create-form')}
+          data-testid="hr-forms-create-btn"
         >
           <Ionicons name="add-circle-outline" size={20} color="#fff" />
           <Text style={styles.quickActionText}>Create Form</Text>
         </TouchableOpacity>
+        )}
+        {hasPermission('forms', 'view') && (
         <TouchableOpacity
           style={[styles.quickActionBtn, { backgroundColor: '#3B82F6' }]}
           onPress={() => router.push('/hr/forms')}
+          data-testid="hr-forms-all-btn"
         >
           <Ionicons name="list-outline" size={20} color="#fff" />
           <Text style={styles.quickActionText}>All Forms</Text>
         </TouchableOpacity>
+        )}
       </View>
 
       {/* Summary Stats */}

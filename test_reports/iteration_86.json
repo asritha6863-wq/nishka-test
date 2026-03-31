@@ -1,0 +1,124 @@
+{
+  "summary": "Iteration 86: Tested granular sub-permissions feature for Module Permissions. All backend APIs working (22/22 tests passed). Admin Portal shows expandable sub-permissions matrix with View/Create/Edit/Delete/Approve/Publish toggles per role. Frontend RBAC enforcement verified - Chairman sees 'View Forms' and 'Approvals' but NOT 'Create Form', while HR sees all including 'Create Form' and 'Add Employee'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "features_verified": [
+    {
+      "feature": "GET /api/permissions - returns all RBAC permissions grouped by role",
+      "status": "WORKING",
+      "details": "Returns permissions for all 11 roles including chairman, md, coo, director, hod, manager, hr, employee, superadmin, cluster_director, zonal_director"
+    },
+    {
+      "feature": "GET /api/permissions/{role} - returns permissions for specific role",
+      "status": "WORKING",
+      "details": "Chairman has forms: ['view', 'approve'] - no 'add' permission"
+    },
+    {
+      "feature": "PUT /api/permissions/{role} - updates RBAC for a role",
+      "status": "WORKING",
+      "details": "Successfully updated director permissions and verified persistence"
+    },
+    {
+      "feature": "GET /api/module-permissions - returns module ON/OFF per role",
+      "status": "WORKING",
+      "details": "Returns module visibility settings for all roles"
+    },
+    {
+      "feature": "GET /api/check-permission/{employee_id}/{module}/{action}",
+      "status": "WORKING",
+      "details": "Correctly returns has_permission=true for chairman forms.view, has_permission=true for chairman forms.approve, has_permission=false for employee forms.add"
+    },
+    {
+      "feature": "Superadmin permissions cannot be modified",
+      "status": "WORKING",
+      "details": "PUT /api/permissions/superadmin returns 403 Forbidden"
+    },
+    {
+      "feature": "Admin Portal - Granular Module Permissions matrix",
+      "status": "WORKING",
+      "details": "Shows expandable rows for each module with 8 role columns (chairman, md, coo, director, hod, manager, hr, employee)"
+    },
+    {
+      "feature": "Admin Portal - Expandable sub-permissions",
+      "status": "WORKING",
+      "details": "Clicking module row expands to show View, Create, Edit, Delete, Approve, Publish sub-action rows"
+    },
+    {
+      "feature": "Admin Portal - Sub-action count display",
+      "status": "WORKING",
+      "details": "Shows counts like '3/6' indicating enabled sub-actions per role"
+    },
+    {
+      "feature": "Admin Portal - Color coding",
+      "status": "WORKING",
+      "details": "Green checkmarks for enabled, yellow partial indicators, grey X for disabled"
+    },
+    {
+      "feature": "Frontend RBAC - Chairman (001) Forms access",
+      "status": "WORKING",
+      "details": "Chairman sees 'View Forms' and 'Approvals' in Quick Actions, but NOT 'Create Form' or 'Add Employee'"
+    },
+    {
+      "feature": "Frontend RBAC - HR (110) Forms access",
+      "status": "WORKING",
+      "details": "HR sees 'Add Employee' and 'Create Form' in Quick Actions - full access"
+    },
+    {
+      "feature": "Form creation by HR",
+      "status": "WORKING",
+      "details": "POST /api/forms?created_by=110 returns 200 - HR can create forms"
+    },
+    {
+      "feature": "Form creation by Superadmin",
+      "status": "WORKING",
+      "details": "POST /api/forms?created_by=superadmin returns 200 - Superadmin can create forms"
+    },
+    {
+      "feature": "GET /api/user-rbac/{employee_id}",
+      "status": "WORKING",
+      "details": "Returns effective_permissions for user including role defaults and any overrides"
+    },
+    {
+      "feature": "GET /api/my-modules/{employee_id}",
+      "status": "WORKING",
+      "details": "Returns accessible modules for user based on role + employee overrides"
+    }
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_granular_permissions.py",
+    "/app/test_reports/pytest/pytest_granular_permissions.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_granular_permissions.py (created)"
+  ],
+  "success_rate": {
+    "backend": "100% (22/22 tests passed)",
+    "frontend": "100% (All RBAC features verified)"
+  },
+  "test_credentials": {
+    "superadmin": "employee_id=superadmin, password=1",
+    "chairman": "employee_id=001, password=1",
+    "hr": "employee_id=110, password=1",
+    "director": "employee_id=043, password=1",
+    "employee": "employee_id=014, password=1"
+  },
+  "seed_data_creation": "None - used existing seeded data",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 86 verified granular sub-permissions feature: 1) Admin Portal at /api/portal shows Module Permissions page with expandable sub-permissions matrix. Each module row (Forms, SOP, HR, etc.) can be expanded to show View/Create/Edit/Delete/Approve/Publish toggles per role. 2) Backend APIs all working - GET/PUT /api/permissions, GET/PUT /api/module-permissions, GET /api/check-permission. 3) Frontend RBAC enforcement working - Chairman (001) sees 'View Forms' and 'Approvals' but NOT 'Create Form', while HR (110) sees all including 'Create Form' and 'Add Employee'. 4) DEFAULT_RBAC_PERMISSIONS in /app/backend/helpers/permissions.py defines default permissions per role - chairman has forms: ['view', 'approve'] (no 'add').",
+  "rbac_summary": {
+    "chairman_forms_permissions": ["view", "approve"],
+    "hr_forms_permissions": ["view", "add", "update", "delete"],
+    "superadmin_forms_permissions": ["view", "add", "update", "delete", "publish"],
+    "employee_forms_permissions": []
+  }
+}

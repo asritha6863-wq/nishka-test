@@ -16,23 +16,40 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-// Sub-tabs for Forms Hub
-const FORMS_TABS = [
-  { key: 'status', label: 'Status', icon: 'checkmark-circle-outline' },
-  { key: 'all-forms', label: 'All Forms', icon: 'documents-outline' },
-  { key: 'create', label: 'Create', icon: 'add-circle-outline' },
+// All possible sub-tabs for Forms Hub
+const ALL_FORMS_TABS = [
+  { key: 'status', label: 'Status', icon: 'checkmark-circle-outline', perm: ['forms', 'view'] },
+  { key: 'all-forms', label: 'All Forms', icon: 'documents-outline', perm: ['forms', 'view'] },
+  { key: 'create', label: 'Create', icon: 'add-circle-outline', perm: ['forms', 'add'] },
 ];
 
 export default function FormsHubPage() {
   const router = useRouter();
-  const { user, isLoading: authLoading } = useAuthStore();
+  const { user, isLoading: authLoading, hasPermission, setPermissions, permissions } = useAuthStore();
   const [activeTab, setActiveTab] = useState('status');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [forms, setForms] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
+  const [permLoaded, setPermLoaded] = useState(false);
 
-  const isHR = ['hr', 'superadmin', 'coo', 'chairman', 'director', 'manager'].includes(user?.role || '');
+  // Load RBAC permissions if not loaded
+  useEffect(() => {
+    if (user?.employee_id && Object.keys(permissions).length === 0) {
+      api.get(`/user-rbac/${user.employee_id}`).then(res => {
+        if (res.data?.effective_permissions) {
+          setPermissions(res.data.effective_permissions);
+        }
+      }).catch(() => {}).finally(() => setPermLoaded(true));
+    } else {
+      setPermLoaded(true);
+    }
+  }, [user?.employee_id]);
+
+  // Filter tabs based on RBAC permissions
+  const FORMS_TABS = ALL_FORMS_TABS.filter(tab => hasPermission(tab.perm[0], tab.perm[1]));
+
+  const isHR = hasPermission('forms', 'add') || hasPermission('forms', 'update');
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
