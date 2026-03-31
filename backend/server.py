@@ -131,12 +131,14 @@ async def shutdown_db_client():
 # --- Serve Expo Web Build (production only) ---
 # This serves the frontend from the same server as the API
 WEB_BUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-build")
-if os.path.exists(WEB_BUILD_DIR):
+_expo_dir = os.path.join(WEB_BUILD_DIR, "_expo")
+_assets_dir = os.path.join(WEB_BUILD_DIR, "assets")
+if os.path.exists(WEB_BUILD_DIR) and os.path.isdir(_expo_dir):
     logger.info(f"Serving Expo web build from {WEB_BUILD_DIR}")
     # Serve static assets (JS, CSS, images)
-    app.mount("/_expo", StaticFiles(directory=os.path.join(WEB_BUILD_DIR, "_expo")), name="expo-static")
-    if os.path.exists(os.path.join(WEB_BUILD_DIR, "assets")):
-        app.mount("/assets", StaticFiles(directory=os.path.join(WEB_BUILD_DIR, "assets")), name="web-assets")
+    app.mount("/_expo", StaticFiles(directory=_expo_dir), name="expo-static")
+    if os.path.isdir(_assets_dir):
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="web-assets")
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon():
