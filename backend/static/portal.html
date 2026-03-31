@@ -1034,6 +1034,14 @@ function showCreateEmployeeForm() {
   const mastersData = window._portalMasters || {};
   const designations = (mastersData.designation||[]).map(i=>i.value);
   const nationalities = (mastersData.nationality||[]).map(i=>i.value);
+  const empTypes = (mastersData.employment_type||[]).map(i=>i.value);
+  const grades = (mastersData.grade||[]).map(i=>i.value);
+  const sections = (mastersData.section||[]).map(i=>i.value);
+  const religions = (mastersData.religion||[]).map(i=>i.value);
+  const motherTongues = (mastersData.mother_tongue||[]).map(i=>i.value);
+  const bloodGroups = (mastersData.blood_group||[]).map(i=>i.value);
+  const paymentModes = (mastersData.payment_mode||[]).map(i=>i.value);
+  const masterRoles = (mastersData.role||[]).map(i=>i.value);
   
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px">';
   html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
@@ -1056,16 +1064,19 @@ function showCreateEmployeeForm() {
   html += '<h4 style="color:#C04365;margin:16px 0 8px">UAE Address</h4>';
   html += '<div class="form-row"><div class="form-group"><label>House/Flat No</label><input id="emp-uae_house_no"></div><div class="form-group"><label>Building Name</label><input id="emp-uae_building"></div><div class="form-group"><label>Street</label><input id="emp-uae_street"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Area/Locality</label><input id="emp-uae_area"></div><div class="form-group"><label>Emirate</label><select id="emp-uae_emirate"><option value="">--</option><option>ABU DHABI</option><option>DUBAI</option><option>SHARJAH</option><option>AJMAN</option><option>UMM AL QUWAIN</option><option>RAS AL KHAIMAH</option><option>FUJAIRAH</option></select></div><div class="form-group"><label>Postal Code</label><input id="emp-uae_postal_code"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="emp-religion"><option value="">--</option>'+_relListAdd.map(r=>'<option value="'+r+'">'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="emp-mother_tongue"><option value="">--</option>'+_langListAdd.map(l=>'<option value="'+l+'">'+l+'</option>').join('')+'</select></div><div class="form-group"><label>Blood Group</label><select id="emp-blood_group"><option value="">--</option>'+['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="emp-religion"><option value="">--</option>'+(religions.length>0?religions:_relListAdd).map(r=>'<option value="'+r+'">'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="emp-mother_tongue"><option value="">--</option>'+(motherTongues.length>0?motherTongues:_langListAdd).map(l=>'<option value="'+l+'">'+l+'</option>').join('')+'</select></div><div class="form-group"><label>Blood Group</label><select id="emp-blood_group"><option value="">--</option>'+(bloodGroups.length>0?bloodGroups:['A+','A-','B+','B-','AB+','AB-','O+','O-']).map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div></div>';
   
   // Employment Info
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Employment Information</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Role *</label><select id="emp-role">'+roles.map(r=>'<option value="'+r+'">'+r.charAt(0).toUpperCase()+r.slice(1)+'</option>').join('')+'</select></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Role *</label><select id="emp-role">'+(masterRoles.length>0?masterRoles:roles).map(r=>'<option value="'+r+'">'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Designation</label><select id="emp-designation"><option value="">-- Select --</option>'+designations.map(d=>'<option value="'+d+'">'+d+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Date of Joining</label><input id="emp-date_of_joining" type="date"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="emp-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'">'+b.name+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Department</label><select id="emp-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'">'+d.name+'</option>').join('')+'</select></div>';
-  html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type"><option value="">--</option><option value="Full-time">Full-time</option><option value="Part-time">Part-time</option><option value="Contract">Contract</option><option value="Temporary">Temporary</option><option value="Intern">Intern</option></select></div></div>';
+  html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type"><option value="">--</option>'+(empTypes.length>0?empTypes:['FULL-TIME','PART-TIME','CONTRACT','TEMPORARY','INTERN']).map(t=>'<option value="'+t+'">'+t+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="emp-grade"><option value="">--</option>'+grades.map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Section</label><select id="emp-section"><option value="">--</option>'+sections.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Payment Mode</label><select id="emp-payment_mode"><option value="">--</option>'+(paymentModes.length>0?paymentModes:['BANK TRANSFER','WPS','CASH']).map(p=>'<option value="'+p+'">'+p+'</option>').join('')+'</select></div></div>';
   
   // Hierarchy
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Reporting Hierarchy</h4>';
@@ -1086,7 +1097,7 @@ function showCreateEmployeeForm() {
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Salary & Compensation</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input id="emp-basic_salary" type="number"></div><div class="form-group"><label>Housing Allowance</label><input id="emp-housing_allowance" type="number"></div><div class="form-group"><label>Transport Allowance</label><input id="emp-transport_allowance" type="number"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Food Allowance</label><input id="emp-food_allowance" type="number"></div><div class="form-group"><label>Phone Allowance</label><input id="emp-phone_allowance" type="number"></div><div class="form-group"><label>Payment Mode</label><select id="emp-payment_mode"><option value="">--</option><option value="bank_transfer">Bank Transfer</option><option value="wps">WPS</option><option value="cash">Cash</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Food Allowance</label><input id="emp-food_allowance" type="number"></div><div class="form-group"><label>Phone Allowance</label><input id="emp-phone_allowance" type="number"></div><div class="form-group"></div></div>';
   
   // Bank
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Bank Details</h4>';
@@ -1129,7 +1140,7 @@ function handleDocUpload(input, field) {
 }
 
 async function submitCreateEmployee() {
-  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
@@ -1208,8 +1219,11 @@ async function editEmployee(eid) {
   const _bgList = mGet('blood_group');
   const _gradeList = mGet('grade');
   const _desList = mGet('designation');
+  const _sectionList = mGet('section');
   const _visaTypes = mGet('visa_type');
   const _payModes = mGet('payment_mode');
+  
+  const _roleList = mGet('role');
   
   // Basic Info - Name As Per Passport
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information (Name As Per Passport)</h4>';
@@ -1219,7 +1233,7 @@ async function editEmployee(eid) {
   const _ln = u.last_name || (_nameParts.length > 1 ? _nameParts[_nameParts.length-1] : '');
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'')===d?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin'].map(r=>'<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r.toUpperCase().replace('_',' ')+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="edit-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'"'+(u.branch_id===b.branch_id?' selected':'')+'>'+b.name+'</option>').join('')+'</select></div><div class="form-group"></div></div>';
   
   // Personal Details
@@ -1256,7 +1270,7 @@ async function editEmployee(eid) {
   // Employment
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Employment Details</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label><input type="date" id="edit-date_of_joining" value="'+(u.date_of_joining_iso||'')+'"></div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'')===t?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'')===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><input id="edit-section" value="'+(u.section||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'')===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><select id="edit-section"><option value="">--</option>'+_sectionList.map(s=>'<option value="'+s+'"'+((u.section||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
@@ -4674,6 +4688,7 @@ async function _profReject(requestId) {
 const MASTER_LABELS = {
   branch: 'Branches',
   department: 'Departments',
+  role: 'Role',
   employment_type: 'Employment Type',
   designation: 'Designation',
   grade: 'Grade',
@@ -4992,7 +5007,7 @@ function renderSimpleMasterTab() {
 async function addMasterItem() {
   const inp = document.getElementById('master-new-value');
   if(!inp || !inp.value.trim()) return alert('Please enter a value');
-  const val = inp.value.trim().toUpperCase();
+  const val = _activeMasterTab === 'role' ? inp.value.trim().toLowerCase().replace(/\s+/g,'_') : inp.value.trim().toUpperCase();
   try {
     const res = await fetch(API+'/masters', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({master_type:_activeMasterTab, value:val}) });
     const data = await res.json();
@@ -5008,7 +5023,7 @@ async function addMasterItem() {
 async function saveMasterItem(itemId) {
   const inp = document.getElementById('master-val-'+itemId);
   if(!inp || !inp.value.trim()) return alert('Value cannot be empty');
-  const val = inp.value.trim().toUpperCase();
+  const val = _activeMasterTab === 'role' ? inp.value.trim().toLowerCase().replace(/\s+/g,'_') : inp.value.trim().toUpperCase();
   try {
     const res = await fetch(API+'/masters/'+itemId, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({value:val}) });
     if(!res.ok) { const d = await res.json(); return alert(d.detail || 'Failed to save'); }
