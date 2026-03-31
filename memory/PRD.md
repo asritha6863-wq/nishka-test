@@ -14,9 +14,18 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 3. **Dependent Masters**: `state_province` stored as `STATE|COUNTRY`, dynamically filtered by country selection
 4. **Role values**: Stored lowercase with underscores internally (e.g., `cluster_director`)
 
+## Permission System Architecture
+- **Module Permissions** (`/api/module-permissions`): Module-level ON/OFF per role
+- **RBAC Permissions** (`/api/permissions`): Action-level per module per role (view, add, update, delete, approve, publish, export, assign)
+- **User RBAC Overrides** (`/api/user-rbac`): Per-user action-level overrides
+- **Employee Module Overrides** (`/api/employee-permissions`): Per-user module ON/OFF overrides
+- **Enforcement**: Backend (verify_permission in routes), Frontend (hasPermission in authStore), Admin Portal (granular matrix)
+
 ## Implemented Features (Completed)
-- Role-based access control (RBAC) with granular permissions
-- Dynamic Master Modules: Branches, Departments, Role, Employment Type, Designation, Grade, Section, Religion, Mother Tongue, Nationality, Blood Group, Employment Category, Payroll Group, Visa Type, Payment Mode, Hobbies, Country, State/Province, Relationship, Bank
+- Role-based access control (RBAC) with granular sub-permissions
+- **Granular Module Permissions UI** - Expandable sub-permissions matrix (View, Create, Edit, Delete, Approve, Publish, Export, Assign) per module per role
+- Frontend RBAC enforcement in forms-hub.tsx and hr-hub.tsx
+- Dynamic Master Modules: 20 types (Branches, Departments, Role, Country, State/Province, Bank, etc.)
 - Auto-seed on startup for all master data
 - Employee CRUD with rich profile management
 - Score Dashboard, Store Ranking, Employee Positions
@@ -30,10 +39,20 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Emergency contact phone validation (+971->9 digits, +91->10 digits)
 - Name field numeric character blocking
 
-## Bug Fixes (31 Mar 2026)
-- **Role (0) in Master Settings**: Added auto-seed on server startup. Roles now show (11) correctly
-- **Chairman missing from HOD dropdown**: Added 'chairman' to role filter in both `editDeptFull()` and `editDeptMaster()`. Fixed JS sort order using 1-based indexing (chairman:1) to avoid `0||5` falsy bug
-- **Country/State tabs missing**: Tabs were in MASTER_LABELS but production DB needed seeding. Auto-seed on startup resolves this
+## Recent Changes (31 Mar 2026)
+
+### Bug Fixes
+- **Role (0) in Master Settings**: Added auto-seed on server startup
+- **Chairman missing from HOD dropdown**: Fixed role filter + JS sort `0||5` falsy bug  
+- **Country/State tabs missing**: Auto-seed resolves data absence
+
+### Granular Sub-Permissions Feature
+- Redesigned Module Permissions page with expandable sub-action rows
+- 13 modules x 8 roles, each with 2-6 sub-actions (View, Create, Edit, Delete, Approve, Publish, Export, Assign)
+- Parent toggle enables/disables all sub-actions; sub-toggle updates individual RBAC
+- Color coding: green=all enabled, yellow=partial, grey=none
+- Frontend enforcement: forms-hub.tsx uses hasPermission() to filter tabs; hr-hub.tsx FormsContent uses hasPermission() for buttons
+- Backend enforcement already existed via verify_permission()
 
 ## Upcoming Tasks
 - P0: Attendance & Leave Management Module
@@ -51,8 +70,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ## Key API Endpoints
 - `POST /api/masters/seed` - Seeds all default master data
 - `GET /api/masters` - Returns all masters grouped by type
-- `GET /api/masters/{master_type}` - Returns masters for a specific type
-- `POST /api/login` - Admin portal authentication
-- `GET /api/users` - List all employees
-- `POST /api/users` - Create employee
-- `PUT /api/users/{id}` - Update employee
+- `GET /api/permissions` - Returns all RBAC permissions grouped by role
+- `PUT /api/permissions/{role}` - Updates RBAC for a role
+- `GET /api/module-permissions` - Returns module ON/OFF per role
+- `PUT /api/module-permissions/{role}` - Updates module permissions
+- `GET /api/check-permission/{employee_id}/{module}/{action}` - Check individual permission
+- `GET /api/user-rbac/{employee_id}` - Get user's effective permissions
+- `GET /api/my-modules/{employee_id}` - Get user's accessible modules
