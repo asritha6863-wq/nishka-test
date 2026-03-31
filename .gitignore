@@ -7,6 +7,8 @@
 # Dependencies
 node_modules/
 /node_modules
+# But include font assets in the web build (needed for production icons)
+!backend/web-build/assets/node_modules/
 /.pnp
 .pnp.js
 .yarn/install-state.gz
@@ -74,3 +76,7 @@ agenthub/agents/youtube/db
 android-sdk/
 
 # Note: backend/web-build/ is NOT ignored - it must be committed for Render deployment
+-e 
+# Environment files
+*.env
+*.env.*
