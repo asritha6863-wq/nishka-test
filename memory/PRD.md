@@ -389,12 +389,19 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - Verified: Profile page correctly displays designation from user data
 
 30. **Role + Section Master Settings & Dropdown Fixes** - Completed March 2026
-    - Added "Role" as a new master type (11 system roles: employee, manager, director, cluster_director, zonal_director, hod, hr, coo, chairman, managing_director, superadmin)
-    - Role tab now visible in Master Settings with add/edit/delete functionality; values stored as lowercase with underscores
-    - Changed Section from plain text input to SELECT dropdown in both Create and Edit Employee forms
-    - All Create Employee form fields now load from masters: Role, Designation, Employment Type, Grade, Section, Payment Mode, Religion, Mother Tongue, Blood Group, Nationality
-    - All Edit Employee form fields now load from masters: Role, Designation, Section (plus existing nationality, religion, etc.)
-    - Removed duplicate hardcoded Payment Mode dropdown from Create Employee salary section
+    - Added "Role" as a new master type (11 system roles)
+    - Section changed from text input to dropdown in Create/Edit Employee
+    - All form fields now load from masters
+
+31. **Comprehensive Form Overhaul — Masters Linking, Validation & Bug Fixes** - Completed March 2026
+    - **New Master Types**: Country (25), State/Province (69 in STATE|COUNTRY format), Relationship (13), Bank (15 UAE banks) — all visible in Master Settings with full CRUD
+    - **Country/State Dependent Dropdowns**: Home Country Address now has Country dropdown; State/Province auto-filters based on selected country (India→30 states, UAE→7 emirates, etc.)
+    - **Emergency Contact Overhaul**: Country code dropdown (+971, +91, etc.) + phone digit validation (UAE=9 digits, India=10 digits), relationship as dropdown from masters, contact name blocks numbers
+    - **Bank Name Dropdown**: Changed from text input to SELECT loaded from Bank master
+    - **Name Validation**: All name fields (first, middle, last, emergency contact name) block numbers via frontend oninput + backend re.sub stripping
+    - **Assigned Branches Bug Fix**: Fixed using wrong variable (_branchData→_portalBranches) causing empty checkboxes
+    - Applied to both Create Employee AND Edit Employee forms
+    - Backend enforces number stripping on create AND update routes
 
 ## Upcoming Tasks (Prioritized)
 ### P0
