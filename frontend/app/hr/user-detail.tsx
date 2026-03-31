@@ -95,6 +95,7 @@ export default function UserDetailPage() {
   const [departments, setDepartments] = useState<string[]>([]);
   const [branches, setBranches] = useState<{branch_id: string; name: string}[]>([]);
   const [allUsers, setAllUsers] = useState<{employee_id: string; name: string; role: string}[]>([]);
+  const [mastersData, setMastersData] = useState<Record<string, string[]>>({});
   const [saving, setSaving] = useState(false);
 
   const openEdit = async () => {
@@ -119,10 +120,19 @@ export default function UserDetailPage() {
       date_of_joining: isoToDDMMYYYY(u.date_of_joining),
     });
     try {
-      const [dRes, bRes, uRes] = await Promise.all([api.get('/departments'), api.get('/branches'), api.get('/users')]);
+      const [dRes, bRes, uRes, mastersRes] = await Promise.all([api.get('/departments'), api.get('/branches'), api.get('/users'), api.get('/masters')]);
       setDepartments((dRes.data || []).map((d: any) => d.name));
       setBranches(bRes.data || []);
       setAllUsers((uRes.data || []).map((u: any) => ({ employee_id: u.employee_id, name: u.name, role: u.role })));
+      // Parse masters data
+      const masters = mastersRes.data || {};
+      const parsed: Record<string, string[]> = {};
+      for (const [key, items] of Object.entries(masters)) {
+        if (Array.isArray(items)) {
+          parsed[key] = (items as any[]).map((x: any) => x.value || '').filter(Boolean).sort();
+        }
+      }
+      setMastersData(parsed);
     } catch (e) { console.error(e); }
     setEditVisible(true);
   };
@@ -369,8 +379,7 @@ export default function UserDetailPage() {
               {editForm.email.length > 0 && !editForm.email.includes('@') && (
                 <Text style={{fontSize: 11, color: '#D97706', marginBottom: 4}}>Email must contain @</Text>
               )}
-              <Text style={styles.editLabel}>Designation</Text>
-              <TextInput style={styles.editInput} value={editForm.designation} onChangeText={v => setEditForm({...editForm, designation: v})} placeholder="e.g. COO-Operations" />
+              <SearchableDropdown label="Designation" options={(mastersData.designation || []).map(d => ({label: d, value: d}))} selectedValue={editForm.designation} onSelect={v => setEditForm({...editForm, designation: v})} placeholder="-- Select Designation --" testID="edit-designation" />
               <Text style={styles.editLabel}>Mobile Number</Text>
               <TextInput style={styles.editInput} value={editForm.mobile_number} onChangeText={v => {
                 let digits = v.replace(/[^0-9+]/g, '');
@@ -385,8 +394,7 @@ export default function UserDetailPage() {
               <TextInput style={styles.editInput} value={editForm.date_of_birth} onChangeText={v => setEditForm({...editForm, date_of_birth: v})} placeholder="DD/MM/YYYY" />
               <Text style={styles.editLabel}>Gender</Text>
               <SearchableDropdown label="" options={[{label:'Male',value:'male'},{label:'Female',value:'female'}]} selectedValue={editForm.gender} onSelect={v => setEditForm({...editForm, gender: v})} testID="edit-gender" />
-              <Text style={styles.editLabel}>Nationality</Text>
-              <TextInput style={styles.editInput} value={editForm.nationality} onChangeText={v => setEditForm({...editForm, nationality: v.replace(/[^A-Za-z\s]/g, '')})} placeholder="e.g. Indian, Emirati" />
+              <SearchableDropdown label="Nationality" options={(mastersData.nationality || []).map(n => ({label: n, value: n}))} selectedValue={editForm.nationality} onSelect={v => setEditForm({...editForm, nationality: v})} placeholder="-- Select Nationality --" testID="edit-nationality" />
               <Text style={styles.editLabel}>Blood Group</Text>
               <SearchableDropdown label="" options={['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(b=>({label:b,value:b}))} selectedValue={editForm.blood_group} onSelect={v => setEditForm({...editForm, blood_group: v})} placeholder="-- Select --" testID="edit-blood" />
               <Text style={styles.editLabel}>Address</Text>

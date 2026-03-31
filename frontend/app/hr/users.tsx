@@ -96,6 +96,7 @@ export default function ManageUsers() {
   const [departments, setDepartments] = useState<string[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [mastersData, setMastersData] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
     loadData();
@@ -115,16 +116,26 @@ export default function ManageUsers() {
 
   const loadData = async () => {
     try {
-      const [usersRes, deptRes, branchRes] = await Promise.all([
+      const [usersRes, deptRes, branchRes, mastersRes] = await Promise.all([
         userAPI.getAllUsers(),
         departmentsAPI.list(false),
         branchAPI.getAllBranches(),
+        api.get('/masters'),
       ]);
       
       setUsers(usersRes.data);
       setAllUsers(usersRes.data); // Store all users for reviewer dropdowns
       setDepartments((deptRes.data || []).map((d: any) => d.name));
       setBranches(branchRes.data);
+      // Parse masters data
+      const masters = mastersRes.data || {};
+      const parsed: Record<string, string[]> = {};
+      for (const [key, items] of Object.entries(masters)) {
+        if (Array.isArray(items)) {
+          parsed[key] = (items as any[]).map((x: any) => x.value || '').filter(Boolean).sort();
+        }
+      }
+      setMastersData(parsed);
     } catch (error) {
       console.error('Error loading users:', error);
       Alert.alert('Error', 'Failed to load users');
@@ -723,13 +734,13 @@ export default function ManageUsers() {
               />
               
               {/* Designation */}
-              <Text style={styles.label}>Designation</Text>
-              <TextInput
-                style={styles.input}
-                value={editForm.designation || ''}
-                onChangeText={(text) => setEditForm({ ...editForm, designation: text })}
-                placeholder="e.g. Assistant Manager-Retail Sales"
-                placeholderTextColor="#666"
+              <SearchableDropdown
+                label="Designation"
+                options={(mastersData.designation || []).map(d => ({ label: d, value: d }))}
+                selectedValue={editForm.designation || ''}
+                onSelect={(val) => setEditForm({ ...editForm, designation: val })}
+                placeholder="-- Select Designation --"
+                testID="designation-dropdown"
               />
               
               {/* Personal Information Section */}
@@ -769,13 +780,13 @@ export default function ManageUsers() {
               />
               
               {/* Nationality */}
-              <Text style={styles.label}>Nationality</Text>
-              <TextInput
-                style={styles.input}
-                value={editForm.nationality || ''}
-                onChangeText={(text) => setEditForm({ ...editForm, nationality: text })}
-                placeholder="e.g. Indian, UAE"
-                placeholderTextColor="#666"
+              <SearchableDropdown
+                label="Nationality"
+                options={(mastersData.nationality || []).map(n => ({ label: n, value: n }))}
+                selectedValue={editForm.nationality || ''}
+                onSelect={(val) => setEditForm({ ...editForm, nationality: val })}
+                placeholder="-- Select Nationality --"
+                testID="nationality-dropdown"
               />
               
               {/* Emergency Contact */}
