@@ -5,21 +5,13 @@
     <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
     <title>Nishka One</title>
-    <!-- Preload critical icon fonts for fast rendering -->
-    <style>
-      @font-face {
-        font-family: 'Ionicons';
-        src: url('/assets/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.b4eb097d35f44ed943676fd56f6bdc51.ttf') format('truetype');
-        font-weight: normal;
-        font-style: normal;
-      }
-      @font-face {
-        font-family: 'MaterialCommunityIcons';
-        src: url('/assets/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/MaterialCommunityIcons.6e435534bd35da5fef04168860a9b8fa.ttf') format('truetype');
-        font-weight: normal;
-        font-style: normal;
-      }
-    </style>
+<link rel="preload" href="/fonts/Ionicons.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/MaterialCommunityIcons.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/MaterialIcons.ttf" as="font" type="font/ttf" crossorigin>
+<style id="icon-fonts">
+@font-face{font-family:'Ionicons';src:url('/fonts/Ionicons.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'MaterialCommunityIcons';src:url('/fonts/MaterialCommunityIcons.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'MaterialIcons';src:url('/fonts/MaterialIcons.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome';src:url('/fonts/FontAwesome.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'Feather';src:url('/fonts/Feather.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'AntDesign';src:url('/fonts/AntDesign.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'Entypo';src:url('/fonts/Entypo.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'Fontisto';src:url('/fonts/Fontisto.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'Foundation';src:url('/fonts/Foundation.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'SimpleLineIcons';src:url('/fonts/SimpleLineIcons.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'Octicons';src:url('/fonts/Octicons.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'EvilIcons';src:url('/fonts/EvilIcons.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'Zocial';src:url('/fonts/Zocial.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome5_Regular';src:url('/fonts/FontAwesome5_Regular.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome5_Solid';src:url('/fonts/FontAwesome5_Solid.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome5_Brands';src:url('/fonts/FontAwesome5_Brands.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome6_Regular';src:url('/fonts/FontAwesome6_Regular.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome6_Solid';src:url('/fonts/FontAwesome6_Solid.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}@font-face{font-family:'FontAwesome6_Brands';src:url('/fonts/FontAwesome6_Brands.ttf') format('truetype');font-weight:normal;font-style:normal;font-display:swap;}
+</style>
+    
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">
       /* These styles make the body full-height */
@@ -38,7 +30,25 @@
         flex: 1;
       }
     </style>
-  <link rel="icon" href="/favicon.ico" /></head>
+  <link rel="icon" href="/favicon.ico" />
+<script id="font-preloader">
+// Preload critical icon fonts before Expo bundle runs
+// This ensures icons display correctly even if the JS bundle's font paths differ
+(function() {
+  var criticalFonts = ['Ionicons', 'MaterialCommunityIcons', 'MaterialIcons', 'FontAwesome', 'Feather', 'AntDesign', 'Entypo'];
+  criticalFonts.forEach(function(name) {
+    try {
+      var font = new FontFace(name, "url('/fonts/" + name + ".ttf')");
+      font.load().then(function(loaded) {
+        document.fonts.add(loaded);
+      }).catch(function(err) {
+        console.warn('Font preload failed for ' + name + ':', err);
+      });
+    } catch(e) {}
+  });
+})();
+</script>
+</head>
 
   <body>
     <!-- Use static rendering with Expo Router to support running without JavaScript. -->

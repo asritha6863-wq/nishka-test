@@ -133,12 +133,16 @@ async def shutdown_db_client():
 WEB_BUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-build")
 _expo_dir = os.path.join(WEB_BUILD_DIR, "_expo")
 _assets_dir = os.path.join(WEB_BUILD_DIR, "assets")
+_fonts_dir = os.path.join(WEB_BUILD_DIR, "fonts")
 if os.path.exists(WEB_BUILD_DIR) and os.path.isdir(_expo_dir):
     logger.info(f"Serving Expo web build from {WEB_BUILD_DIR}")
     # Serve static assets (JS, CSS, images)
     app.mount("/_expo", StaticFiles(directory=_expo_dir), name="expo-static")
     if os.path.isdir(_assets_dir):
         app.mount("/assets", StaticFiles(directory=_assets_dir), name="web-assets")
+    if os.path.isdir(_fonts_dir):
+        app.mount("/fonts", StaticFiles(directory=_fonts_dir), name="web-fonts")
+        logger.info(f"Serving icon fonts from {_fonts_dir}")
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon():

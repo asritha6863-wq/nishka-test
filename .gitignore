@@ -76,11 +76,8 @@ agenthub/agents/youtube/db
 android-sdk/
 
 # Note: backend/web-build/ is NOT ignored - it must be committed for Render deployment
--e 
-# Environment files
-*.env
-*.env.*
--e 
+# The fonts/ dir inside web-build contains copied icon font files for reliable deployment
+
 # Environment files
 *.env
 *.env.*
