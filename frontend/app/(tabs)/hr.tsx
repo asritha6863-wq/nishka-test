@@ -13,6 +13,7 @@ import { useAuthStore } from '../../store/authStore';
 import { dashboardAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
+import { api } from '../../services/api';
 
 // Each action has an optional RBAC gate: [module, action]
 // If no permission is specified, the tile is visible to all who reach this tab
@@ -39,9 +40,20 @@ export default function HRPanel() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const hasPermission = useAuthStore((state) => state.hasPermission);
+  const setPermissions = useAuthStore((state) => state.setPermissions);
+  const permissions = useAuthStore((state) => state.permissions);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardData, setDashboardData] = useState<any>(null);
+
+  // Fetch RBAC permissions on mount if not loaded
+  useEffect(() => {
+    if (user?.employee_id && Object.keys(permissions).length === 0) {
+      api.get(`/user-rbac/${user.employee_id}`).then(res => {
+        if (res.data?.effective_permissions) setPermissions(res.data.effective_permissions);
+      }).catch(() => {});
+    }
+  }, [user?.employee_id]);
 
   const loadDashboard = async () => {
     try {
