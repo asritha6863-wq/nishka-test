@@ -113,6 +113,58 @@ async def export_database(
     )
 
 
+@router.post("/sync-from-preview")
+async def sync_production_data(requested_by: str = Query(...)):
+    """
+    Sync production database with preview data.
+    Reads production_sync_data.json and imports all collections.
+    SuperAdmin only. This replaces existing data in synced collections.
+    """
+    await _verify_superadmin(requested_by)
+    
+    import os
+    sync_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "production_sync_data.json")
+    
+    if not os.path.exists(sync_file):
+        raise HTTPException(status_code=404, detail="Sync data file not found. Deploy the latest code first.")
+    
+    with open(sync_file, 'r') as f:
+        sync_data = json.load(f)
+    
+    results = {}
+    for collection_name, documents in sync_data.items():
+        if not documents:
+            results[collection_name] = {"status": "skipped", "reason": "empty"}
+            continue
+        
+        # Drop existing data in this collection
+        await db[collection_name].delete_many({})
+        
+        # Parse datetime strings back to datetime objects
+        for doc in documents:
+            for key, value in list(doc.items()):
+                if isinstance(value, str) and len(value) >= 19:
+                    try:
+                        if 'T' in value and ('+' in value or value.endswith('Z') or '.' in value):
+                            from dateutil.parser import parse
+                            doc[key] = parse(value)
+                    except:
+                        pass
+        
+        # Insert all documents
+        await db[collection_name].insert_many(documents)
+        results[collection_name] = {"status": "synced", "count": len(documents)}
+    
+    total = sum(r.get("count", 0) for r in results.values())
+    logger.info(f"Production sync completed by {requested_by}: {total} documents across {len(results)} collections")
+    
+    return {
+        "status": "success",
+        "message": f"Synced {total} documents across {len(results)} collections",
+        "details": results
+    }
+
+
 @router.get("/export-single/{collection_name}")
 async def export_single_collection(
     collection_name: str,
