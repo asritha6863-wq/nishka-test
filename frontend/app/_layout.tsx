@@ -131,6 +131,7 @@ export default function RootLayout() {
         <Stack.Screen name="fill-form" />
         <Stack.Screen name="review-form" />
         <Stack.Screen name="hr/create-form" />
+        <Stack.Screen name="hr/profile-requests" />
         <Stack.Screen name="hr/create-user" />
         <Stack.Screen name="hr/departments" />
         <Stack.Screen name="hr/forms" />

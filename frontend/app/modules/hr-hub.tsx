@@ -297,6 +297,7 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
     { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff', permission: ['hr_create_employee', 'add'] },
     { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment', permission: ['hr_forms', 'add'] },
     { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign', permission: ['hr_forms', 'view'] },
+    { label: 'Profile Requests', icon: 'person-circle-outline', route: '/hr/profile-requests', color: '#DC2626', description: 'Approve/reject edits', permission: ['employees', 'update'] },
     { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve', permission: ['hr_forms', 'view'] },
   ];
   const quickActions = allQuickActions.filter(a => hasPermission(a.permission[0], a.permission[1]));
