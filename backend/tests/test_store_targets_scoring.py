@@ -18,7 +18,7 @@ import os
 import uuid
 from datetime import datetime
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://perf-eval-portal.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://nishka-hr-system-1.preview.emergentagent.com')
 
 # Test data constants
 TEST_PREFIX = "TEST_"
