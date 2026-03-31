@@ -22,7 +22,7 @@ import { api } from '../../services/api';
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', rbacModule: 'helpdesk', rbacAction: 'view' },
-  { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', rbacModule: 'helpdesk_my_tickets', rbacAction: 'view' },
+  { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', rbacModule: 'helpdesk', rbacAction: 'view' },
   { key: 'pending', label: 'Pending Approval', icon: 'time-outline', rbacModule: 'helpdesk_pending', rbacAction: 'view' },
   { key: 'it-queue', label: 'IT Queue', icon: 'construct-outline', rbacModule: 'helpdesk_it_queue', rbacAction: 'view' },
   { key: 'all', label: 'All Tickets', icon: 'list-outline', rbacModule: 'helpdesk_all', rbacAction: 'view' },

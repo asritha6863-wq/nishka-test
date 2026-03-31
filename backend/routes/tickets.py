@@ -1288,19 +1288,27 @@ async def get_my_tickets(employee_id: str, role: str = "employee"):
     query = {}
     
     if role in ["manager", "employee"]:
-        # Store Manager sees tickets they created
-        query["created_by"] = employee_id
+        # Show tickets created by OR assigned to this user
+        query["$or"] = [
+            {"created_by": employee_id},
+            {"assigned_to": employee_id}
+        ]
     elif role == "director":
-        # Store Director sees pending approval tickets for their store
+        # Store Director sees pending approval tickets for their store + their own
         user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
         if user and user.get("branch_id"):
             query["$or"] = [
                 {"store_id": user.get("branch_id"), "status": "pending_approval"},
-                {"approved_by": employee_id}
+                {"approved_by": employee_id},
+                {"created_by": employee_id},
+                {"assigned_to": employee_id}
             ]
     elif role in ["it_engineer"]:
-        # IT Engineer sees assigned tickets
-        query["assigned_to"] = employee_id
+        # IT Engineer sees assigned tickets + created tickets
+        query["$or"] = [
+            {"assigned_to": employee_id},
+            {"created_by": employee_id}
+        ]
     elif role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
         # IT Manager and above see all
         pass
