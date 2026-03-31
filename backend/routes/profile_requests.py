@@ -34,8 +34,12 @@ async def submit_profile_update(req: ProfileUpdateRequest):
     changes = req.changes
     
     # Enforce UPPERCASE for all text fields except email (lowercase) and profile_picture (base64)
-    TEXT_FIELDS_TO_UPPER = {'name', 'emergency_contact', 'nationality', 'religion', 'mother_tongue', 
-                           'blood_group', 'address', 'passport_name', 'designation', 'department'}
+    TEXT_FIELDS_TO_UPPER = {'name', 'first_name', 'middle_name', 'last_name', 'emergency_contact', 
+                           'emergency_contact_name', 'emergency_contact_relationship',
+                           'nationality', 'religion', 'mother_tongue', 
+                           'blood_group', 'address', 'passport_name', 'passport_number',
+                           'visa_number', 'emirates_id', 'designation', 'department',
+                           'marital_status', 'bank_name', 'bank_branch'}
     for field in TEXT_FIELDS_TO_UPPER:
         if field in changes and isinstance(changes[field], str):
             changes[field] = changes[field].strip().upper()

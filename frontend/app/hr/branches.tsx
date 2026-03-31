@@ -308,21 +308,21 @@ export default function BranchesScreen() {
             style={styles.input}
             placeholder="Branch ID (e.g., BR001)"
             value={newBranchForm.branch_id}
-            onChangeText={(text) => setNewBranchForm({ ...newBranchForm, branch_id: text })}
+            onChangeText={(text) => setNewBranchForm({ ...newBranchForm, branch_id: text.toUpperCase() })}
             placeholderTextColor={Colors.textSecondary}
           />
           <TextInput
             style={styles.input}
             placeholder="Branch Name"
             value={newBranchForm.name}
-            onChangeText={(text) => setNewBranchForm({ ...newBranchForm, name: text })}
+            onChangeText={(text) => setNewBranchForm({ ...newBranchForm, name: text.toUpperCase() })}
             placeholderTextColor={Colors.textSecondary}
           />
           <TextInput
             style={styles.input}
             placeholder="Location"
             value={newBranchForm.location}
-            onChangeText={(text) => setNewBranchForm({ ...newBranchForm, location: text })}
+            onChangeText={(text) => setNewBranchForm({ ...newBranchForm, location: text.toUpperCase() })}
             placeholderTextColor={Colors.textSecondary}
           />
           <TouchableOpacity 
@@ -404,7 +404,7 @@ export default function BranchesScreen() {
             <TextInput
               style={styles.input}
               value={editForm.name}
-              onChangeText={(text) => setEditForm({ ...editForm, name: text })}
+              onChangeText={(text) => setEditForm({ ...editForm, name: text.toUpperCase() })}
               placeholder="Branch Name"
               placeholderTextColor={Colors.textSecondary}
             />
@@ -413,7 +413,7 @@ export default function BranchesScreen() {
             <TextInput
               style={styles.input}
               value={editForm.location}
-              onChangeText={(text) => setEditForm({ ...editForm, location: text })}
+              onChangeText={(text) => setEditForm({ ...editForm, location: text.toUpperCase() })}
               placeholder="Location"
               placeholderTextColor={Colors.textSecondary}
             />

@@ -401,6 +401,23 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     
     employee_dict = employee_data.dict()
     
+    # Enforce UPPERCASE for all text fields except email (lowercase)
+    TEXT_FIELDS_UPPER_CREATE = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
+                         "mother_tongue", "blood_group", "address", "passport_name", "designation",
+                         "department", "emergency_contact", "emergency_contact_name",
+                         "emergency_contact_relationship", "passport_number", "visa_number",
+                         "emirates_id", "labour_id", "bank_name", "bank_branch",
+                         "marital_status", "gender", "employment_type", "grade", "section",
+                         "insurance_provider", "coverage_type", "uniform_size",
+                         "iban", "swift_code", "wps_person_id"}
+    for field in TEXT_FIELDS_UPPER_CREATE:
+        if field in employee_dict and isinstance(employee_dict[field], str):
+            employee_dict[field] = employee_dict[field].strip().upper()
+    if "work_email" in employee_dict and isinstance(employee_dict["work_email"], str):
+        employee_dict["work_email"] = employee_dict["work_email"].strip().lower()
+    if "personal_email" in employee_dict and isinstance(employee_dict["personal_email"], str):
+        employee_dict["personal_email"] = employee_dict["personal_email"].strip().lower()
+    
     # Combine first, middle, last name into display name
     name_parts = [employee_data.first_name]
     if employee_data.middle_name:
@@ -803,7 +820,12 @@ async def update_employee_full(employee_id: str, update_data: dict):
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
                          "mother_tongue", "blood_group", "address", "passport_name", "designation",
-                         "department", "emergency_contact"}
+                         "department", "emergency_contact", "emergency_contact_name", 
+                         "emergency_contact_relationship", "passport_number", "visa_number",
+                         "emirates_id", "labour_id", "bank_name", "bank_branch",
+                         "marital_status", "gender", "employment_type", "grade", "section",
+                         "insurance_provider", "coverage_type", "uniform_size",
+                         "iban", "swift_code", "wps_person_id"}
     for field in TEXT_FIELDS_UPPER:
         if field in update_data and isinstance(update_data[field], str):
             update_data[field] = update_data[field].strip().upper()

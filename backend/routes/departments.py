@@ -101,10 +101,10 @@ async def list_departments(include_inactive: bool = False):
 
     docs = await db.masters.find(query, {"_id": 0}).sort("value", 1).to_list(2000)
 
-    # Employee counts per department name
+    # Employee counts per department name (case-insensitive)
     pipeline = [
         {"$match": {"department": {"$exists": True, "$ne": None, "$ne": ""}}},
-        {"$group": {"_id": "$department", "count": {"$sum": 1}}}
+        {"$group": {"_id": {"$toUpper": "$department"}, "count": {"$sum": 1}}}
     ]
     dept_counts_cursor = await db.users.aggregate(pipeline).to_list(1000)
     dept_counts = {item["_id"]: item["count"] for item in dept_counts_cursor}
@@ -122,7 +122,7 @@ async def list_departments(include_inactive: bool = False):
     result = []
     for d in docs:
         dept = _master_to_dept(d)
-        dept["employee_count"] = dept_counts.get(dept["name"], 0)
+        dept["employee_count"] = dept_counts.get(dept["name"].upper(), 0)
         dept["hod_name"] = hod_map.get(dept.get("hod_id") or "", None)
         result.append(dept)
     return result

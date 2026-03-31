@@ -468,8 +468,23 @@ export default function CreateEmployeePage() {
     Alert.alert('Auto-Fill Complete', message);
   };
 
+  const EMAIL_FIELDS = ['work_email', 'personal_email', 'email'];
+  const SKIP_UPPER_FIELDS = ['password', 'employee_id', 'work_email', 'personal_email', 'email', 
+    'mobile_number', 'alternate_phone', 'emergency_phone', 'mobile_country_code', 
+    'alternate_country_code', 'emergency_country_code', 'date_of_birth', 'date_of_joining',
+    'passport_issue_date', 'passport_expiry', 'emirates_id_issue_date', 'emirates_id_expiry',
+    'visa_issue_date', 'visa_expiry', 'labour_card_expiry', 'insurance_card_expiry',
+    'basic_salary', 'housing_allowance', 'transport_allowance', 'food_allowance', 
+    'phone_allowance', 'other_allowances', 'bank_account_number',
+    'profile_picture_uri', 'passport_uri', 'emirates_id_uri', 'visa_uri'];
   const updateField = (field: keyof FormData, value: string) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    let normalized = value;
+    if (EMAIL_FIELDS.includes(field)) {
+      normalized = value.toLowerCase();
+    } else if (!SKIP_UPPER_FIELDS.includes(field)) {
+      normalized = value.toUpperCase();
+    }
+    setFormData(prev => ({ ...prev, [field]: normalized }));
   };
 
   const calculateGrossSalary = () => {
@@ -843,12 +858,7 @@ export default function CreateEmployeePage() {
         style={[styles.input, options?.multiline && styles.inputMultiline]}
         value={formData[field]}
         onChangeText={(value) => {
-          // Auto-capitalize passport number
-          if (field === 'passport_number') {
-            updateField(field, value.toUpperCase());
-          } else {
-            updateField(field, value);
-          }
+          updateField(field, value);
         }}
         placeholder={options?.placeholder || `Enter ${label.toLowerCase()}`}
         placeholderTextColor={Colors.textDisabled}

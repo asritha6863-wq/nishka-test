@@ -114,6 +114,16 @@ tr:hover{background:#FDF5F7}
 .login-box .login-btn:disabled{opacity:0.6;cursor:not-allowed}
 .login-box .error{background:#FFEBEE;color:#C62828;padding:10px;border-radius:6px;font-size:13px;margin-bottom:12px;display:none}
 .login-box .allowed-roles{background:#F8E8EC;padding:12px;border-radius:8px;margin-top:20px;font-size:12px;color:#C04365}
+/* Global UPPERCASE for all text inputs except email/password/date/number/file */
+input[type="text"], input:not([type]) {
+  text-transform: uppercase;
+}
+input[type="email"], input[id*="email"], input[id*="Email"] {
+  text-transform: none !important;
+}
+textarea:not([id*="email"]) {
+  text-transform: uppercase;
+}
 </style>
 </head>
 <body>
@@ -178,6 +188,24 @@ tr:hover{background:#FDF5F7}
 
 <script>
 const API = window.location.origin + '/api';
+
+// Global auto-uppercase handler for all text inputs (except email, password, date, number, file)
+document.addEventListener('input', function(e) {
+  const el = e.target;
+  if(el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return;
+  const type = (el.type||'').toLowerCase();
+  if(['password','email','date','number','file','hidden','checkbox','radio'].includes(type)) return;
+  const id = (el.id||'').toLowerCase();
+  if(id.includes('email') || id.includes('password') || id.includes('search') || id.includes('sidebar-search')) return;
+  // Don't uppercase the login emp id field
+  if(id === 'login-emp-id') return;
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  if(el.value !== el.value.toUpperCase()) {
+    el.value = el.value.toUpperCase();
+    if(el.setSelectionRange) el.setSelectionRange(start, end);
+  }
+});
 
 // Format date from any format to DD/MM/YYYY
 function fmtDate(d) {
@@ -1106,7 +1134,11 @@ async function submitCreateEmployee() {
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
     if(el && el.value) {
-      body[f] = ['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance'].includes(f) ? parseFloat(el.value) : el.value;
+      let val = el.value;
+      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance'].includes(f)) val = parseFloat(val);
+      // Auto-uppercase text fields except email
+      else if(typeof val === 'string' && !f.includes('email') && !['password','role','branch_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','gender','payment_mode'].includes(f)) val = val.toUpperCase();
+      body[f] = val;
     }
   });
   // UAE Address (structured)
@@ -1310,6 +1342,8 @@ async function submitEditEmployee(eid) {
     if(el) {
       let val = el.value;
       if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances'].includes(f) && val) val = parseFloat(val);
+      // Auto-uppercase text fields except email
+      else if(typeof val === 'string' && !f.includes('email') && !['role','branch_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','gender','payment_mode'].includes(f)) val = val.toUpperCase();
       body[f] = val || null;
     }
   });
@@ -4810,9 +4844,9 @@ async function submitEditBranchMaster(branchId) {
 function renderDepartmentMasterTab() {
   const items = _masterData['department'] || [];
   const users = window._masterUsers || [];
-  // Count employees per department
+  // Count employees per department (case-insensitive matching)
   const deptCounts = {};
-  users.forEach(u => { if(u.department) deptCounts[u.department] = (deptCounts[u.department]||0)+1; });
+  users.forEach(u => { if(u.department) { const key = u.department.trim().toUpperCase(); deptCounts[key] = (deptCounts[key]||0)+1; } });
 
   let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
   html += '<h3 style="margin:0;color:#333">Departments ('+items.length+')</h3>';
@@ -4826,7 +4860,7 @@ function renderDepartmentMasterTab() {
     items.forEach((item, i) => {
       const meta = item.metadata || {};
       const hodUser = meta.hod_id ? users.find(u=>u.employee_id===meta.hod_id) : null;
-      const empCount = deptCounts[item.value] || 0;
+      const empCount = deptCounts[(item.value||'').trim().toUpperCase()] || 0;
       const isActive = meta.is_active !== false;
       html += '<tr style="border-bottom:1px solid #f0f0f0'+ (!isActive?';opacity:0.5':'') +'">';
       html += '<td style="padding:10px;font-size:13px">'+(i+1)+'</td>';

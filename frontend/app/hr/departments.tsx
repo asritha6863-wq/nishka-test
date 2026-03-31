@@ -261,7 +261,7 @@ export default function DepartmentsScreen() {
                 <TextInput
                   style={styles.input}
                   value={editingName}
-                  onChangeText={setEditingName}
+                  onChangeText={(t) => setEditingName(t.toUpperCase())}
                   placeholder="Department name"
                   placeholderTextColor={Colors.textDisabled}
                   autoFocus
@@ -354,7 +354,7 @@ export default function DepartmentsScreen() {
               testID="new-department-input"
               style={styles.input}
               value={newName}
-              onChangeText={setNewName}
+              onChangeText={(t) => setNewName(t.toUpperCase())}
               placeholder="e.g., Accounts"
               placeholderTextColor={Colors.textDisabled}
             />
