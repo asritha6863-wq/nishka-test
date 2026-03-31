@@ -109,7 +109,7 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("startup")
 async def startup_db_client():
-    """Verify MongoDB connection on startup and auto-seed masters"""
+    """Verify MongoDB connection on startup, auto-seed masters, and auto-sync production data"""
     try:
         await client.admin.command('ping')
         logger.info("MongoDB connection established successfully")
@@ -121,6 +121,44 @@ async def startup_db_client():
                 logger.info(f"Auto-seeded {result['message']}")
         except Exception as se:
             logger.warning(f"Auto-seed skipped: {se}")
+        
+        # Auto-sync production data from exported JSON (ensures prod matches preview)
+        sync_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "production_sync_data.json")
+        if os.path.exists(sync_file):
+            try:
+                import json
+                from database import db
+                with open(sync_file, 'r') as f:
+                    sync_data = json.load(f)
+                
+                total_synced = 0
+                for collection_name, documents in sync_data.items():
+                    if not documents:
+                        continue
+                    existing_count = await db[collection_name].count_documents({})
+                    export_count = len(documents)
+                    # Only sync if counts differ (data has changed)
+                    if existing_count != export_count:
+                        await db[collection_name].delete_many({})
+                        for doc in documents:
+                            for key, value in list(doc.items()):
+                                if isinstance(value, str) and len(value) >= 19:
+                                    try:
+                                        if 'T' in value and ('+' in value or value.endswith('Z') or '.' in value):
+                                            from dateutil.parser import parse
+                                            doc[key] = parse(value)
+                                    except:
+                                        pass
+                        await db[collection_name].insert_many(documents)
+                        total_synced += export_count
+                        logger.info(f"  Synced {collection_name}: {existing_count} -> {export_count}")
+                
+                if total_synced > 0:
+                    logger.info(f"Auto-sync complete: {total_synced} documents updated")
+                else:
+                    logger.info("Auto-sync: database already up to date")
+            except Exception as sync_err:
+                logger.warning(f"Auto-sync skipped: {sync_err}")
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
 
