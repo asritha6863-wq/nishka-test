@@ -1,20 +1,19 @@
 <analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management with HR approval cycles, and dynamic master settings for system-wide dropdowns across both mobile and admin portals.
 
-**User's preferred language**: English
-(INSTRUCT next agent to respond in the user's preferred language only)
+**User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC (with action-specific sub-permissions like view/add/edit/delete), dynamic Master Modules (auto-seeded on server startup), complex dependent dropdowns, and an end-to-end profile update workflow where employee edits require HR approval before reflecting in the database.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + Vanilla JS  admin portal). The frontend is built for both mobile and web, with the web-build being served via the FastAPI backend for production deployment. A newly implemented automated sync mechanism ensures the production database state strictly mirrors the preview database upon deployment.
 
 **Last working item**: 
-    - Last item agent was working: HR Profile Edit Approval Cycle. Built the HR frontend UI () to view, approve, or reject employee profile updates. Integrated the access point into the HR Hub Quick Actions and ensured the end-to-end data flow (Employee submits -> HR reviews -> DB updates) works perfectly.
+    - Last item agent was working: Fixing Ticket Routing Assignments and Helpdesk Dashboard Visibility. The user reported that IT tickets were routing to the wrong employee (old database config) and that the correctly assigned employee could not see the tickets in their dashboard. The agent updated the outdated DB routing config, modified RBAC permissions to grant  access, and updated backend queries to fetch tickets *assigned* to the user (not just created by them).
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use?: NA (Testing already done via  - iteration_88.json passed 100%).
+    - Which testing method agent to use?: NA (Feature tested via bash DB queries and screenshot tool; waiting for user confirmation).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None. The agent successfully resolved all bugs and complaints raised by the user in the previous session.
+None active. The agent is awaiting user verification on the ticket routing and visibility fixes.
 
 **In progress Task List**: 
 None active.
@@ -33,10 +32,10 @@ None active.
   - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module.
 
 **Completed work in this session**
-- Auto-seeding Master Data: Fixed missing Roles/Country/State data by triggering  on FastAPI server startup in . (DONE)
-- HOD Dropdown Sorting Bug: Fixed JS sorting logic ( evaluated incorrectly) in  to ensure the Chairman correctly appears at the top of the HOD assignment list. (DONE)
-- Granular Module Permissions: Replaced simple ON/OFF toggles in the Admin Portal with an expandable matrix (View, Create, Edit, Delete, Approve, Publish). Updated Expo frontend (, ) to utilize  from Zustand store instead of hardcoded role arrays. (DONE)
-- Profile Approval UI for HR: Created  allowing HR users to review, approve, and reject employee profile edit requests. (DONE)
+- Fixed Production Icons: Updated  to extract fonts from  into a dedicated  tracking folder, injected a JS font preloader into , and updated  to serve the font static directory. (DONE)
+- Implemented Production DB Auto-Sync: Updated  to export the preview DB state to  before building, and updated  to automatically upsert this JSON data on application startup. (DONE)
+- Fixed Ticket Routing Configuration: Corrected outdated routing assignments in the database. (DONE)
+- Fixed My Tickets Tab Visibility & Logic: Updated  to include  for necessary roles, and updated backend queries to ensure users see tickets assigned to them, not just tickets they created. (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -44,57 +43,55 @@ None.
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
   - Recurrence count: 10+
-  - Status: RESOLVED (Mitigated by process. You MUST run expo: stopped
-expo: started after adding new routes or modifying  frontend code, otherwise UI changes/routing will not reflect).
+  - Status: RESOLVED (Mitigated by running expo: ERROR (not running)
+expo: started when making frontend routing changes).
+  - Issue recurrence in previous fork: Production vs Preview Data Sync confusion.
+  - Recurrence count: 2
+  - Status: RESOLVED (Implemented auto-sync mechanism via JSON export/import on build).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Granular RBAC**: The system now utilizes strict sub-permissions (e.g., ). Do not use hardcoded role checks () for UI elements; always use the  utility from .
-- **Profile Update Workflow**: Employees cannot directly update their core profile data. Changes are submitted to . Only an HR or SuperAdmin approval triggers  to commit the data to the user's DB record.
-- **Admin Portal State**:  relies heavily on window globals and async DOM rendering.
+- **DB Auto-Sync Mechanism**: The user explicitly demanded that the production deployment exactly mirrors the preview database.  runs a script to export core collections from  into . Upon startup,  reads this file and performs bulk upserts to synchronize the deployment database.
+- **Expo Web Fonts**: Expo vector icons require explicit font loading on the web.  moves  files to a tracked  directory and injects a JS preloader into  to prevent production icon breakage.
 
 **key DB schema**
-  - : Stores detailed permission matrices for each role (e.g., ).
-  - : Stores pending profile edits with .
+  - : Stores detailed permission matrices for each role (e.g., requiring  to view specific tabs).
+  - : Stores auto-assignment mappings per category (e.g., ).
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
-- : Updated to include automated master seeding on .
-- : Updated to feature the new granular Module Permissions UI matrix and fixed the HOD dropdown sorting logic.
-- : **NEW** file created for the HR approval queue UI.
--  & : Updated to enforce granular RBAC for rendering action buttons and integrated the Profile Requests route.
-- : Refactored to enforce RBAC using .
+- === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync ---: Heavily modified to handle font extraction, HTML preloader injection, and DB JSON exporting.
+- : Added static mounting for  and a startup event to execute the DB sync from JSON.
+- : Updated  and  to include tickets where  equals the user ID.
+- : The active source of truth for keeping production data synced with the preview environment.
 
 **Areas that need refactoring**: 
-- : Massive 5,300+ line monolith file that drastically needs splitting into modular components.
+- : 5,300+ line monolith file.
 
 **key api endpoints**
-- : Employee submits a profile edit.
-- : HR approves/rejects the edit.
-- : Fetches the granular permissions matrix for the logged-in user.
+- : Returns tickets created by OR assigned to the user.
 
 **Critical Info for New Agent** 
-- **Expo Hot-Reloading**: If you add new files/routes in  (like the new ), explicitly run expo: stopped
-expo: started to ensure the Metro bundler picks up the new routes.
-- **RBAC Enforcement**: All new frontend buttons, forms, and views MUST be wrapped in  checks. Avoid  logic.
+- **Database Syncing Strictness**: Because of the newly implemented auto-sync, if you make manual database changes (e.g., adding a new module permission, changing a master setting) in the preview environment, you **MUST** run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- (or manually trigger the export logic) to update . If you fail to do this before the user uses Save to Github, their production environment will overwrite your changes with the stale JSON file on startup.
+- **Frontend Changes**: Whenever you modify the Expo frontend code, you must execute === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- to regenerate the  directory so production users will see the changes.
 
 **documents and test reports created in this job** 
-  - /app/test_reports/iteration_85.json
-  - /app/test_reports/iteration_86.json
-  - /app/test_reports/iteration_87.json
-  - /app/test_reports/iteration_88.json
-  - /app/memory/PRD.md
+None newly created in this session.
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Asked agent to use  to confirm the plan.
-2. **User**: Sent screenshots highlighting 3 bugs: Roles list empty, Chairman missing from HOD list, Country/State missing from Master settings.
-3. **User**: Confirmed YES to the agent's plan regarding fixes.
-4. **User**: Sent screenshots complaining about Form access. Requested granular sub-permissions (view, edit, delete, approve, create) inside module permissions rather than just blanket access.
-5. **User**: Complained that after an employee edits their profile, HR (User 110) cannot see it to approve/reject. Pointed out the full cycle was broken. (Agent fully resolved this).
+- User complained that production had broken icons and mismatched data (employees, branches) compared to preview.
+- Agent fixed the icons via build script adjustments.
+- User requested that the preview database and live database always be exactly the same.
+- Agent implemented an automated JSON export/import sync mechanism tied to the build/startup process.
+- User complained that ticket routing was assigning tickets to the wrong person (AJNAS) and the assigned IT person couldn't see the dashboard.
+- Agent fixed outdated routing data in the DB, fixed RBAC missing sub-permissions, and updated the backend query logic. Sent a screenshot of the working dashboard and is waiting for the user's confirmation.
 
 **Project Health Check:**
 - Broken: None
@@ -104,16 +101,16 @@ expo: started to ensure the Metro bundler picks up the new routes.
   • OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES ( to  executed covering bugs, permissions, and the full profile approval cycle. 100% pass rate).
+  - Testing agent used after significant changes: NO (Fixes pertained to specific data states, build scripts, and granular RBAC, which were self-tested via bash and UI screenshots).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created:  through 
+  - Test files created: None
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Chairman:  / 
 - HR:  / 
-- Standard Employee:  /  or  / 
+- Standard Employee (IT):  / 
 
 **What agent forgot to execute**
-- The agent successfully executed and fixed everything requested in this session. There are no overlooked items.</analysis>
+- Agent has not yet used the  tool to update  and  regarding the DB auto-sync feature and ticket fixes, as they are currently waiting on human confirmation via . Ensure this is updated upon the next task completion.</analysis>
