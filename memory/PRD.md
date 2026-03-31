@@ -388,6 +388,14 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - All screens now consistently use backend masters for dropdowns: create-employee, user-detail, users list, admin portal
     - Verified: Profile page correctly displays designation from user data
 
+30. **Role + Section Master Settings & Dropdown Fixes** - Completed March 2026
+    - Added "Role" as a new master type (11 system roles: employee, manager, director, cluster_director, zonal_director, hod, hr, coo, chairman, managing_director, superadmin)
+    - Role tab now visible in Master Settings with add/edit/delete functionality; values stored as lowercase with underscores
+    - Changed Section from plain text input to SELECT dropdown in both Create and Edit Employee forms
+    - All Create Employee form fields now load from masters: Role, Designation, Employment Type, Grade, Section, Payment Mode, Religion, Mother Tongue, Blood Group, Nationality
+    - All Edit Employee form fields now load from masters: Role, Designation, Section (plus existing nationality, religion, etc.)
+    - Removed duplicate hardcoded Payment Mode dropdown from Create Employee salary section
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
