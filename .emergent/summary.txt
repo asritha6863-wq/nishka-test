@@ -4,17 +4,27 @@
 (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, strict role/branch-based form publishing, and complex approval hierarchies. Recently, Branches and Departments entities were successfully migrated and consolidated into the dynamic  module, standardizing system dropdowns while retaining their backward-compatible legacy API routes.
+A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Modules for dropdowns, and recently, strict global auto-uppercase enforcement across all text inputs (except emails/passwords) in both the mobile app and admin portal. Department and Branch logic uses case-insensitive matching to correctly aggregate and display employee counts.
 
 **Last working item**: 
-    - Last item agent was working: Consolidating Branches and Departments into the Masters module. This involved creating rich metadata schema for masters, moving database records, wrapping the  and  routes to query the masters collection (to avoid breaking the mobile app), and updating the Admin Portal's Master Settings UI to render rich edit tables for these two entities.
-    - Status: USER VERIFICATION PENDING
+    - Last item agent was working: Fixing a data mismatch in Department employee counts and enforcing global auto-uppercase text inputs across the admin portal, mobile app frontend, and backend API routes. Also cleaned up redundant master records to sync with production data.
+    - Status: COMPLETED
     - Agent Testing Done: Y
-    - Which testing method agent to use?: NA (already verified via  and screenshots)
-    - User Testing Done: N
+    - Which testing method agent to use?: NA (Testing already done via  - iteration_81.json 14/14 tests passed, plus UI screenshots).
+    - User Testing Done: Y (User verified and approved the cleanup of the extra departments).
 
 **All Pending/In progress Issue list**:  
-None active. All requested data consolidation was successfully completed and tested.
+  Issue 1: HR & Team Visibility / Designation Settings Clarification (P0)
+  
+  Issues Detail:
+  - Issue 1: 
+     - Attempted fixes: None yet. In the initial prompt, the user mentioned: *why the existing departments and designation is merged... how do to the settings inside a hr and team, some of the option i want to make view for employees this is example like this everything*, but followed it up with *i will tell later*.
+     - Next debug checklist: Ask the user to clarify their exact requirements for the designation view settings in the HR & Team tab so implementation can begin.
+     - Why fix this issue and what will be achieved with the fix? It addresses a deferred request from the user regarding module visibility.
+     - Status: NOT STARTED (USER VERIFICATION PENDING / Awaiting User Input)
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? Frontend
+     - Blocked on other issue: NA (Blocked on user providing the remaining details).
 
 **In progress Task List**: 
 None active.
@@ -30,13 +40,12 @@ None active.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
   - 🟢 P3: Fix UAE Timezone Display.
   - ⚪ P4: Refactoring  (Split the massive 4,700+ line monolith into modular files).
-  - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module (Suggested as an enhancement, awaiting user confirmation).
+  - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module.
 
 **Completed work in this session**
-- Migrated existing Branch (7 records) and Department (11 records) data from their separate collections into the  collection utilizing a new rich  field (DONE)
-- Rewrote  and  to act as wrappers around the  DB logic, maintaining complete backward compatibility with existing frontends and scripts (DONE)
-- Updated  to dynamically render Branches and Departments as the first two tabs in Master Settings, complete with rich table views, manager/HOD resolution, and custom edit forms (DONE)
-- Removed standalone Branches and Departments navigation items from the admin portal sidebar and correctly routed legacy internal link clicks to the Master Settings page (DONE)
+- Global Auto-UPPERCASE enforcement mapped to Admin portal ( CSS + JS event listeners), Mobile App (, , ), and Backend APIs (, ) for all text fields except email arrays (DONE)
+- Updated Department employee count aggregations in backend and frontend to use case-insensitive matching () fixing the '0 employees' display bug (DONE)
+- Cleaned up redundant department records (PROJECTS, RESEARCH AND DEVELOPMENT, RETAIL SALES) via Masters API to sync UI to exactly 8 active departments matching user data (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -45,49 +54,50 @@ None.
   - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
   - Recurrence count: 10+
   - Status: RESOLVED (Mitigated by process. You MUST run expo: ERROR (not running)
-expo: started after modifying frontend code, otherwise your UI changes will not reflect).
+expo: started after modifying  frontend code, otherwise your UI changes will not reflect).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Strict Uppercase Rule**: Every text field input related to users or masters (except email) is intercepted and converted to UPPERCASE on the backend.
-- **Dynamic Masters UI Sync**: Forms on both the React Native app and the Vanilla HTML admin portal pull dropdown data from the backend  collection. Branches and Departments are now part of this ecosystem but include additional JSON structures inside a  field.
-- **Admin Portal State**:  relies heavily on window globals (e.g., , ). These globals are hydrated on page load and remain critical for synchronous portal logic.
+- **Strict Uppercase Rule**: Every text field input related to users, masters, branches, or departments (except email/passwords/dates/numbers) is intercepted and converted to UPPERCASE on the frontend (via JS onChange overrides and CSS ) AND forcefully stripped/uppercased on the backend before DB insertion.
+- **Admin Portal State**:  relies heavily on window globals (e.g., , ). 
 
 **key DB schema**
-  - : Now handles  and  types in addition to regular dropdown lists. It utilizes a  object to store rich properties (e.g.,  for departments, / for branches).
+  - : Utilizes a  object to store rich properties (e.g.,  for departments, / for branches).
+  - : Core employee registry.
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
-- : Updated to support rich metadata validation and seeding for branches/departments.
--  & : Rewritten entirely to interact with the  collection instead of their own dedicated collections.
-- : Updated to incorporate Branch and Department administration directly inside the  and  logic. Sidebar navigation menus updated.
-- : Updated to reflect architectural changes.
+- : Updated with global JS event listeners for auto-uppercase and fixed department rendering employee count matches.
+- : Updated lookup to use case-insensitive mapping for employee counts.
+-  & : Updated backend enforcement of UPPERCASE fields on POST/PUT requests.
+- , , : Updated  logic to apply .
+- : Extensive 14-test verification report on uppercase/aggregation logic.
 
 **Areas that need refactoring**: 
-- : Massive 4,700+ line monolith file that drastically needs splitting into modular files.
+- : Massive 5,000+ line monolith file that drastically needs splitting into modular files.
 
 **key api endpoints**
-- : Fetch dropdown configurations.
--  & : Preserved backward-compatible proxies interacting with the  DB.
+- : Preserved backward-compatible proxy interacting with the  DB, now returning case-insensitive employee counts.
+-  & : Auto-enforces uppercase on text schemas.
 
 **Critical Info for New Agent** 
-- **Legacy Compatibility Layer**: The mobile application relies heavily on  and . These endpoints were intentionally *kept intact* as pass-throughs to the  DB to avoid breaking existing mobile code. Do not remove them.
-- **Admin Portal Global Variables**: In , data fetched on load is assigned to  objects. The consolidation retained the structure so  and similar globals continue to function perfectly.
 - **Expo Hot-Reloading**: If you edit  files in  and the UI doesn't update, explicitly run expo: stopped
 expo: started.
+- **Uppercase Rule**: Any new fields or forms created MUST follow the strict uppercase enforcement rule unless it's explicitly an email or password field.
 
 **documents and test reports created in this job** 
-  - /app/test_reports/iteration_80.json
+  - /app/test_reports/iteration_81.json
   - /app/memory/PRD.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Requested to know why Branches, Departments, and Categories were separate from the Masters module, and instructed the agent to bring them inside Masters.
-2. **User**: Clarified not to touch Categories because the Employment Category master type already exists.
-3. **Agent**: Successfully completed the consolidation of Branches and Departments into Masters, ran tests, and asked if the user would like to optionally bring Product Categories (Gold, Diamond, Precia) into Masters dynamically in the future. (VERIFICATION PENDING)
+1. **User**: Asked why departments and designations are merged on the frontend and noted caps lock conditions are not met in edit employee forms. Also mentioned *some of the option i want to make view for employees... i will tell later*.
+2. **User**: Provided screenshots. Showed backend had extra departments while admin portal had 8. Stated that typing in small letters should auto caps lock except for emails. 
+3. **Agent**: Fixed the global uppercase rules and employee counts, asked user for permission to delete 3 rogue duplicate departments (Projects, R&D, Retail Sales).
+4. **User**: yes a (Approved deletion of redundant departments).
 
 **Project Health Check:**
 - Broken: None
@@ -97,7 +107,7 @@ expo: started.
   • OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES ( - 15 tests passed with 100% success rate)
+  - Testing agent used after significant changes: YES ( - 14 tests passed with 100% success rate)
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: 
   - Known regressions: None
@@ -111,4 +121,4 @@ expo: started.
 - Standard Employee:  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully migrated the data, rewrote legacy routes as wrappers to prevent regressions, integrated the admin portal, and conducted rigorous backend/frontend testing.</analysis>
+- Nothing missed. The agent successfully handled the auto-uppercase enforcement and the database sync. The user explicitly deferred their request about HR and team visibility settings to a later time, so the next agent should prompt the user for these requirements (Issue 1).</analysis>

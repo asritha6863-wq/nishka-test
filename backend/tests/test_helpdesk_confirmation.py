@@ -10,7 +10,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://nishka-one-preview.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://nishka-hr-system.preview.emergentagent.com')
 
 # Test credentials
 TEST_EMPLOYEE = {"employee_id": "EMP001", "password": "test123"}
