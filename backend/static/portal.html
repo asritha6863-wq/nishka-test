@@ -1802,10 +1802,10 @@ function editDeptFull(id, name, hodId) {
   html += '<select id="edit-dept-hod" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
   html += '<option value="">-- Not Assigned --</option>';
   // Show managers, directors, HODs first, then all users in that department
-  const relevant = users.filter(u => ['coo','director','manager'].includes(u.role));
+  const relevant = users.filter(u => ['chairman','coo','director','manager','hod'].includes(u.role));
   relevant.sort((a,b) => {
-    const order = {coo:0, director:1, manager:2};
-    return (order[a.role]||5) - (order[b.role]||5);
+    const order = {chairman:1, coo:2, director:3, manager:4, hod:5};
+    return (order[a.role]||99) - (order[b.role]||99);
   });
   const seen = new Set();
   relevant.forEach(u => {
@@ -5070,8 +5070,8 @@ function editDeptMaster(itemId) {
   if(!item) return;
   const meta = item.metadata || {};
   const users = (window._masterUsers || []).filter(u => u.is_active !== false);
-  const relevant = users.filter(u => ['coo','director','manager','hod'].includes(u.role));
-  relevant.sort((a,b) => { const order = {coo:0,director:1,manager:2,hod:3}; return (order[a.role]||5)-(order[b.role]||5); });
+  const relevant = users.filter(u => ['chairman','coo','director','manager','hod'].includes(u.role));
+  relevant.sort((a,b) => { const order = {chairman:1,coo:2,director:3,manager:4,hod:5}; return (order[a.role]||99)-(order[b.role]||99); });
   let hodOpts = '<option value="">-- Not Assigned --</option>';
   const seen = new Set();
   relevant.forEach(u => {

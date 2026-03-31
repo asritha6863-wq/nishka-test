@@ -4,24 +4,24 @@
 (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Modules for dropdowns, and recently, strict global auto-uppercase enforcement across all text inputs (except emails/passwords) in both the mobile app and admin portal. Department and Branch logic uses case-insensitive matching to correctly aggregate and display employee counts.
+A robust full-stack performance management application. Backend: FastAPI + MongoDB. Frontend: Expo React Native (Web/Mobile). Admin Portal: Monolithic vanilla HTML/JS (). Features include granular RBAC, dynamic Master Modules for dropdowns, auto-uppercase enforcement across all text inputs (except emails/passwords), complex dependent dropdowns (Country -> State), strict data validation (blocking numeric characters in names globally), and country-code specific phone number length validation.
 
 **Last working item**: 
-    - Last item agent was working: Fixing a data mismatch in Department employee counts and enforcing global auto-uppercase text inputs across the admin portal, mobile app frontend, and backend API routes. Also cleaned up redundant master records to sync with production data.
-    - Status: COMPLETED
+    - Last item agent was working: Comprehensive Admin Portal Form Overhaul. Fixed the Assigned Branches selection bug for directors. Created new Master types (Country, State/Province, Relationship, Bank) with full CRUD in Master Settings. Implemented dependent dropdowns for Home Country Address (Country -> State). Added strict Emergency Contact phone validation (+971 requires 9 digits, +91 requires 10 digits). Enforced regex to block numbers in Name fields globally on both frontend and backend.
+    - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use?: NA (Testing already done via  - iteration_81.json 14/14 tests passed, plus UI screenshots).
-    - User Testing Done: Y (User verified and approved the cleanup of the extra departments).
+    - Which testing method agent to use?: NA (Testing already done via  - iteration_84.json passed 100%).
+    - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
   Issue 1: HR & Team Visibility / Designation Settings Clarification (P0)
   
   Issues Detail:
   - Issue 1: 
-     - Attempted fixes: None yet. In the initial prompt, the user mentioned: *why the existing departments and designation is merged... how do to the settings inside a hr and team, some of the option i want to make view for employees this is example like this everything*, but followed it up with *i will tell later*.
-     - Next debug checklist: Ask the user to clarify their exact requirements for the designation view settings in the HR & Team tab so implementation can begin.
-     - Why fix this issue and what will be achieved with the fix? It addresses a deferred request from the user regarding module visibility.
-     - Status: NOT STARTED (USER VERIFICATION PENDING / Awaiting User Input)
+     - Attempted fixes: None yet. In a previous prompt, the user mentioned: *some of the option i want to make view for employees this is example like this everything*, but followed it up with *i will tell later*.
+     - Next debug checklist: Ask the user to clarify their exact requirements for the designation/module view settings in the HR & Team tab so implementation can begin.
+     - Why fix this issue and what will be achieved with the fix? Addresses a deferred request from the user regarding module visibility.
+     - Status: NOT STARTED (Awaiting User Input)
      - Is recurring issue? N
      - Should Test frontend/backend/both after fix? Frontend
      - Blocked on other issue: NA (Blocked on user providing the remaining details).
@@ -39,13 +39,16 @@ None active.
   - 🟢 P3: Reports & Analytics Dashboard.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
   - 🟢 P3: Fix UAE Timezone Display.
-  - ⚪ P4: Refactoring  (Split the massive 4,700+ line monolith into modular files).
+  - ⚪ P4: Refactoring  (Split the massive 5,100+ line monolith into modular files).
   - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module.
 
 **Completed work in this session**
-- Global Auto-UPPERCASE enforcement mapped to Admin portal ( CSS + JS event listeners), Mobile App (, , ), and Backend APIs (, ) for all text fields except email arrays (DONE)
-- Updated Department employee count aggregations in backend and frontend to use case-insensitive matching () fixing the '0 employees' display bug (DONE)
-- Cleaned up redundant department records (PROJECTS, RESEARCH AND DEVELOPMENT, RETAIL SALES) via Masters API to sync UI to exactly 8 active departments matching user data (DONE)
+- Designation & Nationality dropdown linkage fix: Replaced plain text inputs with dropdowns mapping to  in  and . (DONE)
+- Master Settings Additions: Added Role tab with 11 system roles. Added Country, State/Province (69 seeded), Relationship, and Bank (15 seeded) master modules. (DONE)
+- Dependent Dropdowns: Updated Create/Edit Employee Home Country forms to use dependent dropdowns (State/Province updates based on Country selection, stored as ). (DONE)
+- Strict Phone Validation: Added logic to validate Emergency Contact phones (If +971 -> 9 digits, if +91 -> 10 digits). (DONE)
+- Name Validation: Enforced regex to strip/block numeric characters in all Name fields natively via JS and backend  POST/PUT routes. (DONE)
+- Assigned Branches fix: Fixed bug where directors couldn't select assigned branches (corrected bad JS variable  to ). (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -60,44 +63,47 @@ expo: started after modifying  frontend code, otherwise your UI changes will not
 
 
 **Key Technical Concepts**
-- **Strict Uppercase Rule**: Every text field input related to users, masters, branches, or departments (except email/passwords/dates/numbers) is intercepted and converted to UPPERCASE on the frontend (via JS onChange overrides and CSS ) AND forcefully stripped/uppercased on the backend before DB insertion.
+- **Data Validation & Formatting Rules**:
+  1. *Strict Uppercase*: Every text field input related to users, masters, branches, or departments (except email/passwords/dates/numbers) is intercepted and converted to UPPERCASE.
+  2. *No-Numbers in Names*: Regex validation strips digits from any name fields on both frontend and backend ().
+  3. *Dependent Masters*:  is seeded as  and dynamically filtered in the frontend based on the selected country master.
 - **Admin Portal State**:  relies heavily on window globals (e.g., , ). 
 
 **key DB schema**
-  - : Utilizes a  object to store rich properties (e.g.,  for departments, / for branches).
+  - : Utilizes a  object to store rich properties.  acts as the module category (e.g., 'country', 'state_province', 'role').
   - : Core employee registry.
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
-- : Updated with global JS event listeners for auto-uppercase and fixed department rendering employee count matches.
-- : Updated lookup to use case-insensitive mapping for employee counts.
--  & : Updated backend enforcement of UPPERCASE fields on POST/PUT requests.
-- , , : Updated  logic to apply .
-- : Extensive 14-test verification report on uppercase/aggregation logic.
+- : Extensively updated with new forms, dependent JS dropdowns, and regex validations.
+- : Updated to handle new seed sets and custom master types (country, state, bank, role).
+- : Updated  and  with  to enforce no-number names.
+-  & : Fixed to use dynamic Master dropdowns for Designations and Nationality.
 
 **Areas that need refactoring**: 
-- : Massive 5,000+ line monolith file that drastically needs splitting into modular files.
+- : Massive 5,100+ line monolith file that drastically needs splitting into modular files.
 
 **key api endpoints**
-- : Preserved backward-compatible proxy interacting with the  DB, now returning case-insensitive employee counts.
--  & : Auto-enforces uppercase on text schemas.
+- : Seeds predefined values for countries, states, banks, roles.
+- : Fetch dropdown configurations.
 
 **Critical Info for New Agent** 
 - **Expo Hot-Reloading**: If you edit  files in  and the UI doesn't update, explicitly run expo: stopped
 expo: started.
-- **Uppercase Rule**: Any new fields or forms created MUST follow the strict uppercase enforcement rule unless it's explicitly an email or password field.
+- **String Formatting Overrides**: You must respect the overarching auto-uppercase rule and the new no-numbers rule for names in any future entity creations. Role names internally stay lowercase separated by underscores.
 
 **documents and test reports created in this job** 
-  - /app/test_reports/iteration_81.json
+  - /app/test_reports/iteration_82.json
+  - /app/test_reports/iteration_83.json
+  - /app/test_reports/iteration_84.json
   - /app/memory/PRD.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Asked why departments and designations are merged on the frontend and noted caps lock conditions are not met in edit employee forms. Also mentioned *some of the option i want to make view for employees... i will tell later*.
-2. **User**: Provided screenshots. Showed backend had extra departments while admin portal had 8. Stated that typing in small letters should auto caps lock except for emails. 
-3. **Agent**: Fixed the global uppercase rules and employee counts, asked user for permission to delete 3 rogue duplicate departments (Projects, R&D, Retail Sales).
-4. **User**: yes a (Approved deletion of redundant departments).
+1. **User**: Complained that designations were missing linkage from front end to backend. 
+2. **User**: Pointed out Role and Section tabs were missing from Master Settings and dropdowns. 
+3. **User**: Requested Home Country Address to have Country & State/Province dependent dropdowns, Relationship/Bank masters inside Master Settings, phone code length validations, blocking numbers in emergency contact names, and fixing the Assigned Branches check box issue for Directors. 
 
 **Project Health Check:**
 - Broken: None
@@ -107,9 +113,9 @@ expo: started.
   • OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES ( - 14 tests passed with 100% success rate)
+  - Testing agent used after significant changes: YES (, ,  all passed with 100% backend/frontend success rate)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: 
+  - Test files created: , , 
   - Known regressions: None
 
 **Credentials to test flow:**
@@ -121,4 +127,4 @@ expo: started.
 - Standard Employee:  / 
 
 **What agent forgot to execute**
-- Nothing missed. The agent successfully handled the auto-uppercase enforcement and the database sync. The user explicitly deferred their request about HR and team visibility settings to a later time, so the next agent should prompt the user for these requirements (Issue 1).</analysis>
+- The agent addressed all the feedback and features requested in this session explicitly. The only hanging item is Issue 1 (clarifying HR Module visibility per user's earlier deferred request), which you should query the user about in the next ask_human message.</analysis>

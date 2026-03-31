@@ -109,10 +109,18 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("startup")
 async def startup_db_client():
-    """Verify MongoDB connection on startup"""
+    """Verify MongoDB connection on startup and auto-seed masters"""
     try:
         await client.admin.command('ping')
         logger.info("MongoDB connection established successfully")
+        # Auto-seed master data if empty
+        from routes.masters import seed_masters
+        try:
+            result = await seed_masters()
+            if result.get("count", 0) > 0:
+                logger.info(f"Auto-seeded {result['message']}")
+        except Exception as se:
+            logger.warning(f"Auto-seed skipped: {se}")
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
 
