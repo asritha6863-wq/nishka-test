@@ -374,6 +374,14 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - **Admin Portal Master Settings**: Branches and Departments now appear as the first two tabs in Master Settings page with full CRUD (Add/Edit/Delete branches with location, manager, director; Add/Edit/Deactivate departments with HOD assignment).
     - **Sidebar Cleanup**: Removed standalone "Branches" and "Departments" nav items — consolidated under "Master Settings".
 
+28. **Global UPPERCASE Enforcement & Department Data Cleanup** - Completed March 2026
+    - **Admin Portal**: Added global CSS `text-transform: uppercase` and document-level `input` event listener that auto-converts all text inputs to UPPERCASE (excludes email, password, search, login ID, date, number fields).
+    - **Admin Portal Submit Functions**: `submitEditEmployee` and `submitCreateEmployee` now explicitly uppercase text fields before API calls.
+    - **Backend APIs**: Expanded `TEXT_FIELDS_UPPER` to ~30 fields across `users.py` (update + create), `profile_requests.py`, including: passport_number, visa_number, emirates_id, labour_id, bank_name, bank_branch, marital_status, iban, swift_code, wps_person_id, insurance_provider, coverage_type, uniform_size.
+    - **Department Employee Counts**: Fixed case-insensitive matching using `$toUpper` MongoDB aggregation in both `/api/departments` endpoint and portal's `renderDepartmentMasterTab`.
+    - **Mobile App**: Added `.toUpperCase()` to `onChangeText` handlers in `departments.tsx` (edit + add), `branches.tsx` (add + edit: name, location, branch_id).
+    - **Data Cleanup**: Deleted 3 auto-migrated extra departments (PROJECTS, RESEARCH AND DEVELOPMENT, RETAIL SALES) — now 8 departments matching user's intended configuration.
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
