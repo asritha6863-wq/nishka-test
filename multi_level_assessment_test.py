@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 
 # Backend URL from frontend env
-BACKEND_URL = "https://nishka-hr-system-1.preview.emergentagent.com/api"
+BACKEND_URL = "https://hr-portal-56.preview.emergentagent.com/api"
 
 # Test credentials
 CREDENTIALS = {
