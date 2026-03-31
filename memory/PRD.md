@@ -382,6 +382,12 @@ Multi-level employee performance management system named "Nishka One" for Nishka
     - **Mobile App**: Added `.toUpperCase()` to `onChangeText` handlers in `departments.tsx` (edit + add), `branches.tsx` (add + edit: name, location, branch_id).
     - **Data Cleanup**: Deleted 3 auto-migrated extra departments (PROJECTS, RESEARCH AND DEVELOPMENT, RETAIL SALES) — now 8 departments matching user's intended configuration.
 
+29. **Designation & Nationality Dropdown Linkage Fix** - Completed March 2026
+    - `user-detail.tsx` and `users.tsx` edit modals had plain TextInput fields for designation and nationality — replaced with SearchableDropdown components loaded from `/api/masters`
+    - Added `mastersData` state and `api.get('/masters')` call to both `loadData()` and `openEdit()` functions
+    - All screens now consistently use backend masters for dropdowns: create-employee, user-detail, users list, admin portal
+    - Verified: Profile page correctly displays designation from user data
+
 ## Upcoming Tasks (Prioritized)
 ### P0
 - Attendance & Leave Management Module
