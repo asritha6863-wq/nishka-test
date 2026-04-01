@@ -508,3 +508,34 @@ export const leaveAPI = {
   },
 };
 
+
+
+// Shift & Roster API
+export const shiftAPI = {
+  listShifts: () => api.get('/shifts?is_active=true'),
+  getShift: (shift_id: string) => api.get(`/shifts/${shift_id}`),
+};
+
+export const rosterAPI = {
+  getRoster: (year: number, month: number, employee_id?: string) => {
+    const params = new URLSearchParams({ year: String(year), month: String(month) });
+    if (employee_id) params.append('employee_id', employee_id);
+    return api.get(`/roster?${params.toString()}`);
+  },
+  getMyRoster: (employee_id: string, year: number, month: number) =>
+    api.get(`/roster?year=${year}&month=${month}&employee_id=${employee_id}`),
+};
+
+export const holidayAPI = {
+  listHolidays: (year?: number) => {
+    const params = year ? `?year=${year}` : '';
+    return api.get(`/holidays${params}`);
+  },
+};
+
+export const accrualAPI = {
+  getLeaveAccrual: (employee_id: string, month: number, year: number) =>
+    api.get(`/leave-accrual/calculate/${employee_id}?month=${month}&year=${year}`),
+  getDirectShiftBonus: (employee_id: string, month: number, year: number) =>
+    api.get(`/direct-shift-bonus/${employee_id}?month=${month}&year=${year}`),
+};

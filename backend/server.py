@@ -17,7 +17,7 @@ from routes import (
     auth, permissions, audit, users, branches, departments, designations,
     forms, responses, schemes, notifications, settings, sops, tasks,
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
-    profile_requests, masters, attendance
+    profile_requests, masters, attendance, shifts
 )
 
 # API documentation metadata
@@ -44,6 +44,7 @@ tags_metadata = [
     {"name": "Audit", "description": "Audit log with IP geolocation tracking"},
     {"name": "Portal", "description": "Web Admin Portal"},
     {"name": "Attendance", "description": "Check-in/out tracking and leave management"},
+    {"name": "Shifts & Roster", "description": "Shift master, weekly off rules, holidays, roster, leave accrual"},
 ]
 
 app = FastAPI(
@@ -82,6 +83,7 @@ app.include_router(incentive_settings.router)
 app.include_router(profile_requests.router)
 app.include_router(masters.router)
 app.include_router(attendance.router)
+app.include_router(shifts.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -123,6 +125,17 @@ async def startup_db_client():
                 logger.info(f"Auto-seeded {result['message']}")
         except Exception as se:
             logger.warning(f"Auto-seed skipped: {se}")
+        
+        # Auto-seed shift/roster default data
+        from routes.shifts import seed_shift_data
+        try:
+            result = await seed_shift_data()
+            seeded = result.get("seeded", {})
+            total = sum(seeded.values())
+            if total > 0:
+                logger.info(f"Auto-seeded shifts: {seeded}")
+        except Exception as se:
+            logger.warning(f"Shift seed skipped: {se}")
         
         # Auto-sync production data from exported JSON (ensures prod matches preview)
         sync_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "production_sync_data.json")

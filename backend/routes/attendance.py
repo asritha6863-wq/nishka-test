@@ -392,20 +392,38 @@ async def get_my_leave_requests(
             req["approved_at"] = req["approved_at"].isoformat()
         requests.append(req)
     
-    # Calculate leave balance summary
+    # Calculate leave balance summary using accrual rules
     current_year = datetime.now(timezone.utc).year
+    current_month = datetime.now(timezone.utc).month
     approved_leaves = await db.leave_requests.find({
         "employee_id": employee_id,
         "status": "approved",
         "start_date": {"$regex": f"^{current_year}"}
     }).to_list(length=100)
     
+    # Get active accrual rules
+    accrual_rules = await db.leave_accrual_rules.find({"is_active": True}, {"_id": 0}).to_list(50)
+    
+    # Calculate total accrued days per leave type (months elapsed * accrual per month)
     leave_summary = {
-        "annual": {"used": 0, "total": 21},  # Standard 21 days annual leave in UAE
-        "sick": {"used": 0, "total": 15},     # 15 days sick leave
-        "emergency": {"used": 0, "total": 5}, # 5 days emergency
-        "unpaid": {"used": 0, "total": 999}   # Unlimited unpaid (within reason)
+        "annual": {"used": 0, "total": 0, "accrual_per_month": 2.5},
+        "sick": {"used": 0, "total": 0, "accrual_per_month": 2.5},
+        "emergency": {"used": 0, "total": 0, "accrual_per_month": 2.5},
+        "unpaid": {"used": 0, "total": 999}
     }
+    
+    for rule in accrual_rules:
+        lt = rule.get("leave_type")
+        if lt in leave_summary and lt != "unpaid":
+            accrual_days = rule.get("accrual_days", 2.5)
+            leave_summary[lt]["accrual_per_month"] = accrual_days
+            leave_summary[lt]["total"] = round(accrual_days * current_month, 1)
+    
+    # If no accrual rules exist, use defaults
+    if not accrual_rules:
+        leave_summary["annual"]["total"] = round(2.5 * current_month, 1)
+        leave_summary["sick"]["total"] = round(2.5 * current_month, 1)
+        leave_summary["emergency"]["total"] = round(2.5 * current_month, 1)
     
     for leave in approved_leaves:
         leave_type = leave.get("leave_type", "annual")
@@ -653,20 +671,36 @@ async def get_attendance_summary(
         elif record.get("status") == "on_leave":
             leave_days += 1
     
-    # Get leave balance
+    # Get leave balance using accrual rules
     current_year = target_year
+    current_month_now = datetime.now(timezone.utc).month
     approved_leaves = await db.leave_requests.find({
         "employee_id": employee_id,
         "status": "approved",
         "start_date": {"$regex": f"^{current_year}"}
     }).to_list(length=100)
     
+    # Get active accrual rules
+    accrual_rules = await db.leave_accrual_rules.find({"is_active": True}, {"_id": 0}).to_list(50)
+    
     leave_balance = {
-        "annual": {"used": 0, "total": 21},
-        "sick": {"used": 0, "total": 15},
-        "emergency": {"used": 0, "total": 5},
+        "annual": {"used": 0, "total": 0, "accrual_per_month": 2.5},
+        "sick": {"used": 0, "total": 0, "accrual_per_month": 2.5},
+        "emergency": {"used": 0, "total": 0, "accrual_per_month": 2.5},
         "unpaid": {"used": 0, "total": 999}
     }
+    
+    for rule in accrual_rules:
+        lt = rule.get("leave_type")
+        if lt in leave_balance and lt != "unpaid":
+            accrual_days = rule.get("accrual_days", 2.5)
+            leave_balance[lt]["accrual_per_month"] = accrual_days
+            leave_balance[lt]["total"] = round(accrual_days * current_month_now, 1)
+    
+    if not accrual_rules:
+        leave_balance["annual"]["total"] = round(2.5 * current_month_now, 1)
+        leave_balance["sick"]["total"] = round(2.5 * current_month_now, 1)
+        leave_balance["emergency"]["total"] = round(2.5 * current_month_now, 1)
     
     for leave in approved_leaves:
         leave_type = leave.get("leave_type", "annual")

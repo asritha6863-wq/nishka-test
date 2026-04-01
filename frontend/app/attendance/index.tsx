@@ -339,6 +339,28 @@ export default function AttendanceHub() {
               <Text style={styles.quickActionTitle}>History</Text>
             </TouchableOpacity>
 
+            <TouchableOpacity
+              style={styles.quickActionCard}
+              onPress={() => router.push('/attendance/my-roster' as any)}
+              data-testid="my-roster-btn"
+            >
+              <View style={[styles.quickActionIcon, { backgroundColor: '#E0E7FF' }]}>
+                <Ionicons name="calendar-number-outline" size={24} color="#4F46E5" />
+              </View>
+              <Text style={styles.quickActionTitle}>My Roster</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.quickActionCard}
+              onPress={() => router.push('/attendance/holidays' as any)}
+              data-testid="holidays-btn"
+            >
+              <View style={[styles.quickActionIcon, { backgroundColor: '#FEE2E2' }]}>
+                <Ionicons name="flag-outline" size={24} color="#DC2626" />
+              </View>
+              <Text style={styles.quickActionTitle}>Holidays</Text>
+            </TouchableOpacity>
+
             {isManager && (
               <TouchableOpacity
                 style={styles.quickActionCard}
