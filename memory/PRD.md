@@ -1,55 +1,43 @@
 # Nishka One - Employee Performance Management System
+## Product Requirements Document
 
-## Original Problem Statement
-Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, specific employee-level admin controls, dynamic master settings for system-wide dropdowns, and robust, synchronized employee profile management across both mobile and admin portals.
+### Original Problem Statement
+Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management with HR approval cycles, and dynamic master settings for system-wide dropdowns across both mobile and admin portals.
 
-## Architecture
-- **Backend**: FastAPI + MongoDB
-- **Frontend**: Expo React Native (Web/Mobile)
-- **Admin Portal**: Monolithic vanilla HTML/JS (`portal.html`)
+### Architecture
+- **Backend**: FastAPI (Python) on port 8001
+- **Frontend**: React Native Expo (web + mobile) on port 3000
+- **Admin Portal**: Vanilla JS `portal.html` served via FastAPI
+- **Database**: MongoDB
+- **DB Sync**: Auto-sync mechanism via JSON export/import on build (build.sh -> production_sync_data.json -> server.py startup)
 
-## Profile Edit Approval Workflow (FULLY IMPLEMENTED)
-1. Employee opens `/edit-profile` → sees "Changes will be sent to HR for approval"
-2. Employee fills fields, clicks "Submit for Approval"
-3. Backend creates profile-update-request (auto-fills department & branch from user record)
-4. HR (110) navigates to `/hr/profile-requests` → sees pending requests with Approve/Reject buttons
-5. HR clicks Approve → changes applied to employee profile in DB
-6. HR clicks Reject → enters reason → rejection stored
-7. Notification sent to employee after approve/reject
-8. Admin Portal also has "Profile Approvals" section with same functionality
+### Core Modules Implemented
+1. Authentication & RBAC (role-based access with granular permissions)
+2. Employee Management (CRUD, soft-delete, HR approval for profile changes)
+3. Form Management (dynamic forms, assignments, scoring)
+4. Helpdesk / Support Tickets (categories, routing, SLA, escalation)
+5. Incentive & Scheme Management
+6. SOP Management
+7. Task Management (compliance tracking)
+8. Master Settings (branches, departments, designations, etc.)
+9. Notification System
+10. Admin Portal (full management dashboard)
 
-## Permission System Architecture
-- **Module Permissions**: Module-level ON/OFF per role
-- **RBAC Permissions**: Action-level per module per role (view, add, update, delete, approve, publish, export, assign)
-- **Granular Sub-Permissions UI**: Expandable matrix in Admin Portal
-- **Enforcement**: Backend (verify_permission), Frontend (hasPermission), Admin Portal
+### Key Technical Concepts
+- **DB Auto-Sync**: build.sh exports preview DB to JSON; server.py imports on startup
+- **Expo Web Fonts**: build.sh extracts .ttf to /fonts/, injects JS preloader into index.html
+- **Ticket Categories**: DB-backed (MongoDB `ticket_categories` collection) with admin CRUD UI
+- **Profile Approval**: 2-click inline confirmation (no window.confirm for iframe compatibility)
+- **Timezone**: All frontend dates display in UAE timezone (Asia/Dubai, UTC+4)
 
-## Core Data Rules
-1. Strict Uppercase (except email/passwords/dates/numbers)
-2. No-Numbers in Names regex
-3. Dependent Masters (State filtered by Country)
-4. Role values lowercase with underscores
-
-## Implemented Features
-- Granular RBAC with expandable sub-permissions matrix
-- Profile Edit Approval Workflow (Employee→HR→Approve/Reject)
-- Dynamic Master Modules: 20 types with auto-seed
-- Employee CRUD, Score Dashboard, Store Ranking
-- Form Management, Completed Reviews
-- Data Upload, Reports & Download
-- Helpdesk/SLA, Ticketing, Login Audit
-- Incentive Settings, System Settings
-- Dependent dropdowns, phone/name validation
-
-## Recent Changes (31 Mar 2026)
-- Bug Fixes: Role (0), Chairman HOD, Country/State tabs, HR Panel permissions
-- Granular Sub-Permissions Feature
-- HR Profile Requests Page with Approve/Reject
-- Full cycle: Employee edit → HR approve → profile updated → notification sent
-
-## Upcoming Tasks
+### Upcoming Tasks (Priority Order)
 - P0: Attendance & Leave Management Module
 - P1: Incentive Auto-Calculator UI
-- P2: AI SOP Generator, Task Management, Email & WhatsApp
-- P3: Workflow Builder, Reports Dashboard, Password Policy, UAE Timezone
-- P4: Refactor portal.html, Consolidate Product Categories
+- P2: AI SOP Generator in Admin Portal
+- P2: Task Management Module
+- P2: Email & WhatsApp Notifications
+- P3: Custom Workflow Builder
+- P3: Reports & Analytics Dashboard
+- P3: Production Password Policy (DOB DDMMYYYY)
+- P4: Refactor portal.html monolith
+- P4: Consolidate Product Categories into Masters

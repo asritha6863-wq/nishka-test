@@ -1,41 +1,17 @@
 # Nishka One - Changelog
 
-## March 25, 2026 - Real Employee Data Import + Portal Enhancements
+## 2026-04-01: Bug Fixes (4 Issues Resolved)
+- **Profile Approval Fix**: Replaced `window.confirm` (blocked in iframe) with 2-click inline confirmation. Click Approve -> Shows "Confirm Approve" + "Cancel" -> Click Confirm to apply changes. Backend allowed_fields expanded to include bank, passport, visa, emirates_id fields.
+- **Ticket Approval Message Fix**: Dynamic message based on user role/branch. Senior roles (hr, manager, director, etc.) see "directly assigned". HO staff see "Department Head". Store staff see "Branch Manager/Director". Success message also context-aware.
+- **UAE Timezone Fix**: `formatDateTime` in ticket detail uses `timeZone: 'Asia/Dubai'` (UTC+4). Backend `datetime.utcnow()` replaced with `datetime.now(timezone.utc)` throughout tickets.py. Label changed from "Store" to "Location".
+- **Ticket Categories Management**: Moved from hardcoded `TICKET_CATEGORIES` dict to MongoDB `ticket_categories` collection. Added CRUD APIs (POST/PUT/DELETE /api/ticket-categories). Added admin portal "Ticket Categories" page with Add/Edit/Deactivate/Reactivate and issue type management. Categories auto-seed from defaults on first load. Added to build.sh export list for production sync.
 
-### Employee Data Import
-- Imported **112 real employees** from password-protected Excel file (Employee profile Active List.xlsx)
-- Mapped all 38 Excel columns to MongoDB user documents: name, designation, department, section, division, grade, DOJ, nationality, gender, age, employment category/type, visa type/company, passport, Emirates ID, bank/IBAN, blood group, mother tongue, religion, labour card, MOL number, personal contacts
-- Created 6 real branches: Head Office, Al Barsha, Al Karama, Hamdan, Meena Bazar, Mussafah
-- Created 12 new departments from Excel data
-- Default password for all imported employees: `test123` (must_change_password: true)
-
-### Employee Profile Modal Upgrade
-- Added all new fields to profile view: Section, Division, Grade, Employment Category, Years of Service, Payroll Group, Age, Country, Mother Tongue, Blood Group, Religion, Visa Type, Visa Company, Labour ID, Labour Card Issue/Expiry, MOL Number
-
-### Form Creation - Enhanced Question Types
-- Added `custom_choice` type with editable option labels + marks percentages
-- Added `number` type
-- Type-specific config: `scoring`/`sales_target`/`gp_target` show Cap % + Product Category + Unit; `expense_target` shows Optimal Min/Max/Overspend settings; `multiple_choice` shows auto-generated choices info; `rating` shows scale selector
-
-### Data Upload - Branch-wise Filtering
-- Added branch dropdown filter at top of Data Upload page
-- Template downloads pre-populate with employees from selected branch
-- Upload sends branch_id filter parameter
-- Backend template endpoint updated: `GET /api/excel/template/{type}?branch_id=X`
-
-### API/Model Fixes
-- Fixed Pydantic model validation errors for Branch, Department, Form, User models
-- Made `email` optional on User model (some employees have no email)
-- All list/get endpoints now return raw MongoDB documents (excluding _id and password) instead of strict Pydantic model validation
-
-## March 24, 2026 - Server Modularization + API Docs + Portal Fixes
-- Split `server.py` from 10,999 lines to ~110 lines (21 route files + 7 helper modules + database.py)
-- Added FastAPI auto-docs at `/api/docs` (Swagger UI) and `/api/redoc`
-- Renamed "App User List" to "Employee Management" with full profile viewer
-- Fixed duplicate `isActive` JS variable in portal.html
-- Fixed missing `DESIGNATIONS` constant in sops.py and designations.py
-
-## Previous Session Highlights
-- Helpdesk Store Confirmation UI, Render Deployment Fix, Admin Score Weights UI
-- RBAC Permissions Fix, Ticket Submission UX, Web Admin Portal Overhaul
-- Backend-Only Audit Logging & IP Geolocation, Employee CRUD & Soft-Delete
+## Previous Changes (Pre-Fork)
+- Production Icons Fix (font extraction + preloader)
+- DB Auto-Sync Mechanism (preview -> production via JSON)
+- Ticket Routing Config Fix (corrected wrong assignee)
+- "My Tickets" Visibility & RBAC Fix (helpdesk_my_tickets permission)
+- Module Permissions, RBAC, Helpdesk SLA Settings
+- Form Management, Score Dashboard, Store Ranking
+- Incentive Settings, SOP Management
+- Employee CRUD, Profile Requests, Audit Logging
