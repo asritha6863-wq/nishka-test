@@ -743,6 +743,29 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     
     return {"success": True, "message": "Ticket created successfully", "ticket": ticket_doc}
 
+@router.get("/tickets/team/{employee_id}")
+async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit: int = 50, skip: int = 0):
+    """Get tickets created by the manager's direct reports (employees whose manager_id = this employee)"""
+    # Find all team members
+    team_members = await db.users.find(
+        {"manager_id": employee_id},
+        {"_id": 0, "employee_id": 1}
+    ).to_list(500)
+    
+    team_ids = [m["employee_id"] for m in team_members]
+    
+    if not team_ids:
+        return {"tickets": [], "total": 0, "team_count": 0}
+    
+    query = {"created_by": {"$in": team_ids}}
+    if status:
+        query["status"] = status
+    
+    tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.tickets.count_documents(query)
+    
+    return {"tickets": tickets, "total": total, "team_count": len(team_ids)}
+
 @router.get("/tickets")
 async def get_tickets(
     status: Optional[str] = None,
@@ -809,6 +832,19 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     ]}
     my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
     counts["my-tickets"] = await db.tickets.count_documents(my_query)
+    
+    # Team Tickets - tickets from direct reports (for managers/directors)
+    if role in ["manager", "director", "cluster_director", "zonal_director", "hod"]:
+        team_members = await db.users.find(
+            {"manager_id": employee_id},
+            {"_id": 0, "employee_id": 1}
+        ).to_list(500)
+        team_ids = [m["employee_id"] for m in team_members]
+        if team_ids:
+            counts["team-tickets"] = await db.tickets.count_documents({
+                "created_by": {"$in": team_ids},
+                "status": {"$nin": ["closed", "resolved", "rejected"]}
+            })
     
     # Pending Approval - only if user has update/assign permission
     if has_full_access and role in ["director", "coo", "chairman", "superadmin", "hr", "hod"]:

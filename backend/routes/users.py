@@ -945,12 +945,78 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
     users = await db.users.find(query, {"_id": 0, "password": 0}).to_list(1000)
     return users
 
+@router.get("/users/team-assignments")
+async def get_team_assignments(branch_id: Optional[str] = None):
+    """Get all employees with their current manager/director/hod assignments"""
+    query = {}
+    if branch_id:
+        query["branch_id"] = branch_id
+    
+    users = await db.users.find(
+        query,
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1, "department": 1, "manager_id": 1, "director_id": 1, "hod_id": 1, "reviewer_1": 1, "reviewer_2": 1, "reviewer_3": 1, "status": 1}
+    ).to_list(2000)
+    
+    return users
+
+@router.get("/users/managers-list")
+async def get_managers_list():
+    """Get all users who can be managers/directors/HODs"""
+    mgr_roles = ["manager", "director", "cluster_director", "zonal_director", "hod", "coo", "chairman", "superadmin", "hr"]
+    users = await db.users.find(
+        {"role": {"$in": mgr_roles}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "designation": 1}
+    ).to_list(500)
+    return users
+
 @router.get("/users/{employee_id}")
 async def get_user(employee_id: str):
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return user
+
+class BulkAssignRequest(BaseModel):
+    field: str  # "manager_id", "director_id", "hod_id"
+    value: str  # employee_id of the manager/director/hod
+    employee_ids: List[str]  # list of employee_ids to assign
+
+@router.put("/users/bulk-assign")
+async def bulk_assign_reporting(req: BulkAssignRequest):
+    """Bulk assign manager_id / director_id / hod_id to multiple employees"""
+    allowed_fields = {"manager_id", "director_id", "hod_id", "reviewer_1", "reviewer_2", "reviewer_3"}
+    if req.field not in allowed_fields:
+        raise HTTPException(status_code=400, detail=f"Field must be one of: {', '.join(allowed_fields)}")
+    
+    if not req.employee_ids:
+        raise HTTPException(status_code=400, detail="employee_ids list is empty")
+    
+    # Verify the target user exists
+    if req.value:
+        target = await db.users.find_one({"employee_id": req.value}, {"_id": 0, "name": 1})
+        if not target:
+            raise HTTPException(status_code=404, detail=f"User {req.value} not found")
+    
+    result = await db.users.update_many(
+        {"employee_id": {"$in": req.employee_ids}},
+        {"$set": {req.field: req.value, "updated_at": datetime.utcnow().isoformat()}}
+    )
+    
+    return {"message": f"Updated {result.modified_count} employees", "modified_count": result.modified_count}
+
+@router.put("/users/clear-assign")
+async def clear_assign_reporting(req: BulkAssignRequest):
+    """Clear (unset) manager_id / director_id / hod_id for multiple employees"""
+    allowed_fields = {"manager_id", "director_id", "hod_id", "reviewer_1", "reviewer_2", "reviewer_3"}
+    if req.field not in allowed_fields:
+        raise HTTPException(status_code=400, detail=f"Field must be one of: {', '.join(allowed_fields)}")
+    
+    result = await db.users.update_many(
+        {"employee_id": {"$in": req.employee_ids}},
+        {"$set": {req.field: "", "updated_at": datetime.utcnow().isoformat()}}
+    )
+    
+    return {"message": f"Cleared {req.field} for {result.modified_count} employees", "modified_count": result.modified_count}
 
 @router.put("/users/{employee_id}")
 async def update_user(employee_id: str, update_data: UserUpdate, requested_by: Optional[str] = None):
@@ -1108,6 +1174,7 @@ async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     )
     
     return {"message": f"Admin access {'granted' if is_admin else 'revoked'} for {employee_id}", "is_admin": is_admin}
+
 
 @router.get("/users/my-team/{employee_id}")
 async def get_my_team(employee_id: str):

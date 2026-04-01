@@ -23,6 +23,7 @@ import { api } from '../../services/api';
 const TAB_DEFINITIONS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', rbacModule: 'helpdesk', rbacAction: 'view' },
   { key: 'my-tickets', label: 'My Tickets', icon: 'ticket-outline', rbacModule: 'helpdesk', rbacAction: 'view' },
+  { key: 'team-tickets', label: 'Team Tickets', icon: 'people-outline', rbacModule: 'helpdesk', rbacAction: 'view', managerOnly: true },
   { key: 'pending', label: 'Pending Approval', icon: 'time-outline', rbacModule: 'helpdesk_pending', rbacAction: 'view' },
   { key: 'it-queue', label: 'IT Queue', icon: 'construct-outline', rbacModule: 'helpdesk_it_queue', rbacAction: 'view' },
   { key: 'all', label: 'All Tickets', icon: 'list-outline', rbacModule: 'helpdesk_all', rbacAction: 'view' },
@@ -89,7 +90,10 @@ export default function TicketsHubPage() {
       return modulePerms.includes(action);
     };
     
-    return TAB_DEFINITIONS.filter(tab => checkPermission(tab.rbacModule, tab.rbacAction));
+    return TAB_DEFINITIONS.filter(tab => {
+      if ((tab as any).managerOnly && !['manager', 'director', 'cluster_director', 'zonal_director', 'hod'].includes(user?.role || '')) return false;
+      return checkPermission(tab.rbacModule, tab.rbacAction);
+    });
   }, [permissions, user?.role, user]);
 
   // Redirect to login if not authenticated after loading completes
@@ -144,6 +148,9 @@ export default function TicketsHubPage() {
       if (activeTab === 'my-tickets') {
         const res = await api.get(`/tickets/my-tickets/${user?.employee_id}?role=${user?.role}`);
         ticketData = res.data;
+      } else if (activeTab === 'team-tickets') {
+        const res = await api.get(`/tickets/team/${user?.employee_id}`);
+        ticketData = res.data.tickets || [];
       } else if (activeTab === 'pending') {
         const res = await api.get('/tickets?status=pending_approval');
         ticketData = res.data.tickets;

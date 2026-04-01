@@ -288,6 +288,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'settings\')">System Settings</div>';
     html += '<div class="nav-item" onclick="navigate(\'incentive-settings\')">Incentive Settings</div>';
     html += '<div class="nav-item" onclick="navigate(\'admin-management\')">Admin Management</div>';
+    html += '<div class="nav-item" onclick="navigate(\'team-assignment\')">Team Assignment</div>';
     html += '<div class="nav-item" onclick="navigate(\'login-audit\')">Login Audit</div>';
     html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-categories-mgmt\')">Ticket Categories</div>';
@@ -471,7 +472,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment'};
   return titles[page] || page;
 }
 
@@ -512,6 +513,7 @@ async function renderPage(page) {
     case 'notification-report': await renderNotificationReport(c); break;
     case 'profile-approvals': await renderProfileApprovals(c); break;
     case 'db-backup': await renderDatabaseBackup(c); break;
+    case 'team-assignment': await renderTeamAssignment(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -5520,6 +5522,213 @@ async function deleteMasterItem(itemId) {
     _masterData[_activeMasterTab] = (_masterData[_activeMasterTab]||[]).filter(i => i.item_id !== itemId);
     renderMasterContent();
   } catch(e) { alert('Error deleting item'); }
+}
+
+// ==================== TEAM ASSIGNMENT ====================
+let _taEmployees = [];
+let _taManagers = [];
+let _taBranches = [];
+let _taSelectedBranch = '';
+let _taSelectedField = 'manager_id';
+
+async function renderTeamAssignment(c) {
+  c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading team assignment data...</p></div>';
+  
+  try {
+    const [empRes, mgrRes, brRes] = await Promise.all([
+      fetch(API+'/users/team-assignments'),
+      fetch(API+'/users/managers-list'),
+      fetch(API+'/branches')
+    ]);
+    _taEmployees = await empRes.json();
+    _taManagers = await mgrRes.json();
+    _taBranches = (await brRes.json()) || [];
+  } catch(e) {
+    c.innerHTML = '<div class="placeholder"><h3>Error loading data</h3><p>'+e.message+'</p></div>';
+    return;
+  }
+  
+  let html = '<div style="margin-bottom:20px">';
+  html += '<p style="color:#666;margin-bottom:16px">Assign managers, directors, and HODs to employees. Select a branch, choose the field to assign, pick employees, and save.</p>';
+  
+  // Filters row
+  html += '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px">';
+  
+  // Branch filter
+  html += '<div style="flex:1;min-width:200px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Branch</label>';
+  html += '<select id="ta-branch" onchange="taFilterBranch(this.value)" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  html += '<option value="">All Branches</option>';
+  const branchSet = [...new Set(_taEmployees.map(e => e.branch_id).filter(Boolean))].sort();
+  branchSet.forEach(b => { html += '<option value="'+b+'">'+b+'</option>'; });
+  html += '</select></div>';
+  
+  // Assignment field
+  html += '<div style="flex:1;min-width:200px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assignment Field</label>';
+  html += '<select id="ta-field" onchange="_taSelectedField=this.value;taRenderTable()" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  html += '<option value="manager_id">Manager</option>';
+  html += '<option value="director_id">Director</option>';
+  html += '<option value="hod_id">HOD</option>';
+  html += '<option value="reviewer_1">Reviewer 1</option>';
+  html += '<option value="reviewer_2">Reviewer 2</option>';
+  html += '<option value="reviewer_3">Reviewer 3</option>';
+  html += '</select></div>';
+  
+  // Assign to dropdown
+  html += '<div style="flex:1;min-width:250px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assign Selected To</label>';
+  html += '<select id="ta-assign-to" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  html += '<option value="">-- Select --</option>';
+  _taManagers.sort((a,b) => a.name.localeCompare(b.name)).forEach(m => {
+    html += '<option value="'+m.employee_id+'">'+m.employee_id+' - '+m.name+' ('+m.role+')</option>';
+  });
+  html += '</select></div>';
+  
+  // Buttons
+  html += '<div style="display:flex;gap:8px">';
+  html += '<button class="btn btn-primary" onclick="taBulkAssign()" style="white-space:nowrap">Assign Selected</button>';
+  html += '<button class="btn btn-outline" onclick="taClearSelected()" style="white-space:nowrap">Clear Selected</button>';
+  html += '</div>';
+  
+  html += '</div>';
+  
+  // Select all / count
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+  html += '<label style="font-size:13px;cursor:pointer"><input type="checkbox" id="ta-select-all" onchange="taToggleAll(this.checked)" style="margin-right:6px">Select All</label>';
+  html += '<span id="ta-selected-count" style="font-size:12px;color:#888">0 selected</span>';
+  html += '</div>';
+  
+  // Table container
+  html += '<div id="ta-table-container" style="overflow-x:auto"></div>';
+  html += '</div>';
+  
+  c.innerHTML = html;
+  taRenderTable();
+}
+
+function taFilterBranch(val) {
+  _taSelectedBranch = val;
+  taRenderTable();
+}
+
+function taRenderTable() {
+  const field = _taSelectedField;
+  const fieldLabel = {manager_id:'Manager',director_id:'Director',hod_id:'HOD',reviewer_1:'Reviewer 1',reviewer_2:'Reviewer 2',reviewer_3:'Reviewer 3'}[field] || field;
+  
+  let filtered = _taEmployees;
+  if (_taSelectedBranch) filtered = filtered.filter(e => e.branch_id === _taSelectedBranch);
+  
+  // Build a lookup for manager names
+  const mgrMap = {};
+  _taManagers.forEach(m => { mgrMap[m.employee_id] = m.name; });
+  // Also include all employees for lookup
+  _taEmployees.forEach(e => { if (!mgrMap[e.employee_id]) mgrMap[e.employee_id] = e.name; });
+  
+  let html = '<table style="width:100%;border-collapse:collapse;font-size:13px">';
+  html += '<tr style="background:#F8E8EC">';
+  html += '<th style="padding:10px 8px;text-align:left;width:40px"></th>';
+  html += '<th style="padding:10px 8px;text-align:left">Employee ID</th>';
+  html += '<th style="padding:10px 8px;text-align:left">Name</th>';
+  html += '<th style="padding:10px 8px;text-align:left">Role</th>';
+  html += '<th style="padding:10px 8px;text-align:left">Branch</th>';
+  html += '<th style="padding:10px 8px;text-align:left">Department</th>';
+  html += '<th style="padding:10px 8px;text-align:left">Current '+fieldLabel+'</th>';
+  html += '</tr>';
+  
+  filtered.sort((a,b) => (a.branch_id||'').localeCompare(b.branch_id||'') || (a.name||'').localeCompare(b.name||'')).forEach(emp => {
+    const currentVal = emp[field] || '';
+    const currentName = currentVal ? (mgrMap[currentVal] || currentVal) : '';
+    const badge = currentVal ? '<span style="background:#E8F5E9;color:#2E7D32;padding:2px 8px;border-radius:4px;font-size:11px">'+currentVal+' - '+currentName+'</span>' : '<span style="color:#999;font-size:11px">Not assigned</span>';
+    
+    html += '<tr style="border-bottom:1px solid #f0f0f0">';
+    html += '<td style="padding:8px"><input type="checkbox" class="ta-checkbox" data-eid="'+emp.employee_id+'" onchange="taUpdateCount()"></td>';
+    html += '<td style="padding:8px;font-weight:600">'+emp.employee_id+'</td>';
+    html += '<td style="padding:8px">'+(emp.name||'')+'</td>';
+    html += '<td style="padding:8px"><span style="text-transform:capitalize;font-size:11px;background:#F3E8FF;color:#7C3AED;padding:2px 6px;border-radius:4px">'+(emp.role||'')+'</span></td>';
+    html += '<td style="padding:8px">'+(emp.branch_id||'')+'</td>';
+    html += '<td style="padding:8px">'+(emp.department||'')+'</td>';
+    html += '<td style="padding:8px">'+badge+'</td>';
+    html += '</tr>';
+  });
+  
+  if (filtered.length === 0) {
+    html += '<tr><td colspan="7" style="padding:20px;text-align:center;color:#999">No employees found</td></tr>';
+  }
+  
+  html += '</table>';
+  document.getElementById('ta-table-container').innerHTML = html;
+  taUpdateCount();
+}
+
+function taToggleAll(checked) {
+  document.querySelectorAll('.ta-checkbox').forEach(cb => { cb.checked = checked; });
+  taUpdateCount();
+}
+
+function taUpdateCount() {
+  const checked = document.querySelectorAll('.ta-checkbox:checked').length;
+  const el = document.getElementById('ta-selected-count');
+  if (el) el.textContent = checked + ' selected';
+}
+
+function taGetSelectedIds() {
+  return Array.from(document.querySelectorAll('.ta-checkbox:checked')).map(cb => cb.dataset.eid);
+}
+
+async function taBulkAssign() {
+  const ids = taGetSelectedIds();
+  if (ids.length === 0) { alert('Please select at least one employee'); return; }
+  
+  const assignTo = document.getElementById('ta-assign-to').value;
+  if (!assignTo) { alert('Please select who to assign to'); return; }
+  
+  const field = _taSelectedField;
+  const fieldLabel = {manager_id:'Manager',director_id:'Director',hod_id:'HOD',reviewer_1:'Reviewer 1',reviewer_2:'Reviewer 2',reviewer_3:'Reviewer 3'}[field];
+  
+  if (!confirm('Assign '+fieldLabel+' = '+assignTo+' to '+ids.length+' employee(s)?')) return;
+  
+  try {
+    const res = await fetch(API+'/users/bulk-assign', {
+      method: 'PUT',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ field: field, value: assignTo, employee_ids: ids })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      alert('Updated '+data.modified_count+' employees!');
+      // Refresh data
+      const empRes = await fetch(API+'/users/team-assignments');
+      _taEmployees = await empRes.json();
+      taRenderTable();
+    } else {
+      alert('Error: '+(data.detail || 'Unknown error'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function taClearSelected() {
+  const ids = taGetSelectedIds();
+  if (ids.length === 0) { alert('Please select at least one employee'); return; }
+  
+  const field = _taSelectedField;
+  const fieldLabel = {manager_id:'Manager',director_id:'Director',hod_id:'HOD',reviewer_1:'Reviewer 1',reviewer_2:'Reviewer 2',reviewer_3:'Reviewer 3'}[field];
+  
+  if (!confirm('Clear '+fieldLabel+' for '+ids.length+' employee(s)?')) return;
+  
+  try {
+    const res = await fetch(API+'/users/clear-assign', {
+      method: 'PUT',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ field: field, value: '', employee_ids: ids })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      alert('Cleared '+fieldLabel+' for '+data.modified_count+' employees!');
+      const empRes = await fetch(API+'/users/team-assignments');
+      _taEmployees = await empRes.json();
+      taRenderTable();
+    } else {
+      alert('Error: '+(data.detail || 'Unknown error'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
 }
 
 </script>
