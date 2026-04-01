@@ -7,49 +7,32 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### Architecture
 - **Backend**: FastAPI + MongoDB (Motor async)
 - **Frontend**: Expo React Native (Web + Mobile)
-- **Admin Portal**: Vanilla JS `portal.html` served by FastAPI
+- **Admin Portal**: Modular JS architecture (core portal.html + 5 JS modules)
 - **DB Sync**: `build.sh` exports preview DB to `production_sync_data.json` for production sync on startup
 
+### Admin Portal Architecture (Refactored)
+- `portal.html` — Core (841 lines): HTML, CSS, login, navigation, sidebar, dashboard with payroll reminders
+- `employees.js` — Employee management (882 lines)
+- `forms-settings.js` — Forms, scores, ranking, settings (1,124 lines)
+- `admin-masters.js` — Admin management, teams, masters (2,959 lines)
+- `attendance-settings.js` — Shifts, weekly off, holidays, roster (599 lines)
+- `payroll.js` — Payroll settings, grades, salary, advances, processing, payslips, accrual run (327 lines)
+- JS files served via `/api/portal-assets/{filename}.js`
+
 ### Core Modules Implemented
-1. Employee Management (CRUD, Profile Requests, Audit Logging)
-2. Form Management & Score Dashboard
-3. Ticketing System (categories, routing, SLA, team tickets)
+1. Employee Management + Profile Approvals + Team Assignment
+2. Form Management + Score Dashboard
+3. Ticketing System (categories, routing, SLA)
 4. Role-Based Access Control (RBAC) + Module Permissions
-5. Store Ranking & Employee Positions
-6. SOP Management + Incentive Settings
-7. Admin Management + Database Backup & Restore
-8. Profile Approvals + Team Assignment
-9. **Attendance & Leave Management** (Check-in/out, leave requests, approvals)
-10. **Shift Master** (Morning Split, Afternoon, Direct Full Day)
-11. **Weekly Off Rules** (HO=Sunday fixed, Retail=rotating via roster)
-12. **Leave Accrual Rules** (2.5 days/month, proportional if <24 days, Annual/Sick/Emergency)
-13. **Holiday Master** (National/Public/Religious/Company with compensation rules)
-14. **Roster Management** (Assign shifts + weekly off per employee/month, bulk assignment)
-15. **Monthly Leave Accrual Auto-Run** (idempotent, proportional calculation, direct shift bonus)
-16. **Payroll Module** (Complete)
-    - Payroll Settings (overtime 1.5x, holiday 2x, configurable components)
-    - Salary Grades (with min/max/default component ranges)
-    - Employee Salary Assignment (grade-based or individual, history preserved)
-    - Advances/Loans (auto-deduct monthly installments, payment tracking)
-    - Payroll Processing (auto-calculate from attendance/overtime/holidays/leaves/advances)
-    - Approval Workflow (HR generates draft → Finance approves → COO final submit)
-    - Payslips (detailed breakdown, downloadable HTML/PDF)
-    - Employee payslips visible only after COO approval
-    - Payroll Dashboard stats
-
-### Key DB Collections
-- `users`, `attendance`, `leave_requests`, `shifts`, `weekly_off_rules`, `leave_accrual_rules`
-- `holidays`, `roster`, `holiday_compensations`, `leave_accrual_log`
-- `payroll_settings`, `salary_grades`, `employee_salaries`, `salary_history`
-- `advances`, `payroll_runs`, `payslips`
-
-### Admin Portal Sections
-- Dashboard, Employee Management, Score Dashboard, Store Ranking, Employee Positions
-- Completed Reviews, Data Upload, Reports & Download, Form Management
-- **Masters** (Designations, Departments, Branches, Categories)
-- **Attendance Settings** (Shift Master, Weekly Off Rules, Leave Accrual Rules, Holiday Master, Roster Management, Leave Accrual Run)
-- **Payroll** (Payroll Settings, Salary Grades, Employee Salary, Advances/Loans, Payroll Processing, Payslips)
-- External Integration
+5. SOP Management + Incentive Settings
+6. Database Backup & Restore
+7. **Attendance & Leave Management** (Check-in/out, leave requests, approvals)
+8. **Shift Master** (Morning Split, Afternoon, Direct Full Day)
+9. **Weekly Off Rules** + **Leave Accrual Rules** (2.5 days/month, proportional)
+10. **Holiday Master** + **Roster Management** (bulk shift + weekly off assignment)
+11. **Monthly Leave Accrual Auto-Run** (idempotent, proportional, direct shift bonus)
+12. **Payroll Module** (Complete: settings, grades, salary, advances, processing, approval workflow, payslips with PDF download)
+13. **Payroll Reminders & Escalation** (Auto-reminder on 25th for HR, escalation to Finance/COO after 2 days)
 
 ### Pending Tasks
 - P1: Incentive Auto-Calculator UI
@@ -58,5 +41,4 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - P3: Custom Workflow Builder
 - P3: Reports & Analytics Dashboard
 - P3: Production Password Policy (DOB DDMMYYYY)
-- P4: Refactor portal.html monolith
 - P4: Consolidate Product Categories into Masters
