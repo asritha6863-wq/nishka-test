@@ -11,67 +11,45 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **DB Sync**: `build.sh` exports preview DB to `production_sync_data.json` for production sync on startup
 
 ### Core Modules Implemented
-- Employee Management (CRUD, Profile Requests, Audit Logging)
-- Form Management & Score Dashboard
-- Ticketing System (with categories, routing, SLA, team tickets for managers)
-- Role-Based Access Control (RBAC)
-- Module Permissions
-- Store Ranking & Employee Positions
-- SOP Management
-- Incentive Settings
-- Admin Management
-- Database Backup & Restore
-- Profile Approvals
-- Team Assignment (Bulk assign manager/director/HOD to employees)
-- **Attendance & Leave Management** (Check-in/out, leave requests, approvals)
-- **Shift Master** (Morning Split, Afternoon, Direct Full Day)
-- **Weekly Off Rules** (HO = Sunday fixed, Retail = rotating via roster)
-- **Leave Accrual Rules** (2.5 days/month, proportional if <24 working days, applies to Annual/Sick/Emergency)
-- **Holiday Master** (National/Public/Religious/Company holidays with compensation rules)
-- **Roster Management** (Assign shifts + weekly off to employees per month, bulk assignment)
-- **Holiday Compensation** (Default: leave, HR can convert to payment per employee)
-- **Direct Shift Bonus** (2+ direct shift days/month = 1 extra leave day)
+1. Employee Management (CRUD, Profile Requests, Audit Logging)
+2. Form Management & Score Dashboard
+3. Ticketing System (categories, routing, SLA, team tickets)
+4. Role-Based Access Control (RBAC) + Module Permissions
+5. Store Ranking & Employee Positions
+6. SOP Management + Incentive Settings
+7. Admin Management + Database Backup & Restore
+8. Profile Approvals + Team Assignment
+9. **Attendance & Leave Management** (Check-in/out, leave requests, approvals)
+10. **Shift Master** (Morning Split, Afternoon, Direct Full Day)
+11. **Weekly Off Rules** (HO=Sunday fixed, Retail=rotating via roster)
+12. **Leave Accrual Rules** (2.5 days/month, proportional if <24 days, Annual/Sick/Emergency)
+13. **Holiday Master** (National/Public/Religious/Company with compensation rules)
+14. **Roster Management** (Assign shifts + weekly off per employee/month, bulk assignment)
+15. **Monthly Leave Accrual Auto-Run** (idempotent, proportional calculation, direct shift bonus)
+16. **Payroll Module** (Complete)
+    - Payroll Settings (overtime 1.5x, holiday 2x, configurable components)
+    - Salary Grades (with min/max/default component ranges)
+    - Employee Salary Assignment (grade-based or individual, history preserved)
+    - Advances/Loans (auto-deduct monthly installments, payment tracking)
+    - Payroll Processing (auto-calculate from attendance/overtime/holidays/leaves/advances)
+    - Approval Workflow (HR generates draft → Finance approves → COO final submit)
+    - Payslips (detailed breakdown, downloadable HTML/PDF)
+    - Employee payslips visible only after COO approval
+    - Payroll Dashboard stats
 
-### Key Endpoints
+### Key DB Collections
+- `users`, `attendance`, `leave_requests`, `shifts`, `weekly_off_rules`, `leave_accrual_rules`
+- `holidays`, `roster`, `holiday_compensations`, `leave_accrual_log`
+- `payroll_settings`, `salary_grades`, `employee_salaries`, `salary_history`
+- `advances`, `payroll_runs`, `payslips`
 
-**Shift & Roster (NEW)**
-- `GET /api/shifts` - List all shifts
-- `POST /api/shifts` - Create shift
-- `PUT /api/shifts/{shift_id}` - Update shift
-- `DELETE /api/shifts/{shift_id}` - Delete shift
-- `POST /api/shifts/seed` - Seed default data
-- `GET /api/weekly-off-rules` - List weekly off rules
-- `POST /api/weekly-off-rules` - Create rule
-- `PUT /api/weekly-off-rules/{rule_id}` - Update rule
-- `GET /api/leave-accrual-rules` - List accrual rules
-- `POST /api/leave-accrual-rules` - Create rule
-- `PUT /api/leave-accrual-rules/{rule_id}` - Update rule
-- `GET /api/holidays` - List holidays
-- `POST /api/holidays` - Create holiday
-- `PUT /api/holidays/{holiday_id}` - Update holiday
-- `DELETE /api/holidays/{holiday_id}` - Delete holiday
-- `GET /api/roster` - List roster (by year/month)
-- `POST /api/roster` - Assign single roster
-- `POST /api/roster/bulk` - Bulk assign roster
-- `DELETE /api/roster/{roster_id}` - Delete roster entry
-- `POST /api/holiday-compensation` - Override compensation type
-- `GET /api/holiday-compensation` - List compensation overrides
-- `GET /api/leave-accrual/calculate/{employee_id}` - Calculate accrual
-- `GET /api/direct-shift-bonus/{employee_id}` - Check bonus eligibility
-
-**Attendance & Leave**
-- `POST /api/attendance/check-in` - Employee check-in
-- `POST /api/attendance/check-out` - Employee check-out
-- `GET /api/attendance/today/{employee_id}` - Today's status
-- `GET /api/attendance/history/{employee_id}` - History
-- `GET /api/attendance/summary/{employee_id}` - Summary with accrual-based leave balance
-- `GET /api/attendance/team/{manager_id}` - Team attendance
-- `POST /api/leave/request` - Submit leave
-- `GET /api/leave/my-requests/{employee_id}` - My leaves
-- `GET /api/leave/pending-approvals/{approver_id}` - Pending approvals
-- `POST /api/leave/{leave_id}/action` - Approve/reject
-- `DELETE /api/leave/{leave_id}/cancel` - Cancel leave
-- `GET /api/leave/team-calendar/{manager_id}` - Team calendar
+### Admin Portal Sections
+- Dashboard, Employee Management, Score Dashboard, Store Ranking, Employee Positions
+- Completed Reviews, Data Upload, Reports & Download, Form Management
+- **Masters** (Designations, Departments, Branches, Categories)
+- **Attendance Settings** (Shift Master, Weekly Off Rules, Leave Accrual Rules, Holiday Master, Roster Management, Leave Accrual Run)
+- **Payroll** (Payroll Settings, Salary Grades, Employee Salary, Advances/Loans, Payroll Processing, Payslips)
+- External Integration
 
 ### Pending Tasks
 - P1: Incentive Auto-Calculator UI
@@ -82,4 +60,3 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - P3: Production Password Policy (DOB DDMMYYYY)
 - P4: Refactor portal.html monolith
 - P4: Consolidate Product Categories into Masters
-- P5: Payroll Module (Basic + HRA + Transport + Allowances, auto-calc from attendance/overtime/holiday/leave, monthly cycle, HR initiates > Finance approves > COO final submit, payslip in mobile app)
