@@ -48,6 +48,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Ticket submission from Emergent Preview fix** — fixed `compressionValues` crash, PDF base64 conversion for web, visible error banner replacing blocked `Alert.alert`, attachment download handler
 - **Calendar overflow fix** — compact calendar with year grid picker, month chips, proper modal centering
 - **Ticket resolve visibility fix** — ticket creator no longer sees "Resolve" button on their own tickets
+- **Ticket resolve API fix** — frontend was sending wrong parameter names (`engineer_id` vs `resolved_by`, body vs query params), now correctly sends `resolved_by`, `resolution_notes`, `root_cause` as query params
+- **Activity timestamps** — changed from relative ("4h ago") to actual date/time ("Apr 1, 2026, 5:54 PM")
 
 ### Pending Tasks
 - P0: Attendance & Leave Management Module

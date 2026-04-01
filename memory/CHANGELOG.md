@@ -15,6 +15,11 @@
 - **Added** month chip row — 12 compact month buttons (Jan–Dec) for quick month navigation
 - **Fixed** ticket creator seeing "Resolve" button — added `created_by !== user.employee_id` check to `canResolve` condition
 
+### Bug Fix - Ticket Resolve Not Working + Activity Timestamps
+- **CRITICAL FIX**: Resolve API call was broken — frontend sent `engineer_id` query param but backend expected `resolved_by`; also `resolution` and `root_cause` were sent as body JSON but backend reads them as query params. Fixed parameter names and encoding in `api.ts`
+- **Fixed** activity timestamps showing "4h ago" — now shows full date/time format ("Apr 1, 2026, 5:54 PM")
+- **Fixed** `Alert.alert` not showing on web — replaced with `window.alert` for web platform in resolve handler
+
 ## April 1, 2026
 ### Bug Fixes - Ticket Scoping & Team Dashboard Widget
 - Fixed "My Tickets" tab showing ALL system tickets for senior roles (COO, HR, SuperAdmin etc.) — now only shows tickets where user is creator, assigned, pending approver, or approved_by

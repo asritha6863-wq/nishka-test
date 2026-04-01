@@ -270,19 +270,23 @@ export default function TicketDetailPage() {
 
   const handleResolve = async () => {
     if (!resolution.trim()) {
-      Alert.alert('Error', 'Please provide resolution notes');
+      if (Platform.OS === 'web') window.alert('Please provide resolution notes');
+      else Alert.alert('Error', 'Please provide resolution notes');
       return;
     }
     setActionLoading(true);
     try {
       await ticketAPI.resolve(ticket_id!, user!.employee_id, resolution, rootCause);
-      Alert.alert('Success', 'Ticket resolved');
+      if (Platform.OS === 'web') window.alert('Ticket resolved successfully');
+      else Alert.alert('Success', 'Ticket resolved');
       setShowResolveModal(false);
       setResolution('');
       setRootCause('');
       loadTicket();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to resolve ticket');
+      const msg = error.response?.data?.detail || 'Failed to resolve ticket';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Error', msg);
     } finally {
       setActionLoading(false);
     }
@@ -357,13 +361,17 @@ export default function TicketDetailPage() {
 
   const getTimeAgo = (dateStr: string) => {
     const date = new Date(dateStr);
-    const now = new Date();
-    const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
-    
-    if (diff < 60) return 'Just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
+    if (isNaN(date.getTime())) return dateStr;
+    // Always show full date and time
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const month = months[date.getMonth()];
+    const day = date.getDate();
+    const year = date.getFullYear();
+    let hours = date.getHours();
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12 || 12;
+    return `${month} ${day}, ${year}, ${hours}:${minutes} ${ampm}`;
   };
 
   if (authLoading || loading) {

@@ -427,7 +427,7 @@ export const ticketAPI = {
   start: (ticketId: string, engineerId: string) =>
     api.post(`/tickets/${ticketId}/start?started_by=${engineerId}`),
   resolve: (ticketId: string, engineerId: string, resolution: string, rootCause?: string) =>
-    api.post(`/tickets/${ticketId}/resolve?engineer_id=${engineerId}`, { resolution, root_cause: rootCause }),
+    api.post(`/tickets/${ticketId}/resolve?resolved_by=${engineerId}&resolution_notes=${encodeURIComponent(resolution)}&root_cause=${encodeURIComponent(rootCause || '')}`),
   reopen: (ticketId: string, reopenedBy: string, reason: string) =>
     api.post(`/tickets/${ticketId}/reopen?reopened_by=${reopenedBy}`, { reason }),
   
