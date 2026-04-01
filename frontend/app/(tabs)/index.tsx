@@ -443,7 +443,8 @@ export default function Home() {
       'workflows': 'workflows',
       'reports': 'reports',
       'incidents': 'incidents',
-      'branch-performance': 'branch-performance', // Explicit mapping for director module
+      'branch-performance': 'branch-performance',
+      'branches': 'branches',
     };
     
     return PLATFORM_MODULES.filter(m => {

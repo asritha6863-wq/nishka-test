@@ -179,20 +179,21 @@ async def get_all_module_permissions():
     """Get module permissions for all roles (HR/COO/SuperAdmin only)"""
     permissions = await db.module_permissions.find({}).to_list(100)
     
-    # Build result with defaults for any missing roles
+    # Build result: merge defaults with saved (so new keys always appear)
     result = {}
     for role in DEFAULT_MODULE_PERMISSIONS.keys():
-        # Find saved permission for this role
         saved = next((p for p in permissions if p.get("role") == role), None)
+        merged = dict(DEFAULT_MODULE_PERMISSIONS[role])
         if saved:
+            merged.update(saved.get("modules", {}))
             result[role] = {
-                "modules": saved.get("modules", DEFAULT_MODULE_PERMISSIONS[role]),
+                "modules": merged,
                 "updated_by": saved.get("updated_by"),
                 "updated_at": saved.get("updated_at")
             }
         else:
             result[role] = {
-                "modules": DEFAULT_MODULE_PERMISSIONS[role],
+                "modules": merged,
                 "updated_by": None,
                 "updated_at": None
             }
@@ -209,19 +210,21 @@ async def get_role_module_permissions(role: str):
     if role == "superadmin":
         return {"role": role, "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]}
     
+    # Merge defaults with saved so new keys always appear
+    merged = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
     permission = await db.module_permissions.find_one({"role": role})
     if permission:
+        merged.update(permission.get("modules", {}))
         return {
             "role": role,
-            "modules": permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})),
+            "modules": merged,
             "updated_by": permission.get("updated_by"),
             "updated_at": permission.get("updated_at")
         }
     
-    # Return defaults if no custom permission set
     return {
         "role": role,
-        "modules": DEFAULT_MODULE_PERMISSIONS.get(role, {}),
+        "modules": merged,
         "updated_by": None,
         "updated_at": None
     }
@@ -374,12 +377,14 @@ async def get_my_modules(employee_id: str):
             "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]
         }
     
-    # Start with role-based module permissions
+    # Start with defaults, then overlay DB-saved permissions
+    # This ensures newly added permission keys are always present
+    defaults = dict(DEFAULT_MODULE_PERMISSIONS.get(role, DEFAULT_MODULE_PERMISSIONS.get("employee", {})))
     permission = await db.module_permissions.find_one({"role": role})
     if permission:
-        modules = dict(permission.get("modules", DEFAULT_MODULE_PERMISSIONS.get(role, {})))
-    else:
-        modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+        saved = permission.get("modules", {})
+        defaults.update(saved)  # DB overrides defaults, but new keys survive
+    modules = defaults
     
     # NOTE: Module Permissions (saved via admin portal) is the single source of truth
     # for tile visibility. RBAC controls action-level access (view/add/update/delete)

@@ -1,0 +1,93 @@
+{
+  "summary": "Iteration 91: Bug Fixes Verified - Both bugs fixed successfully. 12/12 backend tests passed, frontend verification confirmed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "features_verified": [
+    {
+      "feature": "Bug Fix 1: Module Visibility - Employee 019 branches=false",
+      "status": "FIXED",
+      "details": "GET /api/my-modules/019 correctly returns branches: false. Employee dashboard does NOT show Branch Management tile."
+    },
+    {
+      "feature": "Bug Fix 1: Module Permissions API includes branches key",
+      "status": "FIXED",
+      "details": "GET /api/module-permissions returns branches key for all roles. Employee role has branches: false."
+    },
+    {
+      "feature": "Bug Fix 2: Ticket Start Work with started_by param",
+      "status": "FIXED",
+      "details": "POST /api/tickets/{ticket_id}/start?started_by=019 returns 200 OK. Frontend api.ts line 428 correctly uses started_by param."
+    },
+    {
+      "feature": "Full Ticket Lifecycle",
+      "status": "WORKING",
+      "details": "Create → Approve → Assign → Start → Resolve → Confirm workflow tested successfully"
+    },
+    {
+      "feature": "Superadmin Module Permissions",
+      "status": "WORKING",
+      "details": "Superadmin correctly has all modules including branches=true"
+    },
+    {
+      "feature": "HR Module Permissions",
+      "status": "WORKING",
+      "details": "HR (110) correctly has branches=true"
+    },
+    {
+      "feature": "Employee Login",
+      "status": "WORKING",
+      "details": "Employee 019 can login successfully with password '1'"
+    },
+    {
+      "feature": "Dashboard Module Filtering",
+      "status": "WORKING",
+      "details": "Employee 019 dashboard shows: SOP Platform, Helpdesk, Incentives, Attendance & Leave, Task Management. NO Branch Management visible."
+    }
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_bug_fixes_iteration91.py",
+    "/app/test_reports/pytest/pytest_bug_fixes_iteration91.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_bug_fixes_iteration91.py"
+  ],
+  "success_rate": {
+    "backend": "100% (12/12 tests passed)",
+    "frontend": "100% (all verifications passed)"
+  },
+  "test_credentials": {
+    "superadmin": "employee_id=superadmin, password=1",
+    "employee_019": "employee_id=019, password=1 (SENIOR EXECUTIVE-IT)",
+    "hr_110": "employee_id=110, password=1",
+    "manager_018": "employee_id=018, password=1"
+  },
+  "seed_data_creation": "Test tickets created during lifecycle testing (TKT-2026-00023, TKT-2026-00024)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 91 verified two bug fixes: (1) Employee 019 no longer sees Branch Management module - /api/my-modules/019 returns branches:false, frontend dashboard correctly hides the tile. (2) Ticket Start Work now works - frontend api.ts uses started_by param instead of engineer_id, backend accepts it correctly. All 12 pytest tests passed. Full ticket lifecycle (create→approve→assign→start→resolve→confirm) tested successfully.",
+  "bugs_fixed": [
+    {
+      "bug_id": 1,
+      "description": "Employee 019 could see Branch Management module on dashboard",
+      "root_cause": "Module permissions API was not merging defaults with DB-saved permissions, so new keys like 'branches' were missing",
+      "fix_applied": "Backend permissions.py now merges DEFAULT_MODULE_PERMISSIONS with DB-saved data in get_all_module_permissions, get_role_module_permissions, and get_my_modules endpoints",
+      "verification": "GET /api/my-modules/019 returns branches:false, dashboard screenshot confirms no Branch Management tile"
+    },
+    {
+      "bug_id": 2,
+      "description": "Employee 019 could not click 'Start Work' on assigned tickets - returned 400 error",
+      "root_cause": "Frontend api.ts was sending engineer_id param but backend expected started_by param",
+      "fix_applied": "Frontend api.ts line 428 changed from engineer_id to started_by",
+      "verification": "POST /api/tickets/TKT-2026-00021/start?started_by=019 returns 200 OK, tickets now show IN PROGRESS status"
+    }
+  ]
+}
