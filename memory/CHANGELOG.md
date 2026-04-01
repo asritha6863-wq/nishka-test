@@ -1,6 +1,13 @@
 # Nishka One - Changelog
 
 ## April 1, 2026
+### Bug Fixes - Module Visibility & Ticket Start Work
+- Fixed employee (019) seeing "Branch Management" on dashboard — backend now merges default module permissions with DB-saved data so new keys (like `branches`) are always present
+- Fixed "Start Work" button not working on tickets — frontend was sending `engineer_id` param but backend expected `started_by` (parameter name mismatch in `api.ts`)
+- Added `branches` to frontend `moduleKeyMap` for explicit permission mapping
+- All 3 module permission endpoints (`/my-modules`, `/module-permissions`, `/module-permissions/{role}`) now consistently merge defaults
+
+## April 1, 2026
 ### Team Assignment & Manager Visibility
 - Built "Team Assignment" page in Admin Portal for bulk assigning manager/director/HOD/reviewers to employees
 - Added backend APIs: `bulk-assign`, `clear-assign`, `team-assignments`, `managers-list`

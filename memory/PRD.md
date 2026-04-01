@@ -40,6 +40,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Team Assignment admin page with bulk operations
 - Team Tickets visibility for managers in ticket hub
 - Team ticket counts in tab-counts API for managers
+- **Module visibility fix** — defaults always merged with DB-saved permissions
+- **Ticket Start Work fix** — frontend `started_by` param corrected
 
 ### Pending Tasks
 - P0: Attendance & Leave Management Module
