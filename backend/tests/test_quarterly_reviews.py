@@ -11,7 +11,7 @@ import requests
 import os
 from datetime import datetime
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://nishka-perf-1.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://employee-assess-hub-4.preview.emergentagent.com')
 
 # Test credentials
 HR_CREDENTIALS = {"employee_id": "HR001", "password": "test123"}

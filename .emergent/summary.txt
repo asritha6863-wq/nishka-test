@@ -3,114 +3,160 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + Vanilla JS  admin portal). The frontend is built for both mobile and web, with the web-build being served via the FastAPI backend for production deployment. A newly implemented automated sync mechanism ensures the production database state strictly mirrors the preview database upon deployment.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + Vanilla JS  admin portal). It has a mandatory DB auto-sync mechanism where the production DB mirrors the preview DB based on a JSON export created during the build. The agent recently completed four major fixes: Profile approval iframe block, Ticket creation messages for Head Office, Ticket timezone standardisation, and migrating Ticket Categories from hardcoded arrays to a MongoDB collection with an Admin UI.
 
 **Last working item**: 
-    - Last item agent was working: Fixing Ticket Routing Assignments and Helpdesk Dashboard Visibility. The user reported that IT tickets were routing to the wrong employee (old database config) and that the correctly assigned employee could not see the tickets in their dashboard. The agent updated the outdated DB routing config, modified RBAC permissions to grant  access, and updated backend queries to fetch tickets *assigned* to the user (not just created by them).
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y
-    - Which testing method agent to use?: NA (Feature tested via bash DB queries and screenshot tool; waiting for user confirmation).
+    - Last item agent was working: Investigating role-based visibility bugs. Specifically, Manager 018 (Yakoob) is seeing tasks of others and cannot see his own team's tasks or employees. Also investigating a major regression where all Expo UI icons are rendering as squares in the web preview. The agent was examining  and  queries when context ended.
+    - Status: IN PROGRESS
+    - Agent Testing Done: N
+    - Which testing method agent to use? Both (Backend testing agent for visibility logic / Screenshot tool for frontend icon rendering).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None active. The agent is awaiting user verification on the ticket routing and visibility fixes.
+  Issue 1: Team & Task Visibility Logic Broken for Managers (P0)
+  Issue 2: All Icons Rendering as Squares in Expo Web Preview (P0)
+
+  Issues Detail:
+  - Issue 1: Team & Task Visibility Logic Broken for Managers
+     - Attempted fixes: Ran a python script to verify DB state for  (Yakoob) and confirmed he is a manager for the 'Mussafah' branch. Identified endpoints handling logic (, , ). 
+     - Next debug checklist: 
+       * Backend files to check:  (check hierarchy/branch matching in ) and  (check filtering in ).
+       * Frontend files to check:  and  (if present) to ensure they pass correct IDs.
+     - Why fix this issue and what will be achieved with the fix? Managers must only see their team members and their team's tasks for data privacy and operational focus.
+     - Status: IN PROGRESS
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? Both
+     - Blocked on other issue: None
+     
+  - Issue 2: All Icons Rendering as Squares in Expo Web Preview
+     - Attempted fixes: None yet (just reported by user).
+     - Next debug checklist: 
+       * Files to check: === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync ---, , .
+       * Verify if  fonts (.ttf) are correctly extracted to  by  and served correctly by the static mount in . 
+       * Look at recent  changes made to see if dev mode hot-reloading font serving got broken.
+     - Why fix this issue and what will be achieved with the fix? App UI is broken and unusable without visual indicators.
+     - Status: NOT STARTED
+     - Is recurring issue? Y (happened in previous forks)
+     - Should Test frontend/backend/both after fix? Frontend (Screenshot Tool)
+     - Blocked on other issue: None
 
 **In progress Task List**: 
-None active.
+None. (Agent was strictly dealing with P0 bugs reported by user).
 
 **Upcoming and Future Tasks**
   - 🔴 P0: Attendance & Leave Management Module (Track check-in/out, leave requests, approvals).
   - 🔴 P1: Incentive Auto-Calculator UI (Frontend page for branch directors/managers to simulate incentives by entering sales numbers).
   - 🟡 P2: AI SOP Generator in Admin Portal.
-  - 🟡 P2: Task Management Module (Assign, track, and manage tasks).
   - 🟡 P2: Email & WhatsApp Notifications.
   - 🟢 P3: Custom Workflow Builder.
   - 🟢 P3: Reports & Analytics Dashboard.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
-  - 🟢 P3: Fix UAE Timezone Display.
   - ⚪ P4: Refactoring  (Split the massive 5,300+ line monolith into modular files).
   - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module.
 
 **Completed work in this session**
-- Fixed Production Icons: Updated  to extract fonts from  into a dedicated  tracking folder, injected a JS font preloader into , and updated  to serve the font static directory. (DONE)
-- Implemented Production DB Auto-Sync: Updated  to export the preview DB state to  before building, and updated  to automatically upsert this JSON data on application startup. (DONE)
-- Fixed Ticket Routing Configuration: Corrected outdated routing assignments in the database. (DONE)
-- Fixed My Tickets Tab Visibility & Logic: Updated  to include  for necessary roles, and updated backend queries to ensure users see tickets assigned to them, not just tickets they created. (DONE)
+- Profile Approval Fix: Replaced  with inline React UI to bypass iframe restrictions. (DONE)
+- Ticket Creation Flow: Hidden Store Director approval warning for Head Office employees. (DONE)
+- Ticket Timezone: Standardised UTC via  and changed Store label to Location for HO tickets. (DONE)
+- DB-backed Ticket Categories: Migrated  from hardcoded dict to  DB collection. Added Admin UI in  to manage them and included it in the auto-sync export array. (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-None.
+None. (The newly mentioned visibility bugs and square icons are captured in the active issue list).
 
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking.
   - Recurrence count: 10+
   - Status: RESOLVED (Mitigated by running expo: ERROR (not running)
 expo: started when making frontend routing changes).
-  - Issue recurrence in previous fork: Production vs Preview Data Sync confusion.
-  - Recurrence count: 2
-  - Status: RESOLVED (Implemented auto-sync mechanism via JSON export/import on build).
+  - Issue recurrence in previous fork: Expo Vector Icons rendering as squares on the web.
+  - Recurrence count: 3
+  - Status: NOT STARTED (Just re-reported by user. Investigate font extraction).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **DB Auto-Sync Mechanism**: The user explicitly demanded that the production deployment exactly mirrors the preview database.  runs a script to export core collections from  into . Upon startup,  reads this file and performs bulk upserts to synchronize the deployment database.
-- **Expo Web Fonts**: Expo vector icons require explicit font loading on the web.  moves  files to a tracked  directory and injects a JS preloader into  to prevent production icon breakage.
+- **DB Auto-Sync Mechanism**:  exports core DB collections to . Upon startup,  performs bulk upserts to synchronize the live DB. **CRITICAL:** If you add new DB schemas, you must add them to the export list in .
+- **Expo Web Fonts**: Expo vector icons require explicit font loading on the web. A custom script in  attempts to copy  files to a tracked  directory. 
 
 **key DB schema**
-  - : Stores detailed permission matrices for each role (e.g., requiring  to view specific tabs).
-  - : Stores auto-assignment mappings per category (e.g., ).
+  - : Stores employee details, including ,  (manager, employee, etc.), and .
+  - : Stores tasks created by/for users.
+  - : Stores dynamic categories for ticketing.
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
+- : Contains team fetching logic (, ).
+- : Contains .
+- : The mobile/web frontend view for the manager's team.
 - === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync ---: Heavily modified to handle font extraction, HTML preloader injection, and DB JSON exporting.
-- : Added static mounting for  and a startup event to execute the DB sync from JSON.
-- : Updated  and  to include tickets where  equals the user ID.
-- : The active source of truth for keeping production data synced with the preview environment.
+--- Exporting database for production sync ---: Modified this session to include  in the JSON DB export.
+- : Modified this session to add the Ticket Categories Management screen.
 
 **Areas that need refactoring**: 
 - : 5,300+ line monolith file.
 
 **key api endpoints**
-- : Returns tickets created by OR assigned to the user.
+- 
+- 
 
 **Critical Info for New Agent** 
-- **Database Syncing Strictness**: Because of the newly implemented auto-sync, if you make manual database changes (e.g., adding a new module permission, changing a master setting) in the preview environment, you **MUST** run === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- (or manually trigger the export logic) to update . If you fail to do this before the user uses Save to Github, their production environment will overwrite your changes with the stale JSON file on startup.
-- **Frontend Changes**: Whenever you modify the Expo frontend code, you must execute === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- to regenerate the  directory so production users will see the changes.
+- **Database Syncing Strictness**: Because of the auto-sync, if you make manual database changes (e.g., adding a new module permission, schema) in the preview environment, you **MUST** run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- to update . If you fail to do this before the user uses Save to Github, their production environment will overwrite your changes.
+- **Icon Bug**: The user has reported that all icons are squares. This points to a broken font configuration in Expo Web. Check === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- font extraction rules.
+- **Frontend Changes**: Whenever you modify the Expo frontend code, execute === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- to regenerate the web-build folder.
 
 **documents and test reports created in this job** 
-None newly created in this session.
+  - /app/test_reports/iteration_89.json
+  - /app/memory/PRD.md
+  - /app/memory/CHANGELOG.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User complained that production had broken icons and mismatched data (employees, branches) compared to preview.
-- Agent fixed the icons via build script adjustments.
-- User requested that the preview database and live database always be exactly the same.
-- Agent implemented an automated JSON export/import sync mechanism tied to the build/startup process.
-- User complained that ticket routing was assigning tickets to the wrong person (AJNAS) and the assigned IT person couldn't see the dashboard.
-- Agent fixed outdated routing data in the DB, fixed RBAC missing sub-permissions, and updated the backend query logic. Sent a screenshot of the working dashboard and is waiting for the user's confirmation.
+- User: Requested plan confirmation via ask human tool.
+- Agent: Gathered context, verified state, shared plan.
+- User: Complained about Profile Approval iframe bugs, Store Director ticket warning text showing for Head Office, Ticket timezones, and asked for backend DB settings for Ticket Categories. (Upload 5 images).
+- Agent: Addressed all 4 issues parallelly. Tested with testing subagent (all passed). Called finish tool.
+- User: what happened (Agent hit a bash execution error while testing).
+- User: erreor whyy (Agent hit another error).
+- User: (PENDING) why 018 seeing the task of others... manager yakkob is not seen his employees... some major bugs in emergent app preview , all icons are sqaures Uploaded 3 images.
 
 **Project Health Check:**
-- Broken: None
+- Broken: Team and Task visibility logic for Managers (showing incorrect data), Expo Vector Icons rendering as squares.
 - Mocked: None
 
 **3rd Party Integrations** 
-  • OpenAI GPT-4o — requires User API Key
+	• OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Fixes pertained to specific data states, build scripts, and granular RBAC, which were self-tested via bash and UI screenshots).
+  - Testing agent used after significant changes: YES (Tested the previous 4 bugs successfully via ).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None
-  - Known regressions: None
+  - Test files created: 
+  - Known regressions: Expo Vector Icons broken (squares) on the web.
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
-- Chairman:  / 
+- Manager (Mussafah Branch):  /  *(Use this account to replicate and test the pending team/task visibility issue!)*
 - HR:  / 
-- Standard Employee (IT):  / 
 
 **What agent forgot to execute**
-- Agent has not yet used the  tool to update  and  regarding the DB auto-sync feature and ticket fixes, as they are currently waiting on human confirmation via . Ensure this is updated upon the next task completion.</analysis>
+- The agent was successfully analyzing the user's newest reported issues when the context window maxed out. Proceed directly to resolving Issue 1 and Issue 2.
+
+**Debugging checklist for current issue**
+    Issue: Team and Task Visibility Broken + Icons Broken
+    
+    Backend files to check: 
+    -  (lines ~1112-1230: check  and )
+    -  (lines ~190-260: check  DB filters)
+    
+    Frontend files to check: 
+    -  (check what API calls it makes for managers)
+    - === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- and  (to diagnose why  .ttf fonts are failing to load causing square icons)
+    
+    Database to check:
+    - User 018 ( collection) to verify , , and  assignments align with your query logic.</analysis>
