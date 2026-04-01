@@ -3,7 +3,7 @@ Nishka One - Performance Management System
 Main application entry point.
 All routes are organized in /app/backend/routes/
 """
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -198,6 +198,17 @@ if os.path.exists(WEB_BUILD_DIR) and os.path.isdir(_expo_dir):
     if os.path.isdir(_fonts_dir):
         app.mount("/fonts", StaticFiles(directory=_fonts_dir), name="web-fonts")
         logger.info(f"Serving icon fonts from {_fonts_dir}")
+
+# Serve portal static JS files via explicit routes (not mount)
+_portal_js_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "js")
+
+@app.get("/api/portal-assets/{filename}", include_in_schema=False)
+async def serve_portal_js(filename: str):
+    """Serve portal JS module files"""
+    file_path = os.path.join(_portal_js_dir, filename)
+    if os.path.exists(file_path) and filename.endswith('.js'):
+        return FileResponse(file_path, media_type="application/javascript")
+    raise HTTPException(status_code=404, detail="File not found")
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon():

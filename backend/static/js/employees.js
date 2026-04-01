@@ -1,0 +1,882 @@
+async function renderUsers(c) {
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
+  try {
+    const [usersRes, branchRes, deptRes, mastersRes] = await Promise.all([fetch(API+'/users'), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters')]);
+    const users = await usersRes.json();
+    const branches = await branchRes.json();
+    const depts = await deptRes.json();
+    const mastersData = await mastersRes.json();
+    window._portalBranches = branches;
+    window._portalDepts = depts;
+    window._portalUsers = users;
+    window._portalMasters = mastersData;
+    const roleColors = {superadmin:'#7C3AED',hr:'#EC4899',coo:'#F59E0B',chairman:'#6366F1',director:'#3B82F6',hod:'#06B6D4',manager:'#10B981',employee:'#6B7280'};
+    
+    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+    html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
+    html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
+    html += '<button class="btn btn-success" onclick="downloadEmployeeExcel()" style="font-size:12px">Export Excel</button>';
+    if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
+    html += '</div></div>';
+    
+    html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
+    users.forEach((u,i) => {
+      const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
+      const color = roleColors[u.role]||'#999';
+      const isActive = u.is_active !== false;
+      const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
+      html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
+      if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
+      html += '</td>';
+      html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
+      html += '<td>'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+'</td>';
+      html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
+      if(currentUser.is_admin) {
+        html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
+        html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#8B5CF6;color:#fff" onclick="resetPasswordPrompt(\''+u.employee_id+'\')">Reset Pwd</button> ';
+      }
+      if(currentUser.is_admin) {
+        if(isActive) {
+          html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';
+        } else {
+          html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" onclick="toggleEmployee(\''+u.employee_id+'\',true)">Enable</button>';
+        }
+      }
+      if(currentUser.employee_id === 'superadmin') {
+        const adminBtnStyle = u.is_admin ? 'background:#C04365;color:#fff' : 'background:#E5E7EB;color:#666';
+        html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+adminBtnStyle+'" onclick="toggleAdminAccess(\''+u.employee_id+'\','+(!u.is_admin)+')" title="'+(u.is_admin?'Revoke':'Grant')+' Admin Access">'+(u.is_admin?'Admin ON':'Admin OFF')+'</button>';
+      }
+      html += '</td></tr>';
+    });
+    html += '</table></div></div>';
+    html += '<div id="employee-modal-area"></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+}
+
+function filterUsers() {
+  const q = document.getElementById('user-search').value.toLowerCase();
+  document.querySelectorAll('.user-row').forEach(r => { r.style.display = r.dataset.search.includes(q) ? '' : 'none'; });
+}
+
+async function viewEmployee(eid) {
+  try {
+    const res = await fetch(API+'/users/'+eid);
+    const u = await res.json();
+    const branches = window._portalBranches || [];
+    const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
+    const isActive = u.is_active !== false;
+    const roleColors = {superadmin:'#7C3AED',hr:'#EC4899',coo:'#F59E0B',chairman:'#6366F1',director:'#3B82F6',hod:'#06B6D4',manager:'#10B981',employee:'#6B7280'};
+    const color = roleColors[u.role]||'#6B7280';
+
+    let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
+    html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:0;overflow:hidden">';
+
+    // Profile Header
+    html += '<div style="background:linear-gradient(135deg,#C04365,#8B1A3A);padding:28px 32px;color:#fff">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:flex-start">';
+    html += '<div><div style="display:flex;align-items:center;gap:14px">';
+    html += '<div style="width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#fff">'+(u.name?u.name.charAt(0).toUpperCase():'?')+'</div>';
+    html += '<div><h2 style="margin:0;font-size:22px;font-weight:700">'+u.name+'</h2>';
+    html += '<div style="margin-top:4px;opacity:0.9;font-size:13px">'+u.employee_id+'</div></div></div>';
+    html += '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">';
+    html += '<span style="background:rgba(255,255,255,0.2);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">'+u.role.toUpperCase()+'</span>';
+    if(u.designation) html += '<span style="background:rgba(255,255,255,0.15);padding:4px 12px;border-radius:20px;font-size:12px">'+u.designation+'</span>';
+    html += '<span style="background:'+(isActive?'rgba(16,185,129,0.3)':'rgba(239,68,68,0.3)')+';padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">'+(isActive?'Active':'Disabled')+'</span>';
+    html += '</div></div>';
+    html += '<div style="display:flex;gap:8px"><button class="btn" style="background:rgba(255,255,255,0.2);color:#fff;border:none;padding:6px 14px;font-size:12px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button>';
+    html += '<button style="background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:0 4px" onclick="closeEmployeeModal()">&times;</button></div>';
+    html += '</div></div>';
+
+    // Body content
+    html += '<div style="padding:24px 32px">';
+
+    // Section helper
+    function section(title, rows) {
+      let s = '<div style="margin-bottom:24px"><h4 style="color:#C04365;margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:0.5px;border-bottom:2px solid #F8E8EC;padding-bottom:6px">'+title+'</h4>';
+      s += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">';
+      rows.forEach(function(r){
+        s += '<div style="padding:8px 0"><div style="font-size:11px;color:#999;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:2px">'+r[0]+'</div><div style="font-size:14px;color:#1F2937;font-weight:500">'+(r[1]||'<span style=color:#CCC>—</span>')+'</div></div>';
+      });
+      s += '</div></div>';
+      return s;
+    }
+
+    // Contact
+    html += section('Contact Information', [
+      ['Email', u.email||u.work_email],
+      ['Personal Email', u.personal_email],
+      ['Mobile', u.mobile_number],
+    ]);
+
+    // Employment
+    html += section('Employment Details', [
+      ['Department', u.department],
+      ['Section', u.section],
+      ['Division', u.division],
+      ['Branch', brName],
+      ['Grade', u.grade],
+      ['Designation', u.designation],
+      ['Role', u.role ? u.role.charAt(0).toUpperCase()+u.role.slice(1) : null],
+      ['Date of Joining', fmtDate(u.date_of_joining)],
+      ['Employment Category', u.employment_category],
+      ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
+      ['Years of Service', u.years_of_service],
+      ['Payroll Group', u.payroll_group],
+    ]);
+
+    // Reporting Hierarchy
+    html += section('Reporting Hierarchy', [
+      ['Manager', u.manager_id],
+      ['Director', u.director_id],
+      ['HOD', u.hod_id],
+      ['Reviewer 1', u.reviewer_1],
+      ['Reviewer 2', u.reviewer_2],
+      ['Reviewer 3', u.reviewer_3],
+    ]);
+
+    // Personal Details
+    html += section('Personal Details', [
+      ['Date of Birth', fmtDate(u.date_of_birth)],
+      ['Gender', u.gender],
+      ['Age', u.age],
+      ['Nationality', u.nationality],
+      ['Country', u.country],
+      ['Mother Tongue', u.mother_tongue],
+      ['Blood Group', u.blood_group],
+      ['Religion', u.religion],
+      ['Marital Status', u.marital_status],
+      ['Alternate Phone', u.alternate_phone],
+    ]);
+    
+    // UAE Address
+    const _uaeA = u.uae_address || {};
+    if(Object.keys(_uaeA).length > 0) {
+      html += section('UAE Address', [
+        ['House/Flat No', _uaeA.house_no],
+        ['Building', _uaeA.building],
+        ['Street', _uaeA.street],
+        ['Area/Locality', _uaeA.area],
+        ['Emirate', _uaeA.emirate],
+        ['Postal Code', _uaeA.postal_code],
+        ['Landmark', _uaeA.landmark],
+      ]);
+    }
+    
+    // Home Country Address
+    const _homeA = u.home_address || {};
+    if(Object.keys(_homeA).length > 0) {
+      html += section('Home Country Address', [
+        ['Address Line 1', _homeA.address_line1],
+        ['Address Line 2', _homeA.address_line2],
+        ['City', _homeA.city],
+        ['State/Province', _homeA.state],
+        ['Country', _homeA.country],
+        ['Postal Code', _homeA.postal_code],
+      ]);
+    }
+
+    // Identity Documents
+    html += section('Identity Documents (UAE)', [
+      ['Passport Number', u.passport_number],
+      ['Passport Issue Date', fmtDate(u.passport_issue_date)],
+      ['Passport Expiry', fmtDate(u.passport_expiry)],
+      ['Emirates ID', u.emirates_id],
+      ['Emirates ID Issue Date', fmtDate(u.emirates_id_issue_date)],
+      ['Emirates ID Expiry', fmtDate(u.emirates_id_expiry)],
+      ['Visa Type', u.visa_type],
+      ['Visa Company', u.visa_company],
+      ['Visa Number', u.visa_number],
+      ['Visa Issue Date', fmtDate(u.visa_issue_date)],
+      ['Visa Expiry', fmtDate(u.visa_expiry)],
+    ]);
+
+    // Labour Card
+    html += section('Labour Card Details', [
+      ['Labour ID', u.labour_id],
+      ['Labour Card Issue Date', fmtDate(u.labour_card_issue)],
+      ['Labour Card Expiry Date', fmtDate(u.labour_card_expiry)],
+      ['MOL Number', u.mol_number],
+    ]);
+
+    // Salary
+    html += section('Salary & Compensation', [
+      ['Salary Structure', u.salary_structure],
+      ['Basic Salary', u.basic_salary ? 'AED '+Number(u.basic_salary).toLocaleString() : null],
+      ['Housing Allowance (HRA)', u.housing_allowance ? 'AED '+Number(u.housing_allowance).toLocaleString() : null],
+      ['Transport Allowance', u.transport_allowance ? 'AED '+Number(u.transport_allowance).toLocaleString() : null],
+      ['Other Allowance', u.other_allowance ? 'AED '+Number(u.other_allowance).toLocaleString() : null],
+      ['Gross Pay', u.gross_pay ? 'AED '+Number(u.gross_pay).toLocaleString() : null],
+      ['Monthly CTC', u.monthly_ctc ? 'AED '+Number(u.monthly_ctc).toLocaleString() : null],
+      ['Yearly CTC', u.yearly_ctc ? 'AED '+Number(u.yearly_ctc).toLocaleString() : null],
+      ['Food Allowance', u.food_allowance ? 'AED '+Number(u.food_allowance).toLocaleString() : null],
+      ['Phone Allowance', u.phone_allowance ? 'AED '+Number(u.phone_allowance).toLocaleString() : null],
+      ['Payment Mode', u.payment_mode ? u.payment_mode.replace(/_/g,' ') : null],
+    ]);
+
+    // Bank
+    html += section('Bank Details', [
+      ['Bank Name', u.bank_name],
+      ['Account Number', u.bank_account_number],
+      ['IBAN', u.iban],
+      ['Bank Branch', u.bank_branch],
+      ['SWIFT Code', u.swift_code],
+      ['WPS Person ID', u.wps_person_id],
+    ]);
+    
+    // Insurance
+    html += section('Insurance', [
+      ['Medical Insurance No.', u.medical_insurance_number],
+      ['Insurance Provider', u.insurance_provider],
+      ['Insurance Card Expiry', fmtDate(u.insurance_card_expiry)],
+      ['Coverage Type', u.coverage_type],
+    ]);
+    
+    // Company Assets
+    html += section('Company Assets', [
+      ['Laptop Serial No.', u.company_laptop],
+      ['Phone IMEI', u.company_phone],
+      ['Locker Number', u.locker_number],
+      ['Uniform Size', u.uniform_size],
+      ['Access Card No.', u.access_card_number],
+    ]);
+
+    // Emergency Contact
+    html += section('Emergency Contact', [
+      ['Name', u.emergency_contact_name],
+      ['Relationship', u.emergency_contact_relationship],
+      ['Phone', u.emergency_contact_phone],
+    ]);
+
+    // Account Info
+    html += section('Account Information', [
+      ['Created At', u.created_at ? new Date(u.created_at).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : null],
+      ['Last Login', u.last_login ? new Date(u.last_login).toLocaleString('en-GB') : null],
+      ['Password Changed', u.password_changed_at ? new Date(u.password_changed_at).toLocaleString('en-GB') : 'Never'],
+    ]);
+
+    html += '</div></div></div>';
+    document.getElementById('employee-modal-area').innerHTML = html;
+  } catch(e) { alert('Error loading profile: '+e.message); }
+}
+
+function showCreateEmployeeForm() {
+  const branches = window._portalBranches || [];
+  const depts = window._portalDepts || [];
+  const users = window._portalUsers || [];
+  const roles = ['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin'];
+  // Load masters for designation dropdown
+  const mastersData = window._portalMasters || {};
+  const designations = (mastersData.designation||[]).map(i=>i.value);
+  const nationalities = (mastersData.nationality||[]).map(i=>i.value);
+  const empTypes = (mastersData.employment_type||[]).map(i=>i.value);
+  const grades = (mastersData.grade||[]).map(i=>i.value);
+  const sections = (mastersData.section||[]).map(i=>i.value);
+  const religions = (mastersData.religion||[]).map(i=>i.value);
+  const motherTongues = (mastersData.mother_tongue||[]).map(i=>i.value);
+  const bloodGroups = (mastersData.blood_group||[]).map(i=>i.value);
+  const paymentModes = (mastersData.payment_mode||[]).map(i=>i.value);
+  const masterRoles = (mastersData.role||[]).map(i=>i.value);
+  
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px">';
+  html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0">Create New Employee</h3><button onclick="closeEmployeeModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
+  
+  // Personal Info
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Personal Information</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Employee ID * (3-4 digits)</label><input id="emp-employee_id" required pattern="\\d{3,4}" maxlength="4" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" placeholder="e.g. 065"></div><div class="form-group"><label>Password *</label><input id="emp-password" type="password" value="test123"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="emp-first_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="emp-middle_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="emp-last_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Work Email *</label><input id="emp-work_email" type="email"></div><div class="form-group"><label>Personal Email</label><input id="emp-personal_email"></div></div>';
+  const _ccListAdd = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
+  const _natListAdd = nationalities.length > 0 ? nationalities : ['Afghan','Albanian','Algerian','American','Argentinian','Australian','Bahraini','Bangladeshi','Belgian','Brazilian','British','Canadian','Chinese','Colombian','Dutch','Egyptian','Emirati','Ethiopian','Filipino','French','German','Ghanaian','Greek','Indian','Indonesian','Iranian','Iraqi','Irish','Italian','Japanese','Jordanian','Kenyan','Korean','Kuwaiti','Lebanese','Malaysian','Mexican','Moroccan','Nepalese','New Zealander','Nigerian','Norwegian','Omani','Pakistani','Palestinian','Peruvian','Polish','Portuguese','Qatari','Romanian','Russian','Saudi','Singaporean','Somali','South African','Spanish','Sri Lankan','Sudanese','Swedish','Swiss','Syrian','Thai','Tunisian','Turkish','Ugandan','Ukrainian','Vietnamese','Yemeni','Zimbabwean'];
+  const _relListAdd = ['Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say'];
+  const _langListAdd = ['Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi','Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese','Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other'];
+  html += '<div class="form-row"><div class="form-group"><label>Mobile *</label><div style="display:flex;gap:4px"><select id="emp-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-mobile_number" placeholder="Phone digits" style="flex:1"></div></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label><input id="emp-date_of_birth" type="date"></div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option><option>Male</option><option>Female</option><option>Other</option></select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="emp-personal_email" type="email" placeholder="name@personal.com"></div><div class="form-group"><label>Alternate Phone</label><input id="emp-alternate_phone" placeholder="Alternate phone number"></div><div class="form-group"><label>Marital Status</label><select id="emp-marital_status"><option value="">--</option><option>SINGLE</option><option>MARRIED</option><option>DIVORCED</option><option>WIDOWED</option></select></div></div>';
+  
+  // UAE Address
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">UAE Address</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>House/Flat No</label><input id="emp-uae_house_no"></div><div class="form-group"><label>Building Name</label><input id="emp-uae_building"></div><div class="form-group"><label>Street</label><input id="emp-uae_street"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Area/Locality</label><input id="emp-uae_area"></div><div class="form-group"><label>Emirate</label><select id="emp-uae_emirate"><option value="">--</option><option>ABU DHABI</option><option>DUBAI</option><option>SHARJAH</option><option>AJMAN</option><option>UMM AL QUWAIN</option><option>RAS AL KHAIMAH</option><option>FUJAIRAH</option></select></div><div class="form-group"><label>Postal Code</label><input id="emp-uae_postal_code"></div></div>';
+  // Home Country Address
+  const _createCountries = (mastersData.country||[]).map(i=>i.value);
+  const _createStateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Home Country Address</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Address Line 1</label><input id="emp-home_line1"></div><div class="form-group"><label>Address Line 2</label><input id="emp-home_line2"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country</label><select id="emp-home_country" onchange="updateCreateStateDropdown()"><option value="">--</option>'+_createCountries.map(c=>'<option value="'+c+'">'+c+'</option>').join('')+'</select></div><div class="form-group"><label>State/Province/Emirate</label><select id="emp-home_state"><option value="">--</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>City</label><input id="emp-home_city"></div><div class="form-group"><label>Postal Code</label><input id="emp-home_postal_code"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="emp-religion"><option value="">--</option>'+(religions.length>0?religions:_relListAdd).map(r=>'<option value="'+r+'">'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="emp-mother_tongue"><option value="">--</option>'+(motherTongues.length>0?motherTongues:_langListAdd).map(l=>'<option value="'+l+'">'+l+'</option>').join('')+'</select></div><div class="form-group"><label>Blood Group</label><select id="emp-blood_group"><option value="">--</option>'+(bloodGroups.length>0?bloodGroups:['A+','A-','B+','B-','AB+','AB-','O+','O-']).map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div></div>';
+  
+  // Employment Info
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Employment Information</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Role *</label><select id="emp-role">'+(masterRoles.length>0?masterRoles:roles).map(r=>'<option value="'+r+'">'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Designation</label><select id="emp-designation"><option value="">-- Select --</option>'+designations.map(d=>'<option value="'+d+'">'+d+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Date of Joining</label><input id="emp-date_of_joining" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="emp-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'">'+b.name+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Department</label><select id="emp-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'">'+d.name+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type"><option value="">--</option>'+(empTypes.length>0?empTypes:['FULL-TIME','PART-TIME','CONTRACT','TEMPORARY','INTERN']).map(t=>'<option value="'+t+'">'+t+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="emp-grade"><option value="">--</option>'+grades.map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Section</label><select id="emp-section"><option value="">--</option>'+sections.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Payment Mode</label><select id="emp-payment_mode"><option value="">--</option>'+(paymentModes.length>0?paymentModes:['BANK TRANSFER','WPS','CASH']).map(p=>'<option value="'+p+'">'+p+'</option>').join('')+'</select></div></div>';
+  
+  // Hierarchy
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Reporting Hierarchy</h4>';
+  const mgrOpts = '<option value="">--</option>'+users.filter(u=>['manager','director','hod','coo','chairman','superadmin'].includes(u.role)).map(u=>'<option value="'+u.employee_id+'">'+u.name+' ('+u.employee_id+')</option>').join('');
+  html += '<div class="form-row"><div class="form-group"><label>Manager</label><select id="emp-manager_id">'+mgrOpts+'</select></div>';
+  html += '<div class="form-group"><label>Director</label><select id="emp-director_id">'+mgrOpts+'</select></div>';
+  html += '<div class="form-group"><label>HOD</label><select id="emp-hod_id">'+mgrOpts+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Reviewer 1</label><select id="emp-reviewer_1">'+mgrOpts+'</select></div>';
+  html += '<div class="form-group"><label>Reviewer 2</label><select id="emp-reviewer_2">'+mgrOpts+'</select></div>';
+  html += '<div class="form-group"><label>Reviewer 3</label><select id="emp-reviewer_3">'+mgrOpts+'</select></div></div>';
+  
+  // Identity Documents (UAE)
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Identity Documents (UAE)</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="emp-passport_number"></div><div class="form-group"><label>Passport Issue Date</label><input id="emp-passport_issue_date" type="date"></div><div class="form-group"><label>Passport Expiry</label><input id="emp-passport_expiry" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirates ID</label><input id="emp-emirates_id"></div><div class="form-group"><label>Emirates ID Issue Date</label><input id="emp-emirates_id_issue_date" type="date"></div><div class="form-group"><label>Emirates ID Expiry</label><input id="emp-emirates_id_expiry" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Issue Date</label><input id="emp-visa_issue_date" type="date"></div><div class="form-group"><label>Visa Expiry</label><input id="emp-visa_expiry" type="date"></div></div>';
+  
+  // Salary
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Salary & Compensation</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input id="emp-basic_salary" type="number"></div><div class="form-group"><label>Housing Allowance</label><input id="emp-housing_allowance" type="number"></div><div class="form-group"><label>Transport Allowance</label><input id="emp-transport_allowance" type="number"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Food Allowance</label><input id="emp-food_allowance" type="number"></div><div class="form-group"><label>Phone Allowance</label><input id="emp-phone_allowance" type="number"></div><div class="form-group"></div></div>';
+  
+  // Bank
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Bank Details</h4>';
+  const _createBanks = (mastersData.bank||[]).map(i=>i.value);
+  html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><select id="emp-bank_name"><option value="">--</option>'+_createBanks.map(b=>'<option value="'+b+'">'+b+'</option>').join('')+'</select></div><div class="form-group"><label>Account Number</label><input id="emp-bank_account_number"></div><div class="form-group"><label>IBAN</label><input id="emp-iban"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Bank Branch</label><input id="emp-bank_branch"></div><div class="form-group"><label>SWIFT Code</label><input id="emp-swift_code"></div><div class="form-group"><label>WPS Person ID</label><input id="emp-wps_person_id"></div></div>';
+  
+  // Insurance
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Insurance</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Medical Insurance No.</label><input id="emp-medical_insurance_number"></div><div class="form-group"><label>Insurance Provider</label><input id="emp-insurance_provider"></div><div class="form-group"><label>Insurance Card Expiry</label><input type="date" id="emp-insurance_card_expiry"></div></div>';
+  
+  // Company Assets
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Company Assets</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Laptop Serial No.</label><input id="emp-company_laptop"></div><div class="form-group"><label>Phone IMEI</label><input id="emp-company_phone"></div><div class="form-group"><label>Locker Number</label><input id="emp-locker_number"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Uniform Size</label><select id="emp-uniform_size"><option value="">--</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option><option>XXXL</option></select></div><div class="form-group"><label>Access Card No.</label><input id="emp-access_card_number"></div><div class="form-group"></div></div>';
+  
+  // Emergency Contact
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Emergency Contact</h4>';
+  // Emergency Contact
+  const _createRelationships = (mastersData.relationship||[]).map(i=>i.value);
+  const _createCountryCodes = [{c:'UAE',code:'+971'},{c:'INDIA',code:'+91'},{c:'PAKISTAN',code:'+92'},{c:'BANGLADESH',code:'+880'},{c:'NEPAL',code:'+977'},{c:'SRI LANKA',code:'+94'},{c:'PHILIPPINES',code:'+63'},{c:'EGYPT',code:'+20'},{c:'JORDAN',code:'+962'},{c:'LEBANON',code:'+961'},{c:'SAUDI ARABIA',code:'+966'},{c:'QATAR',code:'+974'},{c:'OMAN',code:'+968'},{c:'BAHRAIN',code:'+973'},{c:'KUWAIT',code:'+965'}];
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Emergency Contact</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Contact Name</label><input id="emp-emergency_contact_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()" placeholder="Letters only"></div><div class="form-group"><label>Relationship</label><select id="emp-emergency_contact_relationship"><option value="">--</option>'+_createRelationships.map(r=>'<option value="'+r+'">'+r+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country Code</label><select id="emp-emergency_country_code" onchange="validateCreateEmergencyPhone()">'+_createCountryCodes.map(c=>'<option value="'+c.code+'"'+(c.code==='+971'?' selected':'')+'>'+c.code+' ('+c.c+')</option>').join('')+'</select></div><div class="form-group"><label>Phone Number</label><input id="emp-emergency_contact_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateCreateEmergencyPhone()" placeholder="Digits only"></div></div>';
+  html += '<div id="create-emergency-phone-hint" style="font-size:11px;color:#888;margin:-8px 0 8px 0">+971 requires 9 digits</div>';
+  
+  // Document Uploads
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Document Uploads</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Copy</label><input type="file" id="emp-file-passport" accept="image/*,.pdf" onchange="handleDocUpload(this,\'passport_copy\')"></div>';
+  html += '<div class="form-group"><label>Emirates ID Copy</label><input type="file" id="emp-file-eid" accept="image/*,.pdf" onchange="handleDocUpload(this,\'emirates_id_copy\')"></div>';
+  html += '<div class="form-group"><label>Visa Copy</label><input type="file" id="emp-file-visa" accept="image/*,.pdf" onchange="handleDocUpload(this,\'visa_copy\')"></div></div>';
+  
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid #F0D4DB">';
+  html += '<button class="btn btn-outline" onclick="closeEmployeeModal()">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitCreateEmployee()">Create Employee</button></div>';
+  html += '</div></div>';
+  document.getElementById('employee-modal-area').innerHTML = html;
+}
+
+window._docUploads = {};
+function handleDocUpload(input, field) {
+  const file = input.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(e) { window._docUploads[field] = e.target.result; };
+  reader.readAsDataURL(file);
+}
+
+async function submitCreateEmployee() {
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const body = {};
+  fields.forEach(f => {
+    const el = document.getElementById('emp-'+f);
+    if(el && el.value) {
+      let val = el.value;
+      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance'].includes(f)) val = parseFloat(val);
+      // Auto-uppercase text fields except email
+      else if(typeof val === 'string' && !f.includes('email') && !['password','role','branch_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','gender','payment_mode'].includes(f)) val = val.toUpperCase();
+      body[f] = val;
+    }
+  });
+  // UAE Address (structured)
+  const uae_fields = ['house_no','building','street','area','emirate','postal_code'];
+  const uae_address = {};
+  uae_fields.forEach(f => { const el = document.getElementById('emp-uae_'+f); if(el && el.value) uae_address[f] = el.value; });
+  if(Object.keys(uae_address).length > 0) body.uae_address = uae_address;
+  // Home Country Address (structured)
+  const home_fields = ['line1','line2','country','state','city','postal_code'];
+  const home_address = {};
+  home_fields.forEach(f => { const el = document.getElementById('emp-home_'+f); if(el && el.value) { const key = f==='line1'?'address_line1':f==='line2'?'address_line2':f; home_address[key] = el.value; } });
+  if(Object.keys(home_address).length > 0) body.home_address = home_address;
+  // Compose mobile with country code
+  const ccElAdd = document.getElementById('emp-mobile_cc');
+  if(ccElAdd && body.mobile_number) {
+    body.mobile_number = ccElAdd.value + body.mobile_number.replace(/[^0-9]/g,'');
+  }
+  // Combine emergency phone with country code
+  const emergCcEl = document.getElementById('emp-emergency_country_code');
+  const emergPhEl = document.getElementById('emp-emergency_contact_phone');
+  if(emergCcEl && emergPhEl && emergPhEl.value) {
+    body.emergency_contact_phone = emergCcEl.value + ' ' + emergPhEl.value;
+  }
+  // Compose full name
+  body.name = [body.first_name||'', body.middle_name||'', body.last_name||''].filter(Boolean).join(' ');
+  // Add uploaded documents
+  Object.keys(window._docUploads).forEach(k => { body[k] = window._docUploads[k]; });
+  
+  if(!body.employee_id || !body.first_name || !body.last_name || !body.work_email || !body.mobile_number) {
+    alert('Please fill required fields: Employee ID, First Name, Last Name, Work Email, Mobile'); return;
+  }
+  // Validate employee ID: 3-4 digits only
+  if(!/^\d{3,4}$/.test(body.employee_id)) {
+    alert('Employee ID must be 3 to 4 digits (numbers only)'); return;
+  }
+  if(!body.password) body.password = 'test123';
+  
+  try {
+    const res = await fetch(API+'/employees/full?requested_by='+currentUser.employee_id, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(res.ok) { alert('Employee created successfully!'); closeEmployeeModal(); navigate('users'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Creation failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function editEmployee(eid) {
+  const res = await fetch(API+'/employees/'+eid+'/full');
+  const u = await res.json();
+  if(!u) return;
+  const branches = window._portalBranches || [];
+  const depts = window._portalDepts || [];
+  const users = window._portalUsers || [];
+  
+  // Load masters for dynamic dropdowns
+  let mastersData = {};
+  try { const mres = await fetch(API+'/masters'); mastersData = await mres.json(); } catch(e) {}
+  const mGet = (type) => (mastersData[type]||[]).map(i=>i.value);
+  
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
+  html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0;color:#C04365">Edit: '+u.name+' ('+eid+')</h3><button onclick="closeEmployeeModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
+  
+  // Profile Picture
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Profile Picture</h4>';
+  html += '<div style="display:flex;align-items:center;gap:16px;margin-bottom:12px">';
+  html += '<div id="edit-pic-preview" style="width:80px;height:80px;border-radius:50%;background:#f0f0f0;display:flex;align-items:center;justify-content:center;overflow:hidden;border:2px solid #e0e0e0">';
+  if(u.profile_picture) html += '<img src="'+u.profile_picture+'" style="width:100%;height:100%;object-fit:cover">';
+  else html += '<span style="font-size:32px;color:#ccc">👤</span>';
+  html += '</div>';
+  html += '<div><input type="file" id="edit-profile-pic-input" accept="image/*" onchange="previewProfilePic(this)" style="font-size:12px"><p style="font-size:11px;color:#999;margin:4px 0 0">Max 2MB. JPG/PNG recommended.</p></div>';
+  html += '</div>';
+  
+  // Load all master lists first (before using them in HTML)
+  const _natList = mGet('nationality');
+  const _relList = mGet('religion');
+  const _langList = mGet('mother_tongue');
+  const _ccList = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
+  const _empTypes = mGet('employment_type');
+  const _bgList = mGet('blood_group');
+  const _gradeList = mGet('grade');
+  const _desList = mGet('designation');
+  const _sectionList = mGet('section');
+  const _visaTypes = mGet('visa_type');
+  const _payModes = mGet('payment_mode');
+  
+  const _roleList = mGet('role');
+  const _countryList = mGet('country');
+  const _stateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  const _relationshipList = mGet('relationship');
+  const _bankList = mGet('bank');
+  
+  // Build country->states mapping from state_province "STATE|COUNTRY" format
+  const _statesByCountry = {};
+  _stateProvinces.forEach(sp => {
+    const parts = sp.split('|');
+    if(parts.length === 2) {
+      const state = parts[0], country = parts[1];
+      if(!_statesByCountry[country]) _statesByCountry[country] = [];
+      _statesByCountry[country].push(state);
+    }
+  });
+  
+  // Country code mapping for phone validation
+  const COUNTRY_CODES = {UAE:'+971',INDIA:'+91',PAKISTAN:'+92',BANGLADESH:'+880',NEPAL:'+977','SRI LANKA':'+94',PHILIPPINES:'+63',EGYPT:'+20',JORDAN:'+962',LEBANON:'+961',IRAQ:'+964',IRAN:'+98',SYRIA:'+963',YEMEN:'+967',OMAN:'+968','SAUDI ARABIA':'+966',QATAR:'+974',BAHRAIN:'+973',KUWAIT:'+965',ETHIOPIA:'+251',KENYA:'+254',NIGERIA:'+234','SOUTH AFRICA':'+27',UGANDA:'+256',GHANA:'+233'};
+  const CODE_DIGITS = {'+971':9,'+91':10,'+92':10,'+880':10,'+977':10,'+94':9,'+63':10,'+20':10,'+962':9,'+961':8,'+964':10,'+98':10,'+963':9,'+967':9,'+968':8,'+966':9,'+974':8,'+973':8,'+965':8,'+251':9,'+254':9,'+234':10,'+27':9,'+256':9,'+233':9};
+  
+  // Basic Info - Name As Per Passport
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information (Name As Per Passport)</h4>';
+  const _fn = u.first_name || (u.name||'').split(' ')[0] || '';
+  const _nameParts = (u.name||'').split(' ');
+  const _mn = u.middle_name || (_nameParts.length > 2 ? _nameParts.slice(1,-1).join(' ') : '');
+  const _ln = u.last_name || (_nameParts.length > 1 ? _nameParts[_nameParts.length-1] : '');
+  html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'')===d?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="edit-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'"'+(u.branch_id===b.branch_id?' selected':'')+'>'+b.name+'</option>').join('')+'</select></div><div class="form-group"></div></div>';
+  
+  // Personal Details
+  
+  // Parse existing mobile: detect country code
+  let _mobCC = '+971', _mobNum = u.mobile_number || '';
+  for(const cc of _ccList) { if(_mobNum.startsWith(cc.code)) { _mobCC = cc.code; _mobNum = _mobNum.slice(cc.code.length); break; } }
+  if(_mobNum.startsWith('0')) _mobNum = _mobNum.slice(1);
+  _mobNum = _mobNum.replace(/[^0-9]/g,'');
+  
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Personal Details</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Mobile Number</label><div style="display:flex;gap:4px"><select id="edit-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_mobCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-mobile_number" value="'+_mobNum+'" placeholder="Phone digits" style="flex:1"></div></div><div class="form-group"><label>Date of Birth</label><input type="date" id="edit-date_of_birth" value="'+(u.date_of_birth_iso||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="edit-personal_email" type="email" value="'+(u.personal_email||'')+'"></div><div class="form-group"><label>Alternate Phone</label><input id="edit-alternate_phone" value="'+(u.alternate_phone||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Gender</label><select id="edit-gender"><option value="">--</option>'+['Male','Female'].map(g=>'<option value="'+g+'"'+(u.gender===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="edit-nationality"><option value="">--</option>'+_natList.map(n=>'<option value="'+n+'"'+((u.nationality||'').toLowerCase()===n.toLowerCase()?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Blood Group</label><select id="edit-blood_group"><option value="">--</option>'+_bgList.map(g=>'<option value="'+g+'"'+(u.blood_group===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Marital Status</label><select id="edit-marital_status"><option value="">--</option>'+['SINGLE','MARRIED','DIVORCED','WIDOWED'].map(s=>'<option value="'+s+'"'+((u.marital_status||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="edit-religion"><option value="">--</option>'+_relList.map(r=>'<option value="'+r+'"'+((u.religion||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="edit-mother_tongue"><option value="">--</option>'+_langList.map(l=>'<option value="'+l+'"'+((u.mother_tongue||'').toLowerCase()===l.toLowerCase()?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>';
+  
+  // UAE Address
+  const _uaeAddr = u.uae_address || {};
+  const _uaeEmirates = ['ABU DHABI','DUBAI','SHARJAH','AJMAN','UMM AL QUWAIN','RAS AL KHAIMAH','FUJAIRAH'];
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">UAE Address</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>House/Flat No</label><input id="edit-uae_house_no" value="'+(_uaeAddr.house_no||'')+'"></div><div class="form-group"><label>Building Name</label><input id="edit-uae_building" value="'+(_uaeAddr.building||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Street</label><input id="edit-uae_street" value="'+(_uaeAddr.street||'')+'"></div><div class="form-group"><label>Area/Locality</label><input id="edit-uae_area" value="'+(_uaeAddr.area||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirate</label><select id="edit-uae_emirate"><option value="">--</option>'+_uaeEmirates.map(e=>'<option value="'+e+'"'+((_uaeAddr.emirate||'')===e?' selected':'')+'>'+e+'</option>').join('')+'</select></div><div class="form-group"><label>Postal Code</label><input id="edit-uae_postal_code" value="'+(_uaeAddr.postal_code||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Landmark</label><input id="edit-uae_landmark" value="'+(_uaeAddr.landmark||'')+'"></div><div class="form-group"><label>Address (Legacy)</label><input id="edit-address" value="'+(u.address||'')+'"></div></div>';
+  
+  // Home Country Address
+  const _homeAddr = u.home_address || {};
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Home Country Address</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Address Line 1</label><input id="edit-home_line1" value="'+(_homeAddr.address_line1||'')+'"></div><div class="form-group"><label>Address Line 2</label><input id="edit-home_line2" value="'+(_homeAddr.address_line2||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country</label><select id="edit-home_country" onchange="updateStateDropdown()"><option value="">--</option>'+_countryList.map(c=>'<option value="'+c+'"'+((_homeAddr.country||'')===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div><div class="form-group"><label>State/Province/Emirate</label><select id="edit-home_state"><option value="">--</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>City</label><input id="edit-home_city" value="'+(_homeAddr.city||'')+'"></div><div class="form-group"><label>Postal Code</label><input id="edit-home_postal_code" value="'+(_homeAddr.postal_code||'')+'"></div></div>';
+  
+  // Employment
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Employment Details</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label><input type="date" id="edit-date_of_joining" value="'+(u.date_of_joining_iso||'')+'"></div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'')===t?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'')===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><select id="edit-section"><option value="">--</option>'+_sectionList.map(s=>'<option value="'+s+'"'+((u.section||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
+  
+  // Documents
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="edit-passport_number" value="'+(u.passport_number||'')+'"></div><div class="form-group"><label>Passport Issue Date</label><input type="date" id="edit-passport_issue_date" value="'+(u.passport_issue_date_iso||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label><input type="date" id="edit-passport_expiry" value="'+(u.passport_expiry_iso||'')+'"></div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label><input type="date" id="edit-emirates_id_issue_date" value="'+(u.emirates_id_issue_date_iso||'')+'"></div><div class="form-group"><label>Emirates ID Expiry</label><input type="date" id="edit-emirates_id_expiry" value="'+(u.emirates_id_expiry_iso||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="edit-visa_number" value="'+(u.visa_number||'')+'"></div><div class="form-group"><label>Visa Issue Date</label><input type="date" id="edit-visa_issue_date" value="'+(u.visa_issue_date_iso||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label><input type="date" id="edit-visa_expiry" value="'+(u.visa_expiry_iso||'')+'"></div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'')===v?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label><input type="date" id="edit-labour_card_expiry" value="'+(u.labour_card_expiry_iso||'')+'"></div></div>';
+  
+  // Emergency Contact
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Emergency Contact</h4>';
+  const _emergPhone = u.emergency_contact_phone||u.emergency_contact_number||'';
+  let _emergCode = '+971', _emergNum = _emergPhone;
+  // Parse existing phone to extract country code
+  const _codeMatch = _emergPhone.match(/^(\+\d{1,3})\s*(.*)$/);
+  if(_codeMatch) { _emergCode = _codeMatch[1]; _emergNum = _codeMatch[2]; }
+  const _allCodes = Object.entries(COUNTRY_CODES).map(([c,code])=>({country:c,code}));
+  html += '<div class="form-row"><div class="form-group"><label>Contact Name</label><input id="edit-emergency_contact_name" value="'+(u.emergency_contact_name||'')+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()" placeholder="Letters only"></div><div class="form-group"><label>Relationship</label><select id="edit-emergency_contact_relationship"><option value="">--</option>'+_relationshipList.map(r=>'<option value="'+r+'"'+((u.emergency_contact_relationship||'')===r?' selected':'')+'>'+r+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Country Code</label><select id="edit-emergency_country_code" onchange="validateEmergencyPhone()" style="min-width:120px">'+_allCodes.map(c=>'<option value="'+c.code+'"'+(c.code===_emergCode?' selected':'')+'>'+c.code+' ('+c.country+')</option>').join('')+'</select></div><div class="form-group"><label>Phone Number</label><input id="edit-emergency_contact_number" value="'+_emergNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateEmergencyPhone()" placeholder="Digits only"></div></div>';
+  html += '<div id="emergency-phone-hint" style="font-size:11px;color:#888;margin:-8px 0 8px 0"></div>';
+  
+  // Salary
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Salary & Compensation</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input type="number" id="edit-basic_salary" value="'+(u.basic_salary||'')+'"></div><div class="form-group"><label>Housing Allowance (AED)</label><input type="number" id="edit-housing_allowance" value="'+(u.housing_allowance||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Transport Allowance (AED)</label><input type="number" id="edit-transport_allowance" value="'+(u.transport_allowance||'')+'"></div><div class="form-group"><label>Food Allowance (AED)</label><input type="number" id="edit-food_allowance" value="'+(u.food_allowance||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Phone Allowance (AED)</label><input type="number" id="edit-phone_allowance" value="'+(u.phone_allowance||'')+'"></div><div class="form-group"><label>Other Allowances (AED)</label><input type="number" id="edit-other_allowances" value="'+(u.other_allowances||u.other_allowance||'')+'"></div></div>';
+  
+  // Bank
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Bank Details</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Bank Name</label><select id="edit-bank_name"><option value="">--</option>'+_bankList.map(b=>'<option value="'+b+'"'+((u.bank_name||'')===b?' selected':'')+'>'+b+'</option>').join('')+'</select></div><div class="form-group"><label>Account Number</label><input id="edit-bank_account_number" value="'+(u.bank_account_number||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>IBAN</label><input id="edit-iban" value="'+(u.iban||'')+'"></div><div class="form-group"><label>Payment Mode</label><select id="edit-payment_mode"><option value="">--</option>'+_payModes.map(p=>'<option value="'+p+'"'+((u.payment_mode||'')===p?' selected':'')+'>'+p+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Bank Branch</label><input id="edit-bank_branch" value="'+(u.bank_branch||'')+'"></div><div class="form-group"><label>SWIFT Code</label><input id="edit-swift_code" value="'+(u.swift_code||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>WPS Person ID</label><input id="edit-wps_person_id" value="'+(u.wps_person_id||'')+'"></div><div class="form-group"></div></div>';
+  
+  // Insurance
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Insurance</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Medical Insurance No.</label><input id="edit-medical_insurance_number" value="'+(u.medical_insurance_number||'')+'"></div><div class="form-group"><label>Insurance Provider</label><input id="edit-insurance_provider" value="'+(u.insurance_provider||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Insurance Card Expiry</label><input type="date" id="edit-insurance_card_expiry" value="'+(u.insurance_card_expiry_iso||u.insurance_card_expiry||'')+'"></div><div class="form-group"><label>Coverage Type</label><select id="edit-coverage_type"><option value="">--</option>'+['BASIC','ENHANCED','PREMIUM'].map(c=>'<option value="'+c+'"'+((u.coverage_type||'')===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div></div>';
+  
+  // Company Assets
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Company Assets</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Laptop Serial No.</label><input id="edit-company_laptop" value="'+(u.company_laptop||'')+'"></div><div class="form-group"><label>Phone IMEI</label><input id="edit-company_phone" value="'+(u.company_phone||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Locker Number</label><input id="edit-locker_number" value="'+(u.locker_number||'')+'"></div><div class="form-group"><label>Uniform Size</label><select id="edit-uniform_size"><option value="">--</option>'+['XS','S','M','L','XL','XXL','XXXL'].map(s=>'<option value="'+s+'"'+((u.uniform_size||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Access Card No.</label><input id="edit-access_card_number" value="'+(u.access_card_number||'')+'"></div><div class="form-group"></div></div>';
+  
+  // Reporting
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Reporting Hierarchy</h4>';
+  html += '<div class="form-row"><div class="form-group"><label>Manager</label><select id="edit-manager_id"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.manager_id===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Director</label><select id="edit-director_id"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.director_id===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>HOD</label><select id="edit-hod_id"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.hod_id===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div>';
+  html += '<div class="form-group"><label>Reviewer 1</label><select id="edit-reviewer_1"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_1===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Reviewer 2</label><select id="edit-reviewer_2"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_2===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div><div class="form-group"><label>Reviewer 3</label><select id="edit-reviewer_3"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_3===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
+  
+  // Assigned Branches (for director, cluster_director, zonal_director)
+  const assignedBranches = u.assigned_branches || [];
+  const allBranches = (window._portalBranches || []).map(b => b.branch_id || b.name);
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Assigned Branches (Directors)</h4>';
+  html += '<p style="font-size:12px;color:#888;margin-bottom:8px">Select branches this employee manages. Applies to Director, Cluster Director, Zonal Director roles.</p>';
+  html += '<div id="assigned-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">';
+  allBranches.forEach(b => {
+    const checked = assignedBranches.includes(b) ? ' checked' : '';
+    html += '<label style="display:flex;align-items:center;gap:4px;background:#FDF2F4;border:1px solid #F0D4DB;border-radius:6px;padding:4px 10px;font-size:13px;cursor:pointer"><input type="checkbox" class="assigned-branch-cb" value="'+b+'"'+checked+'> '+b+'</label>';
+  });
+  html += '</div>';
+
+  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid #F0D4DB">';
+  html += '<button class="btn btn-outline" onclick="closeEmployeeModal()">Cancel</button>';
+  html += '<button class="btn btn-primary" onclick="submitEditEmployee(\''+eid+'\')">Save Changes</button></div>';
+  html += '</div></div>';
+  document.getElementById('employee-modal-area').innerHTML = html;
+  // Initialize dependent dropdowns after modal renders
+  setTimeout(() => {
+    const stateEl = document.getElementById('edit-home_state');
+    if(stateEl) stateEl.setAttribute('data-saved', (_homeAddr.state||''));
+    updateStateDropdown();
+    validateEmergencyPhone();
+  }, 100);
+}
+
+async function submitEditEmployee(eid) {
+  // Upload profile picture first if selected
+  const picInput = document.getElementById('edit-profile-pic-input');
+  if (picInput && picInput.files && picInput.files.length > 0) {
+    try {
+      const formData = new FormData();
+      formData.append('file', picInput.files[0]);
+      const picRes = await fetch(API+'/users/'+eid+'/profile-picture', {method:'POST', body: formData});
+      if (!picRes.ok) { const e = await picRes.json(); alert('Picture upload failed: '+(e.detail||'error')); }
+    } catch(e) { alert('Picture upload error: '+e.message); }
+  }
+  
+  const fields = ['first_name','middle_name','last_name','email','personal_email','designation','role','branch_id','department','mobile_number','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
+  const body = {};
+  fields.forEach(f => {
+    const el = document.getElementById('edit-'+f);
+    if(el) {
+      let val = el.value;
+      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances'].includes(f) && val) val = parseFloat(val);
+      // Auto-uppercase text fields except email
+      else if(typeof val === 'string' && !f.includes('email') && !['role','branch_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','gender','payment_mode'].includes(f)) val = val.toUpperCase();
+      body[f] = val || null;
+    }
+  });
+  // Collect UAE address as structured object
+  const uae_fields = ['house_no','building','street','area','emirate','postal_code','landmark'];
+  const uae_address = {};
+  uae_fields.forEach(f => {
+    const el = document.getElementById('edit-uae_'+f);
+    if(el && el.value) uae_address[f] = el.value;
+  });
+  if(Object.keys(uae_address).length > 0) body.uae_address = uae_address;
+  
+  // Collect Home address as structured object
+  const home_map = {line1:'address_line1',line2:'address_line2',city:'city',state:'state',country:'country',postal_code:'postal_code'};
+  const home_address = {};
+  Object.entries(home_map).forEach(([id, key]) => {
+    const el = document.getElementById('edit-home_'+id);
+    if(el && el.value) home_address[key] = el.value;
+  });
+  if(Object.keys(home_address).length > 0) body.home_address = home_address;
+  
+  // Combine emergency phone with country code
+  const emergCode = document.getElementById('edit-emergency_country_code');
+  const emergNum = document.getElementById('edit-emergency_contact_number');
+  if(emergCode && emergNum && emergNum.value) {
+    body.emergency_contact_phone = emergCode.value + ' ' + emergNum.value;
+    body.emergency_contact_number = emergCode.value + ' ' + emergNum.value;
+  }
+  
+  // Collect assigned branches from checkboxes
+  const assignedBranchCbs = document.querySelectorAll('.assigned-branch-cb');
+  const assignedBranches = [];
+  assignedBranchCbs.forEach(cb => { if(cb.checked) assignedBranches.push(cb.value); });
+  body.assigned_branches = assignedBranches;
+  // Compose full name from parts
+  const fn = (body.first_name||'').trim();
+  const mn = (body.middle_name||'').trim();
+  const ln = (body.last_name||'').trim();
+  body.name = [fn, mn, ln].filter(Boolean).join(' ');
+  // Compose mobile with country code
+  const ccEl = document.getElementById('edit-mobile_cc');
+  if(ccEl && body.mobile_number) {
+    body.mobile_number = ccEl.value + body.mobile_number.replace(/[^0-9]/g,'');
+  }
+  try {
+    const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(res.ok) { alert('Employee updated!'); closeEmployeeModal(); navigate('users'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Update failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function toggleEmployee(eid, enable) {
+  const action = enable ? 'enable' : 'disable';
+  if(!confirm((enable ? 'Enable' : 'Disable')+' employee '+eid+'?'+(enable?'':' They will not be able to login.'))) return;
+  try {
+    let res;
+    if(enable) {
+      res = await fetch(API+'/users/'+eid+'/reactivate?requested_by='+currentUser.employee_id, {method:'POST'});
+    } else {
+      res = await fetch(API+'/users/'+eid+'?requested_by='+currentUser.employee_id, {method:'DELETE'});
+    }
+    if(res.ok) { alert('Employee '+(enable?'enabled':'disabled')+'!'); navigate('users'); }
+    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function toggleAdminAccess(eid, makeAdmin) {
+  const action = makeAdmin ? 'Grant admin access to' : 'Revoke admin access from';
+  if(!confirm(action+' employee '+eid+'? This controls their ability to create forms, edit employees, manage settings, and all other admin actions.')) return;
+  try {
+    const res = await fetch(API+'/users/'+eid+'/toggle-admin', {
+      method: 'PUT',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({is_admin: makeAdmin, performed_by: currentUser.employee_id})
+    });
+    if(res.ok) {
+      alert('Admin access '+(makeAdmin?'granted':'revoked')+' for '+eid+'!');
+      navigate(currentPage);
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function unlockAccount(eid) {
+  if(!confirm('Unlock account for employee '+eid+'? This will reset their failed login counter and allow them to login again.')) return;
+  try {
+    const res = await fetch(API+'/unlock-account/'+eid, {method:'POST'});
+    if(res.ok) {
+      alert('Account '+eid+' has been unlocked!');
+      navigate('dashboard');
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function resetPasswordPrompt(eid) {
+  const newPwd = prompt('Enter new password for employee '+eid+':','1');
+  if(!newPwd) return;
+  try {
+    const res = await fetch(API+'/admin-reset-password', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:eid,new_password:newPwd,requested_by:currentUser.employee_id})});
+    if(res.ok) {
+      alert('Password for '+eid+' has been reset to: '+newPwd);
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+
+
+function closeEmployeeModal() { document.getElementById('employee-modal-area').innerHTML = ''; window._docUploads = {}; }
+
+// State/Province dependent dropdown - update when country changes
+function updateStateDropdown() {
+  const countryEl = document.getElementById('edit-home_country');
+  const stateEl = document.getElementById('edit-home_state');
+  if(!countryEl || !stateEl) return;
+  const selectedCountry = countryEl.value;
+  const mastersData = window._portalMasters || {};
+  const stateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  const states = [];
+  stateProvinces.forEach(sp => {
+    const parts = sp.split('|');
+    if(parts.length === 2 && parts[1] === selectedCountry) states.push(parts[0]);
+  });
+  stateEl.innerHTML = '<option value="">--</option>' + states.map(s => '<option value="'+s+'">'+s+'</option>').join('');
+  // Try to re-select previously saved state if it matches
+  const savedState = stateEl.getAttribute('data-saved');
+  if(savedState) { stateEl.value = savedState; }
+}
+
+// Phone validation based on country code digit rules
+const PHONE_DIGITS = {'+971':9,'+91':10,'+92':10,'+880':10,'+977':10,'+94':9,'+63':10,'+20':10,'+962':9,'+961':8,'+964':10,'+98':10,'+963':9,'+967':9,'+968':8,'+966':9,'+974':8,'+973':8,'+965':8,'+251':9,'+254':9,'+234':10,'+27':9,'+256':9,'+233':9};
+function validateEmergencyPhone() {
+  const codeEl = document.getElementById('edit-emergency_country_code');
+  const numEl = document.getElementById('edit-emergency_contact_number');
+  const hintEl = document.getElementById('emergency-phone-hint');
+  if(!codeEl || !numEl || !hintEl) return;
+  const code = codeEl.value;
+  const expectedDigits = PHONE_DIGITS[code] || 10;
+  const num = numEl.value.replace(/[^0-9]/g,'');
+  numEl.value = num;
+  if(num.length > 0 && num.length !== expectedDigits) {
+    hintEl.style.color = '#C04365';
+    hintEl.textContent = code + ' requires exactly ' + expectedDigits + ' digits. Currently: ' + num.length;
+  } else if(num.length === expectedDigits) {
+    hintEl.style.color = '#4CAF50';
+    hintEl.textContent = 'Valid: ' + code + ' ' + num;
+  } else {
+    hintEl.textContent = code + ' requires ' + expectedDigits + ' digits';
+    hintEl.style.color = '#888';
+  }
+}
+function validateCreateEmergencyPhone() {
+  const codeEl = document.getElementById('emp-emergency_country_code');
+  const numEl = document.getElementById('emp-emergency_contact_phone');
+  const hintEl = document.getElementById('create-emergency-phone-hint');
+  if(!codeEl || !numEl || !hintEl) return;
+  const code = codeEl.value;
+  const expectedDigits = PHONE_DIGITS[code] || 10;
+  const num = numEl.value.replace(/[^0-9]/g,'');
+  numEl.value = num;
+  if(num.length > 0 && num.length !== expectedDigits) {
+    hintEl.style.color = '#C04365';
+    hintEl.textContent = code + ' requires exactly ' + expectedDigits + ' digits. Currently: ' + num.length;
+  } else if(num.length === expectedDigits) {
+    hintEl.style.color = '#4CAF50';
+    hintEl.textContent = 'Valid: ' + code + ' ' + num;
+  } else {
+    hintEl.textContent = code + ' requires ' + expectedDigits + ' digits';
+    hintEl.style.color = '#888';
+  }
+}
+function updateCreateStateDropdown() {
+  const countryEl = document.getElementById('emp-home_country');
+  const stateEl = document.getElementById('emp-home_state');
+  if(!countryEl || !stateEl) return;
+  const selectedCountry = countryEl.value;
+  const mastersData = window._portalMasters || {};
+  const stateProvinces = (mastersData.state_province||[]).map(i=>i.value);
+  const states = [];
+  stateProvinces.forEach(sp => {
+    const parts = sp.split('|');
+    if(parts.length === 2 && parts[1] === selectedCountry) states.push(parts[0]);
+  });
+  stateEl.innerHTML = '<option value="">--</option>' + states.map(s => '<option value="'+s+'">'+s+'</option>').join('');
+}
+
+function previewProfilePic(input) {
+  if (input.files && input.files[0]) {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      document.getElementById('edit-pic-preview').innerHTML = '<img src="'+e.target.result+'" style="width:100%;height:100%;object-fit:cover">';
+    };
+    reader.readAsDataURL(input.files[0]);
+  }
+}
+
+function downloadEmployeeExcel() {
+  const users = window._portalUsers || [];
+  const branches = window._portalBranches || [];
+  if(!users.length) { alert('No data to export'); return; }
+  // Build CSV with all fields
+  const headers = ['SI No','Employee ID','Name','Email','Role','Designation','Department','Branch','Manager ID','Director ID','HOD ID','Reviewer 1','Reviewer 2','Reviewer 3','Mobile','Passport No','Nationality','Date of Joining','Basic Salary','Status'];
+  let csv = headers.join(',') + '\n';
+  users.forEach((u, i) => {
+    const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '';
+    const row = [
+      i+1, u.employee_id, '"'+(u.name||'').replace(/"/g,'""')+'"', u.email||'', u.role||'', '"'+(u.designation||'')+'"',
+      '"'+(u.department||'')+'"', '"'+brName+'"', u.manager_id||'', u.director_id||'', u.hod_id||'',
+      u.reviewer_1||'', u.reviewer_2||'', u.reviewer_3||'', u.mobile_number||u.mobile||'',
+      u.passport_number||'', u.nationality||'', u.date_of_joining||'', u.basic_salary||'',
+      u.is_active !== false ? 'Active' : 'Disabled'
+    ];
+    csv += row.join(',') + '\n';
+  });
+  const blob = new Blob(['\ufeff'+csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'Nishka_Employee_List_'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click(); URL.revokeObjectURL(url);
+}
+

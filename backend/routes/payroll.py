@@ -823,3 +823,152 @@ async def payroll_dashboard(year: Optional[int] = None):
         "active_advances": active_advances,
         "total_outstanding_advances": round(total_advance_balance, 2)
     }
+
+
+# ============ PAYROLL REMINDERS & NOTIFICATIONS ============
+
+@router.get("/reminders")
+async def get_payroll_reminders():
+    """
+    Check and return payroll reminders/escalations:
+    - 25th+ of month: Remind HR to generate payroll if not done
+    - Draft payroll pending >2 days: Escalate to Finance
+    - Finance-approved pending >2 days: Escalate to COO
+    """
+    now = datetime.now(timezone.utc)
+    current_month = now.month
+    current_year = now.year
+    current_day = now.day
+    run_key = f"PAY-{current_year}{current_month:02d}"
+    month_name = calendar.month_name[current_month]
+
+    reminders = []
+
+    # Check current month payroll status
+    current_run = await db.payroll_runs.find_one({"run_key": run_key}, {"_id": 0})
+
+    # 1. HR Reminder: 25th+ and no payroll generated
+    if current_day >= 25 and not current_run:
+        salary_count = await db.employee_salaries.count_documents({})
+        if salary_count > 0:
+            reminders.append({
+                "type": "hr_generate",
+                "severity": "high" if current_day >= 28 else "medium",
+                "target_role": "hr",
+                "title": f"Generate {month_name} Payroll",
+                "message": f"Payroll for {month_name} {current_year} has not been generated yet. {salary_count} employees are awaiting salary processing.",
+                "action": "Navigate to Payroll Processing and generate payroll.",
+                "days_overdue": current_day - 25
+            })
+
+    # 2. Finance Escalation: Draft pending >2 days
+    if current_run and current_run.get("status") == "draft":
+        generated_at = current_run.get("generated_at", "")
+        if generated_at:
+            try:
+                gen_dt = datetime.fromisoformat(generated_at.replace('Z', '+00:00'))
+                days_pending = (now - gen_dt).days
+                if days_pending >= 2:
+                    reminders.append({
+                        "type": "finance_approve",
+                        "severity": "high" if days_pending >= 4 else "medium",
+                        "target_role": "finance",
+                        "title": f"Approve {month_name} Payroll",
+                        "message": f"Payroll for {month_name} {current_year} has been in draft for {days_pending} days. Finance approval is required.",
+                        "action": "Navigate to Payroll Processing and approve.",
+                        "days_pending": days_pending,
+                        "run_id": current_run.get("run_id")
+                    })
+            except (ValueError, TypeError):
+                pass
+
+    # 3. COO Escalation: Finance-approved pending >2 days
+    if current_run and current_run.get("status") == "finance_approved":
+        approved_at = current_run.get("finance_approved_at", "")
+        if approved_at:
+            try:
+                app_dt = datetime.fromisoformat(approved_at.replace('Z', '+00:00'))
+                days_pending = (now - app_dt).days
+                if days_pending >= 2:
+                    reminders.append({
+                        "type": "coo_approve",
+                        "severity": "high" if days_pending >= 4 else "medium",
+                        "target_role": "coo",
+                        "title": f"Final Approve {month_name} Payroll",
+                        "message": f"Payroll for {month_name} {current_year} has been finance-approved for {days_pending} days. COO final approval is pending.",
+                        "action": "Navigate to Payroll Processing and give final approval.",
+                        "days_pending": days_pending,
+                        "run_id": current_run.get("run_id")
+                    })
+            except (ValueError, TypeError):
+                pass
+
+    # 4. Also check previous month if still not finalized
+    prev_month = current_month - 1
+    prev_year = current_year
+    if prev_month == 0:
+        prev_month = 12
+        prev_year -= 1
+    prev_key = f"PAY-{prev_year}{prev_month:02d}"
+    prev_run = await db.payroll_runs.find_one({"run_key": prev_key}, {"_id": 0})
+    prev_month_name = calendar.month_name[prev_month]
+
+    if prev_run and prev_run.get("status") not in ["coo_approved", None]:
+        reminders.append({
+            "type": "overdue",
+            "severity": "critical",
+            "target_role": "all",
+            "title": f"{prev_month_name} Payroll Still Pending!",
+            "message": f"Previous month ({prev_month_name} {prev_year}) payroll is still in '{prev_run.get('status')}' status. This needs immediate attention.",
+            "action": "Complete the approval workflow immediately.",
+            "run_id": prev_run.get("run_id")
+        })
+    elif not prev_run and current_day >= 5:
+        salary_count = await db.employee_salaries.count_documents({})
+        if salary_count > 0:
+            reminders.append({
+                "type": "overdue",
+                "severity": "critical",
+                "target_role": "hr",
+                "title": f"{prev_month_name} Payroll Missing!",
+                "message": f"Payroll for {prev_month_name} {prev_year} was never generated. {salary_count} employees may not have received salary.",
+                "action": "Generate and process the payroll immediately."
+            })
+
+    # 5. Advance installment reminders
+    active_advances = await db.advances.count_documents({"status": "active"})
+    if active_advances > 0 and current_run and current_run.get("status") == "coo_approved":
+        pass  # Already deducted during COO approval
+    elif active_advances > 0 and not current_run:
+        total_installments = 0
+        advs = await db.advances.find({"status": "active"}, {"_id": 0, "monthly_installment": 1}).to_list(500)
+        total_installments = sum(a.get("monthly_installment", 0) for a in advs)
+        if total_installments > 0:
+            reminders.append({
+                "type": "advance_reminder",
+                "severity": "low",
+                "target_role": "hr",
+                "title": "Pending Advance Deductions",
+                "message": f"{active_advances} active advance(s) with total monthly installment of AED {total_installments:,.0f} will be auto-deducted when payroll is generated.",
+                "action": "Ensure payroll is generated to process advance deductions."
+            })
+
+    # Current month payroll status summary
+    status_info = None
+    if current_run:
+        status_info = {
+            "run_id": current_run.get("run_id"),
+            "status": current_run.get("status"),
+            "employee_count": current_run.get("employee_count"),
+            "total_net": current_run.get("total_net"),
+            "currency": current_run.get("currency", "AED")
+        }
+
+    return {
+        "month": current_month,
+        "year": current_year,
+        "month_name": month_name,
+        "reminders": reminders,
+        "reminder_count": len(reminders),
+        "current_payroll": status_info
+    }
