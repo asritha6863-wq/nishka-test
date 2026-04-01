@@ -1,17 +1,31 @@
 # Nishka One - Changelog
 
-## 2026-04-01: Bug Fixes (4 Issues Resolved)
-- **Profile Approval Fix**: Replaced `window.confirm` (blocked in iframe) with 2-click inline confirmation. Click Approve -> Shows "Confirm Approve" + "Cancel" -> Click Confirm to apply changes. Backend allowed_fields expanded to include bank, passport, visa, emirates_id fields.
-- **Ticket Approval Message Fix**: Dynamic message based on user role/branch. Senior roles (hr, manager, director, etc.) see "directly assigned". HO staff see "Department Head". Store staff see "Branch Manager/Director". Success message also context-aware.
-- **UAE Timezone Fix**: `formatDateTime` in ticket detail uses `timeZone: 'Asia/Dubai'` (UTC+4). Backend `datetime.utcnow()` replaced with `datetime.now(timezone.utc)` throughout tickets.py. Label changed from "Store" to "Location".
-- **Ticket Categories Management**: Moved from hardcoded `TICKET_CATEGORIES` dict to MongoDB `ticket_categories` collection. Added CRUD APIs (POST/PUT/DELETE /api/ticket-categories). Added admin portal "Ticket Categories" page with Add/Edit/Deactivate/Reactivate and issue type management. Categories auto-seed from defaults on first load. Added to build.sh export list for production sync.
+## April 1, 2026
+### Team Assignment & Manager Visibility
+- Built "Team Assignment" page in Admin Portal for bulk assigning manager/director/HOD/reviewers to employees
+- Added backend APIs: `bulk-assign`, `clear-assign`, `team-assignments`, `managers-list`
+- Added Team Tickets API (`GET /api/tickets/team/{employee_id}`) for managers to see their team's tickets
+- Updated ticket tab-counts to include `team-tickets` count for manager roles
+- Added "Team Tickets" tab in mobile/web Tickets Hub for managers/directors
+- Fixed route ordering: all new routes placed before `/users/{employee_id}` catch-all
+- Icons verified working (not squares) in current preview
 
-## Previous Changes (Pre-Fork)
-- Production Icons Fix (font extraction + preloader)
-- DB Auto-Sync Mechanism (preview -> production via JSON)
-- Ticket Routing Config Fix (corrected wrong assignee)
-- "My Tickets" Visibility & RBAC Fix (helpdesk_my_tickets permission)
-- Module Permissions, RBAC, Helpdesk SLA Settings
+## March 31, 2026
+### Profile Approval & Ticket Improvements
+- Fixed Profile Approval iframe `window.confirm` block with inline React UI
+- Hidden "Store Director" approval warning for Head Office employees
+- Standardised ticket timestamps to UTC via `datetime.now(timezone.utc)`
+- Changed "Store" label to "Location" for HO tickets
+- Migrated Ticket Categories from hardcoded dict to `ticket_categories` DB collection
+- Added Ticket Categories Management screen in Admin Portal
+- Added ticket_categories to DB auto-sync export in build.sh
+
+## Earlier
+- Full Employee Management (CRUD, bulk upload, profile editing with HR approval)
 - Form Management, Score Dashboard, Store Ranking
-- Incentive Settings, SOP Management
+- RBAC & Module Permissions
+- Ticketing System with routing, SLA, categories
+- SOP Management
+- Incentive Settings
+- Admin Management, Login Audit, DB Backup
 - Employee CRUD, Profile Requests, Audit Logging

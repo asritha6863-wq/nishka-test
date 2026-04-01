@@ -5,36 +5,46 @@
 Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management with HR approval cycles, and dynamic master settings for system-wide dropdowns across both mobile and admin portals.
 
 ### Architecture
-- **Backend**: FastAPI (Python) on port 8001
-- **Frontend**: React Native Expo (web + mobile) on port 3000
-- **Admin Portal**: Vanilla JS `portal.html` served via FastAPI
-- **Database**: MongoDB
-- **DB Sync**: Auto-sync mechanism via JSON export/import on build (build.sh -> production_sync_data.json -> server.py startup)
+- **Backend**: FastAPI + MongoDB (Motor async)
+- **Frontend**: Expo React Native (Web + Mobile)
+- **Admin Portal**: Vanilla JS `portal.html` served by FastAPI
+- **DB Sync**: `build.sh` exports preview DB to `production_sync_data.json` for production sync on startup
 
 ### Core Modules Implemented
-1. Authentication & RBAC (role-based access with granular permissions)
-2. Employee Management (CRUD, soft-delete, HR approval for profile changes)
-3. Form Management (dynamic forms, assignments, scoring)
-4. Helpdesk / Support Tickets (categories, routing, SLA, escalation)
-5. Incentive & Scheme Management
-6. SOP Management
-7. Task Management (compliance tracking)
-8. Master Settings (branches, departments, designations, etc.)
-9. Notification System
-10. Admin Portal (full management dashboard)
+- Employee Management (CRUD, Profile Requests, Audit Logging)
+- Form Management & Score Dashboard
+- Ticketing System (with categories, routing, SLA, team tickets for managers)
+- Role-Based Access Control (RBAC)
+- Module Permissions
+- Store Ranking & Employee Positions
+- SOP Management
+- Incentive Settings
+- Admin Management
+- Database Backup & Restore
+- Profile Approvals
+- **Team Assignment** (NEW: Bulk assign manager/director/HOD to employees)
 
-### Key Technical Concepts
-- **DB Auto-Sync**: build.sh exports preview DB to JSON; server.py imports on startup
-- **Expo Web Fonts**: build.sh extracts .ttf to /fonts/, injects JS preloader into index.html
-- **Ticket Categories**: DB-backed (MongoDB `ticket_categories` collection) with admin CRUD UI
-- **Profile Approval**: 2-click inline confirmation (no window.confirm for iframe compatibility)
-- **Timezone**: All frontend dates display in UAE timezone (Asia/Dubai, UTC+4)
+### Key Endpoints
+- `GET /api/users/team-assignments` - List employees with assignment fields
+- `GET /api/users/managers-list` - List eligible managers/directors/HODs
+- `PUT /api/users/bulk-assign` - Bulk assign manager_id/director_id/hod_id
+- `PUT /api/users/clear-assign` - Clear assignments
+- `GET /api/tickets/team/{employee_id}` - Team tickets for managers
+- `GET /api/users/my-team/{employee_id}` - Get manager's team
 
-### Upcoming Tasks (Priority Order)
+### Completed Features
+- Profile Approval fix (inline UI for iframe)
+- Ticket Creation flow (HO employees)
+- Ticket Timezone standardization (UTC)
+- DB-backed Ticket Categories with Admin UI
+- Team Assignment admin page with bulk operations
+- Team Tickets visibility for managers in ticket hub
+- Team ticket counts in tab-counts API for managers
+
+### Pending Tasks
 - P0: Attendance & Leave Management Module
 - P1: Incentive Auto-Calculator UI
-- P2: AI SOP Generator in Admin Portal
-- P2: Task Management Module
+- P2: AI SOP Generator
 - P2: Email & WhatsApp Notifications
 - P3: Custom Workflow Builder
 - P3: Reports & Analytics Dashboard
