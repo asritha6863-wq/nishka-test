@@ -109,9 +109,9 @@ const PLATFORM_MODULES = [
     description: 'Track attendance & manage leave',
     color: '#0288D1', 
     bgGradient: ['#0288D1', '#4FC3F7'],
-    route: null, 
+    route: '/attendance', 
     roles: ['all'], 
-    comingSoon: true,
+    comingSoon: false,
     priority: 6.2
   },
   { 

@@ -17,7 +17,7 @@ from routes import (
     auth, permissions, audit, users, branches, departments, designations,
     forms, responses, schemes, notifications, settings, sops, tasks,
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
-    profile_requests, masters
+    profile_requests, masters, attendance
 )
 
 # API documentation metadata
@@ -43,6 +43,7 @@ tags_metadata = [
     {"name": "Reports", "description": "Reports, Excel uploads/downloads, admin statistics"},
     {"name": "Audit", "description": "Audit log with IP geolocation tracking"},
     {"name": "Portal", "description": "Web Admin Portal"},
+    {"name": "Attendance", "description": "Check-in/out tracking and leave management"},
 ]
 
 app = FastAPI(
@@ -80,6 +81,7 @@ app.include_router(backup.router)
 app.include_router(incentive_settings.router)
 app.include_router(profile_requests.router)
 app.include_router(masters.router)
+app.include_router(attendance.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -186,10 +188,30 @@ if os.path.exists(WEB_BUILD_DIR) and os.path.isdir(_expo_dir):
     async def favicon():
         return FileResponse(os.path.join(WEB_BUILD_DIR, "favicon.ico"))
 
+# SPA catch-all route must be last - serves index.html for client-side routing
+# This should be AFTER all API routes and static file mounts
+if os.path.exists(WEB_BUILD_DIR):
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):
         """Catch-all: serve static file if exists, otherwise index.html for SPA routing"""
+        # Skip API routes - they should be handled by their own routers
+        if full_path.startswith('api/'):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="API route not found")
+        
+        # Check for static files first (handles _expo, assets, fonts, etc.)
         file_path = os.path.join(WEB_BUILD_DIR, full_path)
         if full_path and os.path.isfile(file_path):
+            # Determine content type for JS/CSS/etc
+            from starlette.responses import Response
+            import mimetypes
+            mime_type, _ = mimetypes.guess_type(full_path)
+            if mime_type:
+                return Response(
+                    content=open(file_path, 'rb').read(),
+                    media_type=mime_type
+                )
             return FileResponse(file_path)
+        
+        # SPA fallback - return index.html for client-side routing
         return FileResponse(os.path.join(WEB_BUILD_DIR, "index.html"))

@@ -447,3 +447,64 @@ export const ticketAPI = {
   getITEngineers: () => api.get('/it-engineers'),
   getAvailableEngineers: () => api.get('/it-engineers/available'),
 };
+
+
+// Attendance API
+export const attendanceAPI = {
+  // Check-in/out
+  checkIn: (employee_id: string, location?: string, notes?: string) =>
+    api.post('/attendance/check-in', { employee_id, location, notes }),
+  checkOut: (employee_id: string, notes?: string) =>
+    api.post('/attendance/check-out', { employee_id, notes }),
+  getTodayStatus: (employee_id: string) =>
+    api.get(`/attendance/today/${employee_id}`),
+  getHistory: (employee_id: string, month?: number, year?: number) => {
+    const params = new URLSearchParams();
+    if (month) params.append('month', String(month));
+    if (year) params.append('year', String(year));
+    const query = params.toString();
+    return api.get(`/attendance/history/${employee_id}${query ? `?${query}` : ''}`);
+  },
+  getTeamAttendance: (manager_id: string) =>
+    api.get(`/attendance/team/${manager_id}`),
+  getSummary: (employee_id: string, month?: number, year?: number) => {
+    const params = new URLSearchParams();
+    if (month) params.append('month', String(month));
+    if (year) params.append('year', String(year));
+    const query = params.toString();
+    return api.get(`/attendance/summary/${employee_id}${query ? `?${query}` : ''}`);
+  },
+};
+
+// Leave Management API
+export const leaveAPI = {
+  createRequest: (data: {
+    employee_id: string;
+    leave_type: 'annual' | 'sick' | 'emergency' | 'unpaid';
+    start_date: string;
+    end_date: string;
+    reason: string;
+    contact_number?: string;
+  }) => api.post('/leave/request', data),
+  getMyRequests: (employee_id: string, status?: string, year?: number) => {
+    const params = new URLSearchParams();
+    if (status) params.append('status', status);
+    if (year) params.append('year', String(year));
+    const query = params.toString();
+    return api.get(`/leave/my-requests/${employee_id}${query ? `?${query}` : ''}`);
+  },
+  getPendingApprovals: (approver_id: string) =>
+    api.get(`/leave/pending-approvals/${approver_id}`),
+  processLeave: (leave_id: string, action_by: string, action: 'approve' | 'reject', reason?: string) =>
+    api.post(`/leave/${leave_id}/action?action_by=${action_by}`, { action, reason }),
+  cancelRequest: (leave_id: string, cancelled_by: string) =>
+    api.delete(`/leave/${leave_id}/cancel?cancelled_by=${cancelled_by}`),
+  getTeamCalendar: (manager_id: string, month?: number, year?: number) => {
+    const params = new URLSearchParams();
+    if (month) params.append('month', String(month));
+    if (year) params.append('year', String(year));
+    const query = params.toString();
+    return api.get(`/leave/team-calendar/${manager_id}${query ? `?${query}` : ''}`);
+  },
+};
+
