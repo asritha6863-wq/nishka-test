@@ -766,6 +766,132 @@ async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit
     
     return {"tickets": tickets, "total": total, "team_count": len(team_ids)}
 
+@router.get("/tickets/team-dashboard/{employee_id}")
+async def get_team_ticket_dashboard(employee_id: str):
+    """Get team ticket dashboard for managers/directors — shows team members with their ticket stats and escalated tickets."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    role = user.get("role", "employee")
+    my_branch = user.get("branch_id")
+    
+    # Determine team members based on role
+    team_ids = []
+    if role in ("superadmin", "chairman", "md", "coo", "hr"):
+        members = await db.users.find(
+            {"employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1, "department": 1, "profile_picture": 1}
+        ).to_list(500)
+    elif role in ("director", "cluster_director", "zonal_director"):
+        assigned_branches = set()
+        if my_branch:
+            assigned_branches.add(my_branch)
+        dir_branches = await db.branches.find({"director_id": employee_id}, {"_id": 0, "branch_id": 1}).to_list(100)
+        for b in dir_branches:
+            assigned_branches.add(b["branch_id"])
+        for b in user.get("assigned_branches", []):
+            assigned_branches.add(b)
+        members = await db.users.find(
+            {"branch_id": {"$in": list(assigned_branches)}, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1, "department": 1, "profile_picture": 1}
+        ).to_list(500) if assigned_branches else []
+    elif role == "manager":
+        members = await db.users.find(
+            {"$or": [{"manager_id": employee_id}, {"branch_id": my_branch, "role": {"$nin": ["director", "cluster_director", "zonal_director", "coo", "md", "chairman", "hr", "superadmin"]}}], "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1, "department": 1, "profile_picture": 1}
+        ).to_list(500) if my_branch else []
+    elif role == "hod":
+        dept = user.get("department")
+        members = await db.users.find(
+            {"department": dept, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1, "department": 1, "profile_picture": 1}
+        ).to_list(500) if dept else []
+    else:
+        members = []
+    
+    team_ids = [m["employee_id"] for m in members]
+    
+    # Get ticket stats for team
+    team_ticket_stats = {}
+    if team_ids:
+        # Count open tickets per team member (created_by)
+        pipeline = [
+            {"$match": {"created_by": {"$in": team_ids}, "status": {"$nin": ["closed", "resolved", "rejected"]}}},
+            {"$group": {"_id": "$created_by", "open_count": {"$sum": 1}}}
+        ]
+        for item in await db.tickets.aggregate(pipeline).to_list(500):
+            team_ticket_stats.setdefault(item["_id"], {})["open_tickets"] = item["open_count"]
+        
+        # Count escalated tickets
+        escalated_pipeline = [
+            {"$match": {"created_by": {"$in": team_ids}, "status": "escalated"}},
+            {"$group": {"_id": "$created_by", "count": {"$sum": 1}}}
+        ]
+        for item in await db.tickets.aggregate(escalated_pipeline).to_list(500):
+            team_ticket_stats.setdefault(item["_id"], {})["escalated"] = item["count"]
+        
+        # Count SLA breached tickets
+        now = datetime.now(timezone.utc)
+        sla_pipeline = [
+            {"$match": {"created_by": {"$in": team_ids}, "status": {"$nin": ["closed", "resolved", "rejected"]}, "sla_resolution_due": {"$lt": now}}},
+            {"$group": {"_id": "$created_by", "count": {"$sum": 1}}}
+        ]
+        for item in await db.tickets.aggregate(sla_pipeline).to_list(500):
+            team_ticket_stats.setdefault(item["_id"], {})["sla_breached"] = item["count"]
+    
+    # Build team member list with stats
+    team_with_stats = []
+    for m in members:
+        eid = m["employee_id"]
+        stats = team_ticket_stats.get(eid, {})
+        team_with_stats.append({
+            "employee_id": eid,
+            "name": m.get("name", ""),
+            "role": m.get("role", ""),
+            "designation": m.get("designation", ""),
+            "branch_id": m.get("branch_id", ""),
+            "department": m.get("department", ""),
+            "profile_picture": m.get("profile_picture", ""),
+            "open_tickets": stats.get("open_tickets", 0),
+            "escalated": stats.get("escalated", 0),
+            "sla_breached": stats.get("sla_breached", 0),
+        })
+    
+    # Get ALL escalated tickets for the team
+    escalated_tickets = []
+    if team_ids:
+        escalated_tickets = await db.tickets.find(
+            {"$or": [{"created_by": {"$in": team_ids}}, {"assigned_to": {"$in": team_ids}}], "status": "escalated"},
+            {"_id": 0}
+        ).sort("created_at", -1).limit(20).to_list(20)
+    
+    # Get ALL SLA breached tickets for the team
+    sla_breached_tickets = []
+    if team_ids:
+        sla_breached_tickets = await db.tickets.find(
+            {"created_by": {"$in": team_ids}, "status": {"$nin": ["closed", "resolved", "rejected"]}, "sla_resolution_due": {"$lt": now}},
+            {"_id": 0}
+        ).sort("sla_resolution_due", 1).limit(20).to_list(20)
+    
+    # Summary stats
+    total_open = sum(s.get("open_tickets", 0) for s in team_ticket_stats.values())
+    total_escalated = sum(s.get("escalated", 0) for s in team_ticket_stats.values())
+    total_sla_breached = sum(s.get("sla_breached", 0) for s in team_ticket_stats.values())
+    
+    return {
+        "team_count": len(members),
+        "team_members": team_with_stats,
+        "summary": {
+            "total_open": total_open,
+            "total_escalated": total_escalated,
+            "total_sla_breached": total_sla_breached,
+        },
+        "escalated_tickets": escalated_tickets,
+        "sla_breached_tickets": sla_breached_tickets,
+    }
+
+
 @router.get("/tickets")
 async def get_tickets(
     status: Optional[str] = None,
@@ -775,6 +901,7 @@ async def get_tickets(
     assigned_to: Optional[str] = None,
     created_by: Optional[str] = None,
     routed_to_department: Optional[str] = None,
+    pending_approval_by: Optional[str] = None,
     limit: int = 50,
     skip: int = 0
 ):
@@ -795,6 +922,8 @@ async def get_tickets(
         query["created_by"] = created_by
     if routed_to_department:
         query["routed_to_department"] = routed_to_department
+    if pending_approval_by:
+        query["pending_approval_by"] = pending_approval_by
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
@@ -825,10 +954,12 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     helpdesk_perms = await get_user_permissions(employee_id, "helpdesk")
     has_full_access = "assign" in helpdesk_perms or "update" in helpdesk_perms
     
-    # My Tickets - tickets created by user or assigned to user
+    # My Tickets - tickets created by user, assigned to user, or pending their approval
     my_query = {"$or": [
         {"created_by": employee_id},
-        {"assigned_to": employee_id}
+        {"assigned_to": employee_id},
+        {"pending_approval_by": employee_id},
+        {"approved_by": employee_id},
     ]}
     my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
     counts["my-tickets"] = await db.tickets.count_documents(my_query)
@@ -846,9 +977,12 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
                 "status": {"$nin": ["closed", "resolved", "rejected"]}
             })
     
-    # Pending Approval - only if user has update/assign permission
-    if has_full_access and role in ["director", "coo", "chairman", "superadmin", "hr", "hod"]:
-        counts["pending"] = await db.tickets.count_documents({"status": "pending_approval"})
+    # Pending Approval - tickets pending THIS user's approval
+    if has_full_access and role in ["manager", "director", "coo", "chairman", "superadmin", "hr", "hod"]:
+        counts["pending"] = await db.tickets.count_documents({
+            "status": "pending_approval",
+            "pending_approval_by": employee_id
+        })
     
     # IT Queue - only if user has assign permission
     if has_full_access and role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
@@ -1451,34 +1585,15 @@ async def get_it_ticket_dashboard():
 
 @router.get("/tickets/my-tickets/{employee_id}")
 async def get_my_tickets(employee_id: str, role: str = "employee"):
-    """Get tickets relevant to a user based on their role"""
-    query = {}
-    
-    if role in ["manager", "employee"]:
-        # Show tickets created by OR assigned to this user
-        query["$or"] = [
-            {"created_by": employee_id},
-            {"assigned_to": employee_id}
-        ]
-    elif role == "director":
-        # Store Director sees pending approval tickets for their store + their own
-        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
-        if user and user.get("branch_id"):
-            query["$or"] = [
-                {"store_id": user.get("branch_id"), "status": "pending_approval"},
-                {"approved_by": employee_id},
-                {"created_by": employee_id},
-                {"assigned_to": employee_id}
-            ]
-    elif role in ["it_engineer"]:
-        # IT Engineer sees assigned tickets + created tickets
-        query["$or"] = [
-            {"assigned_to": employee_id},
-            {"created_by": employee_id}
-        ]
-    elif role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
-        # IT Manager and above see all
-        pass
+    """Get tickets relevant to a user — always scoped to their own tickets.
+    Shows tickets the user created, is assigned to, approved, or is pending approver for."""
+    or_conditions = [
+        {"created_by": employee_id},
+        {"assigned_to": employee_id},
+        {"pending_approval_by": employee_id},
+        {"approved_by": employee_id},
+    ]
+    query = {"$or": or_conditions}
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
     return tickets

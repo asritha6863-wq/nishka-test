@@ -25,6 +25,13 @@ import Colors from '../../constants/Colors';
 const screenWidth = Dimensions.get('window').width;
 const isLargeScreen = screenWidth > 768;
 
+const PRIORITY_COLORS: Record<string, string> = {
+  critical: '#EF4444',
+  high: '#F97316',
+  medium: '#EAB308',
+  low: '#3B82F6',
+};
+
 // Module definitions for the Nishka One platform dashboard
 // Reorganized: SOP Platform contains SOPs, HR & Team contains Forms/Attendance/Appraisals
 const PLATFORM_MODULES = [
@@ -298,6 +305,7 @@ export default function Home() {
   const [sopStatus, setSopStatus] = useState<any>(null);
   const [dailyTaskStats, setDailyTaskStats] = useState<any>(null);
   const [celebrations, setCelebrations] = useState<any>(null);
+  const [teamDashboard, setTeamDashboard] = useState<any>(null);
   // Check if user is HR/Admin level
   const isAdminLevel = ['hr', 'coo', 'chairman', 'superadmin', 'md'].includes(user?.role || '');
 
@@ -310,6 +318,20 @@ export default function Home() {
       console.error('Failed to load celebrations:', error);
     }
   }, []);
+
+  // Load team dashboard (ticket stats per team member, escalated tickets)
+  const loadTeamDashboard = useCallback(async () => {
+    if (!user?.employee_id) return;
+    // Only load for roles that manage people
+    const managerRoles = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'chairman', 'md', 'superadmin', 'hr'];
+    if (!managerRoles.includes(user?.role || '')) return;
+    try {
+      const response = await api.get(`/tickets/team-dashboard/${user.employee_id}`);
+      setTeamDashboard(response.data);
+    } catch (error) {
+      console.error('Failed to load team dashboard:', error);
+    }
+  }, [user?.employee_id, user?.role]);
 
   // Load branch drill-down (employee-level sales) for executives
   const loadBranchDrilldown = useCallback(async (branchId: string) => {
@@ -408,7 +430,8 @@ export default function Home() {
     loadSopStatus();
     loadDailyTaskStats();
     loadCelebrations();
-  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats, loadCelebrations]);
+    loadTeamDashboard();
+  }, [loadNotificationCount, loadModulePermissions, loadMyIncentives, loadSopStatus, loadDailyTaskStats, loadCelebrations, loadTeamDashboard]);
 
   // Fetch RBAC granular permissions when user is available
   useEffect(() => {
@@ -778,6 +801,140 @@ export default function Home() {
               ))}
           </View>
         </View>
+
+        {/* ============ MY TEAM & ESCALATED TICKETS WIDGET ============ */}
+        {teamDashboard && teamDashboard.team_count > 0 && (
+          <>
+            {/* Team Summary Stats */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>
+                <Ionicons name="people" size={18} color={Colors.textPrimary} /> My Team
+              </Text>
+              <View style={styles.teamSummaryRow} data-testid="team-summary-row">
+                <View style={[styles.teamStatCard, { borderLeftColor: '#3B82F6' }]}>
+                  <Text style={styles.teamStatValue}>{teamDashboard.team_count}</Text>
+                  <Text style={styles.teamStatLabel}>Members</Text>
+                </View>
+                <View style={[styles.teamStatCard, { borderLeftColor: '#F59E0B' }]}>
+                  <Text style={styles.teamStatValue}>{teamDashboard.summary?.total_open || 0}</Text>
+                  <Text style={styles.teamStatLabel}>Open Tickets</Text>
+                </View>
+                <View style={[styles.teamStatCard, { borderLeftColor: '#EF4444' }]}>
+                  <Text style={[styles.teamStatValue, { color: '#EF4444' }]}>{teamDashboard.summary?.total_escalated || 0}</Text>
+                  <Text style={styles.teamStatLabel}>Escalated</Text>
+                </View>
+                <View style={[styles.teamStatCard, { borderLeftColor: '#F97316' }]}>
+                  <Text style={[styles.teamStatValue, { color: '#F97316' }]}>{teamDashboard.summary?.total_sla_breached || 0}</Text>
+                  <Text style={styles.teamStatLabel}>SLA Breach</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* SLA Breached Tickets */}
+            {teamDashboard.sla_breached_tickets?.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>
+                  <Ionicons name="alert-circle" size={18} color="#F97316" /> SLA Breached Tickets
+                </Text>
+                <View style={styles.card} data-testid="sla-breached-tickets">
+                  {teamDashboard.sla_breached_tickets.slice(0, 5).map((ticket: any) => (
+                    <TouchableOpacity
+                      key={ticket.ticket_id}
+                      style={styles.teamTicketRow}
+                      onPress={() => router.push(`/tickets/${ticket.ticket_id}` as any)}
+                      data-testid={`sla-ticket-${ticket.ticket_id}`}
+                    >
+                      <View style={[styles.teamTicketPriority, { backgroundColor: PRIORITY_COLORS[ticket.priority] || '#6B7280' }]}>
+                        <Text style={styles.teamTicketPriorityText}>{ticket.priority?.toUpperCase()?.charAt(0)}</Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.teamTicketTitle} numberOfLines={1}>{ticket.title}</Text>
+                        <Text style={styles.teamTicketMeta}>{ticket.ticket_id} - {ticket.created_by_name}</Text>
+                      </View>
+                      <View style={styles.teamTicketBadge}>
+                        <Text style={[styles.teamTicketBadgeText, { color: '#F97316' }]}>SLA BREACH</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Escalated Tickets */}
+            {teamDashboard.escalated_tickets?.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>
+                  <Ionicons name="warning" size={18} color="#EF4444" /> Escalated Tickets
+                </Text>
+                <View style={styles.card} data-testid="escalated-tickets">
+                  {teamDashboard.escalated_tickets.slice(0, 5).map((ticket: any) => (
+                    <TouchableOpacity
+                      key={ticket.ticket_id}
+                      style={styles.teamTicketRow}
+                      onPress={() => router.push(`/tickets/${ticket.ticket_id}` as any)}
+                      data-testid={`esc-ticket-${ticket.ticket_id}`}
+                    >
+                      <View style={[styles.teamTicketPriority, { backgroundColor: '#EF4444' }]}>
+                        <Ionicons name="arrow-up" size={14} color="#FFF" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.teamTicketTitle} numberOfLines={1}>{ticket.title}</Text>
+                        <Text style={styles.teamTicketMeta}>{ticket.ticket_id} - {ticket.assigned_to_name || ticket.created_by_name}</Text>
+                      </View>
+                      <View style={[styles.teamTicketBadge, { backgroundColor: '#FEE2E2' }]}>
+                        <Text style={[styles.teamTicketBadgeText, { color: '#EF4444' }]}>ESCALATED</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Team Members with Ticket Stats */}
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>
+                <Ionicons name="list" size={18} color={Colors.textPrimary} /> Team Members ({teamDashboard.team_count})
+              </Text>
+              <View style={styles.card} data-testid="team-members-list">
+                {teamDashboard.team_members
+                  ?.sort((a: any, b: any) => (b.open_tickets + b.escalated + b.sla_breached) - (a.open_tickets + a.escalated + a.sla_breached))
+                  .slice(0, 15)
+                  .map((member: any) => (
+                  <View key={member.employee_id} style={styles.teamMemberRow} data-testid={`team-member-${member.employee_id}`}>
+                    <View style={styles.teamMemberAvatar}>
+                      {member.profile_picture ? (
+                        <Image source={{ uri: member.profile_picture }} style={styles.teamMemberAvatarImg} />
+                      ) : (
+                        <Ionicons name="person" size={18} color={Colors.textSecondary} />
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.teamMemberName} numberOfLines={1}>{member.name}</Text>
+                      <Text style={styles.teamMemberMeta}>{member.designation || member.role} {member.branch_id ? `- ${member.branch_id}` : ''}</Text>
+                    </View>
+                    <View style={styles.teamMemberStats}>
+                      {member.open_tickets > 0 && (
+                        <View style={[styles.teamMemberBadge, { backgroundColor: '#DBEAFE' }]}>
+                          <Text style={[styles.teamMemberBadgeText, { color: '#2563EB' }]}>{member.open_tickets}</Text>
+                        </View>
+                      )}
+                      {member.sla_breached > 0 && (
+                        <View style={[styles.teamMemberBadge, { backgroundColor: '#FEF3C7' }]}>
+                          <Text style={[styles.teamMemberBadgeText, { color: '#D97706' }]}>{member.sla_breached} SLA</Text>
+                        </View>
+                      )}
+                      {member.escalated > 0 && (
+                        <View style={[styles.teamMemberBadge, { backgroundColor: '#FEE2E2' }]}>
+                          <Text style={[styles.teamMemberBadgeText, { color: '#DC2626' }]}>{member.escalated} ESC</Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </>
+        )}
 
         {/* Period Filter - Only for Director, COO, HOD, Chairman */}
         {canSeePeriodFilters && (
@@ -2898,5 +3055,115 @@ const styles = StyleSheet.create({
   },
   drilldownEmpSales: {
     alignItems: 'flex-end',
+  },
+  // Team Dashboard Styles
+  teamSummaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  teamStatCard: {
+    flex: 1,
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 10,
+    padding: 12,
+    borderLeftWidth: 3,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  teamStatValue: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  teamStatLabel: {
+    fontSize: 10,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  teamTicketRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    gap: 10,
+  },
+  teamTicketPriority: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  teamTicketPriorityText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  teamTicketTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  teamTicketMeta: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 1,
+  },
+  teamTicketBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+  },
+  teamTicketBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  teamMemberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    gap: 10,
+  },
+  teamMemberAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.backgroundLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  teamMemberAvatarImg: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+  },
+  teamMemberName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  teamMemberMeta: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 1,
+  },
+  teamMemberStats: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  teamMemberBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  teamMemberBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
 });

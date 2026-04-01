@@ -152,7 +152,7 @@ export default function TicketsHubPage() {
         const res = await api.get(`/tickets/team/${user?.employee_id}`);
         ticketData = res.data.tickets || [];
       } else if (activeTab === 'pending') {
-        const res = await api.get('/tickets?status=pending_approval');
+        const res = await api.get(`/tickets?status=pending_approval&pending_approval_by=${user?.employee_id}`);
         ticketData = res.data.tickets;
       } else if (activeTab === 'it-queue') {
         const res = await api.get('/tickets?status=approved');
