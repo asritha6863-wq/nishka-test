@@ -45,6 +45,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **My Tickets scoping fix** — senior roles now only see their own tickets, not all system tickets
 - **Pending Approval scoping fix** — only shows tickets pending THIS user's approval
 - **My Team dashboard widget** — managers/directors/COO see team members with ticket stats (open, escalated, SLA breached), escalated tickets list, and SLA breached tickets list
+- **Ticket submission from Emergent Preview fix** — fixed `compressionValues` crash, PDF base64 conversion for web, visible error banner replacing blocked `Alert.alert`, attachment download handler
 
 ### Pending Tasks
 - P0: Attendance & Leave Management Module

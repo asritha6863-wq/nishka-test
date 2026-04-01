@@ -69,6 +69,9 @@ export default function CreateTicketPage() {
 
   // Fixed compression quality
   const compressionValue = 0.6;
+  
+  // Error state for validation (Alert.alert may be blocked in iframe/web)
+  const [formError, setFormError] = useState('');
 
   // Redirect to login if not authenticated after loading completes
   useEffect(() => {
@@ -172,7 +175,7 @@ export default function CreateTicketPage() {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsMultipleSelection: true,
         selectionLimit: 10, // Allow up to 10 images
-        quality: compressionValues[compressionQuality],
+        quality: compressionValue,
         base64: true,
       });
 
@@ -192,7 +195,7 @@ export default function CreateTicketPage() {
     }
   };
 
-  // Pick PDF document
+  // Pick PDF document - reads as base64 for web compatibility
   const pickDocument = async () => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -202,11 +205,35 @@ export default function CreateTicketPage() {
 
       if (!result.canceled && result.assets && result.assets[0]) {
         const doc = result.assets[0];
+        let base64Data: string | undefined;
+
+        // On web, read the file as base64 using fetch + blob
+        if (Platform.OS === 'web' && doc.uri) {
+          try {
+            const response = await fetch(doc.uri);
+            const blob = await response.blob();
+            base64Data = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                const result = reader.result as string;
+                // Extract base64 part after the data URL prefix
+                const base64 = result.split(',')[1] || result;
+                resolve(base64);
+              };
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+          } catch (e) {
+            console.error('Failed to read PDF as base64:', e);
+          }
+        }
+
         const newAttachment: Attachment = {
           name: doc.name,
           uri: doc.uri,
           type: doc.mimeType || 'application/pdf',
           size: doc.size,
+          base64: base64Data,
         };
         setAttachments([...attachments, newAttachment]);
       }
@@ -261,8 +288,13 @@ export default function CreateTicketPage() {
   };
 
   const submitTicket = async () => {
+    setFormError('');
     if (!selectedType || !title || !description || !storeId) {
-      Alert.alert('Error', 'Please fill in all required fields');
+      const missing = [];
+      if (!title) missing.push('Title');
+      if (!description) missing.push('Description');
+      if (!storeId) missing.push('Store');
+      setFormError(`Please fill in: ${missing.join(', ')}`);
       return;
     }
     
@@ -288,15 +320,15 @@ export default function CreateTicketPage() {
           for (const attachment of attachments) {
             try {
               if (attachment.base64) {
-                // Use base64 upload for images with base64 data
+                // Use base64 upload for images/PDFs with base64 data
                 await api.post(`/tickets/${ticketId}/attachments/base64?uploaded_by=${user?.employee_id}`, {
                   filename: attachment.name,
                   content_type: attachment.type,
                   base64_data: attachment.base64,
                 });
                 uploadedCount++;
-              } else {
-                // For PDFs or files without base64, try FormData (mobile)
+              } else if (Platform.OS !== 'web') {
+                // For native mobile only: use FormData
                 const formData = new FormData();
                 formData.append('file', {
                   uri: attachment.uri,
@@ -310,6 +342,30 @@ export default function CreateTicketPage() {
                   },
                 });
                 uploadedCount++;
+              } else {
+                // Web fallback: try to read as base64 via fetch
+                try {
+                  const resp = await fetch(attachment.uri);
+                  const blob = await resp.blob();
+                  const base64 = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                      const result = reader.result as string;
+                      resolve(result.split(',')[1] || result);
+                    };
+                    reader.onerror = reject;
+                    reader.readAsDataURL(blob);
+                  });
+                  await api.post(`/tickets/${ticketId}/attachments/base64?uploaded_by=${user?.employee_id}`, {
+                    filename: attachment.name,
+                    content_type: attachment.type,
+                    base64_data: base64,
+                  });
+                  uploadedCount++;
+                } catch (e) {
+                  console.error('Web attachment fallback error:', e);
+                  failedCount++;
+                }
               }
             } catch (uploadError) {
               console.error('Attachment upload error:', uploadError);
@@ -337,7 +393,8 @@ export default function CreateTicketPage() {
       }
     } catch (error: any) {
       console.error('Ticket creation error:', error);
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to create ticket');
+      const errMsg = error.response?.data?.detail || 'Failed to create ticket. Please try again.';
+      setFormError(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -634,6 +691,14 @@ export default function CreateTicketPage() {
                 </TouchableOpacity>
               </View>
             </View>
+
+            {/* Error Banner */}
+            {formError ? (
+              <View style={styles.errorBanner}>
+                <Ionicons name="alert-circle" size={18} color="#EF4444" />
+                <Text style={styles.errorText}>{formError}</Text>
+              </View>
+            ) : null}
 
             {/* Submit Button */}
             <TouchableOpacity
@@ -1029,5 +1094,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Colors.textPrimary,
     fontWeight: '500',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 8,
+    gap: 8,
+  },
+  errorText: {
+    fontSize: 14,
+    color: '#DC2626',
+    fontWeight: '500',
+    flex: 1,
   },
 });

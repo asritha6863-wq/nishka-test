@@ -10,6 +10,8 @@ import {
   Alert,
   Modal,
   RefreshControl,
+  Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -686,7 +688,18 @@ export default function TicketDetailPage() {
                           {attachment.size ? `${(attachment.size / 1024).toFixed(1)} KB` : ''} • Uploaded {getTimeAgo(attachment.uploaded_at)}
                         </Text>
                       </View>
-                      <TouchableOpacity style={styles.downloadBtn}>
+                      <TouchableOpacity 
+                        style={styles.downloadBtn}
+                        onPress={() => {
+                          // Open download URL in browser
+                          const downloadUrl = `${api.defaults.baseURL?.replace('/api', '')}/api/tickets/${ticket.ticket_id}/attachments/${attachment.attachment_id}`;
+                          if (Platform.OS === 'web') {
+                            window.open(downloadUrl, '_blank');
+                          } else {
+                            Linking.openURL(downloadUrl);
+                          }
+                        }}
+                      >
                         <Ionicons name="download-outline" size={20} color={Colors.primary} />
                       </TouchableOpacity>
                     </View>

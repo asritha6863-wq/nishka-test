@@ -1,6 +1,15 @@
 # Nishka One - Changelog
 
 ## April 1, 2026
+### Bug Fix - Ticket Submission from Emergent Preview & Attachment Handling
+- **Fixed** `compressionValues[compressionQuality]` undefined variable crash in Gallery image picker (`create.tsx` line 175) — changed to use `compressionValue` (0.6 constant)
+- **Fixed** PDF document upload on web — PDFs picked via DocumentPicker now read as base64 via FileReader for proper upload in web/iframe contexts
+- **Fixed** `Alert.alert` blocked in iframe — replaced with visible red error banner (`formError` state) so users see validation errors and API failures on-screen
+- **Fixed** attachment download button — added `onPress` handler to open file download URL (was a no-op button previously)
+- **Fixed** web fallback for attachments without base64 — added fetch→blob→base64 conversion for FormData fallback on web platform
+- Rebuilt web build via `build.sh` and verified ticket creation end-to-end from Emergent preview
+
+## April 1, 2026
 ### Bug Fixes - Ticket Scoping & Team Dashboard Widget
 - Fixed "My Tickets" tab showing ALL system tickets for senior roles (COO, HR, SuperAdmin etc.) — now only shows tickets where user is creator, assigned, pending approver, or approved_by
 - Fixed "Pending Approval" tab showing ALL pending tickets — now scoped to tickets pending THIS user's approval via `pending_approval_by` filter

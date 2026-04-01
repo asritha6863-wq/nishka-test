@@ -10,7 +10,7 @@ import os
 import io
 
 # Get the backend URL from environment
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://nishka-perf-mgmt-1.preview.emergentagent.com'))
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://performance-portal-14.preview.emergentagent.com'))
 if BASE_URL.endswith('/'):
     BASE_URL = BASE_URL.rstrip('/')
 
