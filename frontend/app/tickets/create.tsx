@@ -318,7 +318,12 @@ export default function CreateTicketPage() {
           }
         }
         
-        let message = `Ticket ${ticketId} has been created and sent for approval.`;
+        let message = `Ticket ${ticketId} has been created successfully.`;
+        if (response.data.ticket?.status === 'assigned') {
+          message = `Ticket ${ticketId} has been created and assigned directly.`;
+        } else if (response.data.ticket?.status === 'pending_approval') {
+          message = `Ticket ${ticketId} has been created and sent for approval.`;
+        }
         if (uploadedCount > 0) {
           message += ` ${uploadedCount} attachment(s) uploaded.`;
         }
@@ -647,7 +652,11 @@ export default function CreateTicketPage() {
             </TouchableOpacity>
             
             <Text style={styles.submitHint}>
-              Your ticket will be sent to the Store Director for approval before being assigned to IT.
+              {user?.role && ['manager', 'director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role)
+                ? 'Your ticket will be directly assigned to the relevant department.'
+                : user?.branch_id === 'HO'
+                  ? 'Your ticket will be sent to your Department Head for approval before being assigned.'
+                  : 'Your ticket will be sent to your Branch Manager/Director for approval before being assigned.'}
             </Text>
           </View>
         )}

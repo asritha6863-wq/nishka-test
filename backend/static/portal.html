@@ -290,6 +290,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'admin-management\')">Admin Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'login-audit\')">Login Audit</div>';
     html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
+    html += '<div class="nav-item" onclick="navigate(\'ticket-categories-mgmt\')">Ticket Categories</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-dashboard\')">Ticketing Dashboard</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-routing\')">Ticket Routing Settings</div>';
     html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
@@ -470,7 +471,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup'};
   return titles[page] || page;
 }
 
@@ -497,6 +498,7 @@ async function renderPage(page) {
     case 'admin-management': await renderAdminManagement(c); break;
     case 'login-audit': await renderLoginAudit(c); break;
     case 'helpdesk-settings': await renderHelpdeskSettings(c); break;
+    case 'ticket-categories-mgmt': await renderTicketCategoriesMgmt(c); break;
     case 'ticket-dashboard': await renderTicketDashboard(c); break;
     case 'ticket-routing': await renderTicketRouting(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
@@ -3785,6 +3787,199 @@ async function renderAuditLog(c) {
 if (checkAuth()) {
   renderPage('dashboard');
 }
+
+
+// ========== TICKET CATEGORIES MANAGEMENT ==========
+async function renderTicketCategoriesMgmt(c) {
+  c.innerHTML = '<div class="card"><h3>Loading Ticket Categories...</h3></div>';
+  try {
+    const res = await fetch(API+'/ticket-categories-all');
+    const categories = await res.json();
+    let html = '<div class="card"><h3 style="color:#C04365;margin:0 0 8px">Ticket Categories Management</h3>';
+    html += '<p style="color:#666;margin-bottom:16px">Add, edit, or deactivate ticket categories and their issue types. Changes apply immediately to the mobile app.</p>';
+    html += '<button class="btn btn-primary" onclick="showAddCategoryForm()" style="margin-bottom:20px">+ Add New Category</button>';
+    html += '<div id="add-category-form-area"></div>';
+    html += '<div id="categories-list">';
+    
+    for (const cat of categories) {
+      const active = cat.is_active !== false;
+      const typeCount = (cat.types||[]).length;
+      html += '<div class="card" style="margin:12px 0;border-left:4px solid '+(active?cat.color:'#ccc')+';opacity:'+(active?'1':'0.6')+'">';
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+      html += '<div><strong style="font-size:16px;color:'+(active?cat.color:'#999')+'">'+cat.name+'</strong>';
+      html += ' <span style="color:#888;font-size:12px">('+cat.category_id+')</span>';
+      if(!active) html += ' <span style="background:#EF4444;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;margin-left:8px">INACTIVE</span>';
+      html += '</div>';
+      html += '<div style="display:flex;gap:8px">';
+      html += '<button class="btn" style="background:#3B82F6;color:#fff;padding:4px 12px;font-size:12px" onclick="editCategory(\''+cat.category_id+'\')">Edit</button>';
+      if(active) html += '<button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:12px" onclick="deactivateCategory(\''+cat.category_id+'\')">Deactivate</button>';
+      else html += '<button class="btn" style="background:#10B981;color:#fff;padding:4px 12px;font-size:12px" onclick="reactivateCategory(\''+cat.category_id+'\')">Reactivate</button>';
+      html += '</div></div>';
+      html += '<div style="color:#666;font-size:13px;margin-bottom:8px">'+cat.description+'</div>';
+      html += '<div style="color:#888;font-size:12px">Routes to: <strong>'+cat.routes_to+'</strong> | Icon: '+cat.icon+' | '+typeCount+' issue types</div>';
+      
+      // Show types in a compact table
+      if(typeCount > 0) {
+        html += '<details style="margin-top:8px"><summary style="cursor:pointer;color:#C04365;font-size:13px">View Issue Types ('+typeCount+')</summary>';
+        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th></tr>';
+        for(const t of cat.types) {
+          const pColor = {critical:'#EF4444',high:'#F97316',medium:'#EAB308',low:'#3B82F6'}[t.priority]||'#666';
+          html += '<tr><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.code+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.name+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0"><span style="color:'+pColor+';font-weight:600">'+t.priority+'</span></td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.sla_hours+'</td></tr>';
+        }
+        html += '</table></details>';
+      }
+      html += '</div>';
+    }
+    html += '</div></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card" style="color:red">Error loading categories: '+e.message+'</div>'; }
+}
+
+window._editCatData = null;
+
+function showAddCategoryForm() {
+  const area = document.getElementById('add-category-form-area');
+  area.innerHTML = '<div class="card" style="border:2px solid #C04365;margin-bottom:16px">'+
+    '<h4 style="color:#C04365;margin:0 0 12px">Add New Category</h4>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+
+    '<div class="form-group"><label>Category ID (lowercase, underscores)</label><input type="text" id="new-cat-id" placeholder="e.g. security" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Display Name</label><input type="text" id="new-cat-name" placeholder="e.g. Security" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Icon (Ionicons name)</label><input type="text" id="new-cat-icon" value="help-circle-outline" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Color (hex)</label><input type="color" id="new-cat-color" value="#607D8B" style="width:60px;height:36px;border:none;cursor:pointer"></div>'+
+    '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="new-cat-desc" placeholder="Brief description" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Routes To (department)</label><input type="text" id="new-cat-routes" value="general" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '</div>'+
+    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
+    '<div id="new-cat-types"></div>'+
+    '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'new-cat-types\')">+ Add Issue Type</button>'+
+    '<div style="text-align:right;margin-top:16px">'+
+    '<button class="btn btn-outline" onclick="document.getElementById(\'add-category-form-area\').innerHTML=\'\'">Cancel</button> '+
+    '<button class="btn btn-primary" onclick="saveNewCategory()">Save Category</button>'+
+    '</div></div>';
+}
+
+function addTypeRow(containerId) {
+  const container = document.getElementById(containerId);
+  const idx = container.children.length;
+  const row = document.createElement('div');
+  row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
+  row.innerHTML = '<input type="text" class="type-code" placeholder="Code" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+    '<input type="text" class="type-name" placeholder="Issue name" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+    '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical">Critical</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>'+
+    '<input type="number" class="type-sla" value="24" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+    '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
+  container.appendChild(row);
+}
+
+function collectTypes(containerId) {
+  const container = document.getElementById(containerId);
+  const types = [];
+  for(const row of container.children) {
+    const code = row.querySelector('.type-code')?.value?.trim();
+    const name = row.querySelector('.type-name')?.value?.trim();
+    const priority = row.querySelector('.type-priority')?.value;
+    const sla = parseInt(row.querySelector('.type-sla')?.value)||24;
+    if(code && name) types.push({code, name, priority, sla_hours: sla});
+  }
+  return types;
+}
+
+async function saveNewCategory() {
+  const id = document.getElementById('new-cat-id').value.trim().toLowerCase().replace(/\s+/g,'_');
+  const name = document.getElementById('new-cat-name').value.trim();
+  if(!id || !name) { alert('Category ID and Name are required'); return; }
+  const body = {
+    category_id: id, name,
+    icon: document.getElementById('new-cat-icon').value.trim(),
+    color: document.getElementById('new-cat-color').value,
+    description: document.getElementById('new-cat-desc').value.trim(),
+    routes_to: document.getElementById('new-cat-routes').value.trim(),
+    types: collectTypes('new-cat-types')
+  };
+  try {
+    const res = await fetch(API+'/ticket-categories',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await res.json();
+    if(res.ok) { alert('Category created!'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function editCategory(catId) {
+  try {
+    const res = await fetch(API+'/ticket-categories-all');
+    const all = await res.json();
+    const cat = all.find(c=>c.category_id===catId);
+    if(!cat) { alert('Category not found'); return; }
+    
+    const area = document.getElementById('add-category-form-area');
+    area.innerHTML = '<div class="card" style="border:2px solid #3B82F6;margin-bottom:16px">'+
+      '<h4 style="color:#3B82F6;margin:0 0 12px">Edit Category: '+cat.name+'</h4>'+
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+
+      '<div class="form-group"><label>Display Name</label><input type="text" id="edit-cat-name" value="'+cat.name+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Icon</label><input type="text" id="edit-cat-icon" value="'+cat.icon+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Color</label><input type="color" id="edit-cat-color" value="'+cat.color+'" style="width:60px;height:36px;border:none"></div>'+
+      '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+cat.routes_to+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+(cat.description||'')+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '</div>'+
+      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
+      '<div id="edit-cat-types"></div>'+
+      '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'edit-cat-types\')">+ Add Issue Type</button>'+
+      '<div style="text-align:right;margin-top:16px">'+
+      '<button class="btn btn-outline" onclick="document.getElementById(\'add-category-form-area\').innerHTML=\'\'">Cancel</button> '+
+      '<button class="btn btn-primary" onclick="saveEditCategory(\''+catId+'\')">Save Changes</button>'+
+      '</div></div>';
+    
+    // Populate existing types
+    const container = document.getElementById('edit-cat-types');
+    for(const t of (cat.types||[])) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
+      row.innerHTML = '<input type="text" class="type-code" value="'+t.code+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<input type="text" class="type-name" value="'+t.name+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"'+(t.priority==='critical'?' selected':'')+'>Critical</option><option value="high"'+(t.priority==='high'?' selected':'')+'>High</option><option value="medium"'+(t.priority==='medium'?' selected':'')+'>Medium</option><option value="low"'+(t.priority==='low'?' selected':'')+'>Low</option></select>'+
+        '<input type="number" class="type-sla" value="'+t.sla_hours+'" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
+      container.appendChild(row);
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function saveEditCategory(catId) {
+  const body = {
+    name: document.getElementById('edit-cat-name').value.trim(),
+    icon: document.getElementById('edit-cat-icon').value.trim(),
+    color: document.getElementById('edit-cat-color').value,
+    description: document.getElementById('edit-cat-desc').value.trim(),
+    routes_to: document.getElementById('edit-cat-routes').value.trim(),
+    types: collectTypes('edit-cat-types')
+  };
+  try {
+    const res = await fetch(API+'/ticket-categories/'+catId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await res.json();
+    if(res.ok) { alert('Category updated!'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function deactivateCategory(catId) {
+  if(!confirm('Deactivate this category? It will be hidden from the ticket creation form.')) return;
+  try {
+    const res = await fetch(API+'/ticket-categories/'+catId,{method:'DELETE'});
+    const data = await res.json();
+    if(res.ok) { alert(data.message); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function reactivateCategory(catId) {
+  try {
+    const res = await fetch(API+'/ticket-categories/'+catId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active:true})});
+    const data = await res.json();
+    if(res.ok) { alert('Category reactivated!'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
 
 // ========== TICKET ROUTING SETTINGS ==========
 async function renderTicketRouting(c) {

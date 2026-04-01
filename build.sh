@@ -25,7 +25,7 @@ collections = [
     'users', 'branches', 'departments', 'forms', 'form_assignments',
     'designations', 'masters', 'module_permissions', 'rbac_permissions',
     'incentive_settings', 'settings', 'sops', 'scheme_incentives',
-    'ticket_routing_settings', 'sop_time_windows', 'additional_metrics',
+    'ticket_routing_settings', 'ticket_categories', 'sop_time_windows', 'additional_metrics',
     'sales_targets', 'publishing_templates'
 ]
 

@@ -66,32 +66,28 @@ export default function ProfileRequests() {
 
   const onRefresh = () => { setRefreshing(true); loadRequests(); };
 
-  const handleApprove = async (requestId: string) => {
-    const doApprove = async () => {
-      setProcessing(requestId);
-      try {
-        await api.put(`/profile-update-requests/${requestId}`, {
-          action: 'approve',
-          reviewed_by: user?.employee_id || 'hr',
-        });
-        if (Platform.OS === 'web') window.alert('Request approved! Changes applied to employee profile.');
-        else Alert.alert('Approved', 'Changes applied to employee profile.');
-        loadRequests();
-      } catch (e: any) {
-        const msg = e?.response?.data?.detail || 'Failed to approve';
-        if (Platform.OS === 'web') window.alert(msg);
-        else Alert.alert('Error', msg);
-      } finally { setProcessing(null); }
-    };
+  const [confirmApproveId, setConfirmApproveId] = useState<string | null>(null);
 
-    if (Platform.OS === 'web') {
-      if (window.confirm('Approve this profile update? Changes will be applied immediately.')) doApprove();
-    } else {
-      Alert.alert('Confirm Approval', 'Approve this profile update? Changes will be applied immediately.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Approve', onPress: doApprove },
-      ]);
+  const handleApprove = async (requestId: string) => {
+    if (confirmApproveId !== requestId) {
+      setConfirmApproveId(requestId);
+      return;
     }
+    setProcessing(requestId);
+    setConfirmApproveId(null);
+    try {
+      await api.put(`/profile-update-requests/${requestId}`, {
+        action: 'approve',
+        reviewed_by: user?.employee_id || 'hr',
+      });
+      if (Platform.OS === 'web') window.alert('Request approved! Changes applied to employee profile.');
+      else Alert.alert('Approved', 'Changes applied to employee profile.');
+      loadRequests();
+    } catch (e: any) {
+      const msg = e?.response?.data?.detail || 'Failed to approve';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Error', msg);
+    } finally { setProcessing(null); }
   };
 
   const handleReject = async (requestId: string) => {
@@ -210,6 +206,28 @@ export default function ProfileRequests() {
                 {/* Action Buttons - only for pending */}
                 {req.status === 'pending' && !isRejectMode && (
                   <View style={styles.actionRow}>
+                    {confirmApproveId === req.request_id ? (
+                      <>
+                        <TouchableOpacity
+                          style={[styles.actionBtn, { backgroundColor: '#6B7280' }]}
+                          onPress={() => setConfirmApproveId(null)}
+                          data-testid={`cancel-approve-${req.request_id}`}
+                        >
+                          <Text style={styles.actionBtnText}>Cancel</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.actionBtn, styles.approveBtn]}
+                          onPress={() => handleApprove(req.request_id)}
+                          disabled={processing === req.request_id}
+                          data-testid={`confirm-approve-${req.request_id}`}
+                        >
+                          <Ionicons name="checkmark-circle" size={18} color="#fff" />
+                          <Text style={styles.actionBtnText}>
+                            {processing === req.request_id ? 'Applying...' : 'Confirm Approve'}
+                          </Text>
+                        </TouchableOpacity>
+                      </>
+                    ) : (
                     <TouchableOpacity
                       style={[styles.actionBtn, styles.approveBtn]}
                       onPress={() => handleApprove(req.request_id)}
@@ -221,6 +239,7 @@ export default function ProfileRequests() {
                         {processing === req.request_id ? 'Processing...' : 'Approve'}
                       </Text>
                     </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       style={[styles.actionBtn, styles.rejectBtn]}
                       onPress={() => setRejectModal(req.request_id)}

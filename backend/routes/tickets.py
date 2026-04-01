@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 import uuid
 import logging
@@ -20,8 +20,8 @@ router = APIRouter(prefix="/api", tags=["Tickets"])
 
 # ==================== SUPPORT TICKETS MODULE ====================
 
-# Ticket Categories and Types
-TICKET_CATEGORIES = {
+# Default Ticket Categories (used for initial DB seeding only)
+DEFAULT_TICKET_CATEGORIES = {
     "it_hardware": {
         "name": "IT & Hardware",
         "icon": "hardware-chip-outline",
@@ -219,6 +219,26 @@ TICKET_CATEGORIES = {
     }
 }
 
+# Helper: load categories from DB, fallback to defaults
+async def get_categories_from_db() -> Dict[str, Any]:
+    """Load ticket categories from DB. Seeds defaults if empty."""
+    categories = await db.ticket_categories.find({"is_active": {"$ne": False}}, {"_id": 0}).to_list(100)
+    if categories:
+        return {c["category_id"]: c for c in categories}
+    # Seed defaults if DB is empty
+    for cat_id, cat_data in DEFAULT_TICKET_CATEGORIES.items():
+        doc = {
+            "category_id": cat_id,
+            **cat_data,
+            "is_active": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        await db.ticket_categories.update_one({"category_id": cat_id}, {"$set": doc}, upsert=True)
+    categories = await db.ticket_categories.find({"is_active": {"$ne": False}}, {"_id": 0}).to_list(100)
+    return {c["category_id"]: c for c in categories}
+
+
 # Priority configuration
 TICKET_PRIORITIES = {
     "critical": {"label": "Critical", "color": "#EF4444", "response_hours": 0.5, "resolution_hours": 2},
@@ -285,26 +305,28 @@ class TicketComment(BaseModel):
 
 # Generate unique ticket number
 async def generate_ticket_number():
-    year = datetime.utcnow().year
+    year = datetime.now(timezone.utc).year
     # Get count of tickets this year
     count = await db.tickets.count_documents({"ticket_id": {"$regex": f"^TKT-{year}"}})
     return f"TKT-{year}-{str(count + 1).zfill(5)}"
 
 @router.get("/ticket-categories")
 async def get_ticket_categories():
-    """Get all ticket categories with their types"""
-    return TICKET_CATEGORIES
+    """Get all ticket categories with their types from database"""
+    categories = await get_categories_from_db()
+    return categories
 
 @router.get("/ticket-types")
 async def get_ticket_types(category: Optional[str] = None):
     """Get ticket types, optionally filtered by category"""
-    if category and category in TICKET_CATEGORIES:
-        return TICKET_CATEGORIES[category]["types"]
+    categories = await get_categories_from_db()
+    if category and category in categories:
+        return categories[category]["types"]
     
     # Return all types flattened
     all_types = []
-    for cat_key, cat_data in TICKET_CATEGORIES.items():
-        for t in cat_data["types"]:
+    for cat_key, cat_data in categories.items():
+        for t in cat_data.get("types", []):
             all_types.append({**t, "category": cat_key, "category_name": cat_data["name"]})
     return all_types
 
@@ -317,6 +339,113 @@ async def get_ticket_priorities():
 async def get_ticket_statuses():
     """Get all possible statuses"""
     return TICKET_STATUSES
+
+
+# ==================== TICKET CATEGORY MANAGEMENT ====================
+
+class TicketTypeItem(BaseModel):
+    code: str
+    name: str
+    priority: str = "medium"
+    sla_hours: int = 24
+
+class TicketCategoryCreate(BaseModel):
+    category_id: str
+    name: str
+    icon: str = "help-circle-outline"
+    color: str = "#607D8B"
+    description: str = ""
+    routes_to: str = "general"
+    types: List[TicketTypeItem] = []
+
+class TicketCategoryUpdate(BaseModel):
+    name: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    description: Optional[str] = None
+    routes_to: Optional[str] = None
+    types: Optional[List[TicketTypeItem]] = None
+    is_active: Optional[bool] = None
+
+@router.post("/ticket-categories")
+async def create_ticket_category(category: TicketCategoryCreate):
+    """Create a new ticket category"""
+    existing = await db.ticket_categories.find_one({"category_id": category.category_id})
+    if existing:
+        raise HTTPException(status_code=400, detail=f"Category '{category.category_id}' already exists")
+    
+    doc = {
+        "category_id": category.category_id,
+        "name": category.name,
+        "icon": category.icon,
+        "color": category.color,
+        "description": category.description,
+        "routes_to": category.routes_to,
+        "types": [t.dict() for t in category.types],
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.ticket_categories.insert_one(doc)
+    doc.pop("_id", None)
+    return {"success": True, "message": f"Category '{category.name}' created", "category": doc}
+
+@router.put("/ticket-categories/{category_id}")
+async def update_ticket_category(category_id: str, update: TicketCategoryUpdate):
+    """Update an existing ticket category"""
+    existing = await db.ticket_categories.find_one({"category_id": category_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Category '{category_id}' not found")
+    
+    update_fields = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    if update.name is not None:
+        update_fields["name"] = update.name
+    if update.icon is not None:
+        update_fields["icon"] = update.icon
+    if update.color is not None:
+        update_fields["color"] = update.color
+    if update.description is not None:
+        update_fields["description"] = update.description
+    if update.routes_to is not None:
+        update_fields["routes_to"] = update.routes_to
+    if update.types is not None:
+        update_fields["types"] = [t.dict() for t in update.types]
+    if update.is_active is not None:
+        update_fields["is_active"] = update.is_active
+    
+    await db.ticket_categories.update_one({"category_id": category_id}, {"$set": update_fields})
+    return {"success": True, "message": f"Category '{category_id}' updated"}
+
+@router.delete("/ticket-categories/{category_id}")
+async def delete_ticket_category(category_id: str):
+    """Soft-delete a ticket category (set is_active=False)"""
+    existing = await db.ticket_categories.find_one({"category_id": category_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Category '{category_id}' not found")
+    
+    # Check if tickets exist with this category
+    ticket_count = await db.tickets.count_documents({"category": category_id})
+    if ticket_count > 0:
+        # Soft delete - just deactivate
+        await db.ticket_categories.update_one(
+            {"category_id": category_id},
+            {"$set": {"is_active": False, "updated_at": datetime.now(timezone.utc).isoformat()}}
+        )
+        return {"success": True, "message": f"Category deactivated ({ticket_count} existing tickets preserved)"}
+    else:
+        await db.ticket_categories.delete_one({"category_id": category_id})
+        return {"success": True, "message": f"Category '{category_id}' deleted"}
+
+@router.get("/ticket-categories-all")
+async def get_all_ticket_categories():
+    """Get ALL ticket categories including inactive (for admin)"""
+    categories = await db.ticket_categories.find({}, {"_id": 0}).to_list(100)
+    if not categories:
+        # Seed defaults if empty
+        await get_categories_from_db()
+        categories = await db.ticket_categories.find({}, {"_id": 0}).to_list(100)
+    return categories
+
 
 
 # ==================== TICKET ROUTING SETTINGS ====================
@@ -345,10 +474,11 @@ async def get_ticket_routing_settings():
 @router.put("/ticket-routing-settings/{category}")
 async def update_ticket_routing(category: str, config: TicketRoutingConfig):
     """Set routing/escalation levels for a ticket category"""
-    if category not in TICKET_CATEGORIES:
+    categories = await get_categories_from_db()
+    if category not in categories:
         raise HTTPException(status_code=400, detail=f"Invalid category: {category}")
     
-    doc = {"category": category, "updated_at": datetime.utcnow().isoformat()}
+    doc = {"category": category, "updated_at": datetime.now(timezone.utc).isoformat()}
     
     for level_key in ["level_1", "level_2", "level_3"]:
         level = getattr(config, level_key)
@@ -427,10 +557,11 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     store = await db.branches.find_one({"branch_id": ticket.store_id}, {"_id": 0})
     store_name = store.get("name", ticket.store_id) if store else ticket.store_id
     
-    # Get type info
+    # Get type info from DB categories
+    categories = await get_categories_from_db()
     type_info = None
-    for cat_key, cat_data in TICKET_CATEGORIES.items():
-        for t in cat_data["types"]:
+    for cat_key, cat_data in categories.items():
+        for t in cat_data.get("types", []):
             if t["code"] == ticket.type_code:
                 type_info = t
                 break
@@ -445,7 +576,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     sla_hours = type_info.get("sla_hours", TICKET_PRIORITIES[priority]["resolution_hours"])
     
     ticket_number = await generate_ticket_number()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     # Get department routing based on category
     routed_department = TICKET_DEPARTMENT_ROUTING.get(ticket.category, "General Support")
@@ -711,7 +842,7 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         raise HTTPException(status_code=400, detail="Ticket is not pending approval")
     
     approver = await db.users.find_one({"employee_id": approved_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     # After approval, auto-assign to configured routing Level 1 assignee
     routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0})
@@ -774,7 +905,7 @@ async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "")
         raise HTTPException(status_code=400, detail="Ticket is not pending approval")
     
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
@@ -819,7 +950,7 @@ async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str 
     
     assignee = await db.users.find_one({"employee_id": assigned_to}, {"_id": 0})
     assigner = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     old_assignee = ticket.get("assigned_to")
     
@@ -868,7 +999,7 @@ async def start_ticket(ticket_id: str, started_by: str = ""):
         raise HTTPException(status_code=403, detail="Only assigned engineer can start the ticket")
     
     engineer = await db.users.find_one({"employee_id": started_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
@@ -907,7 +1038,7 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
         raise HTTPException(status_code=400, detail="Ticket cannot be resolved in current status")
     
     engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     # Check SLA settings for store confirmation requirement
     sla_settings = await db.settings.find_one({"setting_type": "sla_settings"}, {"_id": 0})
@@ -974,7 +1105,7 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
     confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
@@ -1035,7 +1166,7 @@ async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str =
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
@@ -1094,7 +1225,7 @@ async def reopen_ticket(ticket_id: str, reopened_by: str = "", reason: str = "")
         raise HTTPException(status_code=400, detail="Only resolved or closed tickets can be reopened")
     
     user = await db.users.find_one({"employee_id": reopened_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
@@ -1133,7 +1264,7 @@ async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by:
         raise HTTPException(status_code=404, detail="Ticket not found")
     
     user = await db.users.find_one({"employee_id": created_by}, {"_id": 0})
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     comment_doc = {
         "comment_id": f"CMT-{str(uuid.uuid4())[:8]}",
@@ -1209,7 +1340,7 @@ async def get_store_ticket_dashboard(store_id: str):
     ).sort("created_at", -1).limit(10).to_list(10)
     
     # Get SLA breaches
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     sla_breached = await db.tickets.count_documents({
         "store_id": store_id,
         "status": {"$nin": ["closed", "resolved", "rejected"]},
@@ -1260,7 +1391,7 @@ async def get_it_ticket_dashboard():
     unassigned = await db.tickets.count_documents({"status": "approved", "assigned_to": None})
     
     # SLA breaches
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     sla_breached = await db.tickets.count_documents({
         "status": {"$nin": ["closed", "resolved", "rejected"]},
         "sla_resolution_due": {"$lt": now}
@@ -1401,7 +1532,7 @@ async def upload_ticket_attachment_base64(
         "content_type": attachment.content_type,
         "size": len(content),
         "uploaded_by": uploaded_by,
-        "uploaded_at": datetime.utcnow().isoformat()
+        "uploaded_at": datetime.now(timezone.utc).isoformat()
     }
     
     # Update ticket with new attachment
@@ -1417,7 +1548,7 @@ async def upload_ticket_attachment_base64(
         "action": "attachment_added",
         "details": f"Attached file: {attachment.filename}",
         "performed_by": uploaded_by,
-        "created_at": datetime.utcnow().isoformat()
+        "created_at": datetime.now(timezone.utc).isoformat()
     })
     
     return {
@@ -1475,7 +1606,7 @@ async def upload_ticket_attachment(
         "content_type": file.content_type,
         "size": len(content),
         "uploaded_by": uploaded_by,
-        "uploaded_at": datetime.utcnow().isoformat()
+        "uploaded_at": datetime.now(timezone.utc).isoformat()
     }
     
     # Update ticket with new attachment
@@ -1491,7 +1622,7 @@ async def upload_ticket_attachment(
         "action": "attachment_added",
         "details": f"Attached file: {file.filename}",
         "performed_by": uploaded_by,
-        "created_at": datetime.utcnow().isoformat()
+        "created_at": datetime.now(timezone.utc).isoformat()
     })
     
     return {

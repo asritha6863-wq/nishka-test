@@ -342,13 +342,14 @@ export default function TicketDetailPage() {
   };
 
   const formatDateTime = (dateStr: string) => {
-    const date = new Date(dateStr);
+    const date = new Date(dateStr + (dateStr.endsWith('Z') ? '' : 'Z'));
     return date.toLocaleDateString('en-US', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
+      timeZone: 'Asia/Dubai',
     });
   };
 
@@ -567,7 +568,7 @@ export default function TicketDetailPage() {
             <View style={styles.infoGrid}>
               <View style={styles.infoCard}>
                 <Ionicons name="storefront-outline" size={20} color={Colors.textSecondary} />
-                <Text style={styles.infoLabel}>Store</Text>
+                <Text style={styles.infoLabel}>Location</Text>
                 <Text style={styles.infoValue}>{ticket.store_name}</Text>
               </View>
               <View style={styles.infoCard}>

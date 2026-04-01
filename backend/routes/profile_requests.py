@@ -156,8 +156,12 @@ async def review_profile_update(request_id: str, action: ProfileUpdateAction):
     if action.action == "approve":
         changes = req.get("changes", {})
         allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "phone", "address",
-                         "emergency_contact", "emergency_phone", "nationality", "date_of_birth",
-                         "religion", "mother_tongue", "hobbies", "profile_picture"]
+                         "emergency_contact", "emergency_phone", "emergency_contact_name",
+                         "emergency_contact_relationship", "nationality", "date_of_birth",
+                         "religion", "mother_tongue", "hobbies", "profile_picture",
+                         "marital_status", "blood_group", "bank_name", "bank_branch", "iban",
+                         "passport_number", "passport_name", "passport_issue_date", "passport_expiry",
+                         "visa_number", "visa_issue_date", "visa_expiry", "emirates_id"]
         safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
         if safe_changes:
             safe_changes["updated_at"] = datetime.utcnow()
