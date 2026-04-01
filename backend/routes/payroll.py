@@ -1,0 +1,825 @@
+"""
+Payroll Module - Complete payroll processing system.
+Salary Grades, Employee Salary, Advances/Loans, Payroll Processing, Payslips.
+Workflow: HR initiates → Finance approves → COO final submit.
+"""
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from typing import Optional, List, Literal, Dict, Any
+from datetime import datetime, timezone
+from database import db
+import uuid
+import calendar
+import io
+
+router = APIRouter(prefix="/api/payroll", tags=["Payroll"])
+
+
+# ============ PYDANTIC MODELS ============
+
+class SalaryComponentDef(BaseModel):
+    name: str
+    component_type: Literal["earning", "deduction"] = "earning"
+    is_default: bool = False
+
+class SalaryGradeCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    components: List[Dict[str, Any]]  # [{"name": "Basic", "min": 3000, "max": 5000, "default": 4000}]
+    is_active: bool = True
+
+class SalaryGradeUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    components: Optional[List[Dict[str, Any]]] = None
+    is_active: Optional[bool] = None
+
+class EmployeeSalaryAssign(BaseModel):
+    employee_id: str
+    grade_id: Optional[str] = None
+    components: List[Dict[str, Any]]  # [{"name": "Basic", "amount": 4000}, ...]
+    effective_from: str  # YYYY-MM-DD
+    assigned_by: str
+
+class AdvanceCreate(BaseModel):
+    employee_id: str
+    amount: float
+    monthly_installment: float
+    reason: Optional[str] = None
+    approved_by: str
+
+class AdvancePayment(BaseModel):
+    advance_id: str
+    amount: float
+    paid_by: str
+    note: Optional[str] = None
+
+class PayrollSettingsUpdate(BaseModel):
+    overtime_rate: Optional[float] = None  # multiplier e.g. 1.5
+    holiday_pay_rate: Optional[float] = None  # multiplier e.g. 2
+    working_days_per_month: Optional[int] = None
+    currency: Optional[str] = None
+
+class PayrollGenerate(BaseModel):
+    month: int
+    year: int
+    generated_by: str
+
+class PayrollAction(BaseModel):
+    action: Literal["finance_approve", "coo_approve", "reject"]
+    action_by: str
+    remarks: Optional[str] = None
+
+
+# ============ PAYROLL SETTINGS ============
+
+@router.get("/settings")
+async def get_payroll_settings():
+    """Get payroll settings"""
+    settings = await db.payroll_settings.find_one({"settings_id": "PAYROLL_GLOBAL"}, {"_id": 0})
+    if not settings:
+        # Return defaults
+        settings = {
+            "settings_id": "PAYROLL_GLOBAL",
+            "overtime_rate": 1.5,
+            "holiday_pay_rate": 2.0,
+            "working_days_per_month": 30,
+            "currency": "AED",
+            "default_components": [
+                {"name": "Basic Salary", "type": "earning", "is_default": True},
+                {"name": "HRA", "type": "earning", "is_default": True},
+                {"name": "Transport Allowance", "type": "earning", "is_default": True},
+                {"name": "Other Allowances", "type": "earning", "is_default": True}
+            ]
+        }
+        await db.payroll_settings.insert_one(settings)
+        settings.pop("_id", None)
+    return settings
+
+
+@router.put("/settings")
+async def update_payroll_settings(data: PayrollSettingsUpdate):
+    """Update payroll settings"""
+    update = {}
+    for field, value in data.dict(exclude_unset=True).items():
+        if value is not None:
+            update[field] = value
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    await db.payroll_settings.update_one(
+        {"settings_id": "PAYROLL_GLOBAL"},
+        {"$set": update},
+        upsert=True
+    )
+    return await db.payroll_settings.find_one({"settings_id": "PAYROLL_GLOBAL"}, {"_id": 0})
+
+
+@router.post("/settings/components")
+async def add_salary_component(data: SalaryComponentDef):
+    """Add a new salary component to the global component list"""
+    settings = await get_payroll_settings()
+    components = settings.get("default_components", [])
+
+    # Check duplicate
+    if any(c["name"].lower() == data.name.lower() for c in components):
+        raise HTTPException(status_code=400, detail=f"Component '{data.name}' already exists")
+
+    components.append({"name": data.name, "type": data.component_type, "is_default": data.is_default})
+    await db.payroll_settings.update_one(
+        {"settings_id": "PAYROLL_GLOBAL"},
+        {"$set": {"default_components": components, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"success": True, "message": f"Component '{data.name}' added", "components": components}
+
+
+@router.delete("/settings/components/{component_name}")
+async def remove_salary_component(component_name: str):
+    """Remove a salary component"""
+    settings = await get_payroll_settings()
+    components = settings.get("default_components", [])
+    original_len = len(components)
+    components = [c for c in components if c["name"].lower() != component_name.lower()]
+    if len(components) == original_len:
+        raise HTTPException(status_code=404, detail="Component not found")
+
+    await db.payroll_settings.update_one(
+        {"settings_id": "PAYROLL_GLOBAL"},
+        {"$set": {"default_components": components, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"success": True, "message": f"Component '{component_name}' removed"}
+
+
+# ============ SALARY GRADES ============
+
+@router.get("/grades")
+async def list_salary_grades(is_active: Optional[bool] = None):
+    """List all salary grades"""
+    query = {}
+    if is_active is not None:
+        query["is_active"] = is_active
+    grades = await db.salary_grades.find(query, {"_id": 0}).sort("name", 1).to_list(100)
+    return grades
+
+
+@router.get("/grades/{grade_id}")
+async def get_salary_grade(grade_id: str):
+    """Get a single salary grade"""
+    grade = await db.salary_grades.find_one({"grade_id": grade_id}, {"_id": 0})
+    if not grade:
+        raise HTTPException(status_code=404, detail="Grade not found")
+    return grade
+
+
+@router.post("/grades")
+async def create_salary_grade(data: SalaryGradeCreate):
+    """Create a new salary grade"""
+    now = datetime.now(timezone.utc)
+    grade = {
+        "grade_id": f"GRD-{uuid.uuid4().hex[:8].upper()}",
+        "name": data.name.strip().upper(),
+        "description": data.description,
+        "components": data.components,
+        "is_active": data.is_active,
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat()
+    }
+    await db.salary_grades.insert_one(grade)
+    grade.pop("_id", None)
+    return grade
+
+
+@router.put("/grades/{grade_id}")
+async def update_salary_grade(grade_id: str, data: SalaryGradeUpdate):
+    """Update a salary grade"""
+    existing = await db.salary_grades.find_one({"grade_id": grade_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Grade not found")
+
+    update = {}
+    for field, value in data.dict(exclude_unset=True).items():
+        if value is not None:
+            if field == "name":
+                update[field] = value.strip().upper()
+            else:
+                update[field] = value
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    await db.salary_grades.update_one({"grade_id": grade_id}, {"$set": update})
+    return await db.salary_grades.find_one({"grade_id": grade_id}, {"_id": 0})
+
+
+@router.delete("/grades/{grade_id}")
+async def delete_salary_grade(grade_id: str):
+    """Delete a salary grade"""
+    result = await db.salary_grades.delete_one({"grade_id": grade_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Grade not found")
+    return {"success": True, "message": "Grade deleted"}
+
+
+# ============ EMPLOYEE SALARY ============
+
+@router.get("/employee-salary")
+async def list_employee_salaries(employee_id: Optional[str] = None):
+    """List employee salary assignments"""
+    query = {}
+    if employee_id:
+        query["employee_id"] = employee_id
+    salaries = await db.employee_salaries.find(query, {"_id": 0}).sort("employee_id", 1).to_list(500)
+
+    # Enrich with employee info
+    for sal in salaries:
+        emp = await db.users.find_one({"employee_id": sal["employee_id"]}, {"_id": 0, "name": 1, "designation": 1, "branch_id": 1})
+        if emp:
+            sal["employee_name"] = emp.get("name", "")
+            sal["designation"] = emp.get("designation", "")
+            sal["branch_id"] = emp.get("branch_id", "")
+        # Calculate gross
+        sal["gross_salary"] = sum(c.get("amount", 0) for c in sal.get("components", []))
+
+    return salaries
+
+
+@router.get("/employee-salary/{employee_id}")
+async def get_employee_salary(employee_id: str):
+    """Get salary for a specific employee"""
+    sal = await db.employee_salaries.find_one({"employee_id": employee_id}, {"_id": 0})
+    if not sal:
+        raise HTTPException(status_code=404, detail="Salary not assigned for this employee")
+    sal["gross_salary"] = sum(c.get("amount", 0) for c in sal.get("components", []))
+    return sal
+
+
+@router.post("/employee-salary")
+async def assign_employee_salary(data: EmployeeSalaryAssign):
+    """Assign or update salary for an employee"""
+    emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0})
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    now = datetime.now(timezone.utc)
+    salary_doc = {
+        "employee_id": data.employee_id,
+        "grade_id": data.grade_id,
+        "components": data.components,
+        "effective_from": data.effective_from,
+        "assigned_by": data.assigned_by,
+        "updated_at": now.isoformat()
+    }
+
+    existing = await db.employee_salaries.find_one({"employee_id": data.employee_id})
+    if existing:
+        # Save history
+        history_entry = {**existing, "archived_at": now.isoformat()}
+        history_entry.pop("_id", None)
+        await db.salary_history.insert_one(history_entry)
+        await db.employee_salaries.update_one({"employee_id": data.employee_id}, {"$set": salary_doc})
+    else:
+        salary_doc["created_at"] = now.isoformat()
+        await db.employee_salaries.insert_one(salary_doc)
+
+    salary_doc.pop("_id", None)
+    return {"success": True, "message": "Salary assigned", **salary_doc}
+
+
+# ============ ADVANCES / LOANS ============
+
+@router.get("/advances")
+async def list_advances(
+    employee_id: Optional[str] = None,
+    status: Optional[str] = None
+):
+    """List advances/loans"""
+    query = {}
+    if employee_id:
+        query["employee_id"] = employee_id
+    if status:
+        query["status"] = status
+    advances = await db.advances.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
+
+    for adv in advances:
+        emp = await db.users.find_one({"employee_id": adv["employee_id"]}, {"_id": 0, "name": 1})
+        if emp:
+            adv["employee_name"] = emp.get("name", "")
+
+    return advances
+
+
+@router.post("/advances")
+async def create_advance(data: AdvanceCreate):
+    """Record a new advance/loan for an employee"""
+    emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0})
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    now = datetime.now(timezone.utc)
+    advance = {
+        "advance_id": f"ADV-{uuid.uuid4().hex[:8].upper()}",
+        "employee_id": data.employee_id,
+        "amount": data.amount,
+        "monthly_installment": data.monthly_installment,
+        "remaining_balance": data.amount,
+        "total_paid": 0,
+        "reason": data.reason,
+        "approved_by": data.approved_by,
+        "status": "active",
+        "payments": [],
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat()
+    }
+    await db.advances.insert_one(advance)
+    advance.pop("_id", None)
+    return advance
+
+
+@router.post("/advances/payment")
+async def record_advance_payment(data: AdvancePayment):
+    """Record a payment against an advance"""
+    advance = await db.advances.find_one({"advance_id": data.advance_id})
+    if not advance:
+        raise HTTPException(status_code=404, detail="Advance not found")
+
+    if advance["status"] == "paid":
+        raise HTTPException(status_code=400, detail="Advance already fully paid")
+
+    now = datetime.now(timezone.utc)
+    payment = {
+        "amount": data.amount,
+        "paid_by": data.paid_by,
+        "note": data.note,
+        "date": now.isoformat()
+    }
+
+    new_total = advance["total_paid"] + data.amount
+    new_remaining = advance["amount"] - new_total
+    new_status = "paid" if new_remaining <= 0 else "active"
+
+    await db.advances.update_one(
+        {"advance_id": data.advance_id},
+        {
+            "$push": {"payments": payment},
+            "$set": {
+                "total_paid": new_total,
+                "remaining_balance": max(0, new_remaining),
+                "status": new_status,
+                "updated_at": now.isoformat()
+            }
+        }
+    )
+    return {"success": True, "remaining": max(0, new_remaining), "status": new_status}
+
+
+# ============ PAYROLL PROCESSING ============
+
+@router.get("/runs")
+async def list_payroll_runs(year: Optional[int] = None, status: Optional[str] = None):
+    """List all payroll runs"""
+    query = {}
+    if year:
+        query["year"] = year
+    if status:
+        query["status"] = status
+    runs = await db.payroll_runs.find(query, {"_id": 0}).sort([("year", -1), ("month", -1)]).to_list(100)
+    return runs
+
+
+@router.get("/runs/{run_id}")
+async def get_payroll_run(run_id: str):
+    """Get a single payroll run with summary"""
+    run = await db.payroll_runs.find_one({"run_id": run_id}, {"_id": 0})
+    if not run:
+        raise HTTPException(status_code=404, detail="Payroll run not found")
+    return run
+
+
+@router.post("/generate")
+async def generate_payroll(data: PayrollGenerate):
+    """Generate payroll for a given month. Auto-calculates all earnings and deductions."""
+    month = data.month
+    year = data.year
+    run_key = f"PAY-{year}{month:02d}"
+
+    # Check if already exists
+    existing = await db.payroll_runs.find_one({"run_key": run_key})
+    if existing and existing.get("status") == "coo_approved":
+        raise HTTPException(status_code=400, detail="Payroll already finalized for this month")
+
+    # If exists as draft, delete old payslips and regenerate
+    if existing:
+        await db.payslips.delete_many({"run_id": existing["run_id"]})
+        await db.payroll_runs.delete_one({"run_key": run_key})
+
+    # Get settings
+    settings = await get_payroll_settings()
+    overtime_rate = settings.get("overtime_rate", 1.5)
+    holiday_pay_rate = settings.get("holiday_pay_rate", 2.0)
+    working_days = settings.get("working_days_per_month", 30)
+    currency = settings.get("currency", "AED")
+
+    # Get holidays in this month
+    month_start = f"{year}-{month:02d}-01"
+    days_in_month = calendar.monthrange(year, month)[1]
+    month_end = f"{year}-{month:02d}-{days_in_month}"
+    holidays = await db.holidays.find(
+        {"date": {"$gte": month_start, "$lte": month_end}, "is_active": True},
+        {"_id": 0}
+    ).to_list(50)
+    holiday_dates = {h["date"] for h in holidays}
+
+    # Get all employees with salary
+    employee_salaries = await db.employee_salaries.find({}, {"_id": 0}).to_list(5000)
+
+    now = datetime.now(timezone.utc)
+    run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
+    payslips = []
+    total_gross = 0
+    total_deductions = 0
+    total_net = 0
+
+    for emp_sal in employee_salaries:
+        emp_id = emp_sal["employee_id"]
+        emp = await db.users.find_one({"employee_id": emp_id}, {"_id": 0, "name": 1, "designation": 1, "branch_id": 1})
+        if not emp:
+            continue
+
+        components = emp_sal.get("components", [])
+        gross = sum(c.get("amount", 0) for c in components)
+        daily_rate = gross / working_days if working_days > 0 else 0
+        hourly_rate = daily_rate / 8 if daily_rate > 0 else 0
+
+        # Count attendance for the month
+        if month == 12:
+            att_end = f"{year + 1}-01-01"
+        else:
+            att_end = f"{year}-{month + 1:02d}-01"
+
+        attendance_records = await db.attendance.find({
+            "employee_id": emp_id,
+            "date": {"$gte": month_start, "$lt": att_end}
+        }, {"_id": 0}).to_list(50)
+
+        present_days = sum(1 for a in attendance_records if a.get("status") == "present")
+        leave_days = sum(1 for a in attendance_records if a.get("status") == "on_leave")
+
+        # Count holidays worked
+        holidays_worked = 0
+        for att in attendance_records:
+            if att.get("date") in holiday_dates and att.get("status") == "present":
+                holidays_worked += 1
+
+        # Get holiday compensation overrides
+        holiday_comps = await db.holiday_compensations.find(
+            {"employee_id": emp_id},
+            {"_id": 0}
+        ).to_list(50)
+        payment_holiday_count = 0
+        for hc in holiday_comps:
+            if hc.get("holiday_date") in holiday_dates and hc.get("compensation_type") == "payment":
+                payment_holiday_count += 1
+        # For holidays worked without specific override, use default
+        for h in holidays:
+            if h["date"] in {a.get("date") for a in attendance_records if a.get("status") == "present"}:
+                has_override = any(hc.get("holiday_date") == h["date"] for hc in holiday_comps)
+                if not has_override and h.get("compensation") == "payment":
+                    payment_holiday_count += 1
+
+        # Calculate overtime hours
+        total_overtime_hours = 0
+        roster = await db.roster.find_one({"employee_id": emp_id, "year": year, "month": month})
+        if roster:
+            shift = await db.shifts.find_one({"shift_id": roster.get("shift_id")}, {"_id": 0})
+            if shift:
+                shift_hours = 0
+                for slot in shift.get("slots", []):
+                    try:
+                        s_h, s_m = map(int, slot["start"].split(":"))
+                        e_h, e_m = map(int, slot["end"].split(":"))
+                        shift_hours += (e_h * 60 + e_m - s_h * 60 - s_m) / 60
+                    except (ValueError, KeyError):
+                        pass
+                shift_hours -= (shift.get("break_minutes", 0) / 60)
+
+                for att in attendance_records:
+                    wh = att.get("working_hours")
+                    if wh and wh > shift_hours:
+                        total_overtime_hours += (wh - shift_hours)
+
+        # Calculate unpaid leave
+        unpaid_leaves = await db.leave_requests.find({
+            "employee_id": emp_id,
+            "leave_type": "unpaid",
+            "status": "approved",
+            "start_date": {"$gte": month_start, "$lte": month_end}
+        }, {"_id": 0}).to_list(50)
+        unpaid_days = sum(l.get("days_count", 0) for l in unpaid_leaves)
+
+        # Get active advances
+        active_advances = await db.advances.find({
+            "employee_id": emp_id,
+            "status": "active"
+        }, {"_id": 0}).to_list(50)
+        advance_deduction = sum(a.get("monthly_installment", 0) for a in active_advances)
+
+        # ---- CALCULATIONS ----
+        earnings = []
+        for comp in components:
+            earnings.append({"name": comp["name"], "amount": comp.get("amount", 0)})
+
+        # Overtime earning
+        overtime_pay = round(hourly_rate * overtime_rate * total_overtime_hours, 2)
+        if overtime_pay > 0:
+            earnings.append({"name": "Overtime", "amount": overtime_pay})
+
+        # Holiday pay
+        holiday_pay = round(daily_rate * holiday_pay_rate * payment_holiday_count, 2)
+        if holiday_pay > 0:
+            earnings.append({"name": "Holiday Pay", "amount": holiday_pay})
+
+        total_earnings = sum(e["amount"] for e in earnings)
+
+        # Deductions
+        deductions = []
+        # Unpaid leave deduction
+        unpaid_deduction = round(daily_rate * unpaid_days, 2)
+        if unpaid_deduction > 0:
+            deductions.append({"name": "Unpaid Leave Deduction", "days": unpaid_days, "amount": unpaid_deduction})
+
+        # Advance/Loan deduction
+        if advance_deduction > 0:
+            deductions.append({"name": "Advance/Loan Installment", "amount": advance_deduction})
+
+        total_deduction = sum(d["amount"] for d in deductions)
+        net_pay = round(total_earnings - total_deduction, 2)
+
+        payslip = {
+            "payslip_id": f"PS-{uuid.uuid4().hex[:8].upper()}",
+            "run_id": run_id,
+            "employee_id": emp_id,
+            "employee_name": emp.get("name", ""),
+            "designation": emp.get("designation", ""),
+            "branch_id": emp.get("branch_id", ""),
+            "grade_id": emp_sal.get("grade_id"),
+            "month": month,
+            "year": year,
+            "currency": currency,
+            "working_days_in_month": working_days,
+            "present_days": present_days,
+            "leave_days": leave_days,
+            "unpaid_leave_days": unpaid_days,
+            "holidays_worked": holidays_worked,
+            "overtime_hours": round(total_overtime_hours, 2),
+            "earnings": earnings,
+            "deductions": deductions,
+            "gross_salary": gross,
+            "total_earnings": round(total_earnings, 2),
+            "total_deductions": round(total_deduction, 2),
+            "net_pay": net_pay,
+            "created_at": now.isoformat()
+        }
+        payslips.append(payslip)
+        total_gross += gross
+        total_deductions += total_deduction
+        total_net += net_pay
+
+    # Insert payslips
+    if payslips:
+        await db.payslips.insert_many(payslips)
+
+    # Create payroll run
+    run = {
+        "run_id": run_id,
+        "run_key": run_key,
+        "month": month,
+        "year": year,
+        "status": "draft",
+        "employee_count": len(payslips),
+        "total_gross": round(total_gross, 2),
+        "total_deductions": round(total_deductions, 2),
+        "total_net": round(total_net, 2),
+        "currency": currency,
+        "generated_by": data.generated_by,
+        "generated_at": now.isoformat(),
+        "finance_approved_by": None,
+        "finance_approved_at": None,
+        "coo_approved_by": None,
+        "coo_approved_at": None,
+        "remarks": [],
+        "created_at": now.isoformat()
+    }
+    await db.payroll_runs.insert_one(run)
+    run.pop("_id", None)
+
+    return {
+        "success": True,
+        "message": f"Payroll generated for {calendar.month_name[month]} {year}",
+        "run": run
+    }
+
+
+@router.post("/runs/{run_id}/action")
+async def payroll_action(run_id: str, data: PayrollAction):
+    """Workflow actions: finance_approve, coo_approve, reject"""
+    run = await db.payroll_runs.find_one({"run_id": run_id})
+    if not run:
+        raise HTTPException(status_code=404, detail="Payroll run not found")
+
+    now = datetime.now(timezone.utc)
+    update = {"updated_at": now.isoformat()}
+
+    if data.action == "finance_approve":
+        if run["status"] != "draft":
+            raise HTTPException(status_code=400, detail="Can only approve draft payroll")
+        update["status"] = "finance_approved"
+        update["finance_approved_by"] = data.action_by
+        update["finance_approved_at"] = now.isoformat()
+
+    elif data.action == "coo_approve":
+        if run["status"] != "finance_approved":
+            raise HTTPException(status_code=400, detail="Payroll must be finance-approved first")
+        update["status"] = "coo_approved"
+        update["coo_approved_by"] = data.action_by
+        update["coo_approved_at"] = now.isoformat()
+
+    elif data.action == "reject":
+        update["status"] = "rejected"
+
+    if data.remarks:
+        remark_entry = {"text": data.remarks, "by": data.action_by, "at": now.isoformat()}
+        await db.payroll_runs.update_one(
+            {"run_id": run_id},
+            {"$push": {"remarks": remark_entry}, "$set": update}
+        )
+    else:
+        await db.payroll_runs.update_one({"run_id": run_id}, {"$set": update})
+
+    # Auto-deduct advances if COO approved
+    if data.action == "coo_approve":
+        payslips = await db.payslips.find({"run_id": run_id}, {"_id": 0}).to_list(5000)
+        for ps in payslips:
+            adv_deductions = [d for d in ps.get("deductions", []) if "Advance" in d.get("name", "")]
+            if adv_deductions:
+                emp_advances = await db.advances.find(
+                    {"employee_id": ps["employee_id"], "status": "active"}, {"_id": 0}
+                ).to_list(50)
+                for adv in emp_advances:
+                    inst = adv.get("monthly_installment", 0)
+                    new_total = adv.get("total_paid", 0) + inst
+                    new_remaining = adv.get("amount", 0) - new_total
+                    new_status = "paid" if new_remaining <= 0 else "active"
+                    payment = {"amount": inst, "paid_by": "payroll", "note": f"Payroll {run_id}", "date": now.isoformat()}
+                    await db.advances.update_one(
+                        {"advance_id": adv["advance_id"]},
+                        {
+                            "$push": {"payments": payment},
+                            "$set": {"total_paid": new_total, "remaining_balance": max(0, new_remaining), "status": new_status, "updated_at": now.isoformat()}
+                        }
+                    )
+
+    updated = await db.payroll_runs.find_one({"run_id": run_id}, {"_id": 0})
+    return {"success": True, "message": f"Payroll {data.action} successful", "run": updated}
+
+
+# ============ PAYSLIPS ============
+
+@router.get("/payslips")
+async def list_payslips(
+    run_id: Optional[str] = None,
+    employee_id: Optional[str] = None,
+    month: Optional[int] = None,
+    year: Optional[int] = None
+):
+    """List payslips with optional filters"""
+    query = {}
+    if run_id:
+        query["run_id"] = run_id
+    if employee_id:
+        query["employee_id"] = employee_id
+    if month:
+        query["month"] = month
+    if year:
+        query["year"] = year
+    payslips = await db.payslips.find(query, {"_id": 0}).sort([("year", -1), ("month", -1)]).to_list(500)
+    return payslips
+
+
+@router.get("/payslips/{payslip_id}")
+async def get_payslip(payslip_id: str):
+    """Get a single payslip"""
+    ps = await db.payslips.find_one({"payslip_id": payslip_id}, {"_id": 0})
+    if not ps:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+    return ps
+
+
+@router.get("/my-payslips/{employee_id}")
+async def get_my_payslips(employee_id: str, year: Optional[int] = None):
+    """Get all payslips for an employee (only finalized ones visible)"""
+    query = {"employee_id": employee_id}
+    if year:
+        query["year"] = year
+
+    # Only show payslips from COO-approved runs
+    approved_runs = await db.payroll_runs.find({"status": "coo_approved"}, {"_id": 0, "run_id": 1}).to_list(100)
+    approved_run_ids = {r["run_id"] for r in approved_runs}
+
+    payslips = await db.payslips.find(query, {"_id": 0}).sort([("year", -1), ("month", -1)]).to_list(100)
+    # Filter to only approved runs
+    visible_payslips = [ps for ps in payslips if ps.get("run_id") in approved_run_ids]
+    return visible_payslips
+
+
+@router.get("/payslips/{payslip_id}/pdf")
+async def download_payslip_pdf(payslip_id: str):
+    """Generate and download payslip as PDF"""
+    ps = await db.payslips.find_one({"payslip_id": payslip_id}, {"_id": 0})
+    if not ps:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+
+    # Generate simple text-based PDF-like content (HTML for now, can be upgraded to actual PDF)
+    month_name = calendar.month_name[ps["month"]]
+    html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Payslip - {ps['employee_name']}</title>
+<style>
+body {{ font-family: Arial, sans-serif; margin: 40px; color: #333; }}
+.header {{ text-align: center; border-bottom: 2px solid #1a365d; padding-bottom: 16px; margin-bottom: 24px; }}
+.header h1 {{ color: #1a365d; margin: 0; font-size: 22px; }}
+.header p {{ margin: 4px 0; color: #666; font-size: 13px; }}
+.info-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 24px; }}
+.info-item {{ font-size: 13px; }}
+.info-item label {{ color: #999; display: block; font-size: 11px; }}
+.info-item span {{ font-weight: 600; }}
+table {{ width: 100%; border-collapse: collapse; margin-bottom: 16px; }}
+th, td {{ padding: 8px 12px; text-align: left; border-bottom: 1px solid #E2E8F0; font-size: 13px; }}
+th {{ background: #F7FAFC; font-weight: 600; color: #4A5568; }}
+.total-row td {{ font-weight: 700; border-top: 2px solid #1a365d; }}
+.net-pay {{ text-align: center; background: #EBF8FF; padding: 16px; border-radius: 8px; margin-top: 16px; }}
+.net-pay h2 {{ margin: 0; color: #1a365d; }}
+.footer {{ text-align: center; margin-top: 32px; font-size: 11px; color: #999; }}
+@media print {{ body {{ margin: 20px; }} }}
+</style></head><body>
+<div class="header">
+<h1>NISHKA JEWELLERY</h1>
+<p>Payslip for {month_name} {ps['year']}</p>
+</div>
+<div class="info-grid">
+<div class="info-item"><label>Employee ID</label><span>{ps['employee_id']}</span></div>
+<div class="info-item"><label>Name</label><span>{ps['employee_name']}</span></div>
+<div class="info-item"><label>Designation</label><span>{ps.get('designation', '-')}</span></div>
+<div class="info-item"><label>Branch</label><span>{ps.get('branch_id', '-')}</span></div>
+<div class="info-item"><label>Days Present</label><span>{ps['present_days']}</span></div>
+<div class="info-item"><label>Leave Days</label><span>{ps['leave_days']}</span></div>
+<div class="info-item"><label>Overtime Hours</label><span>{ps.get('overtime_hours', 0)}</span></div>
+<div class="info-item"><label>Holidays Worked</label><span>{ps.get('holidays_worked', 0)}</span></div>
+</div>
+<h3 style="color:#2D3748">Earnings</h3>
+<table>
+<tr><th>Component</th><th style="text-align:right">Amount ({ps['currency']})</th></tr>"""
+    for e in ps.get("earnings", []):
+        html += f'<tr><td>{e["name"]}</td><td style="text-align:right">{e["amount"]:,.2f}</td></tr>'
+    html += f'<tr class="total-row"><td>Total Earnings</td><td style="text-align:right">{ps["total_earnings"]:,.2f}</td></tr></table>'
+
+    if ps.get("deductions"):
+        html += '<h3 style="color:#2D3748">Deductions</h3><table><tr><th>Description</th><th style="text-align:right">Amount ({0})</th></tr>'.format(ps['currency'])
+        for d in ps["deductions"]:
+            extra = f' ({d["days"]} days)' if "days" in d else ""
+            html += f'<tr><td>{d["name"]}{extra}</td><td style="text-align:right">{d["amount"]:,.2f}</td></tr>'
+        html += f'<tr class="total-row"><td>Total Deductions</td><td style="text-align:right">{ps["total_deductions"]:,.2f}</td></tr></table>'
+
+    html += f"""
+<div class="net-pay">
+<h2>Net Pay: {ps['currency']} {ps['net_pay']:,.2f}</h2>
+</div>
+<div class="footer">
+<p>This is a system-generated payslip. | Payslip ID: {ps['payslip_id']}</p>
+</div>
+</body></html>"""
+
+    return StreamingResponse(
+        io.BytesIO(html.encode('utf-8')),
+        media_type="text/html",
+        headers={"Content-Disposition": f"attachment; filename=payslip_{ps['employee_id']}_{ps['month']:02d}_{ps['year']}.html"}
+    )
+
+
+# ============ PAYROLL DASHBOARD STATS ============
+
+@router.get("/dashboard")
+async def payroll_dashboard(year: Optional[int] = None):
+    """Get payroll dashboard statistics"""
+    yr = year or datetime.now(timezone.utc).year
+
+    runs = await db.payroll_runs.find({"year": yr}, {"_id": 0}).sort("month", 1).to_list(12)
+    total_salary_count = await db.employee_salaries.count_documents({})
+    active_advances = await db.advances.count_documents({"status": "active"})
+    total_advance_balance = 0
+    advs = await db.advances.find({"status": "active"}, {"_id": 0, "remaining_balance": 1}).to_list(500)
+    total_advance_balance = sum(a.get("remaining_balance", 0) for a in advs)
+
+    return {
+        "year": yr,
+        "payroll_runs": runs,
+        "employees_with_salary": total_salary_count,
+        "active_advances": active_advances,
+        "total_outstanding_advances": round(total_advance_balance, 2)
+    }

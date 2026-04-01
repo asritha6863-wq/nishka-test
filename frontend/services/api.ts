@@ -539,3 +539,17 @@ export const accrualAPI = {
   getDirectShiftBonus: (employee_id: string, month: number, year: number) =>
     api.get(`/direct-shift-bonus/${employee_id}?month=${month}&year=${year}`),
 };
+
+
+// Payroll API
+export const payrollAPI = {
+  getMyPayslips: (employee_id: string, year?: number) => {
+    const params = year ? `?year=${year}` : '';
+    return api.get(`/payroll/my-payslips/${employee_id}${params}`);
+  },
+  getPayslip: (payslip_id: string) => api.get(`/payroll/payslips/${payslip_id}`),
+  getPayslipPdfUrl: (payslip_id: string) => {
+    const baseUrl = api.defaults.baseURL || '';
+    return `${baseUrl}/payroll/payslips/${payslip_id}/pdf`;
+  },
+};

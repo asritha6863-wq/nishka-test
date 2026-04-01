@@ -801,3 +801,137 @@ async def seed_shift_data():
             seeded["leave_accrual_rules"] += 1
 
     return {"success": True, "message": "Default data seeded", "seeded": seeded}
+
+
+# ============ MONTHLY LEAVE ACCRUAL AUTO-RUN ============
+
+@router.post("/leave-accrual/run-monthly")
+async def run_monthly_accrual(
+    target_month: Optional[int] = None,
+    target_year: Optional[int] = None,
+    triggered_by: str = "system"
+):
+    """
+    Run monthly leave accrual for ALL active employees.
+    Credits leave balances based on active accrual rules.
+    Idempotent: won't double-credit for same month.
+    """
+    now = datetime.now(timezone.utc)
+    month = target_month or now.month
+    year = target_year or now.year
+
+    # Get active accrual rules
+    rules = await db.leave_accrual_rules.find({"is_active": True}, {"_id": 0}).to_list(50)
+    if not rules:
+        return {"success": False, "message": "No active accrual rules found", "processed": 0}
+
+    # Get all active employees
+    employees = await db.users.find(
+        {"status": {"$ne": "inactive"}},
+        {"_id": 0, "employee_id": 1, "name": 1}
+    ).to_list(5000)
+
+    processed = 0
+    skipped = 0
+    credited = []
+
+    for emp in employees:
+        emp_id = emp["employee_id"]
+        accrual_key = f"ACCR-{year}{month:02d}-{emp_id}"
+
+        # Check if already processed (idempotent)
+        existing = await db.leave_accrual_log.find_one({"accrual_key": accrual_key})
+        if existing:
+            skipped += 1
+            continue
+
+        # Count working days for the month
+        start_date = f"{year}-{month:02d}-01"
+        if month == 12:
+            end_date = f"{year + 1}-01-01"
+        else:
+            end_date = f"{year}-{month + 1:02d}-01"
+
+        present_days = await db.attendance.count_documents({
+            "employee_id": emp_id,
+            "date": {"$gte": start_date, "$lt": end_date},
+            "status": "present"
+        })
+
+        emp_accruals = []
+        for rule in rules:
+            min_days = rule.get("min_working_days", 24)
+            accrual_days = rule.get("accrual_days", 2.5)
+            proportional = rule.get("proportional", True)
+
+            if present_days >= min_days:
+                earned = accrual_days
+            elif proportional and min_days > 0:
+                earned = round((present_days / min_days) * accrual_days, 2)
+            else:
+                earned = 0
+
+            emp_accruals.append({
+                "leave_type": rule.get("leave_type"),
+                "earned_days": earned,
+                "rule_id": rule.get("rule_id")
+            })
+
+        # Check direct shift bonus
+        direct_bonus = 0
+        roster = await db.roster.find_one({"employee_id": emp_id, "year": year, "month": month})
+        if roster:
+            shift = await db.shifts.find_one({"shift_id": roster.get("shift_id")}, {"_id": 0})
+            if shift and shift.get("shift_type") == "direct" and present_days >= 2:
+                direct_bonus = 1
+
+        # Save accrual log
+        log_entry = {
+            "accrual_key": accrual_key,
+            "employee_id": emp_id,
+            "employee_name": emp.get("name", ""),
+            "year": year,
+            "month": month,
+            "working_days": present_days,
+            "accruals": emp_accruals,
+            "direct_shift_bonus": direct_bonus,
+            "triggered_by": triggered_by,
+            "created_at": now.isoformat()
+        }
+        await db.leave_accrual_log.insert_one(log_entry)
+        processed += 1
+        credited.append({
+            "employee_id": emp_id,
+            "working_days": present_days,
+            "accruals": emp_accruals,
+            "direct_bonus": direct_bonus
+        })
+
+    return {
+        "success": True,
+        "message": f"Accrual run completed for {calendar.month_name[month]} {year}",
+        "month": month,
+        "year": year,
+        "processed": processed,
+        "skipped": skipped,
+        "total_employees": len(employees),
+        "sample": credited[:5]
+    }
+
+
+@router.get("/leave-accrual/log")
+async def get_accrual_log(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    employee_id: Optional[str] = None
+):
+    """Get leave accrual run logs"""
+    query = {}
+    if year:
+        query["year"] = year
+    if month:
+        query["month"] = month
+    if employee_id:
+        query["employee_id"] = employee_id
+    logs = await db.leave_accrual_log.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return logs

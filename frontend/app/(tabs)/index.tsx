@@ -115,6 +115,18 @@ const PLATFORM_MODULES = [
     priority: 6.2
   },
   { 
+    key: 'payroll', 
+    icon: 'wallet-outline', 
+    title: 'Payslips', 
+    description: 'View salary & download payslips',
+    color: '#2E7D32', 
+    bgGradient: ['#2E7D32', '#66BB6A'],
+    route: '/payroll/payslips', 
+    roles: ['all'], 
+    comingSoon: false,
+    priority: 6.3
+  },
+  { 
     key: 'branch-performance', 
     icon: 'analytics-outline', 
     title: 'Branch Performance', 
@@ -458,6 +470,7 @@ export default function Home() {
       'sales': 'sales',
       'incentives': 'incentives',
       'attendance': 'attendance',
+      'payroll': 'attendance',
       'tasks': 'tasks',
       'task-management': 'tasks',
       'tickets': 'tickets',
