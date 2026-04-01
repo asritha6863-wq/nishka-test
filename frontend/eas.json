@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-1.preview.emergentagent.com"
       }
     },
     "preview": {
@@ -25,7 +25,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-1.preview.emergentagent.com"
       }
     },
     "production": {
@@ -37,7 +37,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-1.preview.emergentagent.com"
       }
     }
   },

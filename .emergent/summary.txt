@@ -3,20 +3,20 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + Vanilla JS  admin portal). It includes role-based access, ticketing, and performance forms. It has a mandatory DB auto-sync mechanism where the production DB mirrors the preview DB based on a JSON export created during the build script.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + Vanilla JS  admin portal). It includes role-based access, ticketing, performance forms, and module-level permissions. It has a mandatory DB auto-sync mechanism where the production DB mirrors the preview DB based on a JSON export created during the build script.
 
 **Last working item**: 
-    - Last item agent was working: Building a Bulk Team Assignment Admin UI to manage roles and fixing role-based visibility bugs so that managers only see tasks and tickets for their specific assigned team members. 
+    - Last item agent was working: Fixing two critical user-reported bugs: 1) Branch Management module visibility being incorrectly granted to standard employees. 2) The Start Work button not functioning for ticket engineers (specifically employee ). Both bugs were identified, fixed, and successfully verified.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? NA (Testing was completed successfully with 100% pass rate via testing subagent).
+    - Which testing method agent to use? NA (Testing was completed successfully with 100% pass rate via the testing subagent).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  *(No active bugs reported. The previous Expo vector icons rendering as squares issue was verified as resolved during this session's initial testing).*
+  *(No active bugs reported. The recent module permission merging bug and ticket start parameter mismatch bug were both successfully resolved).*
 
 **In progress Task List**: 
-  *(None. The agent finished the active role-based assignment and visibility implementation).*
+  *(None. The agent fully completed resolving the user's reported bugs).*
 
 **Upcoming and Future Tasks**
   - 🔴 P0: Attendance & Leave Management Module (Track check-in/out, leave requests, approvals).
@@ -30,75 +30,68 @@ A full-stack PM application (FastAPI backend + React Native Expo frontend + Vani
   - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module.
 
 **Completed work in this session**
-- Verified the Expo UI icons rendering issue is resolved.
-- Built Bulk Team Assignment API (, , ).
-- Built Team Assignment page UI in Admin Portal () for branch-based bulk manager assignment.
-- Updated Manager visibility logic for Team Tasks ().
-- Added Team Tickets endpoint () and Team Tickets tab in the frontend Expo app ().
-- Fixed FastAPI route shadowing bugs (moved new specific routes above  catch-all routes).
-- Auto-assigned 7 Mussafah employees to Manager  for testing.
-- Executed  to persist the new DB state to .
+- Fixed a bug where missing dictionary keys in DB-saved role permissions bypassed default restrictions. Updated  (and helpers) to safely merge saved permissions with default system permissions.
+- Fixed a parameter mismatch in the Start Work ticket action ( vs ) in the frontend API calls.
+- Mapped the new  module inside  for proper frontend filtering.
+- Rebuilt Expo Web Build via  to compile frontend changes.
+- Tested and verified fixes via testing subagent (Iteration 91).
+- Updated PRD and Changelog.
 
 **Earlier issues found/mentioned but not fixed**
-None. 
+None.
 
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: FastAPI Route Shadowing (Catch-all routes intercepting newly added specific routes).
   - Recurrence count: 2
-  - Status: RESOLVED (Fixed by reordering routes in  and ).
+  - Status: RESOLVED
   - Issue recurrence in previous fork: Metro Bundler caching / CI Mode locking causing Expo font issues.
   - Recurrence count: 10+
-  - Status: RESOLVED (Mitigated by restarting supervisor for Expo / Icons verified working).
+  - Status: RESOLVED
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
 - **DB Auto-Sync Mechanism**:  exports core DB collections to . Upon startup,  performs bulk upserts to synchronize the live DB. 
-- **Expo Web Fonts**: Expo vector icons require explicit font loading on the web. A custom script in  attempts to copy  files to a tracked  directory. 
+- **Module-Level Permissions**: Visibility to UI screens is dynamically calculated using RBAC and DB-stored overrides, handled via the  API route.
 
 **key DB schema**
+  - : , ,  (contains dynamic dictionary of what modules a user can access).
   - : , , , , .
-  - : , , .
-  - : , , , .
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
-- : Added , , and  APIs. Handled route reordering.
-- : Added  API and updated tab counts.
-- : Updated team task visibility queries.
-- : Added the Team Assignment UI page.
-- : Added Team Tickets tab for managers.
+- : Modified to ensure default dictionary merging prevents missing key bugs in older permission documents.
+- : Included new  module in the frontend validation map.
+-  & : Patched payload to correctly map to expected backend parameters.
 
 **Areas that need refactoring**: 
 - : 5,500+ line monolith file. Needs modularization.
-- FastAPI Routes ( / ): Reorganize and modularize to avoid continuous route shadowing/catch-all bugs.
+- FastAPI Routes ( / ): Route reordering/standardization to prevent trailing catch-all shadowing.
 
 **key api endpoints**
 - 
 - 
 - 
-- 
 
 **Critical Info for New Agent** 
-- **Route Precedence Alert**: When adding new GET/PUT endpoints with path parameters to  or  or , ensure you place them *BEFORE* the generic catch-all routes (like ). 
 - **Database Syncing Strictness**: Because of the auto-sync, if you make manual database changes (e.g., adding a new module permission, schema, or assigning roles manually via scripts) in the preview environment, you **MUST** run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- to update .
 - **Frontend Changes**: Whenever you modify the Expo frontend code, execute === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- to regenerate the web-build folder.
+--- Exporting database for production sync --- to regenerate the web-build folder, otherwise the changes will not be visible in the web portal.
+- **Route Precedence Alert**: When adding new GET/PUT endpoints with path parameters, ensure you place them *BEFORE* the generic catch-all routes.
 
 **documents and test reports created in this job** 
-  - /app/test_reports/iteration_90.json
-  - /app/memory/PRD.md
-  - /app/memory/CHANGELOG.md
+  - 
+  - 
+  - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Please use ask_human tool and confirm your plan now.
-- User: for the first PO I NEED IN BACK END SETTING IN ROLES , I DONT KNOW WHERE, U TELL HOW TO BRING TO BRING
-- User: C, SO THIS TICKECTS ALSO HE SEE (Request to make sure tickets are also visible to managers).
-*(No pending messages. Agent fully implemented the requests, ran tests, and finished).*
+- User: Please use ask_human tool and confirm your plan now. (Completed)
+- User: WHY SHOULD EMPLOYEE SEE BRANCH MANAGEMENT , HOW TO BRING THESE TYPE OF SETTINGS IN BACKEND... & IN TICKETING 019 IS NOT ABLE TO START WORK OPTION IN TICEKCT... (Completed. Agent diagnosed module permission caching issues and payload mismatches, fixed both, and ran testing agent).
+*(No pending messages. Agent fully verified all issues are fixed).*
 
 **Project Health Check:**
 - Broken: None
@@ -108,15 +101,16 @@ None.
 	• OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES ( - 18/18 tests passed)
+  - Testing agent used after significant changes: YES ( - 12/12 backend tests passed & frontend verified)
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: 
   - Known regressions: None active.
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
-- Manager (Mussafah Branch):  /  (Now assigned 7 employees to verify team views)
+- Manager (Mussafah Branch):  /  
+- Employee/IT (Bug Reporter):  / 
 - HR:  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully addressed all user requests regarding bulk manager role assignments and team task/ticket visibility.</analysis>
+- Nothing. The agent successfully addressed the bug reports and rebuilt the frontend as required.</analysis>
