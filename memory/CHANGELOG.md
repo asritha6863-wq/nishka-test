@@ -1,6 +1,15 @@
 # Nishka One - Changelog
 
 ## April 1, 2026
+### Bug Fixes - Ticket Scoping & Team Dashboard Widget
+- Fixed "My Tickets" tab showing ALL system tickets for senior roles (COO, HR, SuperAdmin etc.) — now only shows tickets where user is creator, assigned, pending approver, or approved_by
+- Fixed "Pending Approval" tab showing ALL pending tickets — now scoped to tickets pending THIS user's approval via `pending_approval_by` filter
+- Added "My Team" dashboard widget for managers/directors/COO showing: team member count, open tickets, escalated tickets, SLA breached tickets per team member
+- New backend endpoint: `GET /api/tickets/team-dashboard/{employee_id}` returns team stats, escalated tickets list, and SLA breached tickets list
+- Updated tab-counts endpoint to scope pending approval count to the specific user
+- Tested: 16/16 backend tests passed, all frontend verifications passed (iteration 92)
+
+## April 1, 2026
 ### Bug Fixes - Module Visibility & Ticket Start Work
 - Fixed employee (019) seeing "Branch Management" on dashboard — backend now merges default module permissions with DB-saved data so new keys (like `branches`) are always present
 - Fixed "Start Work" button not working on tickets — frontend was sending `engineer_id` param but backend expected `started_by` (parameter name mismatch in `api.ts`)

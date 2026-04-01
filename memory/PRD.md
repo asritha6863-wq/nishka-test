@@ -42,6 +42,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Team ticket counts in tab-counts API for managers
 - **Module visibility fix** — defaults always merged with DB-saved permissions
 - **Ticket Start Work fix** — frontend `started_by` param corrected
+- **My Tickets scoping fix** — senior roles now only see their own tickets, not all system tickets
+- **Pending Approval scoping fix** — only shows tickets pending THIS user's approval
+- **My Team dashboard widget** — managers/directors/COO see team members with ticket stats (open, escalated, SLA breached), escalated tickets list, and SLA breached tickets list
 
 ### Pending Tasks
 - P0: Attendance & Leave Management Module
