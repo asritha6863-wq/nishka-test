@@ -22,65 +22,58 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Admin Management
 - Database Backup & Restore
 - Profile Approvals
-- **Team Assignment** (Bulk assign manager/director/HOD to employees)
-- **Attendance & Leave Management** (NEW: Check-in/out, leave requests, approvals)
+- Team Assignment (Bulk assign manager/director/HOD to employees)
+- **Attendance & Leave Management** (Check-in/out, leave requests, approvals)
+- **Shift Master** (Morning Split, Afternoon, Direct Full Day)
+- **Weekly Off Rules** (HO = Sunday fixed, Retail = rotating via roster)
+- **Leave Accrual Rules** (2.5 days/month, proportional if <24 working days, applies to Annual/Sick/Emergency)
+- **Holiday Master** (National/Public/Religious/Company holidays with compensation rules)
+- **Roster Management** (Assign shifts + weekly off to employees per month, bulk assignment)
+- **Holiday Compensation** (Default: leave, HR can convert to payment per employee)
+- **Direct Shift Bonus** (2+ direct shift days/month = 1 extra leave day)
 
 ### Key Endpoints
-**Attendance & Leave (NEW)**
+
+**Shift & Roster (NEW)**
+- `GET /api/shifts` - List all shifts
+- `POST /api/shifts` - Create shift
+- `PUT /api/shifts/{shift_id}` - Update shift
+- `DELETE /api/shifts/{shift_id}` - Delete shift
+- `POST /api/shifts/seed` - Seed default data
+- `GET /api/weekly-off-rules` - List weekly off rules
+- `POST /api/weekly-off-rules` - Create rule
+- `PUT /api/weekly-off-rules/{rule_id}` - Update rule
+- `GET /api/leave-accrual-rules` - List accrual rules
+- `POST /api/leave-accrual-rules` - Create rule
+- `PUT /api/leave-accrual-rules/{rule_id}` - Update rule
+- `GET /api/holidays` - List holidays
+- `POST /api/holidays` - Create holiday
+- `PUT /api/holidays/{holiday_id}` - Update holiday
+- `DELETE /api/holidays/{holiday_id}` - Delete holiday
+- `GET /api/roster` - List roster (by year/month)
+- `POST /api/roster` - Assign single roster
+- `POST /api/roster/bulk` - Bulk assign roster
+- `DELETE /api/roster/{roster_id}` - Delete roster entry
+- `POST /api/holiday-compensation` - Override compensation type
+- `GET /api/holiday-compensation` - List compensation overrides
+- `GET /api/leave-accrual/calculate/{employee_id}` - Calculate accrual
+- `GET /api/direct-shift-bonus/{employee_id}` - Check bonus eligibility
+
+**Attendance & Leave**
 - `POST /api/attendance/check-in` - Employee check-in
-- `POST /api/attendance/check-out` - Employee check-out  
-- `GET /api/attendance/today/{employee_id}` - Today's attendance status
-- `GET /api/attendance/history/{employee_id}` - Attendance history with month/year filter
-- `GET /api/attendance/summary/{employee_id}` - Monthly summary with leave balance
-- `GET /api/attendance/team/{manager_id}` - Team attendance for managers
-- `POST /api/leave/request` - Submit leave request
-- `GET /api/leave/my-requests/{employee_id}` - Employee's leave requests
-- `GET /api/leave/pending-approvals/{approver_id}` - Pending approvals for managers
-- `POST /api/leave/{leave_id}/action` - Approve/reject leave
-- `DELETE /api/leave/{leave_id}/cancel` - Cancel pending leave request
-- `GET /api/leave/team-calendar/{manager_id}` - Team leave calendar
-
-**Other Key Endpoints**
-- `GET /api/users/team-assignments` - List employees with assignment fields
-- `GET /api/users/managers-list` - List eligible managers/directors/HODs
-- `PUT /api/users/bulk-assign` - Bulk assign manager_id/director_id/hod_id
-- `PUT /api/users/clear-assign` - Clear assignments
-- `GET /api/tickets/team/{employee_id}` - Team tickets for managers
-- `GET /api/users/my-team/{employee_id}` - Get manager's team
-
-### Completed Features
-- Profile Approval fix (inline UI for iframe)
-- Ticket Creation flow (HO employees)
-- Ticket Timezone standardization (UTC)
-- DB-backed Ticket Categories with Admin UI
-- Team Assignment admin page with bulk operations
-- Team Tickets visibility for managers in ticket hub
-- Team ticket counts in tab-counts API for managers
-- **Module visibility fix** — defaults always merged with DB-saved permissions
-- **Ticket Start Work fix** — frontend `started_by` param corrected
-- **My Tickets scoping fix** — senior roles now only see their own tickets, not all system tickets
-- **Pending Approval scoping fix** — only shows tickets pending THIS user's approval
-- **My Team dashboard widget** — managers/directors/COO see team members with ticket stats (open, escalated, SLA breached), escalated tickets list, and SLA breached tickets list
-- **Ticket submission from Emergent Preview fix** — fixed `compressionValues` crash, PDF base64 conversion for web, visible error banner replacing blocked `Alert.alert`, attachment download handler
-- **Calendar overflow fix** — compact calendar with year grid picker, month chips, proper modal centering
-- **Ticket resolve visibility fix** — ticket creator no longer sees "Resolve" button on their own tickets
-- **Ticket resolve API integration fix** — aligned frontend to send query params instead of JSON body
-- **Absolute timestamps** — replaced relative ("4h ago") with absolute dates across the app
-- **Attendance & Leave Module (P0)** — NEW
-  - Manual check-in/check-out with working hours calculation
-  - Leave types: Annual (21 days), Sick (15 days), Emergency (5 days), Unpaid (unlimited)
-  - Leave request workflow with manager/HR approval
-  - Attendance Hub UI with Today's Status, Leave Balance, Quick Actions
-  - Request Leave form with date validation and submission
-  - My Leaves page with filters and cancel functionality
-  - Attendance History with month navigation
-  - Team Attendance for managers with Present/Absent counts
-  - Leave Approval page for managers
-- **Ticket resolve API fix** — frontend was sending wrong parameter names (`engineer_id` vs `resolved_by`, body vs query params), now correctly sends `resolved_by`, `resolution_notes`, `root_cause` as query params
-- **Activity timestamps** — changed from relative ("4h ago") to actual date/time ("Apr 1, 2026, 5:54 PM")
+- `POST /api/attendance/check-out` - Employee check-out
+- `GET /api/attendance/today/{employee_id}` - Today's status
+- `GET /api/attendance/history/{employee_id}` - History
+- `GET /api/attendance/summary/{employee_id}` - Summary with accrual-based leave balance
+- `GET /api/attendance/team/{manager_id}` - Team attendance
+- `POST /api/leave/request` - Submit leave
+- `GET /api/leave/my-requests/{employee_id}` - My leaves
+- `GET /api/leave/pending-approvals/{approver_id}` - Pending approvals
+- `POST /api/leave/{leave_id}/action` - Approve/reject
+- `DELETE /api/leave/{leave_id}/cancel` - Cancel leave
+- `GET /api/leave/team-calendar/{manager_id}` - Team calendar
 
 ### Pending Tasks
-- P0: Attendance & Leave Management Module
 - P1: Incentive Auto-Calculator UI
 - P2: AI SOP Generator
 - P2: Email & WhatsApp Notifications
@@ -89,3 +82,4 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - P3: Production Password Policy (DOB DDMMYYYY)
 - P4: Refactor portal.html monolith
 - P4: Consolidate Product Categories into Masters
+- P5: Payroll Module (Basic + HRA + Transport + Allowances, auto-calc from attendance/overtime/holiday/leave, monthly cycle, HR initiates > Finance approves > COO final submit, payslip in mobile app)

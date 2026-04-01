@@ -1,19 +1,15 @@
 # Test Credentials - Nishka One
 
-## User Accounts
-| Role | Employee ID | Password |
-|------|-------------|----------|
-| SuperAdmin | superadmin | 1 |
-| Chairman | 001 | 1 |
-| COO | 007 | 1 |
-| Director | 043 | 1 |
-| Manager | 065 | 1 |
-| HR | 110 | 1 |
-| Employee | 037 | 1 |
-| Employee | 014 | 1 |
-| Employee | 036 | 1 |
+## Admin Portal (portal.html)
+- **SuperAdmin**: `superadmin` / `1`
+- **HR**: `110` / `1`
+- **COO**: `007` / `1`
 
-## Notes
-- All passwords are currently set to `1` for testing
-- SuperAdmin can upload profile pictures directly (no HR approval)
-- Non-superadmin users profile changes go through HR approval
+## Mobile App
+- **Manager (Mussafah Branch)**: `018` / `1`
+- **Employee/IT**: `019` / `1`
+- **HR**: `110` / `1`
+- **COO**: `007` / `1`
+
+## Allowed Portal Roles
+hr, coo, chairman, superadmin, it, md, director
