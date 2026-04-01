@@ -9,6 +9,12 @@
 - **Fixed** web fallback for attachments without base64 — added fetch→blob→base64 conversion for FormData fallback on web platform
 - Rebuilt web build via `build.sh` and verified ticket creation end-to-end from Emergent preview
 
+### Bug Fix - Calendar Overflow & Year Picker + Ticket Resolve Visibility
+- **Fixed** calendar overflowing screen — removed `aspectRatio: 1` from day cells, constrained container to `maxWidth: 420`, centered in modal overlay with `alignItems: 'center'`
+- **Added** year picker grid — tap "January 1990 ▾" to open a scrollable 4-column year grid (1950–2026) for instant year selection
+- **Added** month chip row — 12 compact month buttons (Jan–Dec) for quick month navigation
+- **Fixed** ticket creator seeing "Resolve" button — added `created_by !== user.employee_id` check to `canResolve` condition
+
 ## April 1, 2026
 ### Bug Fixes - Ticket Scoping & Team Dashboard Widget
 - Fixed "My Tickets" tab showing ALL system tickets for senior roles (COO, HR, SuperAdmin etc.) — now only shows tickets where user is creator, assigned, pending approver, or approved_by

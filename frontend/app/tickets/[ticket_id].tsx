@@ -199,7 +199,7 @@ export default function TicketDetailPage() {
   // Sub-module RBAC permissions
   const canApprove = hasPermission('helpdesk_pending', 'approve');
   const canAssign = hasPermission('helpdesk_it_queue', 'assign');
-  const canResolve = ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign');
+  const canResolve = (ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign')) && ticket?.created_by !== user?.employee_id;
   const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
   const canComment = true; // Everyone can comment
 

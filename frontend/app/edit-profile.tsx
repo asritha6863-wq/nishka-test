@@ -32,6 +32,7 @@ function CalendarPicker({ label, value, onChange, onClose, startYear, futureYear
   const [year, setYear] = useState(defaultYear);
   const [month, setMonth] = useState(parsed ? parsed.month : 1);
   const [selectedDay, setSelectedDay] = useState(parsed ? parsed.day : 0);
+  const [showYearPicker, setShowYearPicker] = useState(false);
   const daysInMonth = getDaysInMonth(month, year);
   const firstDow = new Date(year, month - 1, 1).getDay();
   const days: number[] = [];
@@ -41,6 +42,31 @@ function CalendarPicker({ label, value, onChange, onClose, startYear, futureYear
   const minYear = startYear || 1950;
   const years: number[] = [];
   for (let y = maxYear; y >= minYear; y--) years.push(y);
+
+  if (showYearPicker) {
+    return (
+      <View style={calS.container}>
+        <View style={calS.header}>
+          <Text style={calS.title}>Select Year</Text>
+          <TouchableOpacity onPress={() => setShowYearPicker(false)}><Text style={calS.closeBtn}>Back</Text></TouchableOpacity>
+        </View>
+        <FlatList
+          data={years}
+          keyExtractor={y => String(y)}
+          style={{ maxHeight: 300 }}
+          numColumns={4}
+          renderItem={({ item: y }) => (
+            <TouchableOpacity 
+              style={[calS.yearGridItem, year === y && calS.yearGridItemActive]} 
+              onPress={() => { setYear(y); setSelectedDay(0); setShowYearPicker(false); }}
+            >
+              <Text style={[calS.yearGridText, year === y && calS.yearGridTextActive]}>{y}</Text>
+            </TouchableOpacity>
+          )}
+        />
+      </View>
+    );
+  }
 
   return (
     <View style={calS.container}>
@@ -52,18 +78,20 @@ function CalendarPicker({ label, value, onChange, onClose, startYear, futureYear
         <TouchableOpacity onPress={() => { if (month === 1) { setMonth(12); setYear(y => y - 1); } else setMonth(m => m - 1); setSelectedDay(0); }}>
           <Text style={calS.navArrow}>{'<'}</Text>
         </TouchableOpacity>
-        <Text style={calS.monthText}>{MONTHS[month - 1]} {year}</Text>
+        <TouchableOpacity onPress={() => setShowYearPicker(true)}>
+          <Text style={calS.monthYearBtn}>{MONTHS[month - 1]} {year} ▾</Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={() => { if (month === 12) { setMonth(1); setYear(y => y + 1); } else setMonth(m => m + 1); setSelectedDay(0); }}>
           <Text style={calS.navArrow}>{'>'}</Text>
         </TouchableOpacity>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={calS.yearScroll}>
-        {years.map(y => (
-          <TouchableOpacity key={y} onPress={() => { setYear(y); setSelectedDay(0); }} style={[calS.yearChip, year === y && calS.yearChipActive]}>
-            <Text style={[calS.yearChipText, year === y && calS.yearChipTextActive]}>{y}</Text>
+      <View style={calS.monthsRow}>
+        {MONTHS.map((m, i) => (
+          <TouchableOpacity key={m} style={[calS.monthChip, month === i + 1 && calS.monthChipActive]} onPress={() => { setMonth(i + 1); setSelectedDay(0); }}>
+            <Text style={[calS.monthChipText, month === i + 1 && calS.monthChipTextActive]}>{m.substring(0, 3)}</Text>
           </TouchableOpacity>
         ))}
-      </ScrollView>
+      </View>
       <View style={calS.dayHeaderRow}>
         {['Su','Mo','Tu','We','Th','Fr','Sa'].map(d => <Text key={d} style={calS.dayHeaderText}>{d}</Text>)}
       </View>
@@ -582,27 +610,31 @@ function DropdownField({ label, value, onPress, icon }: { label: string; value: 
 }
 
 const calS = StyleSheet.create({
-  container: { backgroundColor: Colors.cardBackground, borderRadius: 20, padding: 20, margin: 20, maxHeight: '90%' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  title: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
-  closeBtn: { fontSize: 15, color: Colors.primary, fontWeight: '600' },
-  navRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  navArrow: { fontSize: 20, color: Colors.primary, fontWeight: '700', paddingHorizontal: 12 },
-  monthText: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
-  yearScroll: { maxHeight: 36, marginBottom: 12 },
-  yearChip: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: Colors.background, marginRight: 6, borderWidth: 1, borderColor: Colors.border },
-  yearChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  yearChipText: { fontSize: 13, color: Colors.textSecondary },
-  yearChipTextActive: { color: '#fff', fontWeight: '600' },
-  dayHeaderRow: { flexDirection: 'row', marginBottom: 6 },
-  dayHeaderText: { flex: 1, textAlign: 'center', fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
+  container: { backgroundColor: Colors.cardBackground, borderRadius: 20, padding: 16, margin: 20, maxWidth: 420, alignSelf: 'center', width: '100%' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  title: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  closeBtn: { fontSize: 14, color: Colors.primary, fontWeight: '600' },
+  navRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  navArrow: { fontSize: 18, color: Colors.primary, fontWeight: '700', paddingHorizontal: 10 },
+  monthYearBtn: { fontSize: 15, fontWeight: '600', color: Colors.primary, paddingVertical: 4, paddingHorizontal: 8 },
+  monthsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4, marginBottom: 10 },
+  monthChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border },
+  monthChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  monthChipText: { fontSize: 11, color: Colors.textSecondary },
+  monthChipTextActive: { color: '#fff', fontWeight: '600' },
+  yearGridItem: { flex: 1, minWidth: '22%', margin: 4, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.background, alignItems: 'center', borderWidth: 1, borderColor: Colors.border },
+  yearGridItemActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  yearGridText: { fontSize: 14, color: Colors.textPrimary },
+  yearGridTextActive: { color: '#fff', fontWeight: '700' },
+  dayHeaderRow: { flexDirection: 'row', marginBottom: 4 },
+  dayHeaderText: { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
   daysGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  dayCell: { width: '14.28%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  dayCell: { width: '14.28%', paddingVertical: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
   dayCellSelected: { backgroundColor: Colors.primary },
-  dayText: { fontSize: 14, color: Colors.textPrimary },
+  dayText: { fontSize: 13, color: Colors.textPrimary },
   dayTextSelected: { color: '#fff', fontWeight: '700' },
-  confirmBtn: { backgroundColor: Colors.primary, padding: 14, borderRadius: 12, alignItems: 'center', marginTop: 12 },
-  confirmBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  confirmBtn: { backgroundColor: Colors.primary, padding: 12, borderRadius: 12, alignItems: 'center', marginTop: 10 },
+  confirmBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
 });
 
 const dropS = StyleSheet.create({
@@ -654,5 +686,5 @@ const s = StyleSheet.create({
   changeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#FDE68A' },
   changeLabel: { fontSize: 13, color: '#92400E', textTransform: 'capitalize', fontWeight: '500' },
   changeValue: { fontSize: 13, color: '#78350F', maxWidth: '60%', textAlign: 'right' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
 });
