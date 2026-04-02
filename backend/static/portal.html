@@ -297,6 +297,7 @@ function renderSidebar() {
     html += '<div class="sub-item" onclick="navigate(\'advances\')">Advances / Loans</div>';
     html += '<div class="sub-item" onclick="navigate(\'payroll-process\')">Payroll Processing</div>';
     html += '<div class="sub-item" onclick="navigate(\'payslips\')">Payslips</div>';
+    html += '<div class="sub-item" onclick="navigate(\'payroll-analytics\')">Payroll Analytics</div>';
     html += '</div>';
     html += '<div class="nav-item" onclick="toggleMenu(\'integration\')">External Integration <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-integration">';
@@ -490,7 +491,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics'};
   return titles[page] || page;
 }
 
@@ -544,6 +545,7 @@ async function renderPage(page) {
     case 'advances': await renderAdvances(c); break;
     case 'payroll-process': await renderPayrollProcess(c); break;
     case 'payslips': await renderPayslips(c); break;
+    case 'payroll-analytics': await renderPayrollAnalytics(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -831,6 +833,7 @@ async function loadSubmissionStatus() {
 </script>
 
 <!-- Modular JS files -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="/api/portal-assets/employees.js"></script>
 <script src="/api/portal-assets/forms-settings.js"></script>
 <script src="/api/portal-assets/admin-masters.js"></script>

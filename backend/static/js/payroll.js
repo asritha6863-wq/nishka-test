@@ -324,3 +324,240 @@ async function renderPayslips(c) {
   html += '</div>';
   c.innerHTML = html;
 }
+
+
+// ============ PAYROLL ANALYTICS DASHBOARD ============
+
+let _analyticsYear = new Date().getFullYear();
+let _analyticsCharts = {};
+
+function destroyAnalyticsCharts() {
+  Object.values(_analyticsCharts).forEach(ch => { if(ch && ch.destroy) ch.destroy(); });
+  _analyticsCharts = {};
+}
+
+async function renderPayrollAnalytics(c) {
+  destroyAnalyticsCharts();
+  let data = null;
+  try {
+    const r = await fetch(API+'/payroll/analytics?year='+_analyticsYear);
+    data = await r.json();
+  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error loading analytics: '+e.message+'</p></div>'; return; }
+
+  const s = data.summary;
+  const currency = 'AED';
+
+  let html = '<div class="page-header"><h2>Payroll Analytics</h2><div class="actions">';
+  html += '<button class="btn btn-outline btn-sm" onclick="_analyticsYear--;renderPayrollAnalytics(document.getElementById(\'content\'))" data-testid="analytics-prev-year">&larr; '+ (_analyticsYear-1) +'</button>';
+  html += '<span style="padding:8px 16px;font-weight:700;font-size:15px" data-testid="analytics-year-label">'+_analyticsYear+'</span>';
+  html += '<button class="btn btn-outline btn-sm" onclick="_analyticsYear++;renderPayrollAnalytics(document.getElementById(\'content\'))" data-testid="analytics-next-year">'+(_analyticsYear+1)+' &rarr;</button>';
+  html += '</div></div>';
+
+  // Summary cards
+  html += '<div class="stats-grid" data-testid="analytics-summary-grid">';
+  html += '<div class="stat-box"><div class="num" style="font-size:22px" data-testid="analytics-annual-net">'+currency+' '+Number(s.total_annual_net).toLocaleString()+'</div><div class="label">Total Annual Net Pay</div></div>';
+  html += '<div class="stat-box"><div class="num" style="font-size:22px" data-testid="analytics-annual-gross">'+currency+' '+Number(s.total_annual_gross).toLocaleString()+'</div><div class="label">Total Annual Gross</div></div>';
+  html += '<div class="stat-box"><div class="num" style="font-size:22px" data-testid="analytics-avg-monthly">'+currency+' '+Number(s.avg_monthly_cost).toLocaleString()+'</div><div class="label">Avg Monthly Cost</div></div>';
+  const yoyColor = s.yoy_change_pct > 0 ? '#EF4444' : s.yoy_change_pct < 0 ? '#22C55E' : '#6B7280';
+  const yoyArrow = s.yoy_change_pct > 0 ? '&#9650;' : s.yoy_change_pct < 0 ? '&#9660;' : '&#8212;';
+  html += '<div class="stat-box"><div class="num" style="font-size:22px;color:'+yoyColor+'" data-testid="analytics-yoy-change">'+yoyArrow+' '+Math.abs(s.yoy_change_pct)+'%</div><div class="label">Year-over-Year Change</div>';
+  if(s.prev_year_total > 0) html += '<div style="font-size:10px;color:#999;margin-top:2px">vs '+currency+' '+Number(s.prev_year_total).toLocaleString()+' prev year</div>';
+  html += '</div>';
+  html += '<div class="stat-box"><div class="num" style="font-size:22px" data-testid="analytics-months-processed">'+s.months_processed+'/12</div><div class="label">Months Processed</div></div>';
+  html += '</div>';
+
+  // Charts row 1: Monthly Trends + Department Breakdown
+  html += '<div style="display:grid;grid-template-columns:2fr 1fr;gap:20px;margin-bottom:20px">';
+  html += '<div class="card" data-testid="analytics-monthly-trends-card"><h3>Monthly Salary Trends</h3><div style="position:relative;height:320px"><canvas id="chart-monthly-trends"></canvas></div></div>';
+  html += '<div class="card" data-testid="analytics-dept-breakdown-card"><h3>Branch-wise Cost</h3><div style="position:relative;height:320px"><canvas id="chart-dept-breakdown"></canvas></div></div>';
+  html += '</div>';
+
+  // Charts row 2: Overtime Patterns + Monthly Breakdown Table
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px">';
+  html += '<div class="card" data-testid="analytics-overtime-card"><h3>Overtime Patterns</h3><div style="position:relative;height:280px"><canvas id="chart-overtime"></canvas></div></div>';
+
+  // Monthly breakdown table
+  html += '<div class="card" data-testid="analytics-monthly-table-card"><h3>Monthly Breakdown</h3><div style="max-height:280px;overflow-y:auto"><table><tr><th>Month</th><th>Employees</th><th>Gross</th><th>Net</th><th>Status</th></tr>';
+  data.monthly_trends.forEach(m => {
+    if(m.status === 'not_generated') {
+      html += '<tr style="opacity:0.4"><td>'+m.month_name+'</td><td>-</td><td>-</td><td>-</td><td><span style="font-size:11px;color:#999">Not Generated</span></td></tr>';
+    } else {
+      const stColors = {draft:'#F59E0B',finance_approved:'#3B82F6',coo_approved:'#22C55E',rejected:'#EF4444'};
+      const stLabels = {draft:'Draft',finance_approved:'Finance OK',coo_approved:'Approved',rejected:'Rejected'};
+      html += '<tr><td><strong>'+m.month_name+'</strong></td><td>'+m.employee_count+'</td><td>'+Number(m.total_gross).toLocaleString()+'</td><td style="font-weight:700">'+Number(m.total_net).toLocaleString()+'</td>';
+      html += '<td><span style="color:'+(stColors[m.status]||'#999')+';font-size:11px;font-weight:600">'+(stLabels[m.status]||m.status)+'</span></td></tr>';
+    }
+  });
+  html += '</table></div></div>';
+  html += '</div>';
+
+  // Branch detail table
+  if(data.department_breakdown.length > 0) {
+    html += '<div class="card" data-testid="analytics-branch-detail-card"><h3>Branch-wise Detail</h3><table>';
+    html += '<tr><th>Branch</th><th>Payslips</th><th>Total Gross</th><th>Total Net</th><th>Overtime Cost</th><th>% of Total</th></tr>';
+    const totalNet = s.total_annual_net || 1;
+    data.department_breakdown.forEach(d => {
+      const pct = ((d.total_net / totalNet) * 100).toFixed(1);
+      html += '<tr><td><strong>'+d.branch+'</strong></td><td>'+d.employee_payslips+'</td><td>'+Number(d.total_gross).toLocaleString()+'</td><td style="font-weight:700">'+Number(d.total_net).toLocaleString()+'</td><td style="color:#E65100">'+Number(d.overtime_cost).toLocaleString()+'</td>';
+      html += '<td><div style="display:flex;align-items:center;gap:6px"><div style="background:#F0D4DB;border-radius:4px;height:8px;width:80px;overflow:hidden"><div style="background:#C04365;height:100%;width:'+pct+'%;border-radius:4px"></div></div><span style="font-size:12px;font-weight:600">'+pct+'%</span></div></td></tr>';
+    });
+    html += '</table></div>';
+  }
+
+  c.innerHTML = html;
+
+  // Render charts after DOM is ready
+  setTimeout(() => renderAnalyticsCharts(data), 50);
+}
+
+function renderAnalyticsCharts(data) {
+  const months = data.monthly_trends.map(m => m.month_name);
+  const brandPink = '#C04365';
+  const brandLight = '#F0D4DB';
+  const chartColors = ['#C04365','#3B82F6','#22C55E','#F59E0B','#8B5CF6','#EC4899','#14B8A6','#F97316','#6366F1','#84CC16'];
+
+  // 1. Monthly Trends - Bar + Line combo chart
+  const ctx1 = document.getElementById('chart-monthly-trends');
+  if(ctx1) {
+    _analyticsCharts.monthly = new Chart(ctx1, {
+      type: 'bar',
+      data: {
+        labels: months,
+        datasets: [
+          {
+            label: 'Gross',
+            data: data.monthly_trends.map(m => m.total_gross),
+            backgroundColor: 'rgba(192,67,101,0.15)',
+            borderColor: brandPink,
+            borderWidth: 2,
+            borderRadius: 4,
+            order: 2
+          },
+          {
+            label: 'Net Pay',
+            data: data.monthly_trends.map(m => m.total_net),
+            backgroundColor: 'rgba(34,197,94,0.15)',
+            borderColor: '#22C55E',
+            borderWidth: 2,
+            borderRadius: 4,
+            order: 2
+          },
+          {
+            label: 'Deductions',
+            data: data.monthly_trends.map(m => m.total_deductions),
+            type: 'line',
+            borderColor: '#EF4444',
+            backgroundColor: 'rgba(239,68,68,0.1)',
+            borderWidth: 2,
+            pointRadius: 3,
+            fill: true,
+            tension: 0.3,
+            order: 1
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'top', labels: { usePointStyle: true, font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) { return ctx.dataset.label + ': AED ' + Number(ctx.raw).toLocaleString(); }
+            }
+          }
+        },
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: { callback: v => 'AED ' + (v >= 1000 ? (v/1000).toFixed(0)+'K' : v) }
+          }
+        }
+      }
+    });
+  }
+
+  // 2. Department/Branch Breakdown - Doughnut
+  const ctx2 = document.getElementById('chart-dept-breakdown');
+  if(ctx2 && data.department_breakdown.length > 0) {
+    _analyticsCharts.dept = new Chart(ctx2, {
+      type: 'doughnut',
+      data: {
+        labels: data.department_breakdown.map(d => d.branch),
+        datasets: [{
+          data: data.department_breakdown.map(d => d.total_net),
+          backgroundColor: chartColors.slice(0, data.department_breakdown.length),
+          borderWidth: 2,
+          borderColor: '#fff'
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '55%',
+        plugins: {
+          legend: { position: 'bottom', labels: { usePointStyle: true, font: { size: 11 }, padding: 12 } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) { return ctx.label + ': AED ' + Number(ctx.raw).toLocaleString(); }
+            }
+          }
+        }
+      }
+    });
+  } else if(ctx2) {
+    ctx2.parentElement.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#999;font-size:13px">No data for this year</div>';
+  }
+
+  // 3. Overtime Patterns - Bar + Line
+  const ctx3 = document.getElementById('chart-overtime');
+  if(ctx3) {
+    const hasOT = data.overtime_patterns.some(o => o.total_hours > 0 || o.total_cost > 0);
+    if(hasOT) {
+      _analyticsCharts.overtime = new Chart(ctx3, {
+        type: 'bar',
+        data: {
+          labels: months,
+          datasets: [
+            {
+              label: 'OT Hours',
+              data: data.overtime_patterns.map(o => o.total_hours),
+              backgroundColor: 'rgba(59,130,246,0.2)',
+              borderColor: '#3B82F6',
+              borderWidth: 2,
+              borderRadius: 4,
+              yAxisID: 'y'
+            },
+            {
+              label: 'OT Cost (AED)',
+              data: data.overtime_patterns.map(o => o.total_cost),
+              type: 'line',
+              borderColor: '#F59E0B',
+              backgroundColor: 'rgba(245,158,11,0.1)',
+              borderWidth: 2,
+              pointRadius: 3,
+              fill: true,
+              tension: 0.3,
+              yAxisID: 'y1'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { position: 'top', labels: { usePointStyle: true, font: { size: 11 } } }
+          },
+          scales: {
+            y: { beginAtZero: true, position: 'left', title: { display: true, text: 'Hours', font: { size: 11 } } },
+            y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Cost (AED)', font: { size: 11 } } }
+          }
+        }
+      });
+    } else {
+      ctx3.parentElement.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#999;font-size:13px">No overtime data for this year</div>';
+    }
+  }
+}

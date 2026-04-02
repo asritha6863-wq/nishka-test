@@ -9,7 +9,7 @@ import os
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 if not BASE_URL:
-    BASE_URL = "https://leave-mgmt-3.preview.emergentagent.com"
+    BASE_URL = "https://nishka-roster-mgmt.preview.emergentagent.com"
 
 
 class TestHealthCheck:

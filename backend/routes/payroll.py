@@ -825,6 +825,107 @@ async def payroll_dashboard(year: Optional[int] = None):
     }
 
 
+# ============ PAYROLL ANALYTICS ============
+
+@router.get("/analytics")
+async def payroll_analytics(year: Optional[int] = None):
+    """
+    Comprehensive payroll analytics for dashboard charts:
+    - Monthly salary trends (gross, deductions, net per month)
+    - Department/branch-wise cost breakdown
+    - Overtime patterns per month
+    """
+    yr = year or datetime.now(timezone.utc).year
+
+    # 1. Monthly salary trends from payroll_runs
+    runs = await db.payroll_runs.find({"year": yr}, {"_id": 0}).sort("month", 1).to_list(12)
+    month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    monthly_trends = []
+    for m in range(1, 13):
+        run = next((r for r in runs if r.get("month") == m), None)
+        monthly_trends.append({
+            "month": m,
+            "month_name": month_names[m - 1],
+            "total_gross": round(run.get("total_gross", 0), 2) if run else 0,
+            "total_deductions": round(run.get("total_deductions", 0), 2) if run else 0,
+            "total_net": round(run.get("total_net", 0), 2) if run else 0,
+            "employee_count": run.get("employee_count", 0) if run else 0,
+            "status": run.get("status", "not_generated") if run else "not_generated"
+        })
+
+    # 2. Department/branch-wise cost breakdown from payslips
+    all_payslips = await db.payslips.find({"year": yr}, {"_id": 0}).to_list(10000)
+    branch_costs = {}
+    for ps in all_payslips:
+        branch = ps.get("branch_id") or "Unassigned"
+        if branch not in branch_costs:
+            branch_costs[branch] = {"gross": 0, "net": 0, "count": 0, "overtime_cost": 0}
+        branch_costs[branch]["gross"] += ps.get("gross_salary", 0)
+        branch_costs[branch]["net"] += ps.get("net_pay", 0)
+        branch_costs[branch]["count"] += 1
+        for e in ps.get("earnings", []):
+            if e.get("name") == "Overtime":
+                branch_costs[branch]["overtime_cost"] += e.get("amount", 0)
+
+    department_breakdown = []
+    for branch, data in sorted(branch_costs.items()):
+        department_breakdown.append({
+            "branch": branch,
+            "total_gross": round(data["gross"], 2),
+            "total_net": round(data["net"], 2),
+            "employee_payslips": data["count"],
+            "overtime_cost": round(data["overtime_cost"], 2)
+        })
+
+    # 3. Overtime patterns per month
+    overtime_patterns = []
+    for m in range(1, 13):
+        month_payslips = [ps for ps in all_payslips if ps.get("month") == m]
+        total_ot_hours = sum(ps.get("overtime_hours", 0) for ps in month_payslips)
+        total_ot_cost = 0
+        for ps in month_payslips:
+            for e in ps.get("earnings", []):
+                if e.get("name") == "Overtime":
+                    total_ot_cost += e.get("amount", 0)
+        employees_with_ot = sum(1 for ps in month_payslips if ps.get("overtime_hours", 0) > 0)
+        overtime_patterns.append({
+            "month": m,
+            "month_name": month_names[m - 1],
+            "total_hours": round(total_ot_hours, 2),
+            "total_cost": round(total_ot_cost, 2),
+            "employees_with_overtime": employees_with_ot
+        })
+
+    # 4. Summary stats
+    total_annual_gross = sum(t["total_gross"] for t in monthly_trends)
+    total_annual_net = sum(t["total_net"] for t in monthly_trends)
+    total_annual_deductions = sum(t["total_deductions"] for t in monthly_trends)
+    months_processed = sum(1 for t in monthly_trends if t["status"] != "not_generated")
+    avg_monthly_cost = round(total_annual_net / months_processed, 2) if months_processed > 0 else 0
+
+    # 5. Year-over-year comparison
+    prev_year = yr - 1
+    prev_runs = await db.payroll_runs.find({"year": prev_year}, {"_id": 0}).to_list(12)
+    prev_total_net = sum(r.get("total_net", 0) for r in prev_runs)
+    yoy_change = round(((total_annual_net - prev_total_net) / prev_total_net * 100), 1) if prev_total_net > 0 else 0
+
+    return {
+        "year": yr,
+        "summary": {
+            "total_annual_gross": round(total_annual_gross, 2),
+            "total_annual_net": round(total_annual_net, 2),
+            "total_annual_deductions": round(total_annual_deductions, 2),
+            "months_processed": months_processed,
+            "avg_monthly_cost": avg_monthly_cost,
+            "yoy_change_pct": yoy_change,
+            "prev_year_total": round(prev_total_net, 2)
+        },
+        "monthly_trends": monthly_trends,
+        "department_breakdown": department_breakdown,
+        "overtime_patterns": overtime_patterns
+    }
+
+
 # ============ PAYROLL REMINDERS & NOTIFICATIONS ============
 
 @router.get("/reminders")
