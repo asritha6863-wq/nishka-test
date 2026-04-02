@@ -196,6 +196,8 @@ class User(BaseModel):
     employee_id: str
     name: str
     email: Optional[str] = None
+    work_email: Optional[str] = None
+    personal_email: Optional[str] = None
     role: str
     designation: Optional[str] = None
     branch_id: Optional[str] = None
