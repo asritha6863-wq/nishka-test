@@ -7,16 +7,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ### Architecture
 - **Backend**: FastAPI + MongoDB (Motor async)
 - **Frontend**: Expo React Native (Web + Mobile)
-- **Admin Portal**: Modular JS architecture (core portal.html + 5 JS modules)
+- **Admin Portal**: Modular JS architecture (core portal.html + 6 JS modules)
 - **DB Sync**: `build.sh` exports preview DB to `production_sync_data.json` for production sync on startup
 
 ### Admin Portal Architecture (Refactored)
-- `portal.html` — Core (841 lines): HTML, CSS, login, navigation, sidebar, dashboard with payroll reminders
+- `portal.html` — Core (845 lines): HTML, CSS, login, navigation, sidebar, dashboard with payroll reminders
 - `employees.js` — Employee management (882 lines)
 - `forms-settings.js` — Forms, scores, ranking, settings (1,124 lines)
 - `admin-masters.js` — Admin management, teams, masters (2,959 lines)
 - `attendance-settings.js` — Shifts, weekly off, holidays, roster (599 lines)
-- `payroll.js` — Payroll settings, grades, salary, advances, processing, payslips, accrual run (327 lines)
+- `payroll.js` — Payroll settings, grades, salary, advances, processing, payslips, accrual run, **payroll analytics dashboard** (~530 lines)
 - JS files served via `/api/portal-assets/{filename}.js`
 
 ### Core Modules Implemented
@@ -33,6 +33,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 11. **Monthly Leave Accrual Auto-Run** (idempotent, proportional, direct shift bonus)
 12. **Payroll Module** (Complete: settings, grades, salary, advances, processing, approval workflow, payslips with PDF download)
 13. **Payroll Reminders & Escalation** (Auto-reminder on 25th for HR, escalation to Finance/COO after 2 days)
+14. **Payroll Analytics Dashboard** (Monthly salary trends, branch-wise cost breakdown, overtime patterns, YoY comparison, Chart.js charts)
 
 ### Pending Tasks
 - P1: Incentive Auto-Calculator UI
