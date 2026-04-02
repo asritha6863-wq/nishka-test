@@ -43,6 +43,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 6. Email validation — Backend + Frontend silently
 7. RBAC Sync — user-rbac endpoint now reads admin-configured permissions from rbac_permissions collection
 8. Bulk user email — User model + GET /users now includes work_email/personal_email
+9. **RBAC HR Hub Tab Bug** — HR Hub used hardcoded role arrays to show tabs (e.g., "Roles" tab). Replaced with RBAC `hasPermission` checks so admin-disabled modules are properly hidden. Also added permission guard to `admin/roles-permissions.tsx` preventing direct URL access by unauthorized users.
 
 ### Pending Tasks
 - P1: Incentive Auto-Calculator UI

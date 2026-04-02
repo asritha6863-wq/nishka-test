@@ -156,7 +156,7 @@ const SYSTEM_ROLES = ['superadmin', 'hr', 'coo', 'director', 'manager', 'employe
 
 export default function RolesPermissionsPage() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, hasPermission: checkRbacPermission } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'roles' | 'permissions'>('roles');
   const [loading, setLoading] = useState(true);
   const [roles, setRoles] = useState<any[]>([]);
@@ -168,6 +168,14 @@ export default function RolesPermissionsPage() {
   const [expandedCategories, setExpandedCategories] = useState<string[]>(['Administration', 'HR Management']);
 
   useEffect(() => {
+    // Ensure RBAC permissions are loaded for permission guard
+    if (user?.employee_id) {
+      api.get(`/user-rbac/${user.employee_id}`).then(res => {
+        if (res.data?.effective_permissions) {
+          useAuthStore.getState().setPermissions(res.data.effective_permissions);
+        }
+      }).catch(() => {});
+    }
     loadRolesAndPermissions();
   }, []);
 
@@ -292,6 +300,22 @@ export default function RolesPermissionsPage() {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading roles & permissions...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Permission guard: only superadmin or users with roles_permissions view access
+  if (user?.role !== 'superadmin' && !checkRbacPermission('roles_permissions', 'view')) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <Ionicons name="lock-closed" size={48} color={Colors.primary} />
+          <Text style={[styles.loadingText, { fontSize: 18, fontWeight: '700', marginTop: 16 }]}>Access Denied</Text>
+          <Text style={[styles.loadingText, { marginTop: 8 }]}>You don't have permission to view Roles & Permissions.</Text>
+          <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 20, backgroundColor: Colors.primary, paddingHorizontal: 24, paddingVertical: 10, borderRadius: 8 }}>
+            <Text style={{ color: '#fff', fontWeight: '600' }}>Go Back</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );

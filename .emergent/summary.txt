@@ -3,102 +3,178 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include role-based access, ticketing, dynamic forms, attendance, leave management, shifts & roster management, and a complete payroll module with multi-level approval workflows. The massive monolithic  has been successfully refactored into clean, modular vanilla JS files. The frontend web application is served as a static build () directly via FastAPI. The database auto-syncs production/preview based on an exported JSON file.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include role-based access, dynamic forms, attendance, leave management, shifts, a complete payroll module, and a newly added Payroll Analytics Dashboard. The ticketing module includes role-based visibility and priority filters. Strict phone (19 country codes) and email validation are enforced globally. RBAC logic successfully syncs between the admin portal and mobile application.
 
 **Last working item**: 
-    - Last item agent was working: Refactoring the  monolith into modular JS files and implementing Automated Payroll Reminders.
+    - Last item agent was working: Fixing critical bugs related to global Phone/Email validation, Email auto-population (official vs personal), and RBAC sync issues where the mobile app was ignoring Admin portal permission overrides.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? NA (already tested successfully via testing_agent_v3_fork with 100% pass rate)
+    - Which testing method agent to use? python -c / manual bash scripts (Agent tested DB updates and backend validation logic directly via execute_bash API tests).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  *(No active issues. Caching and syntax issues discovered during the portal refactoring were successfully resolved).*
+  *(No active issues. The agent successfully resolved all timezone, ticket visibility, email population, phone validation, and RBAC sync bugs raised by the user).*
 
 **In progress Task List**: 
-  *(None. The Payroll module and Admin Portal refactoring are fully implemented and tested).*
+  *(None. The previous tasks were successfully completed).*
 
 **Upcoming and Future Tasks**
   - 🔴 P1: Incentive Auto-Calculator UI (Frontend page for branch directors/managers to simulate incentives by entering sales numbers).
-  - 🟡 P2: AI SOP Generator in Admin Portal.
+  - 🟡 P2: AI SOP Generator in Admin Portal (Requires OpenAI integration).
   - 🟡 P2: Email & WhatsApp Notifications.
   - 🟢 P3: Custom Workflow Builder.
-  - 🟢 P3: Reports & Analytics Dashboard.
+  - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc.).
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
-  - ⚪ P4: Consolidate Product Categories (Gold, Diamond, etc.) into the Masters module.
-  - ⚪ P4 (Proposed Enhancement): Payroll Analytics Dashboard (visual charts for salary trends, department costs, and overtime patterns).
+  - ⚪ P4: Consolidate Product Categories into Masters.
 
 **Completed work in this session**
-- Shift Master & Roster Management (Morning, Afternoon, Direct shifts with specific timing logic).
-- Leave Rules & Holiday Master (Accruals, weekly off rules for HO vs Retail).
-- Monthly Leave Accrual Auto-Run.
-- Payroll Module Backend & Admin UI (Salary Grades, Assignments, Advances, Processing, Payslips).
-- Frontend Mobile Screens (, , ).
-- Payroll Multi-level Approval Workflow (HR Draft -> Finance Approve -> COO Approve).
-- Automated Payroll Reminders/Escalations for pending runs.
-- Major Refactor of  (Reduced from ~6,700 lines to ~840 lines, extracting logic into 5 clean JS modules).
+- Built Payroll Analytics Dashboard (API, JS, HTML with Chart.js).
+- Ticket Timestamps Fix: Converted UTC to UAE timezone for ticket UI and added missing creator timestamps.
+- Ticket Visibility System: Added role-based visibility (All, Branch Only, Own Only) to  with configurable Admin Portal UI ().
+- Ticket Priority Filters: Clickable priority stat cards in the mobile app.
+- Role Naming Consistency: Added 'MD' and 'Chairman' roles, unifying display names globally.
+- Email Field Prioritization: Auto-populated the  field across the DB (113 users) using  first, then . Also added an auto-repair script to  to persist this across DB syncs.
+- Global Phone & Email Validation: Enforced strict validation (covering 19 country codes for phones) on all 5 backend user create/update endpoints and frontend profile forms.
+- RBAC Admin-to-Mobile Sync: Fixed the  and  endpoints to read from the Admin-controlled  collection instead of hardcoded defaults.
 
 **Earlier issues found/mentioned but not fixed**
-None.
+None. All raised bugs were completely resolved.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: SPA catch-all routing interfering with static JS files/Cloudflare caching returning .
-  - Recurrence count: 10+
-  - Status: RESOLVED (Fixed by explicitly mapping  before the SPA catch-all in ).
+  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying.
+  - Recurrence count: ~3 times this session.
+  - Status: RESOLVED (To fix this, you must run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- and fully restart both 
+  Usage: expo [command] [options]
+
+  Options:
+  
+    -V, --version                     output the version number
+    --non-interactive                 Fail, if an interactive prompt would be required to continue.
+    -h, --help                        output usage information
+  
+  Commands:
+
+    init [name]                       Create a new Expo project
+    start [path]                      Start a local dev server for the app
+    start:web [path]                  Start a Webpack dev server for the web app
+    export [path]                     Export the static files of the app for hosting it on a web server
+    install [packages...]             Install a module or other package to a project
+    run:android [path]                Run the Android app binary locally
+    run:ios [path]                    Run the iOS app binary locally
+    send [path]                       Share the project's URL to an email address
+
+    login                             Login to an Expo account
+    logout                            Logout of an Expo account
+    register                          Sign up for a new Expo account
+    whoami                            Return the currently authenticated account
+
+    client:install:ios                Install Expo Go for iOS on the simulator
+    client:install:android            Install Expo Go for Android on a connected device or emulator
+
+    config [path]                     Show the project config
+    doctor [path]                     Diagnose issues with the project
+    upgrade [sdk-version]             Upgrade the project packages and config for the given SDK version
+
+    customize:web [path]              Eject the default web files for customization
+    prebuild [path]                   Create native iOS and Android project files before building natively.
+                                      Learn more: https://docs.expo.dev/workflow/customizing/
+
+    build:web [path]                  Build the web app for production
+
+    credentials:manager [path]        Superseded by eas credentials in eas-cli
+
+    url [path]                        Log a URL for opening the project in Expo Go
+    url:ipa [path]                    Log the download URL for the standalone iOS binary
+    url:apk [path]                    Log the download URL for the standalone Android binary
+
+    webhooks [path]                   List all webhooks for a project
+    webhooks:add [path]               Add a webhook to a project
+    webhooks:remove [path]            Delete a webhook
+    webhooks:update [path]            Update an existing webhook
+
+    build:ios [path]                  Superseded by eas build in eas-cli
+    build:android [path]              Superseded by eas build in eas-cli
+    build:status [path]               Superseded by eas build:list in eas-cli
+    eject [path]                      Superseded by expo prebuild
+    fetch:ios:certs [path]            Superseded by eas credentials in eas-cli
+    fetch:android:keystore [path]     Superseded by eas credentials in eas-cli
+    fetch:android:hashes [path]       Superseded by eas credentials in eas-cli
+    fetch:android:upload-cert [path]  Superseded by eas credentials in eas-cli
+    publish [path]                    Superseded by eas update in eas-cli
+    publish:set [path]                Superseded by eas update:republish in eas-cli
+    publish:rollback [path]           Superseded by eas update:republish in eas-cli
+    publish:history [path]            Superseded by eas update:list in eas-cli
+    publish:details [path]            Superseded by eas update:view in eas-cli
+    push:android:upload [path]        Superseded by eas credentials in eas-cli
+    push:android:show [path]          Superseded by eas credentials in eas-cli
+    push:android:clear [path]         Superseded by eas credentials in eas-cli
+    upload:android [path]             Superseded by eas submit in eas-cli
+    upload:ios [path]                 Superseded by eas submit in eas-cli
+    client:ios [path]                 Superseded by Expo Dev Clients
+
+[11:05:05]   Run a command with --help for more info 💡
+[11:05:05]     $ expo start --help
+[11:05:05] and  using supervisor whenever Expo frontend or Static JS files are modified).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Modular Admin Portal**: Vanilla JS architecture heavily refactored into distinct files loaded into  via script tags.
-- **FastAPI Routing Priority**: Static file mounts and explicit JS routes MUST be defined before the SPA  catch-all to prevent 404s/HTML overriding.
-- **DB Auto-Sync Mechanism**:  exports core DB collections to . Upon startup,  performs bulk upserts to synchronize the DB.
+- **Expo CI Mode**: The React Native frontend runs in CI mode without hot-reload. Any changes made to  require running === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- to compile to .
+- **Database Syncing Strictness**:  performs bulk upserts to synchronize the DB on startup using . To prevent data resets,  exports the DB. A hook in  auto-fills missing email fields upon sync.
+- **Pydantic Model Pruning**: The  model in  uses . Ensure any new DB fields are explicitly defined in the models to prevent them from being stripped in API responses.
 
 **key DB schema**
-  - , , , , 
-  - , , , , 
+  - : 
+  - : 
+  - : Admin-configured role-based access rules.
+  - : Employee-specific module overrides.
+  - : 
 
 **changes in tech stack**
   - None 
 
 **All files of reference** 
-- : Added shift, rule, and roster management endpoints.
-- : Complete payroll processing, workflows, and reminders.
-- : Heavily refactored core layout.
-- : New modular JS files (, , , , ).
-- : Updated to correctly serve  to bypass the catch-all.
--  & : New employee hub mobile screens.
-- : Mobile payslips view.
+-  & : Payroll analytics functionality.
+-  & : Ticket visibility and priority filtering.
+-  & : Frontend phone/email handling.
+- : Global email/phone validation logic and Pydantic models.
+- : Fixed RBAC synchronization logic.
+- : Added email auto-population on startup.
+- : Visibility settings UI.
 
 **Areas that need refactoring**: 
-- None (The massive  refactor was successfully completed this session).
+- None identified. Validation logic is well-centralized in .
 
 **key api endpoints**
-- , , 
 - 
 - 
 - 
+- 
+-  & 
 
 **Critical Info for New Agent** 
-- **JS Routing**: New JavaScript files for the admin portal must be placed in  and fetched via . Do NOT remove the explicit route logic for this in , or Cloudflare/SPA catch-all will override them with HTML.
-- **Caching Blockers**: The Expo  and Cloudflare proxy aggressively cache frontend code. When you change frontend files, **ALWAYS** run === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync ---. For Admin portal changes, hard refresh or bypass cache may be required during testing.
-- **Database Syncing Strictness**: Manual DB changes will be overwritten upon supervisor restart unless you run === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- to update .
+- **Phone Validation:** Phone validation is strictly enforced globally across 19 country codes. Ensure any future user update scripts or CSV imports respect these exact digit counts.
+- **Cache Busting:** If you make frontend changes and they aren't reflecting, it's Cloudflare caching the SPA. Always run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- and restart the supervisor services (backend: ERROR (not running)
+expo: ERROR (not running)
+backend: started
+expo: started).
+- **RBAC Single Source of Truth:** Mobile module visibility relies on  (role defaults via Admin portal) combined with  (individual user tweaks). Do not use hardcoded dictionaries for permissions logic.
 
 **documents and test reports created in this job** 
-  - 
-  - 
-  - 
-  - 
+  -  (Payroll Analytics testing)
+  -  (Ticket Visibility testing)
   - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- Agent: Proposed Automated payroll reminders and user agreed. User also asked what P4: Refactor portal.html monolith meant.
-- Agent: Explained the proposed features and requested permission to proceed.
-- User: 1 all yes 2 a (Proceeded with both Payroll reminders and Portal Refactoring).
-- Agent: Implemented, tested, and verified both items. Finished session and proposed a Payroll Analytics Dashboard enhancement.
-*(Pending Human Message: Need to ask the user if they want to proceed with the proposed Payroll Analytics Dashboard enhancement, or begin work on the next prioritized backlog item: P1: Incentive Auto-Calculator UI).*
+- User: Asked why email updates were pending/missing on certain screens.
+- Agent: Realized bulk  wasn't populating email. Decided to fix DB globally. Fixed DB, server sync hook, and Pydantic models.
+- User: Complained about mobile number validation not working for UAE/other countries and requested email format validation without displaying rules. Also pointed out a CRITICAL bug where RBAC view permissions denied in the admin portal were still viewable in the mobile app.
+- Agent: Traced the RBAC bug to a hardcoded dictionary overriding DB values. Fixed RBAC sync, added strict Regex email validation to all endpoints, and globally applied 19-country phone validation to all 5 backend user update routes. Finished session.
+*(Pending Human Message: Agent completed fixes. Start with an  to verify the phone/email/RBAC fixes and confirm if they want to move on to the P1: Incentive Auto-Calculator UI).*
 
 **Project Health Check:**
 - Broken: None
@@ -108,7 +184,7 @@ None.
 	• OpenAI GPT-4o — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES ( iterations 94, 95, 96)
+  - Testing agent used after significant changes: YES (iterations 97, 98)
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -121,4 +197,4 @@ None.
 - COO:  / 
 
 **What agent forgot to execute**
-- The agent executed all requirements flawlessly but finished the session by proposing a new enhancement (Payroll Analytics Dashboard). As the next agent, start your session with an  call to let the user decide whether to pursue this enhancement or move onto the formal roadmap priority **P1: Incentive Auto-Calculator UI**.</analysis>
+- The agent successfully executed all complex validation and bug fixes requested by the user. Start the next session by confirming the user's satisfaction with these bug fixes and proposing the next roadmap item: **P1: Incentive Auto-Calculator UI**.</analysis>

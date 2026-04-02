@@ -17,30 +17,30 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-// Sub-tabs for HR Hub - Role-based access
-const getHRTabs = (userRole: string) => {
-  const allTabs = [
-    // Overview - HR, COO, Superadmin only
-    { key: 'overview', label: 'Overview', icon: 'grid-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
-    // Employees - HR, COO, Superadmin only (not managers/directors)
-    { key: 'employees', label: 'Employees', icon: 'people-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
-    // Forms - HR, COO, Superadmin can manage; Directors/Managers can only view
-    { key: 'forms', label: 'Forms', icon: 'document-text-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
-    // My Forms - Everyone except HR/COO/Superadmin fills their own assessments
-    { key: 'my-forms', label: 'My Forms', icon: 'document-outline', roles: ['employee', 'manager', 'director'] },
-    // Team Reviews - Managers/Directors review their team's submissions
-    { key: 'team-reviews', label: 'Team Reviews', icon: 'checkmark-done-outline', roles: ['manager', 'director', 'coo', 'chairman'] },
-    // Appraisals - HR management only
-    { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
-    // Roles & Permissions - HR, COO, Superadmin only
-    { key: 'roles', label: 'Roles', icon: 'shield-checkmark-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
-    // Attendance - HR management only
-    { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
-    // Departments - HR management only
-    { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
-  ];
-  
-  return allTabs.filter(tab => tab.roles.includes(userRole));
+// Sub-tabs for HR Hub - Role-based access + RBAC permission checks
+// Each tab can optionally specify a `perm: [module, action]` for RBAC gating
+const HR_TABS_CONFIG = [
+  { key: 'overview', label: 'Overview', icon: 'grid-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
+  { key: 'employees', label: 'Employees', icon: 'people-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['employees', 'view'] as [string, string] },
+  { key: 'forms', label: 'Forms', icon: 'document-text-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['forms', 'view'] as [string, string] },
+  { key: 'my-forms', label: 'My Forms', icon: 'document-outline', roles: ['employee', 'manager', 'director'] },
+  { key: 'team-reviews', label: 'Team Reviews', icon: 'checkmark-done-outline', roles: ['manager', 'director', 'coo', 'chairman'] },
+  { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['appraisals', 'view'] as [string, string] },
+  { key: 'roles', label: 'Roles', icon: 'shield-checkmark-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['roles_permissions', 'view'] as [string, string] },
+  { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
+  { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['departments', 'view'] as [string, string] },
+];
+
+const getHRTabs = (userRole: string, checkPermission?: (module: string, action: string) => boolean) => {
+  return HR_TABS_CONFIG.filter(tab => {
+    // First check role-based access
+    if (!tab.roles.includes(userRole)) return false;
+    // Then check RBAC permission if specified (superadmin bypasses)
+    if (tab.perm && checkPermission && userRole !== 'superadmin') {
+      return checkPermission(tab.perm[0], tab.perm[1]);
+    }
+    return true;
+  });
 };
 
 interface DashboardData {
@@ -250,7 +250,7 @@ export default function HRHubPage() {
       {/* Sub-tabs */}
       <View style={styles.tabContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
-          {getHRTabs(user?.role || 'employee').map((tab) => (
+          {getHRTabs(user?.role || 'employee', hasPermission).map((tab) => (
             <TouchableOpacity
               key={tab.key}
               style={[styles.tab, activeTab === tab.key && styles.tabActive]}
