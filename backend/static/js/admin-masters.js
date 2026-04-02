@@ -2979,7 +2979,7 @@ async function renderTicketVisibilitySettings(c) {
   html += '<div class="card" style="border-left:4px solid #C04365;margin-bottom:20px">';
   html += '<h3 style="margin:0 0 8px">How Ticket Visibility Works</h3>';
   html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>All Tickets</strong> — Employee sees every ticket across the organization</p>';
-  html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Branch Only</strong> — Employee sees tickets from their branch + tickets they created or are assigned to</p>';
+  html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Branch Only</strong> — Employee sees all tickets from their branch + any ticket they created, assigned to, or need their approval (even from other branches)</p>';
   html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Own Only</strong> — Employee sees only tickets they created, are assigned to, or need their approval</p>';
   html += '<p style="margin:0;font-size:12px;color:#999">Employee-specific overrides take priority over role-based defaults. If no setting exists, the system uses built-in defaults (COO/HR/SuperAdmin = All, Directors = Branch, Others = Own).</p>';
   html += '</div>';
