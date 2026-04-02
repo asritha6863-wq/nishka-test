@@ -85,10 +85,25 @@ async def get_user_rbac(employee_id: str):
     role = user.get("role", "employee")
     override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     
-    # Get role defaults
-    role_defaults = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    # Get role defaults: first check admin-configured (rbac_permissions collection),
+    # then fall back to hardcoded DEFAULT_RBAC_PERMISSIONS
+    saved_role_perms = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
+    if saved_role_perms and saved_role_perms.get("permissions"):
+        # Admin portal has saved custom permissions for this role
+        raw_perms = saved_role_perms["permissions"]
+        # Convert from {module: {view: true, add: false}} to {module: ["view"]}
+        role_defaults = {}
+        for mod, perms in raw_perms.items():
+            if isinstance(perms, dict):
+                role_defaults[mod] = [k for k, v in perms.items() if v]
+            elif isinstance(perms, list):
+                role_defaults[mod] = perms
+            else:
+                role_defaults[mod] = []
+    else:
+        role_defaults = DEFAULT_RBAC_PERMISSIONS.get(role, {})
     
-    # Merge: override takes priority
+    # Merge: user override takes priority over role defaults
     effective = {}
     all_modules = set(list(role_defaults.keys()) + list(DEFAULT_RBAC_PERMISSIONS.get("superadmin", {}).keys()))
     for mod in all_modules:

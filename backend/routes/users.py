@@ -87,6 +87,33 @@ def validate_all_phones(data: dict) -> list:
                 errors.append(err)
     return errors
 
+
+def validate_email(email: str, field_name: str = "Email") -> str:
+    """Validate email format. Returns error message or empty string if valid."""
+    if not email:
+        return ""
+    email = email.strip()
+    if not re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email):
+        return f"{field_name}: Invalid email format"
+    return ""
+
+
+def validate_all_emails(data: dict) -> list:
+    """Validate all email fields in user data. Returns list of error messages."""
+    errors = []
+    email_fields = {
+        'email': 'Email',
+        'work_email': 'Work Email',
+        'personal_email': 'Personal Email',
+    }
+    for field, label in email_fields.items():
+        val = data.get(field)
+        if val and isinstance(val, str) and val.strip():
+            err = validate_email(val, label)
+            if err:
+                errors.append(err)
+    return errors
+
 class UserCreate(BaseModel):
     """Basic user creation - for backward compatibility"""
     employee_id: str
@@ -479,6 +506,11 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     phone_errors = validate_all_phones(employee_dict)
     if phone_errors:
         raise HTTPException(status_code=400, detail="; ".join(phone_errors))
+    
+    # Validate email addresses
+    email_errors = validate_all_emails(employee_dict)
+    if email_errors:
+        raise HTTPException(status_code=400, detail="; ".join(email_errors))
     
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER_CREATE = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
@@ -906,6 +938,11 @@ async def update_employee_full(employee_id: str, update_data: dict):
     if phone_errors:
         raise HTTPException(status_code=400, detail="; ".join(phone_errors))
     
+    # Validate email addresses
+    email_errors = validate_all_emails(update_data)
+    if email_errors:
+        raise HTTPException(status_code=400, detail="; ".join(email_errors))
+    
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
                          "mother_tongue", "blood_group", "address", "passport_name", "designation",
@@ -1121,6 +1158,11 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     if phone_errors:
         raise HTTPException(status_code=400, detail="; ".join(phone_errors))
 
+    # Validate email addresses
+    email_errors = validate_all_emails(update_dict)
+    if email_errors:
+        raise HTTPException(status_code=400, detail="; ".join(email_errors))
+
     # Normalize date fields: convert DD/MM/YYYY to ISO if needed
     date_fields = ['date_of_birth', 'date_of_joining', 'passport_expiry', 'passport_issue_date',
                    'visa_expiry', 'visa_issue_date', 'emirates_id_expiry', 'emirates_id_issue_date']
@@ -1212,6 +1254,11 @@ async def direct_profile_update(employee_id: str, changes: dict):
     phone_errors = validate_all_phones(safe_changes)
     if phone_errors:
         raise HTTPException(status_code=400, detail="; ".join(phone_errors))
+    
+    # Validate email addresses
+    email_errors = validate_all_emails(safe_changes)
+    if email_errors:
+        raise HTTPException(status_code=400, detail="; ".join(email_errors))
     
     safe_changes["updated_at"] = datetime.utcnow()
     await db.users.update_one({"employee_id": employee_id}, {"$set": safe_changes})
