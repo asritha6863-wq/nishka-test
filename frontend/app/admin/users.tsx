@@ -112,7 +112,7 @@ export default function AdminUsers() {
     setFormData({
       employee_id: user.employee_id,
       name: user.name,
-      email: user.email || '',
+      email: user.email || (user as any).work_email || (user as any).personal_email || '',
       role: user.role,
       department: user.department || '',
       branch_id: user.branch_id || '',

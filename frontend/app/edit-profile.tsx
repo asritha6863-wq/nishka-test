@@ -276,6 +276,10 @@ export default function EditProfile() {
   useEffect(() => {
     const init: Record<string, string> = {};
     ALL_FIELDS.forEach(k => { init[k] = (user as any)?.[k] || ''; });
+    // Initialize email from work_email (official) first, then personal_email
+    if (!init.email) {
+      init.email = (user as any)?.work_email || (user as any)?.personal_email || '';
+    }
     // Auto-split existing name if first_name is empty
     if (!init.first_name && (user as any)?.name) {
       const parts = ((user as any).name || '').split(' ');

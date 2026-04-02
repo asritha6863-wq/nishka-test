@@ -974,9 +974,9 @@ async def get_user(employee_id: str):
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    # Populate email from personal_email or work_email if not set
+    # Populate email from work_email (official) or personal_email if not set
     if not user.get("email"):
-        user["email"] = user.get("personal_email") or user.get("work_email") or None
+        user["email"] = user.get("work_email") or user.get("personal_email") or None
     return user
 
 class BulkAssignRequest(BaseModel):

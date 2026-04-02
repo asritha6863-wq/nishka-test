@@ -117,7 +117,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             const fresh = {
               ...cachedUser,
               name: res.data.name || cachedUser.name,
-              email: res.data.email || res.data.personal_email || res.data.work_email || cachedUser.email,
+              email: res.data.work_email || res.data.email || res.data.personal_email || cachedUser.email,
               personal_email: res.data.personal_email || cachedUser.personal_email,
               work_email: res.data.work_email || cachedUser.work_email,
               role: res.data.role || cachedUser.role,

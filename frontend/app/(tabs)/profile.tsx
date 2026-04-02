@@ -84,7 +84,7 @@ export default function Profile() {
             {uploading ? 'Uploading...' : 'Tap to change photo'}
           </Text>
           <Text style={styles.userName}>{user?.name}</Text>
-          <Text style={styles.userEmail}>{user?.email || (user as any)?.personal_email || (user as any)?.work_email || ''}</Text>
+          <Text style={styles.userEmail}>{(user as any)?.work_email || user?.email || (user as any)?.personal_email || ''}</Text>
           <View style={styles.roleBadge} data-testid="designation-badge">
             <Text style={styles.roleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
           </View>
@@ -136,12 +136,12 @@ export default function Profile() {
             <TouchableOpacity style={[styles.infoRow, { borderBottomWidth: 0 }]} onPress={() => router.push('/edit-profile')} data-testid="email-tap-to-edit">
               <View style={styles.dotWrap}><View style={styles.dot} /></View>
               <View style={styles.infoContent}>
-                <Text style={styles.infoLabel}>Email</Text>
-                <Text style={[styles.infoValue, !(user?.email || (user as any)?.personal_email || (user as any)?.work_email) && styles.infoPlaceholder]}>
-                  {user?.email || (user as any)?.personal_email || (user as any)?.work_email || 'Tap to add your email'}
+                <Text style={styles.infoLabel}>{(user as any)?.work_email ? 'Official Email' : 'Email'}</Text>
+                <Text style={[styles.infoValue, !((user as any)?.work_email || user?.email || (user as any)?.personal_email) && styles.infoPlaceholder]}>
+                  {(user as any)?.work_email || user?.email || (user as any)?.personal_email || 'Tap to add your email'}
                 </Text>
               </View>
-              {!(user?.email || (user as any)?.personal_email || (user as any)?.work_email) && <Text style={{ fontSize: 16, color: Colors.primary }}>{'>'}</Text>}
+              {!((user as any)?.work_email || user?.email || (user as any)?.personal_email) && <Text style={{ fontSize: 16, color: Colors.primary }}>{'>'}</Text>}
             </TouchableOpacity>
           </View>
         </View>
