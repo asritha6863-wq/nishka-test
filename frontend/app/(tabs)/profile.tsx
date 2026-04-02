@@ -84,7 +84,7 @@ export default function Profile() {
             {uploading ? 'Uploading...' : 'Tap to change photo'}
           </Text>
           <Text style={styles.userName}>{user?.name}</Text>
-          <Text style={styles.userEmail}>{user?.email || ''}</Text>
+          <Text style={styles.userEmail}>{user?.email || (user as any)?.personal_email || (user as any)?.work_email || ''}</Text>
           <View style={styles.roleBadge} data-testid="designation-badge">
             <Text style={styles.roleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
           </View>
@@ -137,11 +137,11 @@ export default function Profile() {
               <View style={styles.dotWrap}><View style={styles.dot} /></View>
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Email</Text>
-                <Text style={[styles.infoValue, !user?.email && styles.infoPlaceholder]}>
-                  {user?.email || 'Tap to add your email'}
+                <Text style={[styles.infoValue, !(user?.email || (user as any)?.personal_email || (user as any)?.work_email) && styles.infoPlaceholder]}>
+                  {user?.email || (user as any)?.personal_email || (user as any)?.work_email || 'Tap to add your email'}
                 </Text>
               </View>
-              {!user?.email && <Text style={{ fontSize: 16, color: Colors.primary }}>{'>'}</Text>}
+              {!(user?.email || (user as any)?.personal_email || (user as any)?.work_email) && <Text style={{ fontSize: 16, color: Colors.primary }}>{'>'}</Text>}
             </TouchableOpacity>
           </View>
         </View>

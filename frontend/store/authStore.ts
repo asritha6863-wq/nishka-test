@@ -8,6 +8,8 @@ interface User {
   employee_id: string;
   name: string;
   email: string;
+  personal_email?: string;
+  work_email?: string;
   role: string;
   department?: string;
   manager_id?: string;
@@ -115,6 +117,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             const fresh = {
               ...cachedUser,
               name: res.data.name || cachedUser.name,
+              email: res.data.email || res.data.personal_email || res.data.work_email || cachedUser.email,
+              personal_email: res.data.personal_email || cachedUser.personal_email,
+              work_email: res.data.work_email || cachedUser.work_email,
               role: res.data.role || cachedUser.role,
               department: res.data.department || cachedUser.department,
               branch_id: res.data.branch_id || cachedUser.branch_id,

@@ -115,6 +115,10 @@ async def login(credentials: UserLogin, request: Request = None):
     user.pop("_id")
     user.pop("password")
     
+    # Populate email from personal_email or work_email if not set
+    if not user.get("email"):
+        user["email"] = user.get("personal_email") or user.get("work_email") or None
+    
     # Log successful login
     await log_audit(
         employee_id=credentials.employee_id,
