@@ -943,6 +943,10 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
         query["department"] = department
     
     users = await db.users.find(query, {"_id": 0, "password": 0}).to_list(1000)
+    # Populate email from work_email (official) or personal_email if not set
+    for u in users:
+        if not u.get("email"):
+            u["email"] = u.get("work_email") or u.get("personal_email") or None
     return users
 
 @router.get("/users/team-assignments")
