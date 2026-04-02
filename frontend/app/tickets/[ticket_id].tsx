@@ -360,18 +360,18 @@ export default function TicketDetailPage() {
   };
 
   const getTimeAgo = (dateStr: string) => {
-    const date = new Date(dateStr);
+    if (!dateStr) return '';
+    const normalized = dateStr.endsWith('Z') || dateStr.includes('+') ? dateStr : dateStr + 'Z';
+    const date = new Date(normalized);
     if (isNaN(date.getTime())) return dateStr;
-    // Always show full date and time
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const month = months[date.getMonth()];
-    const day = date.getDate();
-    const year = date.getFullYear();
-    let hours = date.getHours();
-    const minutes = String(date.getMinutes()).padStart(2, '0');
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12 || 12;
-    return `${month} ${day}, ${year}, ${hours}:${minutes} ${ampm}`;
+    return date.toLocaleDateString('en-US', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Dubai',
+    });
   };
 
   if (authLoading || loading) {
@@ -610,7 +610,7 @@ export default function TicketDetailPage() {
                   </View>
                   <View style={styles.personInfo}>
                     <Text style={styles.personName}>{ticket.created_by_name}</Text>
-                    <Text style={styles.personRole}>Created by</Text>
+                    <Text style={styles.personRole}>Created by {ticket.created_at ? getTimeAgo(ticket.created_at) : ''}</Text>
                   </View>
                 </View>
                 {ticket.approved_by_name && (

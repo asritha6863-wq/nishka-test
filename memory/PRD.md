@@ -23,11 +23,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 10. Holiday Master + Roster Management (bulk shift + weekly off assignment)
 11. Monthly Leave Accrual Auto-Run (idempotent, proportional, direct shift bonus)
 12. Payroll Module (Complete: settings, grades, salary, advances, processing, approval workflow, payslips with PDF download)
-13. Payroll Reminders & Escalation (Auto-reminder on 25th for HR, escalation to Finance/COO after 2 days)
-14. **Payroll Analytics Dashboard** (Monthly salary trends, branch-wise cost breakdown, overtime patterns, YoY comparison, Chart.js charts)
+13. Payroll Reminders & Escalation
+14. Payroll Analytics Dashboard (Monthly salary trends, branch-wise cost breakdown, overtime patterns, YoY comparison, Chart.js)
 
-### Bug Fixes Applied
-- **Email Display Bug (Apr 2026)**: Fixed profile page showing "Tap to add your email" even when email existed. Root cause: employee data imported with `personal_email`/`work_email` but `email` field was null. Fixed in backend (login + get_user populate `email` from `personal_email`/`work_email`) and frontend (authStore syncs email, profile.tsx falls back to personal_email/work_email).
+### Bug Fixes Applied (Current Session - Apr 2, 2026)
+1. **Email Display Bug**: Profile page showed "Tap to add your email" even when email existed. Root cause: employee data imported with `personal_email`/`work_email` but `email` field was null. Fixed in backend (login + get_user) and frontend (authStore + profile.tsx).
+2. **Ticket Timezone Bug**: Ticket timestamps in People section (assigned_at, uploaded_at) showed UTC time instead of UAE local time (4 hours behind). `getTimeAgo` function wasn't normalizing UTC timestamps or converting to Asia/Dubai timezone. Fixed by appending 'Z' to ISO strings and using `toLocaleDateString` with `timeZone: 'Asia/Dubai'`.
+3. **Missing Creator Timestamp**: "Created by" person row in ticket detail didn't show any date/time. Added `created_at` timestamp display next to the creator name.
 
 ### Pending Tasks
 - 🔴 P1: Incentive Auto-Calculator UI
