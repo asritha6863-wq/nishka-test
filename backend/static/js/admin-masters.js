@@ -3011,7 +3011,8 @@ async function renderTicketVisibilitySettings(c) {
       html += '<td>'+(s.employee_name || '-')+'</td>';
       html += '<td>'+(s.branch_id || '-')+'</td>';
       html += '<td><span style="background:'+levelColor+'20;color:'+levelColor+';padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600">'+(levelLabels[s.visibility_level]||s.visibility_level)+'</span></td>';
-      html += '<td><button class="btn btn-outline btn-sm" style="color:#EF4444;border-color:#EF4444" onclick="deleteVisibilitySetting(\''+(s.employee_id||s.role)+'\')">Remove</button></td>';
+      html += '<td><select style="font-size:12px;padding:4px 6px;border:1px solid #ddd;border-radius:4px;margin-right:6px" onchange="editVisibilitySetting(\''+(s.employee_id||'')+'\',\''+(s.role||'')+'\',this.value)"><option value="all"'+(s.visibility_level==='all'?' selected':'')+'>All Tickets</option><option value="branch"'+(s.visibility_level==='branch'?' selected':'')+'>Branch Only</option><option value="own"'+(s.visibility_level==='own'?' selected':'')+'>Own Only</option></select>';
+      html += '<button class="btn btn-outline btn-sm" style="color:#EF4444;border-color:#EF4444" onclick="deleteVisibilitySetting(\''+(s.employee_id||s.role)+'\')">Remove</button></td>';
       html += '</tr>';
     });
     html += '</table>';
@@ -3043,6 +3044,18 @@ async function saveVisibilitySetting() {
     } else {
       alert('Error: '+(d.detail||'Unknown error'));
     }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function editVisibilitySetting(empId, role, newLevel) {
+  const body = {visibility_level: newLevel};
+  if(empId) body.employee_id = empId;
+  else body.role = role;
+
+  try {
+    const r = await fetch(API+'/ticket-visibility-settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d = await r.json();
+    if(!d.success) alert('Error: '+(d.detail||'Unknown error'));
   } catch(e) { alert('Error: '+e.message); }
 }
 
