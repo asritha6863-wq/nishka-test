@@ -77,6 +77,8 @@ export default function TicketsHubPage() {
   const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
   
+  const [activePriorityFilter, setActivePriorityFilter] = useState<string | null>(null);
+  
   // Create ticket modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   
@@ -125,7 +127,7 @@ export default function TicketsHubPage() {
     if (!authLoading && user?.employee_id) {
       loadData();
     }
-  }, [authLoading, user?.employee_id, activeTab]);
+  }, [authLoading, user?.employee_id, activeTab, activePriorityFilter]);
 
   const loadData = async () => {
     try {
@@ -143,6 +145,7 @@ export default function TicketsHubPage() {
         console.log('Tab counts not available');
       }
       
+      const viewerId = user?.employee_id || '';
       let ticketData: Ticket[] = [];
       
       if (activeTab === 'my-tickets') {
@@ -152,18 +155,23 @@ export default function TicketsHubPage() {
         const res = await api.get(`/tickets/team/${user?.employee_id}`);
         ticketData = res.data.tickets || [];
       } else if (activeTab === 'pending') {
-        const res = await api.get(`/tickets?status=pending_approval&pending_approval_by=${user?.employee_id}`);
+        const res = await api.get(`/tickets?status=pending_approval&pending_approval_by=${user?.employee_id}&viewer_id=${viewerId}`);
         ticketData = res.data.tickets;
       } else if (activeTab === 'it-queue') {
-        const res = await api.get('/tickets?status=approved');
-        const assigned = await api.get(`/tickets?assigned_to=${user?.employee_id}`);
+        const res = await api.get(`/tickets?status=approved&viewer_id=${viewerId}`);
+        const assigned = await api.get(`/tickets?assigned_to=${user?.employee_id}&viewer_id=${viewerId}`);
         ticketData = [...res.data.tickets, ...assigned.data.tickets.filter((t: Ticket) => t.status !== 'approved')];
       } else if (activeTab === 'all') {
-        const res = await api.get('/tickets');
+        const res = await api.get(`/tickets?viewer_id=${viewerId}`);
         ticketData = res.data.tickets;
       } else if (activeTab === 'dashboard') {
         const res = await api.get('/tickets/dashboard/it');
         setDashboardData(res.data);
+      }
+      
+      // Apply priority filter if active
+      if (activePriorityFilter && ticketData.length > 0) {
+        ticketData = ticketData.filter(t => t.priority === activePriorityFilter);
       }
       
       setTickets(ticketData);
@@ -267,24 +275,40 @@ export default function TicketsHubPage() {
     
     return (
       <View style={styles.dashboardContent}>
-        {/* Stats Grid */}
+        {/* Stats Grid - Clickable for priority filtering */}
         <View style={styles.statsGrid}>
-          <View style={[styles.statCard, { backgroundColor: '#EF444420' }]}>
+          <TouchableOpacity 
+            style={[styles.statCard, { backgroundColor: '#EF444420' }, activePriorityFilter === 'critical' && styles.statCardActive]}
+            onPress={() => { setActivePriorityFilter(activePriorityFilter === 'critical' ? null : 'critical'); setActiveTab('all'); }}
+            data-testid="filter-critical"
+          >
             <Text style={[styles.statValue, { color: '#EF4444' }]}>{dashboardData.priority_counts?.critical || 0}</Text>
             <Text style={styles.statLabel}>Critical</Text>
-          </View>
-          <View style={[styles.statCard, { backgroundColor: '#F9731620' }]}>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.statCard, { backgroundColor: '#F9731620' }, activePriorityFilter === 'high' && styles.statCardActive]}
+            onPress={() => { setActivePriorityFilter(activePriorityFilter === 'high' ? null : 'high'); setActiveTab('all'); }}
+            data-testid="filter-high"
+          >
             <Text style={[styles.statValue, { color: '#F97316' }]}>{dashboardData.priority_counts?.high || 0}</Text>
             <Text style={styles.statLabel}>High</Text>
-          </View>
-          <View style={[styles.statCard, { backgroundColor: '#3B82F620' }]}>
-            <Text style={[styles.statValue, { color: '#3B82F6' }]}>{dashboardData.unassigned || 0}</Text>
-            <Text style={styles.statLabel}>Unassigned</Text>
-          </View>
-          <View style={[styles.statCard, { backgroundColor: '#EF444420' }]}>
-            <Text style={[styles.statValue, { color: '#EF4444' }]}>{dashboardData.sla_breached || 0}</Text>
-            <Text style={styles.statLabel}>SLA Breach</Text>
-          </View>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.statCard, { backgroundColor: '#EAB30820' }, activePriorityFilter === 'medium' && styles.statCardActive]}
+            onPress={() => { setActivePriorityFilter(activePriorityFilter === 'medium' ? null : 'medium'); setActiveTab('all'); }}
+            data-testid="filter-medium"
+          >
+            <Text style={[styles.statValue, { color: '#EAB308' }]}>{dashboardData.priority_counts?.medium || 0}</Text>
+            <Text style={styles.statLabel}>Medium</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.statCard, { backgroundColor: '#EF444420' }, activePriorityFilter === 'low' && styles.statCardActive]}
+            onPress={() => { setActivePriorityFilter(activePriorityFilter === 'low' ? null : 'low'); setActiveTab('all'); }}
+            data-testid="filter-low"
+          >
+            <Text style={[styles.statValue, { color: '#3B82F6' }]}>{dashboardData.priority_counts?.low || 0}</Text>
+            <Text style={styles.statLabel}>Low</Text>
+          </TouchableOpacity>
         </View>
         
         {/* Status Summary */}
@@ -372,6 +396,18 @@ export default function TicketsHubPage() {
           })}
         </ScrollView>
       </View>
+
+      {/* Active Priority Filter Banner */}
+      {activePriorityFilter && (
+        <View style={styles.filterBanner} data-testid="priority-filter-banner">
+          <Text style={styles.filterBannerText}>
+            Showing: {activePriorityFilter.toUpperCase()} priority tickets
+          </Text>
+          <TouchableOpacity onPress={() => setActivePriorityFilter(null)} data-testid="clear-priority-filter">
+            <Ionicons name="close-circle" size={20} color="#fff" />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Content */}
       <ScrollView 
@@ -678,5 +714,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: Colors.textPrimary,
+  },
+  statCardActive: {
+    borderWidth: 2,
+    borderColor: Colors.primary,
+  },
+  filterBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  filterBannerText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

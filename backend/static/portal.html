@@ -310,6 +310,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'team-assignment\')">Team Assignment</div>';
     html += '<div class="nav-item" onclick="navigate(\'login-audit\')">Login Audit</div>';
     html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
+    html += '<div class="nav-item" onclick="navigate(\'ticket-visibility\')">Ticket Visibility</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-categories-mgmt\')">Ticket Categories</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-dashboard\')">Ticketing Dashboard</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-routing\')">Ticket Routing Settings</div>';
@@ -491,7 +492,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics'};
   return titles[page] || page;
 }
 
@@ -518,6 +519,7 @@ async function renderPage(page) {
     case 'admin-management': await renderAdminManagement(c); break;
     case 'login-audit': await renderLoginAudit(c); break;
     case 'helpdesk-settings': await renderHelpdeskSettings(c); break;
+    case 'ticket-visibility': await renderTicketVisibilitySettings(c); break;
     case 'ticket-categories-mgmt': await renderTicketCategoriesMgmt(c); break;
     case 'ticket-dashboard': await renderTicketDashboard(c); break;
     case 'ticket-routing': await renderTicketRouting(c); break;

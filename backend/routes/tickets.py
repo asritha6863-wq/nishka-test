@@ -503,6 +503,67 @@ async def get_single_routing(category: str):
     setting = await db.ticket_routing_settings.find_one({"category": category}, {"_id": 0})
     return setting or {"category": category, "level_1": None, "level_2": None, "level_3": None}
 
+
+# ==================== TICKET VISIBILITY SETTINGS ====================
+
+@router.get("/ticket-visibility-settings")
+async def get_ticket_visibility_settings():
+    """Get all ticket visibility rules (role-based + employee-specific overrides)"""
+    settings = await db.ticket_visibility_settings.find({}, {"_id": 0}).to_list(100)
+    return settings
+
+
+@router.put("/ticket-visibility-settings")
+async def upsert_ticket_visibility(data: dict):
+    """Create or update a ticket visibility rule.
+    Body: { employee_id?: str, role?: str, visibility_level: 'all'|'branch'|'own' }
+    - If employee_id is provided: creates an employee-specific override
+    - If role is provided: creates a role-based default
+    """
+    visibility_level = data.get("visibility_level")
+    if visibility_level not in ("all", "branch", "own"):
+        raise HTTPException(status_code=400, detail="visibility_level must be 'all', 'branch', or 'own'")
+
+    employee_id = data.get("employee_id")
+    role = data.get("role")
+
+    if not employee_id and not role:
+        raise HTTPException(status_code=400, detail="Either employee_id or role is required")
+
+    doc = {"visibility_level": visibility_level, "updated_at": datetime.now(timezone.utc).isoformat()}
+
+    if employee_id:
+        # Employee-specific override
+        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "role": 1, "branch_id": 1})
+        if not user:
+            raise HTTPException(status_code=404, detail=f"Employee {employee_id} not found")
+        doc["employee_id"] = employee_id
+        doc["employee_name"] = user.get("name", "")
+        doc["role"] = user.get("role", "")
+        doc["branch_id"] = user.get("branch_id", "")
+        await db.ticket_visibility_settings.update_one(
+            {"employee_id": employee_id}, {"$set": doc}, upsert=True
+        )
+    else:
+        # Role-based default
+        doc["role"] = role
+        await db.ticket_visibility_settings.update_one(
+            {"role": role, "employee_id": {"$exists": False}}, {"$set": doc}, upsert=True
+        )
+
+    return {"success": True, "message": "Visibility setting saved"}
+
+
+@router.delete("/ticket-visibility-settings/{identifier}")
+async def delete_ticket_visibility(identifier: str):
+    """Delete a visibility rule by employee_id or role"""
+    result = await db.ticket_visibility_settings.delete_one({"employee_id": identifier})
+    if result.deleted_count == 0:
+        result = await db.ticket_visibility_settings.delete_one({"role": identifier, "employee_id": {"$exists": False}})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Setting not found")
+    return {"success": True, "message": "Visibility setting deleted"}
+
 # ==================== IMAGE COMPRESSION ====================
 
 def compress_image_base64(base64_data: str, quality: int = 60) -> str:
@@ -902,10 +963,11 @@ async def get_tickets(
     created_by: Optional[str] = None,
     routed_to_department: Optional[str] = None,
     pending_approval_by: Optional[str] = None,
+    viewer_id: Optional[str] = None,
     limit: int = 50,
     skip: int = 0
 ):
-    """Get tickets with filters"""
+    """Get tickets with filters + role-based visibility when viewer_id is provided"""
     query = {}
     
     if status:
@@ -925,10 +987,100 @@ async def get_tickets(
     if pending_approval_by:
         query["pending_approval_by"] = pending_approval_by
     
+    # Apply role-based visibility when viewer_id is provided
+    if viewer_id:
+        visibility_query = await _build_visibility_query(viewer_id)
+        if visibility_query:
+            # Merge visibility with existing query
+            if "$or" in query and "$or" in visibility_query:
+                query = {"$and": [query, visibility_query]}
+            elif "$or" in visibility_query:
+                query.update(visibility_query)
+    
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
     
     return {"tickets": tickets, "total": total, "limit": limit, "skip": skip}
+
+
+async def _build_visibility_query(viewer_id: str) -> dict:
+    """Build MongoDB query filter based on viewer's role and ticket visibility settings."""
+    viewer = await db.users.find_one({"employee_id": viewer_id}, {"_id": 0})
+    if not viewer:
+        return {"created_by": viewer_id}  # fallback: own tickets only
+    
+    role = viewer.get("role", "employee")
+    branch_id = viewer.get("branch_id", "")
+    
+    # Check custom visibility overrides first
+    override = await db.ticket_visibility_settings.find_one(
+        {"employee_id": viewer_id}, {"_id": 0}
+    )
+    if override:
+        level = override.get("visibility_level", "own")
+        if level == "all":
+            return {}  # No filter — see everything
+        elif level == "branch":
+            return {"$or": [
+                {"store_id": branch_id},
+                {"created_by": viewer_id},
+                {"assigned_to": viewer_id},
+            ]}
+        elif level == "own":
+            return {"$or": [
+                {"created_by": viewer_id},
+                {"assigned_to": viewer_id},
+                {"pending_approval_by": viewer_id},
+            ]}
+    
+    # Check role-based visibility defaults
+    defaults = await db.ticket_visibility_settings.find_one(
+        {"role": role, "employee_id": {"$exists": False}}, {"_id": 0}
+    )
+    if defaults:
+        level = defaults.get("visibility_level", "own")
+        if level == "all":
+            return {}
+        elif level == "branch":
+            return {"$or": [
+                {"store_id": branch_id},
+                {"created_by": viewer_id},
+                {"assigned_to": viewer_id},
+            ]}
+        elif level == "own":
+            return {"$or": [
+                {"created_by": viewer_id},
+                {"assigned_to": viewer_id},
+                {"pending_approval_by": viewer_id},
+            ]}
+    
+    # Hardcoded fallback defaults if no settings exist
+    if role == "superadmin":
+        return {}  # See all
+    elif role == "coo":
+        return {}  # COO sees all by default
+    elif role == "hr":
+        return {}  # HR sees all for helpdesk management
+    elif role in ["director", "cluster_director", "zonal_director", "branch_director"]:
+        return {"$or": [
+            {"store_id": branch_id},
+            {"created_by": viewer_id},
+            {"assigned_to": viewer_id},
+            {"pending_approval_by": viewer_id},
+        ]}
+    elif role in ["it_engineer", "it_manager"]:
+        return {"$or": [
+            {"assigned_to": viewer_id},
+            {"status": {"$in": ["approved", "pending_approval"]}},
+            {"created_by": viewer_id},
+        ]}
+    else:
+        # Regular employees: own tickets only
+        return {"$or": [
+            {"created_by": viewer_id},
+            {"assigned_to": viewer_id},
+            {"pending_approval_by": viewer_id},
+        ]}
 
 @router.get("/tickets/{ticket_id}")
 async def get_ticket(ticket_id: str):
@@ -986,15 +1138,19 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     
     # IT Queue - only if user has assign permission
     if has_full_access and role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
-        counts["it-queue"] = await db.tickets.count_documents({
-            "status": {"$in": ["approved", "assigned", "in_progress"]}
-        })
+        it_query = {"status": {"$in": ["approved", "assigned", "in_progress"]}}
+        vis_q = await _build_visibility_query(employee_id)
+        if vis_q:
+            it_query = {"$and": [it_query, vis_q]} if "$or" in vis_q else {**it_query, **vis_q}
+        counts["it-queue"] = await db.tickets.count_documents(it_query)
     
     # All Tickets - only if user has full access
     if has_full_access and role in ["it_manager", "hr", "coo", "chairman", "superadmin"]:
-        counts["all"] = await db.tickets.count_documents({
-            "status": {"$nin": ["closed", "resolved", "rejected"]}
-        })
+        all_query = {"status": {"$nin": ["closed", "resolved", "rejected"]}}
+        vis_q = await _build_visibility_query(employee_id)
+        if vis_q:
+            all_query = {"$and": [all_query, vis_q]} if "$or" in vis_q else {**all_query, **vis_q}
+        counts["all"] = await db.tickets.count_documents(all_query)
     
     return counts
 
