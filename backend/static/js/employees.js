@@ -435,6 +435,19 @@ async function submitCreateEmployee() {
   if(!/^\d{3,4}$/.test(body.employee_id)) {
     alert('Employee ID must be 3 to 4 digits (numbers only)'); return;
   }
+  // Validate mobile number digits against country code
+  const _phoneRules = {'+971':9,'+91':10,'+966':9,'+968':8,'+973':8,'+974':8,'+965':8,'+44':10,'+1':10,'+63':10,'+92':10,'+880':10,'+977':10,'+94':9,'+62':12,'+20':10,'+86':11,'+962':9,'+961':8};
+  if(body.mobile_number) {
+    for(const [code,digits] of Object.entries(_phoneRules)) {
+      if(body.mobile_number.startsWith(code)) {
+        const numPart = body.mobile_number.slice(code.length);
+        if(numPart.length !== digits) {
+          alert('Mobile: '+code+' requires exactly '+digits+' digits after country code. You entered '+numPart.length+' digits.'); return;
+        }
+        break;
+      }
+    }
+  }
   if(!body.password) body.password = 'test123';
   
   try {
@@ -695,6 +708,19 @@ async function submitEditEmployee(eid) {
   const ccEl = document.getElementById('edit-mobile_cc');
   if(ccEl && body.mobile_number) {
     body.mobile_number = ccEl.value + body.mobile_number.replace(/[^0-9]/g,'');
+  }
+  // Validate mobile number digits against country code
+  const _phoneRulesEdit = {'+971':9,'+91':10,'+966':9,'+968':8,'+973':8,'+974':8,'+965':8,'+44':10,'+1':10,'+63':10,'+92':10,'+880':10,'+977':10,'+94':9,'+62':12,'+20':10,'+86':11,'+962':9,'+961':8};
+  if(body.mobile_number) {
+    for(const [code,digits] of Object.entries(_phoneRulesEdit)) {
+      if(body.mobile_number.startsWith(code)) {
+        const numPart = body.mobile_number.slice(code.length);
+        if(numPart.length !== digits) {
+          alert('Mobile: '+code+' requires exactly '+digits+' digits after country code. You entered '+numPart.length+' digits.'); return;
+        }
+        break;
+      }
+    }
   }
   try {
     const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});

@@ -16,6 +16,77 @@ from helpers.notifications import create_notification
 
 router = APIRouter(prefix="/api", tags=["Users"])
 
+# Phone validation - UAE 9 digits, India 10, etc.
+PHONE_RULES = {
+    '+971': {'name': 'UAE', 'digits': 9},
+    '+91': {'name': 'India', 'digits': 10},
+    '+966': {'name': 'Saudi', 'digits': 9},
+    '+968': {'name': 'Oman', 'digits': 8},
+    '+973': {'name': 'Bahrain', 'digits': 8},
+    '+974': {'name': 'Qatar', 'digits': 8},
+    '+965': {'name': 'Kuwait', 'digits': 8},
+    '+44': {'name': 'UK', 'digits': 10},
+    '+1': {'name': 'US/CA', 'digits': 10},
+    '+63': {'name': 'Philippines', 'digits': 10},
+    '+92': {'name': 'Pakistan', 'digits': 10},
+    '+880': {'name': 'Bangladesh', 'digits': 10},
+    '+977': {'name': 'Nepal', 'digits': 10},
+    '+94': {'name': 'Sri Lanka', 'digits': 9},
+    '+62': {'name': 'Indonesia', 'digits': 12},
+    '+20': {'name': 'Egypt', 'digits': 10},
+    '+86': {'name': 'China', 'digits': 11},
+    '+962': {'name': 'Jordan', 'digits': 9},
+    '+961': {'name': 'Lebanon', 'digits': 8},
+}
+
+def validate_phone(phone: str, field_name: str = "Phone") -> str:
+    """Validate phone number format. Returns error message or empty string if valid."""
+    if not phone:
+        return ""
+    cleaned = re.sub(r'[\s\-]', '', phone.strip())
+    if not cleaned.startswith('+'):
+        return f"{field_name}: Must start with country code (e.g. +971)"
+    
+    # Find matching country code (longest match first)
+    matched_code = None
+    for code in sorted(PHONE_RULES.keys(), key=len, reverse=True):
+        if cleaned.startswith(code):
+            matched_code = code
+            break
+    
+    if not matched_code:
+        return f"{field_name}: Unrecognized country code"
+    
+    digits = cleaned[len(matched_code):]
+    rule = PHONE_RULES[matched_code]
+    
+    if not digits.isdigit():
+        return f"{field_name}: Only digits allowed after country code"
+    
+    if len(digits) != rule['digits']:
+        return f"{field_name}: {matched_code} ({rule['name']}) requires exactly {rule['digits']} digits, got {len(digits)}"
+    
+    return ""
+
+
+def validate_all_phones(data: dict) -> list:
+    """Validate all phone fields in user data. Returns list of error messages."""
+    errors = []
+    phone_fields = {
+        'mobile_number': 'Mobile Number',
+        'alternate_phone': 'Alternate Phone',
+        'emergency_contact_phone': 'Emergency Contact Phone',
+        'phone': 'Phone',
+        'work_phone': 'Work Phone',
+    }
+    for field, label in phone_fields.items():
+        val = data.get(field)
+        if val and isinstance(val, str) and val.strip():
+            err = validate_phone(val, label)
+            if err:
+                errors.append(err)
+    return errors
+
 class UserCreate(BaseModel):
     """Basic user creation - for backward compatibility"""
     employee_id: str
@@ -403,6 +474,11 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
         raise HTTPException(status_code=400, detail="Employee ID already exists")
     
     employee_dict = employee_data.dict()
+    
+    # Validate phone numbers
+    phone_errors = validate_all_phones(employee_dict)
+    if phone_errors:
+        raise HTTPException(status_code=400, detail="; ".join(phone_errors))
     
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER_CREATE = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
@@ -825,6 +901,11 @@ async def update_employee_full(employee_id: str, update_data: dict):
     update_data.pop("password", None)
     update_data.pop("_id", None)
     
+    # Validate phone numbers
+    phone_errors = validate_all_phones(update_data)
+    if phone_errors:
+        raise HTTPException(status_code=400, detail="; ".join(phone_errors))
+    
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
                          "mother_tongue", "blood_group", "address", "passport_name", "designation",
@@ -1035,6 +1116,11 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
 
+    # Validate phone numbers
+    phone_errors = validate_all_phones(update_dict)
+    if phone_errors:
+        raise HTTPException(status_code=400, detail="; ".join(phone_errors))
+
     # Normalize date fields: convert DD/MM/YYYY to ISO if needed
     date_fields = ['date_of_birth', 'date_of_joining', 'passport_expiry', 'passport_issue_date',
                    'visa_expiry', 'visa_issue_date', 'emirates_id_expiry', 'emirates_id_issue_date']
@@ -1121,6 +1207,12 @@ async def direct_profile_update(employee_id: str, changes: dict):
     safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
     if not safe_changes:
         raise HTTPException(status_code=400, detail="No valid fields to update")
+    
+    # Validate phone numbers
+    phone_errors = validate_all_phones(safe_changes)
+    if phone_errors:
+        raise HTTPException(status_code=400, detail="; ".join(phone_errors))
+    
     safe_changes["updated_at"] = datetime.utcnow()
     await db.users.update_one({"employee_id": employee_id}, {"$set": safe_changes})
     return {"success": True, "message": "Profile updated successfully"}
