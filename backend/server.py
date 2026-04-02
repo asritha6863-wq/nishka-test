@@ -139,7 +139,8 @@ async def startup_db_client():
         except Exception as se:
             logger.warning(f"Shift seed skipped: {se}")
         
-        # Auto-sync production data from exported JSON (ensures prod matches preview)
+        # Auto-sync production data from exported JSON
+        # ONLY seeds EMPTY collections — never overwrites existing production data
         sync_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "production_sync_data.json")
         if os.path.exists(sync_file):
             try:
@@ -153,10 +154,8 @@ async def startup_db_client():
                     if not documents:
                         continue
                     existing_count = await db[collection_name].count_documents({})
-                    export_count = len(documents)
-                    # Only sync if counts differ (data has changed)
-                    if existing_count != export_count:
-                        await db[collection_name].delete_many({})
+                    # Only seed if the collection is completely empty (first deployment)
+                    if existing_count == 0:
                         for doc in documents:
                             for key, value in list(doc.items()):
                                 if isinstance(value, str) and len(value) >= 19:
@@ -167,13 +166,15 @@ async def startup_db_client():
                                     except:
                                         pass
                         await db[collection_name].insert_many(documents)
-                        total_synced += export_count
-                        logger.info(f"  Synced {collection_name}: {existing_count} -> {export_count}")
+                        total_synced += len(documents)
+                        logger.info(f"  Seeded {collection_name}: {len(documents)} documents")
+                    else:
+                        logger.info(f"  Skipped {collection_name}: already has {existing_count} documents")
                 
                 if total_synced > 0:
-                    logger.info(f"Auto-sync complete: {total_synced} documents updated")
+                    logger.info(f"Auto-seed complete: {total_synced} documents seeded into empty collections")
                 else:
-                    logger.info("Auto-sync: database already up to date")
+                    logger.info("Auto-sync: all collections already populated, no changes made")
                 
                 # Populate email from work_email/personal_email for users missing it
                 no_email_users = await db.users.find(

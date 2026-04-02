@@ -26,7 +26,10 @@ collections = [
     'designations', 'masters', 'module_permissions', 'rbac_permissions',
     'incentive_settings', 'settings', 'sops', 'scheme_incentives',
     'ticket_routing_settings', 'ticket_categories', 'sop_time_windows', 'additional_metrics',
-    'sales_targets', 'publishing_templates'
+    'sales_targets', 'publishing_templates',
+    'ticket_visibility_settings', 'user_rbac_overrides', 'employee_module_overrides',
+    'shifts', 'weekly_off_rules', 'holidays', 'leave_accrual_rules',
+    'salary_grades', 'payroll_settings'
 ]
 
 export = {}
