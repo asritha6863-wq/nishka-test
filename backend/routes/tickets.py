@@ -1057,8 +1057,8 @@ async def _build_visibility_query(viewer_id: str) -> dict:
     # Hardcoded fallback defaults if no settings exist
     if role == "superadmin":
         return {}  # See all
-    elif role == "coo":
-        return {}  # COO sees all by default
+    elif role in ["coo", "md", "chairman"]:
+        return {}  # Top management sees all by default
     elif role == "hr":
         return {}  # HR sees all for helpdesk management
     elif role in ["director", "cluster_director", "zonal_director", "branch_director"]:

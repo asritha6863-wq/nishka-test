@@ -2972,6 +2972,8 @@ async function renderTicketVisibilitySettings(c) {
 
   const levelLabels = {all:'All Tickets',branch:'Branch Only',own:'Own Only'};
   const levelColors = {all:'#22C55E',branch:'#3B82F6',own:'#F59E0B'};
+  const roleLabels = {superadmin:'Super Admin',chairman:'Chairman',md:'Managing Director',coo:'COO',hr:'HR',director:'Director',manager:'Manager',it_engineer:'IT Engineer',it_manager:'IT Manager',employee:'Employee'};
+  const roleOrder = ['superadmin','chairman','md','coo','hr','director','manager','it_engineer','it_manager','employee'];
 
   let html = '<div class="page-header"><h2>Ticket Visibility Settings</h2></div>';
 
@@ -2981,7 +2983,7 @@ async function renderTicketVisibilitySettings(c) {
   html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>All Tickets</strong> — Employee sees every ticket across the organization</p>';
   html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Branch Only</strong> — Employee sees all tickets from their branch + any ticket they created, assigned to, or need their approval (even from other branches)</p>';
   html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Own Only</strong> — Employee sees only tickets they created, are assigned to, or need their approval</p>';
-  html += '<p style="margin:0;font-size:12px;color:#999">Employee-specific overrides take priority over role-based defaults. If no setting exists, the system uses built-in defaults (COO/HR/SuperAdmin = All, Directors = Branch, Others = Own).</p>';
+  html += '<p style="margin:0;font-size:12px;color:#999">Employee-specific overrides take priority over role-based defaults. If no setting exists, the system uses built-in defaults (COO/HR/Super Admin = All, Directors = Branch, Others = Own).</p>';
   html += '</div>';
 
   // Add new rule form
@@ -2990,7 +2992,9 @@ async function renderTicketVisibilitySettings(c) {
   html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end">';
   html += '<div class="form-group"><label>Type</label><select id="vis-type" onchange="document.getElementById(\'vis-role-group\').style.display=this.value===\'role\'?\'block\':\'none\';document.getElementById(\'vis-emp-group\').style.display=this.value===\'employee\'?\'block\':\'none\'"><option value="employee">Employee Override</option><option value="role">Role Default</option></select></div>';
   html += '<div class="form-group" id="vis-emp-group"><label>Employee ID</label><input id="vis-emp-id" placeholder="e.g. 006"></div>';
-  html += '<div class="form-group" id="vis-role-group" style="display:none"><label>Role</label><select id="vis-role"><option value="coo">COO</option><option value="hr">HR</option><option value="director">Director</option><option value="manager">Manager</option><option value="it_engineer">IT Engineer</option><option value="it_manager">IT Manager</option><option value="employee">Employee</option></select></div>';
+  html += '<div class="form-group" id="vis-role-group" style="display:none"><label>Role</label><select id="vis-role">';
+  roleOrder.forEach(r => { html += '<option value="'+r+'">'+(roleLabels[r]||r)+'</option>'; });
+  html += '</select></div>';
   html += '<div class="form-group"><label>Visibility Level</label><select id="vis-level"><option value="all">All Tickets</option><option value="branch">Branch Only</option><option value="own">Own Only</option></select></div>';
   html += '<button class="btn btn-primary" onclick="saveVisibilitySetting()" data-testid="visibility-save-btn">Save</button>';
   html += '</div></div>';
@@ -2999,15 +3003,16 @@ async function renderTicketVisibilitySettings(c) {
   html += '<div class="card" data-testid="visibility-rules-table">';
   html += '<h3>Current Visibility Rules ('+settings.length+')</h3>';
   if(!settings.length) {
-    html += '<p style="color:#999;font-size:13px">No custom rules. System defaults apply (COO/HR/SuperAdmin = All, Directors = Branch, Others = Own).</p>';
+    html += '<p style="color:#999;font-size:13px">No custom rules. System defaults apply (COO/HR/Super Admin = All, Directors = Branch, Others = Own).</p>';
   } else {
     html += '<table><tr><th>Type</th><th>ID / Role</th><th>Name</th><th>Branch</th><th>Visibility</th><th>Actions</th></tr>';
     settings.forEach(s => {
       const isEmp = !!s.employee_id;
       const levelColor = levelColors[s.visibility_level] || '#999';
+      const displayRole = isEmp ? (s.employee_id) : (roleLabels[s.role] || s.role);
       html += '<tr>';
       html += '<td><span style="background:'+(isEmp?'#E0E7FF':'#FEF3C7')+';color:'+(isEmp?'#3730A3':'#92400E')+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(isEmp?'Employee':'Role')+'</span></td>';
-      html += '<td><strong>'+(s.employee_id || s.role)+'</strong></td>';
+      html += '<td><strong>'+displayRole+'</strong></td>';
       html += '<td>'+(s.employee_name || '-')+'</td>';
       html += '<td>'+(s.branch_id || '-')+'</td>';
       html += '<td><span style="background:'+levelColor+'20;color:'+levelColor+';padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600">'+(levelLabels[s.visibility_level]||s.visibility_level)+'</span></td>';
