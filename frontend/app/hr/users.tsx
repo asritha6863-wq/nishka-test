@@ -45,8 +45,17 @@ export default function ManageUsers() {
   const params = useLocalSearchParams<{ edit?: string }>();
   const navigation = useNavigation();
   const currentUser = useAuthStore((state) => state.user);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const setPermissions = useAuthStore((state) => state.setPermissions);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  // RBAC permission helpers
+  const canView = currentUser?.role === 'superadmin' || hasPermission('user_management', 'view') || hasPermission('employees', 'view');
+  const canEdit = currentUser?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update');
+  const canResetPassword = currentUser?.role === 'superadmin' || hasPermission('user_management', 'update');
+  const canDeactivate = currentUser?.role === 'superadmin' || hasPermission('user_management', 'delete');
+  const canAdd = currentUser?.role === 'superadmin' || hasPermission('user_management', 'add') || hasPermission('employees', 'add');
 
   // Safe back navigation
   const handleBack = () => {
@@ -99,6 +108,14 @@ export default function ManageUsers() {
   const [mastersData, setMastersData] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
+    // Fetch RBAC permissions on mount
+    if (currentUser?.employee_id) {
+      api.get(`/user-rbac/${currentUser.employee_id}`).then(res => {
+        if (res.data?.effective_permissions) {
+          setPermissions(res.data.effective_permissions);
+        }
+      }).catch(() => {});
+    }
     loadData();
   }, []);
 
@@ -528,6 +545,22 @@ export default function ManageUsers() {
     );
   }
 
+  // Permission guard: block users with no view access
+  if (!canView) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <Ionicons name="lock-closed" size={48} color={Colors.primary} />
+          <Text style={{ fontSize: 18, fontWeight: '700', marginTop: 16, color: Colors.textPrimary }}>Access Denied</Text>
+          <Text style={{ marginTop: 8, color: Colors.textSecondary, textAlign: 'center' }}>You don't have permission to manage users.</Text>
+          <TouchableOpacity onPress={handleBack} style={{ marginTop: 20, backgroundColor: Colors.primary, paddingHorizontal: 24, paddingVertical: 10, borderRadius: 8 }}>
+            <Text style={{ color: '#fff', fontWeight: '600' }}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
@@ -536,9 +569,11 @@ export default function ManageUsers() {
           <Text style={{ fontSize: 24 }}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Manage Users</Text>
-        <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
-          <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
-        </TouchableOpacity>
+        {canAdd ? (
+          <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
+            <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
+          </TouchableOpacity>
+        ) : <View style={styles.addButton} />}
       </View>
 
       {/* Search & Filter */}
@@ -641,14 +676,17 @@ export default function ManageUsers() {
               </TouchableOpacity>
             </View>
             
-            {/* Actions */}
+            {/* Actions - RBAC gated */}
             <View style={styles.userActions}>
+              {canEdit && (
               <TouchableOpacity
                 style={styles.actionBtn}
                 onPress={() => openEditModal(user)}
               >
                 <Text style={{ fontSize: 18, color: Colors.primary }}>✏️</Text>
               </TouchableOpacity>
+              )}
+              {canResetPassword && (
               <TouchableOpacity
                 style={[styles.actionBtn, styles.actionBtnKey]}
                 onPress={() => openPasswordResetModal(user)}
@@ -656,6 +694,8 @@ export default function ManageUsers() {
               >
                 <Ionicons name="key-outline" size={18} color="#f59e0b" />
               </TouchableOpacity>
+              )}
+              {canDeactivate && (
               <TouchableOpacity
                 style={[styles.actionBtn, styles.actionBtnDanger]}
                 onPress={() => handleDeactivateUser(user)}
@@ -663,6 +703,7 @@ export default function ManageUsers() {
               >
                 <Ionicons name="person-remove-outline" size={18} color="#ef4444" />
               </TouchableOpacity>
+              )}
             </View>
           </TouchableOpacity>
         ))}

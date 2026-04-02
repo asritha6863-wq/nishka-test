@@ -45,6 +45,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 8. Bulk user email — User model + GET /users now includes work_email/personal_email
 9. **RBAC HR Hub Tab Bug** — HR Hub used hardcoded role arrays to show tabs (e.g., "Roles" tab). Replaced with RBAC `hasPermission` checks so admin-disabled modules are properly hidden. Also added permission guard to `admin/roles-permissions.tsx` preventing direct URL access by unauthorized users.
 10. **CRITICAL: Data Wipe on Restart** — The `server.py` startup sync was deleting ALL data and replacing from snapshot whenever document counts differed. Fixed to only seed EMPTY collections (first deployment). User data now persists across all restarts.
+11. **RBAC User Management Enforcement** — Manage Users page (`hr/users.tsx`) had no RBAC checks. Edit/Reset Password/Deactivate buttons were visible to ALL users regardless of permissions. Fixed: added permission guard to page, gated all action buttons by `user_management` RBAC permissions (edit=update, reset=update, deactivate=delete, add=add). User detail page (`hr/user-detail.tsx`) also fixed from `is_admin` check to RBAC-based `hasPermission`. Admin portal JS given proper HTTP error handling.
 
 ### Pending Tasks
 - P1: Incentive Auto-Calculator UI

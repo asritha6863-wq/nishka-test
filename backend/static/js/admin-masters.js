@@ -1316,6 +1316,9 @@ let userPermState = {};
 async function renderUserPermControl(c) {
   try {
     const usersRes = await fetch(API+'/users');
+    if (!usersRes.ok) {
+      throw new Error('Failed to load users (HTTP ' + usersRes.status + '). Please check backend server status.');
+    }
     const users = await usersRes.json();
     const adminUsers = users.filter(u=>u.role!=='superadmin'&&(u.is_admin||['coo','md','chairman','director','hod','hr','manager'].includes(u.role)));
     
@@ -2419,9 +2422,11 @@ async function renderMasterSettings(c) {
   c.innerHTML = '<div style="padding:24px"><h2 style="color:#C04365;margin-bottom:20px">Master Settings</h2><p style="color:#666;margin-bottom:20px">Manage all system configuration from one place. Branches, Departments, and dropdown options used across the system.</p><div id="master-content"><div style="text-align:center;padding:40px"><span style="color:#C04365">Loading...</span></div></div></div>';
   try {
     const [masRes, usrRes] = await Promise.all([fetch(API+'/masters'), fetch(API+'/users')]);
+    if (!masRes.ok) throw new Error('Failed to load masters (HTTP ' + masRes.status + ')');
+    if (!usrRes.ok) throw new Error('Failed to load users (HTTP ' + usrRes.status + ')');
     _masterData = await masRes.json();
     window._masterUsers = await usrRes.json();
-  } catch(e) { _masterData = {}; }
+  } catch(e) { _masterData = {}; console.error('Master load error:', e); }
   renderMasterContent();
 }
 

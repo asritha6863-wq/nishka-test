@@ -56,7 +56,7 @@ export default function UserDetailPage() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const employeeId = params.employee_id as string;
-  const { user } = useAuthStore();
+  const { user, hasPermission } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [userDetails, setUserDetails] = useState<UserDetails | null>(null);
 
@@ -87,7 +87,7 @@ export default function UserDetailPage() {
     loadUserDetails();
   }, [loadUserDetails]);
 
-  const canEditUser = user?.is_admin === true;
+  const canEditUser = user?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update');
   
   // Inline edit modal
   const [editVisible, setEditVisible] = useState(false);
