@@ -30,6 +30,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 17. **Performance Reports** — Monthly AI-summarized reports, configurable settings, report history
 
 ### Recent Features (Apr 3, 2026)
+- **Real-time Notification Badges**: Global unread notification count displayed on Home tab and bell icon
+  - Zustand store (`notificationStore.ts`) manages unread count globally
+  - 30-second background polling + visibility change refresh
+  - Badge on Home tab in bottom tab bar (red dot with count)
+  - Badge on bell icon in dashboard header
+  - Count decreases when notifications are marked as read
+  - Fixed duplicate route bug: consolidated GET/POST notification routes, unified `recipient_employee_id` / `recipient_id` field query via `$or`
 - **Notification Center**: JewelStep-style 4-tab notification management
   - Credentials: SMS, WhatsApp, Email channel configuration with test message functionality
   - Enable/Disable: 12 event types × 3 channels matrix (Reports, Payroll, HR, Performance, Helpdesk, Sales, System)
@@ -65,6 +72,11 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - `/app/backend/routes/notification_center.py` — Channel credentials, event matrix, templates, log
 - `/app/backend/routes/email_service.py` — Email sending via SMTP
 - `/app/backend/routes/performance_reports.py` — Report generation with AI summary
+- `/app/backend/routes/notifications.py` — User notification CRUD + SLA check + badge count
+- `/app/frontend/store/notificationStore.ts` — Global unread notification count (Zustand)
+- `/app/frontend/app/(tabs)/_layout.tsx` — Tab layout with notification badge + polling
+- `/app/frontend/app/(tabs)/index.tsx` — Dashboard with bell icon badge
+- `/app/frontend/app/notifications.tsx` — Notification list page
 - `/app/backend/static/js/notification-center.js` — Notification Center UI (4 tabs)
 - `/app/backend/static/js/performance-reports.js` — Performance Reports UI (3 tabs)
 - `/app/backend/routes/excel_upload.py` — Sales upload, query, trends
