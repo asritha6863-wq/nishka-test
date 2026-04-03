@@ -1,42 +1,38 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module, JewelStep ERP Sales Analysis integration, and automated reporting.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module, JewelStep ERP Sales Analysis integration, and an automated Notification Center (Email/WhatsApp/SMS) with customizable templates and event triggers.
 
-**User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
+**User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include ERP Sales Analysis, role-based Sales Dashboards, AI SOP Generator, a configurable Notification Center (Email/WhatsApp/SMS mappings), and newly added real-time notification badges for the mobile app.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). It includes ERP Sales Analysis, AI SOP Generator, role-based dashboards, mobile real-time notification badges, and a robust Notification Center. The Notification Center now has live Microsoft 365 SMTP configured for email delivery, event-based toggles (including HR birthdays/anniversaries), and pre-seeded templates across Email/WhatsApp/SMS for 15 system events.
 
 **Last working item**: 
-    - Last item agent was working: Implemented real-time notification badges in the Expo mobile app. The agent created a Zustand store for global unread counts, added 30-second background polling, updated the tab bar and header icons to display red numeric badges, and fixed a backend routing conflict related to .
+    - Last item agent was working: Configuring live Microsoft 365 SMTP credentials (), sending test emails, and updating the Notification Center. The agent added 3 new HR events (Birthday Wishes, Work Anniversary Wishes, Joining Anniversary) to the enable/disable matrix and built a backend flow to seed 44 default text/HTML templates across all channels (Email, WhatsApp, SMS).
     - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y (100% pass via testing subagent).
+    - Agent Testing Done: Y (via testing agent v3 fork)
     - Which testing method agent to use? NA
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  Issue 1: Enter Live SMTP/WhatsApp Credentials
-     - Attempted fixes: The UI/Backend infrastructure is built, but live sending is mocked/disabled until the user provisions and enters the real Microsoft 365 SMTP credentials ().
-     - Next debug checklist: Admin Portal -> Notification Center -> Credentials tab.
-     - Why fix this issue and what will be achieved with the fix? Enables actual automated email/SMS distribution for the app.
-     - Status: USER VERIFICATION PENDING
-     - Is recurring issue? N
-     - Should Test frontend/backend/both after fix? Backend manual test (curl) once user provides credentials.
-     - Blocked on other issue: User providing the credentials.
+None currently blocking. WhatsApp/SMS live sending functionality is currently mocked, waiting on integration implementation and user credentials.
 
 **In progress Task List**: 
 None.
 
 **Upcoming and Future Tasks**
-  - 🟡 P1: WhatsApp Notifications (CRITICAL: Requires third-party integrations via . The UI matrix is ready, but the actual sending logic is pending).
-  - 🟡 P2: Scheme Management Module (Creating promotional schemes tracked against uploaded sales data - deferred until user's Excel upload format is fully ready).
-  - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc. - partially addressed, but may need expansions).
+  - 🟡 P1: Automated Daily HR Notification Scheduler (Agent proposed a cron job to check employee DOB/joining dates daily and trigger the newly added HR Birthday/Anniversary email templates automatically).
+  - 🟡 P1: WhatsApp Notifications (CRITICAL: Requires third-party integrations via . The UI matrix and templates are ready, but actual API sending logic is pending).
+  - 🟡 P2: Scheme Management Module (Creating promotional schemes tracked against uploaded sales data).
+  - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc.).
   - 🟢 P3: Custom Workflow Builder.
-  - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
+  - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
   - ⚪ P4: Consolidate Product Categories into Masters.
 
 **Completed work in this session**
-- Created global Zustand notification store () (DONE).
-- Added real-time notification badges to the mobile app tab layout and header bell icon (, ) (DONE).
-- Fixed backend route conflict and field name inconsistencies ( vs ) in  (DONE).
+- Configured live Microsoft 365 SMTP () and successfully verified via a test email in  (DONE).
+- Added 3 new HR events (Birthday Wishes, Work Anniversary Wishes, Joining Anniversary) to  (DONE).
+- Created a seeding endpoint and populated 44 default notification templates for all 15 system events across Email/WhatsApp/SMS channels (DONE).
+- Updated the dispatcher to use default templates if custom ones are missing in the DB (DONE).
+- Updated the UI in  to render the new events and added a Seed Default Templates button in the Admin Portal (DONE).
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -115,40 +111,39 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[16:45:36]   Run a command with --help for more info 💡
-[16:45:36]     $ expo start --help
-[16:45:36] and  using supervisor.
+[17:05:18]   Run a command with --help for more info 💡
+[17:05:18]     $ expo start --help
+[17:05:18] and  using supervisor.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
 - FastAPI & Modular JS: Backend serves APIs and static HTML/JS for the admin portal.
-- React Native Expo (CI Mode): Frontend runs in CI mode. Changes require running === Building Nishka One (Frontend + Backend) ===
+- React Native Expo (CI Mode): Mobile frontend running in CI mode. Changes require running === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync ---.
-- Zustand: Used for global state management in the Expo app.
-- Emergent Integrations: Used for AI SOP Generation and AI Summaries in Performance Reports.
+- Notification Dispatcher: Centralizes logic for distributing templates to Email, WhatsApp, and SMS based on the enable/disable matrix.
+- Emergent Integrations: AI features (SOP generator, summaries).
 
 **key DB schema**
-  - : Stores individual user notifications with fields like , , etc.
-  - : Stores Email/WhatsApp/SMS credentials and templates.
-  - : Enable/Disable matrix mapping event types to channels.
+  - : Stores SMTP credentials (now live).
+  - : Matrix mapping 15 event types to enabled channels.
+  - : Stores the custom and seeded subject/body templates for all channels.
+  - : Archive of sent emails.
 
 **changes in tech stack**
-- Introduced  for state management in the Expo frontend.
+None in this session.
 
 **All files of reference** 
--  (Created)
--  (Updated)
--  (Updated)
--  (Updated)
--  (Updated)
+-  (Updated to add 3 HR events and  logic)
+-  (Updated UI with new JS function for seeding)
+-  (Used for test email execution)
 
 **Areas that need refactoring**: 
 -  is extremely large (>3000 lines). It handles too many different masters and should be split into smaller modules.
 
 **key api endpoints**
--  (Supports both  and  query params)
+- 
 - 
 - 
 
@@ -223,9 +218,10 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[16:45:36]   Run a command with --help for more info 💡
-[16:45:36]     $ expo start --help
-[16:45:36] and  services via supervisor after touching  files for the web build to reflect changes properly.
+[17:05:18]   Run a command with --help for more info 💡
+[17:05:18]     $ expo start --help
+[17:05:18] and  services via supervisor after touching  files for the web build to reflect changes properly.
+- **Admin Portal Selectors:** When utilizing testing agents, note that the Admin portal login page password field ID is , not .
 - **Dependencies:** DO NOT add heavy dev packages to  (like ============================= test session starts ==============================
 platform linux -- Python 3.11.15, pytest-9.0.2, pluggy-1.6.0
 rootdir: /app/frontend
@@ -236,26 +232,26 @@ collected 0 items
 
 **documents and test reports created in this job** 
   - 
-  - 
+  -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Please use ask_human tool and confirm your plan now.
-- Agent: Sent  confirming the plan to add real-time notification badges.
-- User: yes
-- *(Agent implemented the feature, tested via screenshot and subagent, and finished)*
-- *(Pending)*: No pending human messages. Await the user's feedback on the notification badges, or propose moving to the next P1/P2 task (like WhatsApp integration if credentials are ready).
+- User: Shared the Microsoft 365 SMTP email credentials ().
+- Agent: Explored code, updated the live credentials, and sent a successful test email.
+- User: Requested to add notification templates for everything and add specific toggles for birthday, anniversary, and joining anniversary wishes in HR.
+- Agent: Implemented the new HR events, seeded 44 default templates across all channels, tested the backend completely, and generated a UI screenshot. Ran  which passed 100%. Finished the task and asked the user if they would like to proceed with setting up a daily scheduler to automatically send these new HR templates.
+- *(Pending)*: No human message yet. Await user confirmation on building the Daily HR Notification Scheduler cron job.
 
 **Project Health Check:**
 - Broken: None.
-- Mocked: Live SMS/WhatsApp/Email sending. Infrastructure is ready but waits for actual API credentials from the user.
+- Mocked: Live SMS and WhatsApp sending logic is currently mocked. The UI, toggle matrix, and templates are fully built, awaiting actual third-party API integration.
 
 **3rd Party Integrations** 
 	• OpenAI / Claude (Active) — Uses Emergent LLM Key (Used in AI summaries for reports).
-	• Microsoft SMTP (Pending) — Requires User Credentials.
-    • WhatsApp/SMS (Pending) — Will require User Credentials (Requires  when implementation begins).
+	• Microsoft SMTP (Active) — Uses User Credentials (SMTP configured and live).
+    • WhatsApp/SMS (Pending) — Will require User Credentials (Requires  when actual implementation begins).
 
 **Testing status**
-  - Testing agent used after significant changes: YES (iteration_105 passed 100%)
+  - Testing agent used after significant changes: YES ()
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: 
   - Known regressions: None
@@ -266,4 +262,4 @@ collected 0 items
 - Employee:  / 
 
 **What agent forgot to execute**
-- Nothing was forgotten. The agent cleanly implemented and tested the real-time notification badges.</analysis>
+- Nothing was overlooked. The agent cleanly fulfilled both the SMTP integration and the HR template requests, providing comprehensive fallback handling and seed capability. Next logical step is implementing the daily automated scheduler for the new HR templates.</analysis>
