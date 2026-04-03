@@ -271,7 +271,8 @@ async function renderSOPManagement(c) {
     const statusColors = {draft:'#6B7280',published:'#4CAF50',pending_approval:'#FF9800',approved:'#2196F3',rejected:'#EF4444'};
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
     html += '<h3 style="margin:0">Standard Operating Procedures ('+sops.length+')</h3>';
-    html += '<button class="btn btn-primary" onclick="showCreateSOPModal()">+ Create New SOP</button></div>';
+    html += '<div style="display:flex;gap:8px"><button class="btn" data-testid="ai-sop-btn" style="background:linear-gradient(135deg,#4361ee,#7c3aed);color:#fff;padding:8px 16px;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600" onclick="showAISOPGenerator()"><i class="fa fa-magic" style="margin-right:4px"></i>AI Generate SOP</button>';
+    html += '<button class="btn btn-primary" onclick="showCreateSOPModal()">+ Create Manual SOP</button></div></div>';
 
     if(sops.length === 0) {
       html += '<p style="text-align:center;padding:30px;color:#999">No SOPs created yet. Click "Create New SOP" to get started.</p>';
@@ -454,6 +455,151 @@ async function submitSOP(status) {
 }
 
 function closeSOPModal() { const a=document.getElementById('sop-modal-area'); if(a) a.innerHTML=''; window._sopSteps=[]; }
+
+// ==================== AI SOP GENERATOR ====================
+
+function showAISOPGenerator() {
+  const categories = ['store_operations','sales','inventory','security','finance','hr','customer_service','quality','maintenance'];
+  let html = '<div id="ai-sop-modal" style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px;display:flex;align-items:flex-start;justify-content:center">';
+  html += '<div style="max-width:700px;width:100%;margin:30px auto;background:#fff;border-radius:12px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">';
+
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">';
+  html += '<div><h3 style="margin:0;color:#1a1a2e;font-size:18px">AI SOP Generator</h3>';
+  html += '<p style="margin:4px 0 0;font-size:12px;color:#888">Powered by GPT-5.2 &bull; Describe what you need and AI will create a professional SOP</p></div>';
+  html += '<button onclick="closeAISOPModal()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#888">&times;</button>';
+  html += '</div>';
+
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Topic / Description *</label>';
+  html += '<textarea id="ai-sop-topic" rows="4" data-testid="ai-sop-topic" style="width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:13px;resize:vertical" placeholder="Describe the SOP you want to create...\n\nExample: Store closing procedure for jewellery showroom including safe locking, inventory verification, and handover checklist"></textarea></div>';
+
+  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
+  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Category</label>';
+  html += '<select id="ai-sop-cat" style="width:100%;padding:8px;border:1px solid #ccc;border-radius:6px;font-size:13px">';
+  categories.forEach(c => { html += '<option value="'+c+'">'+c.replace(/_/g,' ').replace(/\b\w/g,l=>l.toUpperCase())+'</option>'; });
+  html += '</select></div>';
+
+  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Department</label>';
+  html += '<input id="ai-sop-dept" value="Retail Operations" style="width:100%;padding:8px;border:1px solid #ccc;border-radius:6px;font-size:13px"></div>';
+
+  html += '<div style="flex:0.7"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Detail Level</label>';
+  html += '<select id="ai-sop-detail" style="width:100%;padding:8px;border:1px solid #ccc;border-radius:6px;font-size:13px">';
+  html += '<option value="brief">Brief (3-5 steps)</option>';
+  html += '<option value="standard" selected>Standard (5-10 steps)</option>';
+  html += '<option value="detailed">Detailed (8-15 steps)</option>';
+  html += '</select></div></div>';
+
+  html += '<div style="text-align:right;margin-top:16px">';
+  html += '<button onclick="closeAISOPModal()" style="padding:10px 20px;background:#f0f0f0;border:1px solid #ddd;border-radius:6px;cursor:pointer;font-size:13px;margin-right:8px">Cancel</button>';
+  html += '<button onclick="generateAISOP()" data-testid="ai-sop-generate-btn" style="padding:10px 24px;background:linear-gradient(135deg,#4361ee,#7c3aed);color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600"><i class="fa fa-magic" style="margin-right:6px"></i>Generate SOP</button>';
+  html += '</div>';
+
+  // Result area
+  html += '<div id="ai-sop-result" style="margin-top:16px"></div>';
+
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function closeAISOPModal() { const m=document.getElementById('ai-sop-modal'); if(m) m.remove(); }
+
+async function generateAISOP() {
+  const topic = document.getElementById('ai-sop-topic').value.trim();
+  if (!topic || topic.length < 5) { alert('Please describe the SOP topic (at least 5 characters)'); return; }
+
+  const resultDiv = document.getElementById('ai-sop-result');
+  resultDiv.innerHTML = '<div style="text-align:center;padding:24px;background:#f8f9fa;border-radius:8px;margin-top:16px"><i class="fa fa-spinner fa-spin" style="font-size:24px;color:#4361ee;margin-bottom:8px"></i><p style="color:#555;font-size:13px;margin:8px 0 0">Generating SOP with AI... This may take 15-30 seconds.</p></div>';
+
+  try {
+    const body = {
+      topic: topic,
+      category: document.getElementById('ai-sop-cat').value,
+      department: document.getElementById('ai-sop-dept').value,
+      detail_level: document.getElementById('ai-sop-detail').value,
+      created_by: currentUser?.employee_id || 'superadmin'
+    };
+
+    const res = await fetch(API + '/sops/ai-generate-from-text', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+
+    const data = await res.json();
+
+    if (!res.ok || !data.success) {
+      resultDiv.innerHTML = '<div style="padding:14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#b91c1c;font-size:13px"><i class="fa fa-exclamation-circle" style="margin-right:6px"></i>' + (data.detail || data.message || 'Generation failed') + '</div>';
+      return;
+    }
+
+    const sop = data.sop_draft;
+    window._aiSopDraft = sop;
+
+    let html = '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:18px;margin-top:16px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
+    html += '<span style="font-size:14px;font-weight:700;color:#166534"><i class="fa fa-check-circle" style="margin-right:6px"></i>SOP Generated Successfully</span>';
+    html += '<span style="font-size:11px;color:#888">Code: ' + sop.sop_code + '</span>';
+    html += '</div>';
+
+    html += '<div style="background:#fff;border-radius:8px;padding:14px;margin-bottom:12px">';
+    html += '<h4 style="margin:0 0 6px;color:#1a1a2e;font-size:15px">' + sop.title + '</h4>';
+    html += '<p style="margin:0 0 10px;color:#666;font-size:12px">' + sop.description + '</p>';
+
+    if (sop.steps && sop.steps.length > 0) {
+      html += '<div style="margin-top:10px">';
+      sop.steps.forEach((s, i) => {
+        html += '<div style="display:flex;gap:10px;margin-bottom:8px;padding:8px;background:' + (i%2===0?'#f8f9fa':'#fff') + ';border-radius:6px">';
+        html += '<div style="min-width:28px;height:28px;background:#4361ee;color:#fff;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700">' + s.step_no + '</div>';
+        html += '<div><div style="font-weight:600;font-size:13px;color:#1a1a2e">' + s.step_title + '</div>';
+        html += '<div style="font-size:12px;color:#555;margin-top:2px">' + (s.step_description || '').substring(0, 150) + (s.step_description && s.step_description.length > 150 ? '...' : '') + '</div></div>';
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+
+    // AI Metadata
+    const meta = sop.ai_metadata || {};
+    if (meta.estimated_time || (meta.key_points && meta.key_points.length)) {
+      html += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid #e0e0e0;font-size:11px;color:#666">';
+      if (meta.estimated_time) html += '<span style="margin-right:12px"><strong>Est. Time:</strong> ' + meta.estimated_time + '</span>';
+      html += '<strong>Roles:</strong> ' + (sop.roles_applicable || []).join(', ');
+      html += '</div>';
+    }
+    html += '</div>';
+
+    // Actions
+    html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">';
+    html += '<button onclick="generateAISOP()" style="padding:8px 16px;background:#f0f0f0;border:1px solid #ddd;border-radius:6px;cursor:pointer;font-size:12px"><i class="fa fa-refresh" style="margin-right:4px"></i>Regenerate</button>';
+    html += '<button onclick="saveAISOP(\'draft\')" data-testid="ai-sop-save-draft-btn" style="padding:8px 16px;background:#6B7280;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save as Draft</button>';
+    html += '<button onclick="saveAISOP(\'published\')" data-testid="ai-sop-publish-btn" style="padding:8px 16px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save & Publish</button>';
+    html += '</div></div>';
+
+    resultDiv.innerHTML = html;
+
+  } catch(e) {
+    resultDiv.innerHTML = '<div style="padding:14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#b91c1c;font-size:13px"><i class="fa fa-exclamation-circle" style="margin-right:6px"></i>Error: ' + e.message + '</div>';
+  }
+}
+
+async function saveAISOP(status) {
+  if (!window._aiSopDraft) { alert('No SOP to save'); return; }
+
+  const sop = { ...window._aiSopDraft, status: status };
+  try {
+    const res = await fetch(API + '/sops/ai-save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(sop)
+    });
+    if (!res.ok) {
+      const d = await res.json();
+      alert('Error: ' + (d.detail || 'Save failed'));
+      return;
+    }
+    alert('SOP saved as ' + status + '!');
+    closeAISOPModal();
+    navigate('sop-management');
+  } catch(e) { alert('Error: ' + e.message); }
+}
 
 // ==================== TIME WINDOWS CONFIGURATION ====================
 async function showTimeWindowModal(sopCode) {

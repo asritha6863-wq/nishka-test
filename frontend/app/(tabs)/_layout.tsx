@@ -13,58 +13,58 @@ const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; c
 // Role-based tab configuration
 const getTabsForRole = (role: string) => {
   const roleConfig: Record<string, { tabs: string[], labels: Record<string, string> }> = {
-    // Employee: Home, Assessments, SOPs, Incentives, Profile
+    // Employee: Home, Assessments, SOPs, Sales, Profile
     employee: {
-      tabs: ['index', 'assessments', 'sops', 'incentives', 'profile'],
-      labels: { index: 'Home', assessments: 'Assessments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
+      tabs: ['index', 'assessments', 'sops', 'sales', 'profile'],
+      labels: { index: 'Home', assessments: 'Assessments', sops: 'SOPs', sales: 'Sales', profile: 'Profile' }
     },
-    // MD: Home, Analytics, Team, Admin, Profile
+    // MD: Home, Sales, Team, Admin, Profile
     md: {
-      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
-    // Manager: Home, Assignments, SOPs, Team, Profile
+    // Manager: Home, Sales, SOPs, Team, Profile
     manager: {
-      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
-      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+      tabs: ['index', 'sales', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
-    // Director: Home, Assignments, SOPs, Team, Profile
+    // Director: Home, Sales, SOPs, Team, Profile
     director: {
-      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
-      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+      tabs: ['index', 'sales', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
-    // Cluster Director: Home, Assignments, SOPs, Team, Profile
+    // Cluster Director: Home, Sales, SOPs, Team, Profile
     cluster_director: {
-      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
-      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+      tabs: ['index', 'sales', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
-    // Zonal Director: Home, Assignments, SOPs, Team, Profile
+    // Zonal Director: Home, Sales, SOPs, Team, Profile
     zonal_director: {
-      tabs: ['index', 'tasks', 'sops', 'team', 'profile'],
-      labels: { index: 'Home', tasks: 'Assignments', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+      tabs: ['index', 'sales', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
-    // HR/Admin: Home, Team, Admin, Reports, Profile
+    // HR/Admin: Home, Team, Admin, Sales, Profile
     hr: {
-      tabs: ['index', 'team', 'hr', 'reports', 'profile'],
-      labels: { index: 'Home', team: 'Team', hr: 'Admin', reports: 'Reports', profile: 'Profile' }
+      tabs: ['index', 'team', 'hr', 'sales', 'profile'],
+      labels: { index: 'Home', team: 'Team', hr: 'Admin', sales: 'Sales', profile: 'Profile' }
     },
-    // COO/Chairman/HOD: Home, Analytics, Team, Admin, Profile
+    // COO/Chairman/HOD: Home, Sales, Team, Admin, Profile
     coo: {
-      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
     chairman: {
-      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
     hod: {
-      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
     // Super Admin: Full access
     superadmin: {
-      tabs: ['index', 'analytics', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', analytics: 'Analytics', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
   };
 

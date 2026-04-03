@@ -1531,7 +1531,7 @@ async def generate_sop_from_pdf(
                 api_key=EMERGENT_LLM_KEY,
                 session_id=f"sop_gen_{uuid.uuid4()}",
                 system_message="You are an expert at creating Standard Operating Procedures (SOPs). Respond ONLY with valid JSON, no markdown, no explanation."
-            ).with_model("openai", "gpt-4o-mini")
+            ).with_model("openai", "gpt-5.2")
             
             prompt = f"""Analyze the following document content and create a structured SOP.
 
@@ -1679,3 +1679,153 @@ async def save_generated_sop(sop_data: dict):
 
 
 # ==================== MANUAL TASK MANAGEMENT ====================
+
+
+# ==================== AI SOP GENERATOR (Text Prompt) ====================
+
+class AISopRequest(BaseModel):
+    topic: str = Field(..., min_length=5, description="SOP topic or description")
+    category: str = Field(default="store_operations")
+    department: str = Field(default="General")
+    detail_level: str = Field(default="standard", description="brief, standard, or detailed")
+    created_by: str = Field(default="SYSTEM")
+
+@router.post("/sops/ai-generate-from-text")
+async def ai_generate_sop_from_text(req: AISopRequest):
+    """
+    Generate a complete SOP from a text topic/description using AI (GPT-5.2).
+    Access: Admin and COO only.
+    """
+    if not EMERGENT_AVAILABLE or LlmChat is None:
+        raise HTTPException(status_code=503, detail="AI service not available. Please check Emergent LLM configuration.")
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"sop_gen_{uuid.uuid4()}",
+            system_message="You are an expert SOP writer for Nishka Jewellery, a luxury jewellery retail chain in UAE. Create professional, actionable Standard Operating Procedures. Respond ONLY with valid JSON."
+        ).with_model("openai", "gpt-5.2")
+
+        step_count = "3-5" if req.detail_level == "brief" else "5-10" if req.detail_level == "standard" else "8-15"
+
+        prompt = f"""Generate a complete Standard Operating Procedure (SOP) for the following topic:
+
+TOPIC: {req.topic}
+CATEGORY: {req.category}
+DEPARTMENT: {req.department}
+DETAIL LEVEL: {req.detail_level}
+
+Create a JSON response with this exact structure:
+{{
+    "title": "Clear professional title for the SOP",
+    "description": "2-3 sentence description of the procedure's purpose and scope",
+    "steps": [
+        {{"step_no": 1, "step_title": "Step title", "step_description": "Detailed description of what to do, including any specific measurements, timings, or quality standards"}},
+        {{"step_no": 2, "step_title": "Step title", "step_description": "Detailed description"}}
+    ],
+    "suggested_roles": ["employee", "manager"],
+    "key_points": ["Important point 1", "Important point 2"],
+    "estimated_time": "15 minutes",
+    "safety_notes": ["Any safety or compliance notes"],
+    "quality_checks": ["Quality checkpoint 1"]
+}}
+
+Guidelines:
+- Create {step_count} clear, actionable steps appropriate for jewellery retail
+- Each step should be specific, measurable, and include standards
+- Use professional language suitable for UAE luxury retail
+- Suggest roles from: employee, manager, director, hr, coo, chairman
+- Include relevant safety and quality checks for jewellery operations
+- Consider UAE regulations and cultural norms where applicable
+
+Respond with ONLY the JSON object, nothing else."""
+
+        user_message = UserMessage(text=prompt)
+        ai_response = await chat.send_message(user_message)
+
+        # Parse AI response
+        import json
+        clean_response = ai_response
+        if clean_response.startswith("```json"):
+            clean_response = clean_response[7:]
+        if clean_response.startswith("```"):
+            clean_response = clean_response[3:]
+        if clean_response.endswith("```"):
+            clean_response = clean_response[:-3]
+        clean_response = clean_response.strip()
+
+        try:
+            sop_data = json.loads(clean_response)
+        except json.JSONDecodeError:
+            return {
+                "success": False,
+                "message": "AI generated invalid format. Please try again.",
+                "ai_response": clean_response[:1000],
+                "sop_draft": None
+            }
+
+        # Generate SOP code
+        cat_prefix = {
+            "store_operations": "STORE", "sales": "SALES", "inventory": "INV",
+            "security": "SEC", "finance": "FIN", "hr": "HR",
+            "customer_service": "CUST", "quality": "QC", "maintenance": "MAINT"
+        }.get(req.category, "GEN")
+
+        sop_code = f"SOP-{cat_prefix}-{uuid.uuid4().hex[:4].upper()}"
+
+        # Create SOP document
+        now = datetime.now()
+        sop_doc = {
+            "sop_code": sop_code,
+            "title": sop_data.get("title", req.topic),
+            "category": req.category,
+            "department": req.department,
+            "country_scope": "Global",
+            "description": sop_data.get("description", ""),
+            "steps": sop_data.get("steps", []),
+            "roles_applicable": sop_data.get("suggested_roles", ["employee", "manager"]),
+            "status": "draft",
+            "version": "1.0",
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "requires_daily_checklist": False,
+            "ai_generated": True,
+            "ai_metadata": {
+                "topic": req.topic,
+                "detail_level": req.detail_level,
+                "model": "gpt-5.2",
+                "key_points": sop_data.get("key_points", []),
+                "estimated_time": sop_data.get("estimated_time", ""),
+                "safety_notes": sop_data.get("safety_notes", []),
+                "quality_checks": sop_data.get("quality_checks", [])
+            }
+        }
+
+        return {
+            "success": True,
+            "message": "SOP generated successfully. Review and save when ready.",
+            "sop_draft": sop_doc
+        }
+
+    except Exception as e:
+        logging.error(f"AI SOP generation error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
+
+
+@router.post("/sops/ai-save")
+async def save_ai_generated_sop(sop_data: Dict[str, Any]):
+    """Save an AI-generated SOP to the database (after review/edit)."""
+    required = ["sop_code", "title", "steps"]
+    for f in required:
+        if f not in sop_data:
+            raise HTTPException(status_code=400, detail=f"Missing required field: {f}")
+
+    sop_data["status"] = sop_data.get("status", "draft")
+    sop_data["updated_at"] = datetime.now().isoformat()
+    if "created_at" not in sop_data:
+        sop_data["created_at"] = datetime.now().isoformat()
+
+    await db.sops.insert_one(sop_data)
+    sop_data.pop("_id", None)
+
+    return {"success": True, "message": "SOP saved", "sop": sop_data}
