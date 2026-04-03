@@ -30,6 +30,10 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 17. **Performance Reports** — Monthly AI-summarized reports, configurable settings, report history
 
 ### Recent Features (Apr 3, 2026)
+- **Live SMTP Email**: Configured Microsoft 365 SMTP (nishkaone@nishkajewellery.com) — emails now send live
+- **3 New HR Event Types**: Birthday Wishes, Work Anniversary Wishes, Joining Anniversary Wishes
+- **45 Pre-built Notification Templates**: All 15 events x 3 channels (Email/WhatsApp/SMS) with professional HTML email templates, WhatsApp messages, and SMS texts using {{variable}} placeholders
+- **Seed Templates Endpoint**: POST /api/notification-config/templates/seed-defaults with "Reset to Defaults" button in admin portal
 - **Real-time Notification Badges**: Global unread notification count displayed on Home tab and bell icon
   - Zustand store (`notificationStore.ts`) manages unread count globally
   - 30-second background polling + visibility change refresh
