@@ -3,12 +3,13 @@ Nishka One - Performance Management System
 Main application entry point.
 All routes are organized in /app/backend/routes/
 """
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 import logging
 import os
+import traceback
 
 from database import client
 
@@ -96,6 +97,16 @@ async def health_check():
         return {"status": "healthy", "database": "connected"}
     except Exception as e:
         return {"status": "unhealthy", "database": "disconnected", "error": str(e)}
+
+# Global exception handler — ensures ALL unhandled errors return JSON (not plain text)
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger = logging.getLogger("server")
+    logger.error(f"Unhandled error on {request.method} {request.url.path}: {exc}\n{traceback.format_exc()}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": str(exc), "path": request.url.path}
+    )
 
 # CORS Middleware
 app.add_middleware(

@@ -699,6 +699,9 @@ async function renderModulePermissions(c) {
   c.innerHTML = '<div class="card"><h3>Loading Granular Permissions...</h3></div>';
   try {
     const [modRes, rbacRes, usersRes] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions'), fetch(API+'/users')]);
+    if (!modRes.ok) throw new Error('Module permissions API failed (HTTP '+modRes.status+'): ' + await modRes.text().catch(()=>''));
+    if (!rbacRes.ok) throw new Error('RBAC permissions API failed (HTTP '+rbacRes.status+'): ' + await rbacRes.text().catch(()=>''));
+    if (!usersRes.ok) throw new Error('Users API failed (HTTP '+usersRes.status+'): ' + await usersRes.text().catch(()=>''));
     _permModMap = await modRes.json();
     _permRbacMap = await rbacRes.json();
     const users = await usersRes.json();
@@ -1521,6 +1524,9 @@ async function renderTicketDashboard(c) {
     const [ticketsRes, usersRes, deptsRes] = await Promise.all([
       fetch(API+'/tickets'), fetch(API+'/users'), fetch(API+'/departments')
     ]);
+    if (!ticketsRes.ok) throw new Error('Tickets API failed (HTTP '+ticketsRes.status+'): ' + await ticketsRes.text().catch(()=>''));
+    if (!usersRes.ok) throw new Error('Users API failed (HTTP '+usersRes.status+'): ' + await usersRes.text().catch(()=>''));
+    if (!deptsRes.ok) throw new Error('Departments API failed (HTTP '+deptsRes.status+'): ' + await deptsRes.text().catch(()=>''));
     const ticketsData = await ticketsRes.json();
     const tickets = ticketsData.tickets || ticketsData || [];
     const users = await usersRes.json();
