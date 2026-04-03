@@ -100,6 +100,12 @@ async function renderSalesAnalysis(c) {
   // Summary cards
   html += '<div id="sa-summary" style="display:none;margin-bottom:16px"></div>';
 
+  // Monthly Trends Chart
+  html += '<div id="sa-trends-chart" style="display:none;margin-bottom:20px;background:#fff;border:1px solid #e0e0e0;border-radius:10px;padding:16px">';
+  html += '<h4 style="margin:0 0 12px;font-size:15px;font-weight:700;color:#1a1a2e"><i class="fa fa-line-chart" style="color:#4FC3F7;margin-right:6px"></i>Monthly Trends</h4>';
+  html += '<canvas id="trends-canvas" height="100"></canvas>';
+  html += '</div>';
+
   // Results area
   html += '<div id="sa-results"></div>';
 
@@ -208,6 +214,7 @@ async function loadSalesAnalysis() {
     _salesData = await res.json();
 
     renderSummaryCards(_salesData.summary);
+    loadMonthlyTrendsChart(fromDate, toDate, branch);
 
     if (view === 'overview') {
       renderOverview(_salesData);
@@ -546,4 +553,117 @@ async function loadSalesUploadHistory() {
     html += '</tbody></table>';
     div.innerHTML = html;
   } catch(e) { /* ignore */ }
+}
+
+
+let _trendsChart = null;
+
+async function loadMonthlyTrendsChart(fromDate, toDate, branch) {
+  const container = document.getElementById('sa-trends-chart');
+  const canvas = document.getElementById('trends-canvas');
+  if (!container || !canvas) return;
+
+  try {
+    let url = API + `/excel-upload/monthly-trends?from_date=${fromDate}&to_date=${toDate}`;
+    if (branch) url += `&branch=${encodeURIComponent(branch)}`;
+
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+
+    if (!data.months || data.months.length === 0) {
+      container.style.display = 'none';
+      return;
+    }
+    container.style.display = 'block';
+
+    const labels = data.months.map(m => m.month);
+    const salesData = data.months.map(m => m.sales_amount);
+    const profitData = data.months.map(m => m.profit);
+    const grossWtData = data.months.map(m => m.gross_wt);
+
+    // Branch-wise datasets
+    const allBranches = new Set();
+    data.months.forEach(m => Object.keys(m.branches).forEach(b => allBranches.add(b)));
+    const branchColors = {
+      'BARSHA': '#4FC3F7', 'MUSSAFAH': '#e9c46a', 'KARAMA': '#2ecc71',
+      'HAMDAN': '#e76f51', 'AL KARAMA': '#9b59b6', 'HO': '#e67e22'
+    };
+
+    if (_trendsChart) { _trendsChart.destroy(); _trendsChart = null; }
+
+    const datasets = [
+      {
+        label: 'Total Sales (AED)',
+        data: salesData,
+        borderColor: '#4361ee',
+        backgroundColor: 'rgba(67,97,238,0.1)',
+        borderWidth: 3,
+        tension: 0.3,
+        fill: true,
+        yAxisID: 'y'
+      },
+      {
+        label: 'Profit (AED)',
+        data: profitData,
+        borderColor: '#2d6a4f',
+        backgroundColor: 'rgba(45,106,79,0.1)',
+        borderWidth: 2,
+        tension: 0.3,
+        fill: false,
+        yAxisID: 'y'
+      }
+    ];
+
+    // Add branch-wise lines if multiple branches
+    if (allBranches.size > 1 && !branch) {
+      Array.from(allBranches).sort().forEach(br => {
+        const color = branchColors[br] || '#999';
+        datasets.push({
+          label: br + ' Sales',
+          data: data.months.map(m => (m.branches[br] || {}).sales_amount || 0),
+          borderColor: color,
+          borderWidth: 1.5,
+          borderDash: [5, 3],
+          tension: 0.3,
+          fill: false,
+          yAxisID: 'y'
+        });
+      });
+    }
+
+    const ctx = canvas.getContext('2d');
+    _trendsChart = new Chart(ctx, {
+      type: 'line',
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'bottom', labels: { font: { size: 11 }, boxWidth: 12 } },
+          tooltip: {
+            callbacks: {
+              label: function(c) {
+                return c.dataset.label + ': AED ' + c.parsed.y.toLocaleString(undefined, {minimumFractionDigits: 2});
+              }
+            }
+          }
+        },
+        scales: {
+          y: {
+            type: 'linear',
+            position: 'left',
+            ticks: {
+              callback: function(v) { return 'AED ' + (v / 1000000).toFixed(1) + 'M'; },
+              font: { size: 10 }
+            },
+            grid: { color: 'rgba(0,0,0,0.06)' }
+          },
+          x: { ticks: { font: { size: 11 } } }
+        }
+      }
+    });
+  } catch(e) {
+    console.error('Trends chart error:', e);
+  }
 }

@@ -539,6 +539,71 @@ async def get_branches():
     return {"branches": sorted(branches)}
 
 
+@router.get("/monthly-trends")
+async def get_monthly_trends(
+    from_date: str = Query(...),
+    to_date: str = Query(...),
+    branch: Optional[str] = Query(None)
+):
+    """Monthly aggregated sales data for trend charts."""
+    match_filter = {
+        "date": {"$gte": from_date, "$lte": to_date},
+        "is_return": False
+    }
+    if branch:
+        match_filter["branch"] = branch.upper()
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$addFields": {"month_key": {"$substr": ["$date", 0, 7]}}},
+        {"$group": {
+            "_id": {"month": "$month_key", "branch": "$branch"},
+            "sales_amount": {"$sum": "$sales_amount"},
+            "net_amount": {"$sum": "$net_amount"},
+            "profit": {"$sum": "$profit"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "invoices": {"$addToSet": "$invoice_no"}
+        }},
+        {"$sort": {"_id.month": 1}}
+    ]
+
+    rows = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
+
+    # Group by month
+    months_map = {}
+    for r in rows:
+        mk = r["_id"]["month"]
+        br = r["_id"]["branch"]
+        if mk not in months_map:
+            months_map[mk] = {"month": mk, "sales_amount": 0, "net_amount": 0, "profit": 0, "gross_wt": 0, "bills": 0, "branches": {}}
+        m = months_map[mk]
+        bills = len(r["invoices"])
+        m["sales_amount"] += r["sales_amount"]
+        m["net_amount"] += r["net_amount"]
+        m["profit"] += r["profit"]
+        m["gross_wt"] += r["gross_wt"]
+        m["bills"] += bills
+        m["branches"][br] = {
+            "sales_amount": round(r["sales_amount"], 2),
+            "net_amount": round(r["net_amount"], 2),
+            "profit": round(r["profit"], 2),
+            "gross_wt": round(r["gross_wt"], 3),
+            "bills": bills
+        }
+
+    months = []
+    for mk in sorted(months_map.keys()):
+        m = months_map[mk]
+        m["sales_amount"] = round(m["sales_amount"], 2)
+        m["net_amount"] = round(m["net_amount"], 2)
+        m["profit"] = round(m["profit"], 2)
+        m["gross_wt"] = round(m["gross_wt"], 3)
+        months.append(m)
+
+    return {"months": months}
+
+
+
 @router.get("/history")
 async def get_upload_history(limit: int = 10):
     """Get recent Excel upload history."""

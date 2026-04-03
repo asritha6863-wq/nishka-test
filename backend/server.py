@@ -19,7 +19,7 @@ from routes import (
     forms, responses, schemes, notifications, settings, sops, tasks,
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
     profile_requests, masters, attendance, shifts, payroll,
-    erp_integration, sales_entries, excel_upload
+    erp_integration, sales_entries, excel_upload, sales_dashboard
 )
 
 # API documentation metadata
@@ -93,6 +93,7 @@ app.include_router(payroll.router)
 app.include_router(erp_integration.router)
 app.include_router(sales_entries.router)
 app.include_router(excel_upload.router)
+app.include_router(sales_dashboard.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
