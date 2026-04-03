@@ -10,7 +10,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://jewelry-erp-portal.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://nishka-emp-dash.preview.emergentagent.com')
 
 # Test credentials
 SUPERADMIN_ID = "superadmin"

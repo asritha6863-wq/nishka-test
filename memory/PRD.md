@@ -58,7 +58,7 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Payroll: `/api/payroll/*`
 
 ### Pending Tasks
-- P1: Connect real Microsoft SMTP credentials (user creating nishkaone@nishkajewellery.com)
+- ~~P1: Connect real Microsoft SMTP credentials~~ **DONE (Apr 3, 2026)** — Live SMTP configured and verified
 - P1: WhatsApp integration (requires 3rd party API provider selection)
 - P1: SMS integration (requires provider selection - Twilio/MSG91/TextLocal)
 - P2: Scheme Management Module

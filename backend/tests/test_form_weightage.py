@@ -3,7 +3,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://jewelry-erp-portal.preview.emergentagent.com')
+BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'https://nishka-emp-dash.preview.emergentagent.com')
 
 class TestFormWeightageFeature:
     """Test quantitative/qualitative weightage system in form creation"""

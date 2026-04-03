@@ -171,7 +171,16 @@ async def test_channel(channel: str, recipient: str = Query(...)):
         </div>"""
         result = await send_email([recipient], "Nishka One - Test Email", html)
         if not result["success"]:
+            await db[NOTIF_LOG_COL].insert_one({
+                "channel": "email", "to": recipient, "subject": "Test Email",
+                "status": "failed", "error": result.get("error", "Unknown"),
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+            })
             raise HTTPException(status_code=400, detail=result["error"])
+        await db[NOTIF_LOG_COL].insert_one({
+            "channel": "email", "to": recipient, "subject": "Test Email",
+            "status": "sent", "sent_at": datetime.now(timezone.utc).isoformat(),
+        })
         return result
 
     elif channel == "whatsapp":
