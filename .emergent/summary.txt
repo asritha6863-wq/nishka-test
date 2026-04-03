@@ -1,41 +1,41 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, and a full payroll processing module (HR > Finance > COO workflow) along with dynamic master settings.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module (HR > Finance > COO workflow), and JewelStep ERP Sales Analysis integration.
 
 **User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include role-based access, dynamic forms, attendance, complete payroll module, and ticket routing. Recent updates added a global exception handler to the backend to prevent frontend JSON parse crashes. The system now includes an Incentive Auto-Calculator for 6 jewelry categories (Gold, Diamond, Uncut, Precious, Platinum, Silver) and a JewelStep ERP API Integration Configuration page.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include role-based access, dynamic forms, attendance, complete payroll module, ticket routing, Incentive Auto-Calculator, and ERP Config. In the recent session, a complete **Sales Analysis Excel Upload** module was added to the admin portal, which parses JewelStep ERP exports for Gold and Diamond/Stone, deduplicates invoices, and isolates incentive-eligible sales (e.g., GJW for 18k/22k gold; DJW, UDJW, PRJW for diamonds).
 
 **Last working item**: 
-    - Last item agent was working: Building the P1 Incentive Auto-Calculator UI and JewelStep ERP Integration config in the Admin Portal. The testing agent verified the complete flow and fixed minor fetch methodology bugs.
+    - Last item agent was working: Building the Excel Upload & Sales Analysis feature for Gold and Diamond/Stone data, applying deduplication and specific article/purity filtering for total sales vs. incentive-eligible sales calculation.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? NA (Testing already done)
+    - Which testing method agent to use? NA (Testing successfully completed via testing agent; 17/17 tests passed)
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  *(No active bugs. The 500 API parsing error in the admin portal was completely resolved via global exception handling).*
+  *(None. All active bugs have been resolved.)*
 
 **In progress Task List**: 
-  *(None. The Incentive calculator and ERP integration config tasks were successfully completed).*
+  *(None. The Sales Analysis Excel upload feature was successfully completed and tested).*
 
 **Upcoming and Future Tasks**
-  - 🟡 P2: AI SOP Generator in Admin Portal (Requires AI integration via ).
-  - 🟡 P2: Email & WhatsApp Notifications (Requires third-party integrations via ).
+  - 🟡 P2: AI SOP Generator in Admin Portal (CRITICAL: Requires AI integration via ).
+  - 🟡 P2: Email & WhatsApp Notifications (CRITICAL: Requires third-party integrations via ).
+  - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc.) - *Note: The previous agent suggested a Salesperson Performance Comparison view enhancement to the user which aligns with this task.*
   - 🟢 P3: Custom Workflow Builder.
-  - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc.).
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
   - ⚪ P4: Consolidate Product Categories into Masters.
 
 **Completed work in this session**
-- **Admin Portal UI Crash Fix ( & )**: (DONE) Added  checks to fetch calls and implemented a global exception handler in FastAPI to ensure 500 errors return valid JSON () instead of plain text, preventing frontend crashes.
-- **Incentive Auto-Calculator UI & Backend**: (DONE) Added  and  to allow manual data entry and quick incentive calculations across 6 sales metrics.
-- **JewelStep ERP Integration Config**: (DONE) Added UI and backend routes () to store and validate the ERP Base URL and Auth Token.
+- **Sales Analysis Excel Upload Backend ()**: (DONE) Added endpoint to parse JewelStep  exports using . Handles invoice deduplication and correct data mapping (e.g., Purity, Making Amt. Collected).
+- **Incentive Filtering Logic**: (DONE) Differentiates between total branch sales and incentive-eligible sales (Incentive eligible: GJW for Gold; DJW, UDJW, PRJW for Diamond/Stones. Excluded: Gold Coins/24kt).
+- **Sales Analysis UI ( & )**: (DONE) Created a drag-and-drop upload zone for Gold and Diamond categories in the admin portal.
 
 **Earlier issues found/mentioned but not fixed**
-None. All raised bugs were completely resolved.
+None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying. 
+  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying.
   - Recurrence count: ~5 times
   - Status: RESOLVED (To fix this, you must run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and fully restart both 
@@ -107,35 +107,30 @@ None. All raised bugs were completely resolved.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[10:52:18]   Run a command with --help for more info 💡
-[10:52:18]     $ expo start --help
-[10:52:18] and  using supervisor, then give it a few moments for Cloudflare cache to bust before verifying).
+[12:18:11]   Run a command with --help for more info 💡
+[12:18:11]     $ expo start --help
+[12:18:11] and  using supervisor, then give it a few moments for Cloudflare cache to bust before verifying).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Expo CI Mode**: The React Native frontend runs in CI mode without hot-reload. Any changes made to  require running === Building Nishka One (Frontend + Backend) ===
+- **Expo CI Mode**: The React Native frontend runs in CI mode without hot-reload. Changes made to  require running === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync ---.
-- **Global Error Handling**: The backend now universally returns JSON. Do not rely on plain text error messages in the frontend.
-- **JewelStep ERP Integration**: Uses standard OAuth 2.0 / API Token headers ().
+- **Excel Parsing**: Uses  on the backend to ingest rigid JewelStep ERP exports.
+- **Global Error Handling**: The backend universally returns JSON. 
 
 **key DB schema**
-  - : Stores the ERP API URL and token.
-  - : Stores manual or ERP-fetched sales data per employee/branch.
-  - : Configurable slab-based incentive structure.
+  - : Stores manual or ERP-fetched sales data per employee/branch. Now ingests data parsed from the Excel uploads.
 
 **changes in tech stack**
-  - None 
+  - Added  for Excel file processing.
 
 **All files of reference** 
--  (New): Handles saving/testing ERP config.
--  (New): Handles sales entries and quick incentive calculations.
--  (New): UI for calculator and ERP config.
--  (Modified): Added global exception handler.
--  (Modified): Added nav items for Incentive Calculator & ERP integration.
--  (Modified): Error handling patched.
--  (Updated)
+-  (New): Handles parsing uploaded Excel files and calculating metrics.
+-  (New): UI for uploading files and displaying parsed results.
+-  (Modified): Registered the new excel upload router.
+-  (Modified): Added Sales Analysis navigation item and script references.
 
 **Areas that need refactoring**: 
 -  is quite monolithic and could be split in the future.
@@ -145,24 +140,19 @@ None. All raised bugs were completely resolved.
 - 
 
 **Critical Info for New Agent** 
-- **Upcoming Integrations (CRITICAL)**: The next tasks (AI SOP Generator and Notifications) require 3rd-party services. You **MUST** call  to get the playbook and Emergent LLM key applicability before writing any code for these features.
-- **Cache Busting**: If you make frontend changes and they aren't reflecting, run === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- and restart the supervisor services (backend: ERROR (not running)
-expo: ERROR (not running)
-backend: started
-expo: started). Expect a brief preview timeout directly after a restart due to Cloudflare caching.
+- **Upcoming Integrations (CRITICAL)**: The next major tasks (AI SOP Generator and Notifications) require 3rd-party services. You **MUST** call  to get the playbook and Emergent LLM key applicability before writing any code for these features. DO NOT attempt to write LLM integration code based on your internal knowledge.
+- Begin your session by executing  to confirm the user has tested the Excel Upload feature, remind them of the Salesperson Performance Comparison enhancement idea, and ask if they are ready to proceed to the **P2 AI SOP Generator**.
 
 **documents and test reports created in this job** 
   - 
-  - 
-  - 
+  -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Uploaded screenshots reporting 500 error in the admin portal () crashing the UI.
-- User: Confirmed the agent should deploy the 500-error fix to Render.
-- User: Uploaded screenshots of the JewelStep ERP API documentation showing OAuth/token structure.
-- User: Answered agent's clarification questions regarding incentive metrics (bills, net/gross weights, item categories).
-- *(Pending Human Message)*: Agent successfully built and tested the P1 Incentive Auto-Calculator and ERP config page. **Start the session by submitting an  confirming the user has tested the new Incentive Calculator, suggest the enhancement incentive comparison view, and ask if they are ready to proceed with P2: AI SOP Generator.**
+- User: Requested Excel upload feature for JewelStep Sales Analysis. Uploaded Excel samples for Gold and Diamond.
+- User: Specified filtering criteria (Select date range, branch, voucher type. Deduplicate invoices. For Gold: calculate total but give incentive only on 18k/22k GJW, exclude coins. For Diamonds: include DJW, UDJW, PRJW).
+- Agent: Analyzed files and clarified column names (Making Amt. Collected and Purity).
+- User: Confirmed the logic applied across branches for top management analytics.
+- *(Pending Human Message)*: Agent successfully built and tested the Excel Upload functionality. **Start the session by submitting an  confirming the user has tested it, and ask if they want to move to the AI SOP Generator or the Salesperson Performance view.**
 
 **Project Health Check:**
 - Broken: None
@@ -173,7 +163,7 @@ expo: started). Expect a brief preview timeout directly after a restart due to C
 	• OpenAI / Claude (Upcoming for P2 SOP Generator) — Will use Emergent LLM Key (MUST verify via integration subagent).
 
 **Testing status**
-  - Testing agent used after significant changes: YES (iteration_99.json - 19/19 passed)
+  - Testing agent used after significant changes: YES (iteration_100.json - 17/17 passed)
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: 
   - Known regressions: None
@@ -184,4 +174,4 @@ expo: started). Expect a brief preview timeout directly after a restart due to C
 - Employee/IT:  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully built the UI, backend routes, and executed automated testing.</analysis>
+- Nothing. The agent perfectly matched user requirements regarding Excel parsing rules and successfully ran full automated testing.</analysis>
