@@ -1,0 +1,160 @@
+"""
+Email Service - Handles all email sending for Nishka One.
+Uses Microsoft 365 SMTP (smtp.office365.com:587).
+Configuration stored in DB and managed via Admin Portal.
+"""
+from fastapi import APIRouter, HTTPException, Query, Body
+from typing import Optional, List, Dict, Any
+from datetime import datetime, timezone
+from pydantic import BaseModel, Field
+import smtplib
+import ssl
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+import logging
+import asyncio
+
+from database import db
+
+router = APIRouter(prefix="/api/email", tags=["Email Service"])
+logger = logging.getLogger(__name__)
+
+EMAIL_CONFIG_COL = "email_config"
+EMAIL_LOG_COL = "email_log"
+
+DEFAULT_CONFIG = {
+    "smtp_server": "smtp.office365.com",
+    "smtp_port": 587,
+    "sender_email": "",
+    "sender_password": "",
+    "sender_name": "Nishka One",
+    "use_tls": True,
+    "is_configured": False
+}
+
+
+async def get_email_config():
+    """Get email configuration from DB."""
+    doc = await db[EMAIL_CONFIG_COL].find_one({}, {"_id": 0})
+    if doc:
+        return doc
+    return DEFAULT_CONFIG.copy()
+
+
+async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None) -> dict:
+    """Send an email using configured SMTP settings."""
+    config = await get_email_config()
+
+    if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
+        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
+
+    try:
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = f"{config.get('sender_name', 'Nishka One')} <{config['sender_email']}>"
+        msg["To"] = ", ".join(to_emails)
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+
+        msg.attach(MIMEText(html_body, "html"))
+
+        all_recipients = to_emails + (cc or [])
+
+        def _send():
+            context = ssl.create_default_context()
+            with smtplib.SMTP(config["smtp_server"], config["smtp_port"], timeout=30) as server:
+                if config.get("use_tls", True):
+                    server.starttls(context=context)
+                server.login(config["sender_email"], config["sender_password"])
+                server.sendmail(config["sender_email"], all_recipients, msg.as_string())
+
+        await asyncio.to_thread(_send)
+
+        # Log the email
+        await db[EMAIL_LOG_COL].insert_one({
+            "to": to_emails,
+            "cc": cc or [],
+            "subject": subject,
+            "status": "sent",
+            "sent_at": datetime.now(timezone.utc).isoformat()
+        })
+
+        return {"success": True, "message": f"Email sent to {len(all_recipients)} recipients"}
+
+    except smtplib.SMTPAuthenticationError:
+        return {"success": False, "error": "Authentication failed. Check email/password. Ensure SMTP is enabled in Microsoft 365."}
+    except smtplib.SMTPException as e:
+        return {"success": False, "error": f"SMTP error: {str(e)}"}
+    except Exception as e:
+        logger.error(f"Email send error: {e}", exc_info=True)
+        return {"success": False, "error": f"Failed to send: {str(e)}"}
+
+
+# ============ CONFIG ENDPOINTS ============
+
+@router.get("/config")
+async def get_config():
+    """Get email configuration (password masked)."""
+    config = await get_email_config()
+    safe = {**config}
+    if safe.get("sender_password"):
+        safe["sender_password"] = "••••••••"
+        safe["is_configured"] = True
+    return safe
+
+
+class EmailConfigUpdate(BaseModel):
+    smtp_server: str = "smtp.office365.com"
+    smtp_port: int = 587
+    sender_email: str
+    sender_password: str
+    sender_name: str = "Nishka One"
+    use_tls: bool = True
+
+
+@router.put("/config")
+async def update_config(config: EmailConfigUpdate):
+    """Update email SMTP configuration."""
+    doc = {
+        "smtp_server": config.smtp_server,
+        "smtp_port": config.smtp_port,
+        "sender_email": config.sender_email,
+        "sender_password": config.sender_password,
+        "sender_name": config.sender_name,
+        "use_tls": config.use_tls,
+        "is_configured": True,
+        "updated_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db[EMAIL_CONFIG_COL].update_one({}, {"$set": doc}, upsert=True)
+    return {"success": True, "message": "Email configuration saved"}
+
+
+@router.post("/test")
+async def send_test_email(to_email: str = Query(...)):
+    """Send a test email to verify SMTP configuration."""
+    html = """
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px">
+        <div style="background:#1a1a2e;color:#fff;padding:20px;border-radius:10px 10px 0 0;text-align:center">
+            <h2 style="margin:0">Nishka One</h2>
+            <p style="margin:5px 0 0;opacity:0.8;font-size:13px">Test Email</p>
+        </div>
+        <div style="background:#fff;padding:24px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 10px 10px">
+            <p>This is a test email from <strong>Nishka One</strong> platform.</p>
+            <p>If you received this email, your SMTP configuration is working correctly.</p>
+            <p style="color:#888;font-size:12px;margin-top:20px">Sent at: """ + datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC") + """</p>
+        </div>
+    </div>"""
+
+    result = await send_email([to_email], "Nishka One - Test Email", html)
+    if not result["success"]:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@router.get("/log")
+async def get_email_log(limit: int = 20):
+    """Get recent email send log."""
+    logs = []
+    async for doc in db[EMAIL_LOG_COL].find({}, {"_id": 0}).sort("sent_at", -1).limit(limit):
+        logs.append(doc)
+    return {"logs": logs}
