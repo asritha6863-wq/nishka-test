@@ -2,19 +2,20 @@
 ## Product Requirements Document
 
 ### Original Problem Statement
-Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management with HR approval cycles, and dynamic master settings.
+Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management with HR approval cycles, dynamic master settings, complete payroll module, JewelStep ERP Sales Analysis integration, and persistent monthly sales data accumulation.
 
 ### Architecture
 - **Backend**: FastAPI + MongoDB (Motor async)
 - **Frontend**: Expo React Native (Web + Mobile)
-- **Admin Portal**: Modular JS architecture (core portal.html + 7 JS modules)
+- **Admin Portal**: Modular JS architecture (core portal.html + JS modules)
 - **DB Sync**: `build.sh` exports preview DB to `production_sync_data.json`, server auto-populates email from work_email on startup
+- **Deployment**: Render.com (nishka-backend) + MongoDB Atlas
 
 ### Core Modules Implemented
 1. Employee Management + Profile Approvals + Team Assignment
 2. Form Management + Score Dashboard
 3. Ticketing System (categories, routing, SLA, visibility settings, priority filter)
-4. Role-Based Access Control (RBAC) + Module Permissions — synced between admin portal and mobile
+4. Role-Based Access Control (RBAC) + Module Permissions
 5. SOP Management + Incentive Settings
 6. Database Backup & Restore
 7. Attendance & Leave Management
@@ -26,35 +27,36 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 13. Payroll Analytics Dashboard (Chart.js)
 14. Ticket Visibility Settings (Admin UI)
 15. Phone & Email validation across all endpoints
-16. RBAC Sync — Admin portal permissions enforced on mobile
-17. **Incentive Auto-Calculator** (Phase 1 — Manual Entry) ✅ NEW
-18. **JewelStep ERP Integration Config** ✅ NEW
-19. **Sales Entries CRUD** (per employee/branch/month) ✅ NEW
-20. **Sales Analysis - Excel Upload** (JewelStep Gold/Diamond Excel parsing & analytics) ✅ NEW
+16. RBAC Sync
+17. Incentive Auto-Calculator (Phase 1 — Manual Entry)
+18. JewelStep ERP Integration Config
+19. Sales Entries CRUD (per employee/branch/month)
+20. **Sales Analysis v2 — Persistent Monthly Data** (NEW Apr 3, 2026)
 
-### Incentive Calculator Features (P1 - Completed Apr 3, 2026)
-- 6 sales categories: Gold, Diamond, Uncut, Precious, Platinum, Silver
-- Fields per category: No. of Bills, Gross Weight (gm), Net Weight (gm), Total Amount (AED), Making Charge, Gross Profit
-- Auto-computed totals row
-- Target achievement % badge (real-time)
-- Slab-based incentive calculation using existing incentive_settings engine
-- Save/Load/Update/Delete sales entries
-- Quick Calculate (no-save simulation) + Save & Calculate
-- Recent saved entries table with Load/Calc/Delete actions
-- Backend: `/api/sales-entries` CRUD + `/api/sales-entries/quick-calculate` + `/api/sales-entries/{id}/calculate`
+### Sales Analysis v2 Features (Completed Apr 3, 2026)
+- **Persistent Monthly Data Storage**: Upload JewelStep Excel exports, data saved to `sales_invoices` collection at row level
+- **Invoice Deduplication**: Re-uploading same data = 0 new rows inserted (dedup by invoice_no)
+- **Date Range Calendar Filter**: From/To date picker to query sales by any period
+- **Branch Filter**: Filter by specific branch or view all branches
+- **Three View Modes**:
+  - **Overview**: Store performance cards by branch + salesperson rankings table
+  - **Branch Comparison**: Table with per-branch Bills, Salespeople, Gross Wt, Sales, Turnover, Making Charge, Profit, Margin %
+  - **By Salesperson**: Detailed category breakdown (GJW, GCGB, DJW, UDJW, PRJW) per person
+- **Summary Cards**: Total Sales, Gross Weight, Turnover (Net Amount), Profitability (with margin %), Total Bills
+- **Upload History**: Tracks each upload with new rows inserted, duplicates skipped, date range, branches
+- **Endpoints**:
+  - `POST /api/excel-upload/upload` — Parse & save to DB (dedup)
+  - `GET /api/excel-upload/sales-data?from_date=&to_date=&branch=` — Query aggregated data
+  - `GET /api/excel-upload/date-range` — Min/max dates in DB
+  - `GET /api/excel-upload/branches` — All branches
+  - `GET /api/excel-upload/history` — Upload history
+  - `POST /api/excel-upload/parse` — Legacy parse-only endpoint (no save)
 
-### ERP Integration Features (Config Ready - Apr 3, 2026)
-- JewelStep ERP connection config page (Base URL, Auth Method, API Token/JWT)
-- Test Connection functionality
-- Sync log tracking
-- Backend: `/api/erp/config` CRUD + `/api/erp/test-connection` + `/api/erp/sync-log`
-- Auth: Supports API Token (`X-API-Token` header) and JWT (two-step signIn flow)
-- Base URL: `https://apinishka.jewelstep.com`
-- Token "NISHKA ONE" already created by user in JewelStep
-
-### Bug Fixes (Apr 3, 2026)
-- Admin portal JSON parsing crash: Added HTTP status checks before `.json()` calls in `renderModulePermissions` and `renderTicketDashboard`
-- Global exception handler: All unhandled backend errors now return JSON instead of plain text "Internal Server Error"
+### Render Deployment Fix (Apr 3, 2026)
+- Cleaned `requirements.txt` from 139 to 54 packages (removed emergentintegrations, jq, litellm, dev tools)
+- Made OpenAI import in sops.py safe with try/except
+- Deployment requires: Root Directory=backend, Start Command=uvicorn server:app --host 0.0.0.0 --port $PORT
+- Environment Variables: MONGO_URL (Atlas), DB_NAME
 
 ### Pending Tasks
 - P2: AI SOP Generator (requires OpenAI integration)
@@ -64,26 +66,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - P3: Production Password Policy (DOB DDMMYYYY)
 - P4: Consolidate Product Categories into Masters
 
-### Sales Analysis - Excel Upload Features (Completed Apr 3, 2026)
-- Upload JewelStep Gold and Diamond/Stone Excel exports
-- Auto-detect file type (Gold vs Diamond/Stone) based on column headers
-- Parse data per Sales Person with invoice deduplication (bill count = unique Sales Invoices only)
-- Article type classification: GJW (Gold Jewellery), GCGB (Coins/Bars), DJW (Diamond), UDJW (Uncut), PRJW (Precious)
-- Incentive eligibility: GJW/DJW/UDJW/PRJW = YES, GCGB = NO
-- Purity breakdown: 14K, 18K, 22K, 24K with "All" filter option
-- Store totals view: sum all employees = total store sales per category
-- Summary cards: Total Store Sales, Incentive-Eligible Sales, Total Profit, Total Bills
-- Branch filter, Purity filter, View toggle (Salesperson / Store Totals)
-- Upload history tracking
-- Backend: `/api/excel-upload/parse`, `/api/excel-upload/save-parsed`, `/api/excel-upload/history`
-- Frontend: `/api/portal-assets/sales-analysis.js`
-
 ### Key Files
-- `/app/backend/routes/excel_upload.py` - Excel parsing, save, history
-- `/app/backend/static/js/sales-analysis.js` - Sales Analysis UI
+- `/app/backend/routes/excel_upload.py` - Sales data upload, query, dedup, history
+- `/app/backend/static/js/sales-analysis.js` - Sales Analysis UI with 3 views
 - `/app/backend/routes/sales_entries.py` - Sales entry CRUD + incentive calculation
-- `/app/backend/routes/erp_integration.py` - JewelStep ERP config + test connection
-- `/app/backend/routes/incentive_settings.py` - Incentive slab settings + calculation engine
-- `/app/backend/static/js/incentive-calculator.js` - Calculator UI + ERP config UI
-- `/app/backend/static/portal.html` - Admin portal navigation + routing
+- `/app/backend/routes/erp_integration.py` - JewelStep ERP config
+- `/app/backend/routes/incentive_settings.py` - Incentive slab settings
+- `/app/backend/static/js/incentive-calculator.js` - Calculator UI
+- `/app/backend/static/portal.html` - Admin portal navigation
 - `/app/backend/server.py` - Route registration + global error handler
+- `/app/backend/requirements.txt` - Production-clean dependencies (54 packages)
