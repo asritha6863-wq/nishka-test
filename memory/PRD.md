@@ -26,37 +26,60 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 13. Sales Dashboard — Role-based Performance + Target Management
 14. Sales Visibility Settings (Per-role configurable)
 15. Mobile App Sales Tab (personalized per role)
+16. **Notification Center** — Email/WhatsApp/SMS credentials, Enable/Disable matrix, Templates, Log
+17. **Performance Reports** — Monthly AI-summarized reports, configurable settings, report history
 
 ### Recent Features (Apr 3, 2026)
-- **Render Deployment Fix**: Cleaned requirements.txt (139→54 packages)
-- **Sales Analysis v2**: Persistent storage, deduplication, date range filter, 3 views, trends chart
-- **Sales Dashboard**: Performance rankings, achievement %, incentive calculation, branch/employee targets
-- **Sales Visibility Settings**: Admin-configurable per-role matrix
-- **Mobile App Sales Tab**: Employee/Manager/Director/HOD role-specific views
-- **AI SOP Generator**: GPT-5.2 powered, text-to-SOP with structured steps, save as draft/publish
+- **Notification Center**: JewelStep-style 4-tab notification management
+  - Credentials: SMS, WhatsApp, Email channel configuration with test message functionality
+  - Enable/Disable: 12 event types × 3 channels matrix (Reports, Payroll, HR, Performance, Helpdesk, Sales, System)
+  - Templates: Per-event per-channel message templates with {{variable}} placeholders
+  - Log: Unified notification send history
+- **Performance Reports**: Monthly AI-powered report generation
+  - Generate: Month/year selector, preview & send
+  - Settings: Schedule, recipients, AI summary toggle, content toggles
+  - History: Past report tracking
+- **Email Service**: Microsoft SMTP backend ready (awaiting user credentials for nishkaone@nishkajewellery.com)
 
 ### Key API Endpoints
+- Notification Config: `/api/notification-config/channels`, `/api/notification-config/events`, `/api/notification-config/templates`, `/api/notification-config/log`
+- Reports: `/api/reports/generate`, `/api/reports/settings`, `/api/reports/history`
+- Email: `/api/email/config`, `/api/email/send-test`, `/api/email/log`
 - Sales: `/api/excel-upload/*`, `/api/sales-dashboard/*`
-- SOPs: `/api/sops/*`, `/api/sops/ai-generate-from-text`, `/api/sops/ai-save`
+- SOPs: `/api/sops/*`, `/api/sops/ai-generate-from-text`
 - Auth: `/api/auth/*`
 - Payroll: `/api/payroll/*`
 
 ### Pending Tasks
-- P2: Email & WhatsApp Notifications (requires 3rd party integration)
+- P1: Connect real Microsoft SMTP credentials (user creating nishkaone@nishkajewellery.com)
+- P1: WhatsApp integration (requires 3rd party API provider selection)
+- P1: SMS integration (requires provider selection - Twilio/MSG91/TextLocal)
+- P2: Scheme Management Module
 - P3: Custom Workflow Builder
 - P3: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Production Password Policy (DOB DDMMYYYY)
-- P3: Scheme Management (when user's format is ready)
 - P4: Consolidate Product Categories into Masters
+- P4: Refactor admin-masters.js (3000+ lines, needs splitting)
 
 ### Key Files
-- `/app/backend/routes/excel_upload.py` — Sales upload, query, trends, dedup
+- `/app/backend/routes/notification_center.py` — Channel credentials, event matrix, templates, log
+- `/app/backend/routes/email_service.py` — Email sending via SMTP
+- `/app/backend/routes/performance_reports.py` — Report generation with AI summary
+- `/app/backend/static/js/notification-center.js` — Notification Center UI (4 tabs)
+- `/app/backend/static/js/performance-reports.js` — Performance Reports UI (3 tabs)
+- `/app/backend/routes/excel_upload.py` — Sales upload, query, trends
 - `/app/backend/routes/sales_dashboard.py` — Performance API, targets, visibility
-- `/app/backend/routes/sops.py` — SOP CRUD + AI generation (GPT-5.2)
+- `/app/backend/routes/sops.py` — SOP CRUD + AI generation
 - `/app/backend/static/js/sales-analysis.js` — Analysis UI + Trends chart
 - `/app/backend/static/js/sales-dashboard.js` — Dashboard UI + Target management
-- `/app/backend/static/js/admin-masters.js` — SOP Management + AI SOP Generator modal
 - `/app/backend/static/portal.html` — Admin portal navigation
-- `/app/frontend/app/(tabs)/sales.tsx` — Mobile Sales Dashboard
-- `/app/frontend/app/(tabs)/_layout.tsx` — Tab layout (sales for all roles)
 - `/app/backend/server.py` — Route registration
+
+### DB Collections (Notification/Reports)
+- `notification_channels` — Email/WhatsApp/SMS credentials
+- `notification_event_config` — Event × channel enable/disable matrix
+- `notification_templates` — Message templates per event per channel
+- `notification_log` — Send history
+- `email_config` — Email SMTP config (synced from notification_channels)
+- `report_settings` — Schedule, recipients, content preferences
+- `report_history` — Generated report archive
