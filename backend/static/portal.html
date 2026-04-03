@@ -318,6 +318,8 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'ticket-categories-mgmt\')">Ticket Categories</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-dashboard\')">Ticketing Dashboard</div>';
     html += '<div class="nav-item" onclick="navigate(\'ticket-routing\')">Ticket Routing Settings</div>';
+    html += '<div class="nav-item" onclick="navigate(\'notification-center\')" style="font-weight:600;color:#7c3aed">Notification Center</div>';
+    html += '<div class="nav-item" onclick="navigate(\'performance-reports\')" style="font-weight:600;color:#0ea5e9">Performance Reports</div>';
     html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
     html += '<div class="nav-item" onclick="navigate(\'task-compliance\')">Task Compliance</div>';
     html += '<div class="nav-item" onclick="navigate(\'rbac\')">Roles & Permissions</div>';
@@ -496,7 +498,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-calculator':'Incentive Calculator','sales-analysis':'Sales Analysis','sales-dashboard':'Sales Dashboard','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-calculator':'Incentive Calculator','sales-analysis':'Sales Analysis','sales-dashboard':'Sales Dashboard','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','performance-reports':'Performance Reports'};
   return titles[page] || page;
 }
 
@@ -556,6 +558,8 @@ async function renderPage(page) {
     case 'payroll-process': await renderPayrollProcess(c); break;
     case 'payslips': await renderPayslips(c); break;
     case 'payroll-analytics': await renderPayrollAnalytics(c); break;
+    case 'notification-center': await renderNotificationCenter(c); break;
+    case 'performance-reports': await renderPerformanceReports(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -852,6 +856,8 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/incentive-calculator.js"></script>
 <script src="/api/portal-assets/sales-analysis.js"></script>
 <script src="/api/portal-assets/sales-dashboard.js"></script>
+<script src="/api/portal-assets/notification-center.js"></script>
+<script src="/api/portal-assets/performance-reports.js"></script>
 
 </body>
 </html>
