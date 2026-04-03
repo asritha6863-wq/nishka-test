@@ -417,7 +417,10 @@ async function loadNotifTemplatesTab() {
 
     let html = `
       <div class="card" data-testid="templates-card">
-        <h3 style="margin:0 0 16px;color:#C04365;font-size:16px">Notification Templates</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h3 style="margin:0;color:#C04365;font-size:16px">Notification Templates</h3>
+          <button class="btn btn-outline btn-sm" data-testid="seed-defaults-btn" onclick="seedDefaultTemplates()">Reset to Defaults</button>
+        </div>
         <p style="font-size:13px;color:#888;margin-bottom:16px">Configure message templates for each event. Use <code style="background:#F0D4DB;padding:2px 6px;border-radius:4px">{{variable}}</code> placeholders for dynamic content (e.g. {{employee_name}}, {{branch}}, {{amount}}).</p>
         <div style="display:flex;gap:16px">
           <div style="width:260px;border-right:1px solid #F0D4DB;padding-right:16px" id="notif-tpl-list">
@@ -534,6 +537,24 @@ async function saveNotifTemplate(eventType, channel) {
     showResult(resultEl, 'Error: ' + e.message, 'error');
   }
 }
+
+async function seedDefaultTemplates() {
+  if (!confirm('This will reset all templates to their default content. Custom templates you have NOT modified will be overwritten. Continue?')) return;
+  try {
+    // Delete all existing templates first so seed can re-populate
+    const delRes = await fetch(API + '/notification-config/templates/seed-defaults', { method: 'POST' });
+    const data = await delRes.json();
+    if (delRes.ok && data.success) {
+      alert(data.message || 'Default templates loaded!');
+      loadNotifTemplatesTab();
+    } else {
+      alert(data.detail || 'Failed to seed templates');
+    }
+  } catch (e) {
+    alert('Error: ' + e.message);
+  }
+}
+
 
 
 // ==================== NOTIFICATION LOG TAB ====================

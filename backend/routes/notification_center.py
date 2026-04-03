@@ -27,6 +27,9 @@ DEFAULT_EVENTS = [
     {"event_type": "salary_slip_generated", "label": "Salary Slip Generated", "category": "Payroll"},
     {"event_type": "leave_approved", "label": "Leave Approved", "category": "HR"},
     {"event_type": "leave_rejected", "label": "Leave Rejected", "category": "HR"},
+    {"event_type": "birthday_wishes", "label": "Birthday Wishes", "category": "HR"},
+    {"event_type": "work_anniversary_wishes", "label": "Work Anniversary Wishes", "category": "HR"},
+    {"event_type": "joining_anniversary_wishes", "label": "Joining Anniversary Wishes", "category": "HR"},
     {"event_type": "new_form_assignment", "label": "New Form Assignment", "category": "Performance"},
     {"event_type": "assessment_due_reminder", "label": "Assessment Due Reminder", "category": "Performance"},
     {"event_type": "ticket_created", "label": "Ticket Created", "category": "Helpdesk"},
@@ -35,6 +38,279 @@ DEFAULT_EVENTS = [
     {"event_type": "password_reset", "label": "Password Reset", "category": "System"},
     {"event_type": "target_achievement_alert", "label": "Target Achievement Alert", "category": "Sales"},
 ]
+
+# Pre-built default templates for all events (used when no custom template exists)
+_NISHKA_STYLE = """<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
+  <div style="background:#1a1a2e;color:#fff;padding:20px;border-radius:10px 10px 0 0;text-align:center">
+    <h2 style="margin:0;font-size:20px">Nishka One</h2>
+    <p style="margin:4px 0 0;opacity:0.7;font-size:12px">{{subtitle}}</p>
+  </div>
+  <div style="background:#fff;padding:24px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 10px 10px">
+    {{content}}
+    <p style="color:#999;font-size:11px;margin-top:24px;border-top:1px solid #eee;padding-top:12px">This is an automated message from Nishka One. Please do not reply directly.</p>
+  </div>
+</div>"""
+
+def _tpl(subtitle, content):
+    return _NISHKA_STYLE.replace("{{subtitle}}", subtitle).replace("{{content}}", content)
+
+DEFAULT_TEMPLATES = {
+    "monthly_performance_report": {
+        "email": {
+            "subject": "Nishka One - Monthly Performance Report ({{month}})",
+            "body": _tpl("Monthly Performance Report", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your performance report for <strong>{{month}}</strong> is now available.</p>
+                <p>Please review your report in the Nishka One app for detailed insights on your performance metrics, targets, and areas of improvement.</p>
+                <p style="margin-top:16px"><strong>Branch:</strong> {{branch}}<br><strong>Department:</strong> {{department}}</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your Monthly Performance Report for {{month}} is ready. Please check the Nishka One app for details. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Dear {{employee_name}}, your performance report for {{month}} is ready. Check Nishka One app. - Nishka Jewellery"},
+    },
+    "payroll_processed": {
+        "email": {
+            "subject": "Nishka One - Payroll Processed for {{month}}",
+            "body": _tpl("Payroll Processed", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>The payroll for <strong>{{month}}</strong> has been processed successfully.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Gross Salary</strong></td><td style="padding:8px 12px;border:1px solid #eee">AED {{gross_salary}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Net Salary</strong></td><td style="padding:8px 12px;border:1px solid #eee">AED {{net_salary}}</td></tr>
+                </table>
+                <p>Your salary slip is available in the Nishka One app.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your payroll for {{month}} has been processed. Net Salary: AED {{net_salary}}. Check Nishka One app for details. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Dear {{employee_name}}, payroll for {{month}} processed. Net: AED {{net_salary}}. Check Nishka One. - Nishka Jewellery"},
+    },
+    "salary_slip_generated": {
+        "email": {
+            "subject": "Nishka One - Salary Slip for {{month}}",
+            "body": _tpl("Salary Slip Generated", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your salary slip for <strong>{{month}}</strong> has been generated and is now available for download.</p>
+                <p>Please log in to the Nishka One app to view and download your salary slip.</p>
+                <p style="margin-top:16px"><strong>Employee ID:</strong> {{employee_id}}<br><strong>Branch:</strong> {{branch}}</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your salary slip for {{month}} is ready. Download it from Nishka One app. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Dear {{employee_name}}, salary slip for {{month}} is ready. Check Nishka One app. - Nishka Jewellery"},
+    },
+    "leave_approved": {
+        "email": {
+            "subject": "Nishka One - Leave Request Approved",
+            "body": _tpl("Leave Approved", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your leave request has been <span style="color:#2E7D32;font-weight:700">approved</span>.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Leave Type</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{leave_type}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>From</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{from_date}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>To</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{to_date}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Days</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{days}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Approved By</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{approved_by}}</td></tr>
+                </table>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your {{leave_type}} leave from {{from_date}} to {{to_date}} ({{days}} days) has been APPROVED by {{approved_by}}. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Dear {{employee_name}}, your leave ({{from_date}}-{{to_date}}) is APPROVED. - Nishka Jewellery"},
+    },
+    "leave_rejected": {
+        "email": {
+            "subject": "Nishka One - Leave Request Rejected",
+            "body": _tpl("Leave Rejected", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your leave request has been <span style="color:#C62828;font-weight:700">rejected</span>.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Leave Type</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{leave_type}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>From</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{from_date}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>To</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{to_date}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Reason</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{rejection_reason}}</td></tr>
+                </table>
+                <p>Please contact your manager if you need clarification.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your {{leave_type}} leave from {{from_date}} to {{to_date}} has been REJECTED. Reason: {{rejection_reason}}. Contact your manager for details. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Dear {{employee_name}}, your leave ({{from_date}}-{{to_date}}) is REJECTED. Contact your manager. - Nishka Jewellery"},
+    },
+    "birthday_wishes": {
+        "email": {
+            "subject": "Happy Birthday, {{employee_name}}! - Nishka Jewellery",
+            "body": _tpl("Birthday Wishes", """
+                <div style="text-align:center;padding:16px 0">
+                  <p style="font-size:28px;margin:0">&#127874;</p>
+                  <h2 style="color:#C04365;margin:8px 0">Happy Birthday!</h2>
+                </div>
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>On behalf of the entire <strong>Nishka Jewellery</strong> family, we wish you a very Happy Birthday!</p>
+                <p>May this special day bring you joy, happiness, and wonderful memories. Thank you for being a valuable part of our team.</p>
+                <p style="text-align:center;margin-top:20px;font-style:italic;color:#C04365">"Wishing you a year filled with success and happiness!"</p>
+                <p style="margin-top:16px">Warm regards,<br><strong>Nishka Jewellery Team</strong></p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Happy Birthday {{employee_name}}! Wishing you a wonderful day filled with joy and happiness. Thank you for being a valued member of the Nishka Jewellery family! - Team Nishka"},
+        "sms": {"subject": "", "body": "Happy Birthday {{employee_name}}! Wishing you joy & happiness. - Nishka Jewellery"},
+    },
+    "work_anniversary_wishes": {
+        "email": {
+            "subject": "Happy Work Anniversary, {{employee_name}}! - Nishka Jewellery",
+            "body": _tpl("Work Anniversary", """
+                <div style="text-align:center;padding:16px 0">
+                  <p style="font-size:28px;margin:0">&#127881;</p>
+                  <h2 style="color:#C04365;margin:8px 0">Happy Work Anniversary!</h2>
+                </div>
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Congratulations on completing <strong>{{years}} year(s)</strong> with Nishka Jewellery!</p>
+                <p>Your dedication, hard work, and commitment have made a significant impact on our organization. We truly appreciate everything you do.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Joining Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{joining_date}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Years Completed</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{years}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Branch</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{branch}}</td></tr>
+                </table>
+                <p>Here's to many more years of success together!</p>
+                <p style="margin-top:16px">Warm regards,<br><strong>Nishka Jewellery Team</strong></p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Congratulations {{employee_name}} on completing {{years}} year(s) with Nishka Jewellery! Your dedication is truly appreciated. Here's to many more years! - Team Nishka"},
+        "sms": {"subject": "", "body": "Congrats {{employee_name}} on {{years}} yr(s) with Nishka Jewellery! - Team Nishka"},
+    },
+    "joining_anniversary_wishes": {
+        "email": {
+            "subject": "Happy Joining Anniversary, {{employee_name}}! - Nishka Jewellery",
+            "body": _tpl("Joining Anniversary", """
+                <div style="text-align:center;padding:16px 0">
+                  <p style="font-size:28px;margin:0">&#11088;</p>
+                  <h2 style="color:#C04365;margin:8px 0">Happy Joining Anniversary!</h2>
+                </div>
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Today marks <strong>{{years}} year(s)</strong> since you joined the Nishka Jewellery family on <strong>{{joining_date}}</strong>!</p>
+                <p>Your journey with us has been remarkable, and we are grateful for your contribution to our success. Thank you for choosing to grow with us.</p>
+                <p style="text-align:center;margin-top:20px;font-style:italic;color:#C04365">"Every great journey begins with a single step - and yours started with us!"</p>
+                <p style="margin-top:16px">Best wishes,<br><strong>Nishka Jewellery Team</strong></p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Happy Joining Anniversary {{employee_name}}! {{years}} year(s) since you joined Nishka Jewellery on {{joining_date}}. Thank you for your incredible journey with us! - Team Nishka"},
+        "sms": {"subject": "", "body": "Happy Joining Anniversary {{employee_name}}! {{years}} yr(s) with Nishka. Thank you! - Team Nishka"},
+    },
+    "new_form_assignment": {
+        "email": {
+            "subject": "Nishka One - New Assessment Form Assigned",
+            "body": _tpl("New Form Assignment", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>A new assessment form has been assigned to you:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Form Name</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{form_name}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Due Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{due_date}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Assigned By</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{assigned_by}}</td></tr>
+                </table>
+                <p>Please log in to Nishka One to complete the assessment before the due date.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, a new form '{{form_name}}' has been assigned to you. Due: {{due_date}}. Please complete it in Nishka One app. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Dear {{employee_name}}, new form '{{form_name}}' assigned. Due: {{due_date}}. Check Nishka One. - Nishka Jewellery"},
+    },
+    "assessment_due_reminder": {
+        "email": {
+            "subject": "Nishka One - Assessment Due Reminder",
+            "body": _tpl("Assessment Due Reminder", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p style="color:#E65100;font-weight:600">Reminder: Your assessment is due soon!</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Form Name</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{form_name}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Due Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{due_date}}</td></tr>
+                </table>
+                <p>Please ensure you complete the assessment before the deadline. Late submissions may affect your performance evaluation.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Reminder: Dear {{employee_name}}, your assessment '{{form_name}}' is due on {{due_date}}. Please complete it in Nishka One app. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Reminder: {{employee_name}}, assessment '{{form_name}}' due {{due_date}}. Complete in Nishka One. - Nishka Jewellery"},
+    },
+    "ticket_created": {
+        "email": {
+            "subject": "Nishka One - Ticket #{{ticket_id}} Created",
+            "body": _tpl("Ticket Created", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your support ticket has been created successfully.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Ticket ID</strong></td><td style="padding:8px 12px;border:1px solid #eee">#{{ticket_id}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Category</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{category}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Priority</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{priority}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Subject</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{ticket_subject}}</td></tr>
+                </table>
+                <p>Our team will review and respond to your ticket as soon as possible.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your ticket #{{ticket_id}} ({{category}}) has been created. Our team will review it shortly. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Ticket #{{ticket_id}} created. We'll review it shortly. - Nishka Jewellery"},
+    },
+    "ticket_resolved": {
+        "email": {
+            "subject": "Nishka One - Ticket #{{ticket_id}} Resolved",
+            "body": _tpl("Ticket Resolved", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your support ticket has been <span style="color:#2E7D32;font-weight:700">resolved</span>.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Ticket ID</strong></td><td style="padding:8px 12px;border:1px solid #eee">#{{ticket_id}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Category</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{category}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Resolved By</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{resolved_by}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Resolution</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{resolution}}</td></tr>
+                </table>
+                <p>If you have further questions, please create a new ticket.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your ticket #{{ticket_id}} has been RESOLVED by {{resolved_by}}. If you need further help, create a new ticket. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Ticket #{{ticket_id}} resolved. Contact us if needed. - Nishka Jewellery"},
+    },
+    "document_expiry_alert": {
+        "email": {
+            "subject": "Nishka One - Document Expiry Alert",
+            "body": _tpl("Document Expiry Alert", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p style="color:#E65100;font-weight:600">Your document is expiring soon!</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Document</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{document_name}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Expiry Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{expiry_date}}</td></tr>
+                </table>
+                <p>Please renew your document at the earliest and submit the updated copy to HR.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Alert: Dear {{employee_name}}, your document '{{document_name}}' expires on {{expiry_date}}. Please renew it and submit to HR. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "Alert: {{employee_name}}, document '{{document_name}}' expires {{expiry_date}}. Renew & submit to HR. - Nishka Jewellery"},
+    },
+    "password_reset": {
+        "email": {
+            "subject": "Nishka One - Password Reset",
+            "body": _tpl("Password Reset", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Your password has been reset by the administrator.</p>
+                <div style="background:#FFF3E0;border:1px solid #FFE0B2;border-radius:8px;padding:16px;margin:16px 0">
+                  <p style="margin:0;font-weight:600;color:#E65100">Your new temporary password: <code style="background:#fff;padding:4px 8px;border-radius:4px">{{temp_password}}</code></p>
+                </div>
+                <p>Please log in and change your password immediately for security.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your Nishka One password has been reset. Temp password: {{temp_password}}. Please change it after login. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "{{employee_name}}, password reset. Temp: {{temp_password}}. Change after login. - Nishka Jewellery"},
+    },
+    "target_achievement_alert": {
+        "email": {
+            "subject": "Nishka One - Target Achievement Alert",
+            "body": _tpl("Target Achievement", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Great news! Here is your target achievement update:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Target</strong></td><td style="padding:8px 12px;border:1px solid #eee">AED {{target_amount}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Achieved</strong></td><td style="padding:8px 12px;border:1px solid #eee">AED {{achieved_amount}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Achievement %</strong></td><td style="padding:8px 12px;border:1px solid #eee;color:#2E7D32;font-weight:700">{{percentage}}%</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Branch</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{branch}}</td></tr>
+                </table>
+                <p>Keep up the great work!</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, target update - Achieved: AED {{achieved_amount}} / AED {{target_amount}} ({{percentage}}%). Keep it up! - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "{{employee_name}}, target: {{percentage}}% achieved (AED {{achieved_amount}}/{{target_amount}}). - Nishka Jewellery"},
+    },
+}
 
 DEFAULT_CHANNEL_CONFIG = {
     "email": {
@@ -273,17 +549,18 @@ async def get_all_templates():
     async for doc in db[TEMPLATE_COL].find({}, {"_id": 0}):
         templates.append(doc)
 
-    # Fill defaults for events without templates
+    # Fill defaults for events without templates (use pre-built defaults)
     existing = {(t["event_type"], t["channel"]) for t in templates}
     for ev in DEFAULT_EVENTS:
         for ch in ["email", "whatsapp", "sms"]:
             if (ev["event_type"], ch) not in existing:
+                defaults = DEFAULT_TEMPLATES.get(ev["event_type"], {}).get(ch, {})
                 templates.append({
                     "event_type": ev["event_type"],
                     "label": ev["label"],
                     "channel": ch,
-                    "subject": "",
-                    "body": "",
+                    "subject": defaults.get("subject", ""),
+                    "body": defaults.get("body", ""),
                 })
     return templates
 
@@ -300,12 +577,13 @@ async def get_event_templates(event_type: str):
 
     for ch in ["email", "whatsapp", "sms"]:
         if ch not in templates:
+            defaults = DEFAULT_TEMPLATES.get(event_type, {}).get(ch, {})
             templates[ch] = {
                 "event_type": event_type,
                 "label": label,
                 "channel": ch,
-                "subject": "",
-                "body": "",
+                "subject": defaults.get("subject", ""),
+                "body": defaults.get("body", ""),
             }
     return templates
 
@@ -329,6 +607,34 @@ async def update_template(event_type: str, channel: str, template: Dict[str, Any
         upsert=True,
     )
     return {"success": True, "message": "Template saved"}
+
+
+@router.post("/templates/seed-defaults")
+async def seed_default_templates():
+    """Seed all default templates into DB. Skips events that already have templates saved."""
+    seeded = 0
+    skipped = 0
+    for ev in DEFAULT_EVENTS:
+        evt = ev["event_type"]
+        defaults = DEFAULT_TEMPLATES.get(evt, {})
+        for ch in ["email", "whatsapp", "sms"]:
+            existing = await db[TEMPLATE_COL].find_one({"event_type": evt, "channel": ch})
+            if existing:
+                skipped += 1
+                continue
+            tpl = defaults.get(ch, {})
+            doc = {
+                "event_type": evt,
+                "channel": ch,
+                "subject": tpl.get("subject", ""),
+                "body": tpl.get("body", ""),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await db[TEMPLATE_COL].update_one(
+                {"event_type": evt, "channel": ch}, {"$set": doc}, upsert=True
+            )
+            seeded += 1
+    return {"success": True, "message": f"Seeded {seeded} templates, skipped {skipped} existing"}
 
 
 # ==================== NOTIFICATION LOG ====================
@@ -366,6 +672,9 @@ async def send_notification(event_type: str, recipients: Dict[str, List[str]], d
             template = await db[TEMPLATE_COL].find_one(
                 {"event_type": event_type, "channel": "email"}, {"_id": 0}
             )
+            # Fall back to built-in defaults if no DB template
+            if not template or (not template.get("subject") and not template.get("body")):
+                template = DEFAULT_TEMPLATES.get(event_type, {}).get("email", {})
             subject = (template or {}).get("subject", f"Nishka One - {event_type}")
             body = (template or {}).get("body", "")
             if body and data:
