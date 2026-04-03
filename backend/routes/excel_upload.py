@@ -1,7 +1,7 @@
 """
 Excel Upload routes for JewelStep Sales Analysis data.
-Parses Gold and Diamond/Stone Excel exports, groups by Sales Person,
-deduplicates invoices, and returns aggregated data per salesperson.
+Parses Gold and Diamond/Stone Excel exports, saves invoice-level data to DB,
+supports monthly accumulation with deduplication, and provides date-range queries.
 """
 from fastapi import APIRouter, HTTPException, UploadFile, File, Query
 from typing import Optional
@@ -16,11 +16,13 @@ from database import db
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
 logger = logging.getLogger(__name__)
 
-COLLECTION = "excel_uploads"
+SALES_COLLECTION = "sales_invoices"
+UPLOAD_HISTORY = "excel_uploads"
 
+
+# ============== HELPERS ==============
 
 def normalize_sales_person(name: str) -> str:
-    """Remove SP- prefix and normalize salesperson name."""
     if not name:
         return ""
     name = name.strip()
@@ -30,7 +32,6 @@ def normalize_sales_person(name: str) -> str:
 
 
 def detect_file_type(headers: list) -> str:
-    """Detect if Excel is Gold or Diamond/Stone based on columns."""
     header_set = set(h.lower().strip() for h in headers if h)
     if "diamond wt" in header_set or "diamond carat" in header_set or "gemstone wt" in header_set:
         return "diamond_stone"
@@ -38,7 +39,6 @@ def detect_file_type(headers: list) -> str:
 
 
 def parse_purity(purity_str) -> str:
-    """Extract purity category (14K, 18K, 22K, 24K) from purity string."""
     if not purity_str:
         return "OTHER"
     s = str(purity_str).upper().strip()
@@ -54,11 +54,9 @@ def parse_purity(purity_str) -> str:
 
 
 def detect_article_type(article_str: str) -> str:
-    """Detect article type from article string: GJW, GCGB, DJW, UDJW, PRJW, OTHER."""
     if not article_str:
         return "OTHER"
     s = article_str.upper().strip()
-    # Check in specific order (longer prefixes first)
     if "UDJW" in s:
         return "UDJW"
     if "PRJW" in s:
@@ -73,17 +71,13 @@ def detect_article_type(article_str: str) -> str:
 
 
 def is_sales_return(invoice_no: str) -> bool:
-    """Check if an invoice is a Sales Return based on invoice number pattern.
-    Sales Returns often have 'KARSR', 'SR', 'RET', 'RETURN' in them."""
     if not invoice_no:
         return False
     s = str(invoice_no).upper().strip()
-    # Common return prefixes/patterns in JewelStep
     return bool(re.search(r'(SR[-\s]|RETURN|KARSR|MUSSR|SARSR)', s))
 
 
 def safe_float(val) -> float:
-    """Safely convert to float, handling None and errors."""
     if val is None:
         return 0.0
     try:
@@ -93,7 +87,6 @@ def safe_float(val) -> float:
 
 
 def safe_int(val) -> int:
-    """Safely convert to int."""
     if val is None:
         return 0
     try:
@@ -102,8 +95,24 @@ def safe_int(val) -> int:
         return 0
 
 
+def parse_excel_date(val) -> str:
+    """Parse date from Excel cell. Returns ISO date string YYYY-MM-DD or None."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.strftime("%Y-%m-%d")
+    s = str(val).strip()
+    if not s:
+        return None
+    for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y", "%Y-%m-%d %H:%M:%S"]:
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
 def find_header_row(ws):
-    """Find the header row in a worksheet (first row with 'Branch' and 'Date')."""
     for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
         cells = [str(c).strip().lower() if c else "" for c in row]
         if "branch" in cells and "date" in cells:
@@ -112,7 +121,6 @@ def find_header_row(ws):
 
 
 def build_col_map(headers: list) -> dict:
-    """Build a mapping of normalized column names to indices."""
     col_map = {}
     for i, h in enumerate(headers):
         if h:
@@ -122,7 +130,6 @@ def build_col_map(headers: list) -> dict:
 
 
 def get_cell(row, col_map, *keys, default=None):
-    """Get cell value from row using column map, trying multiple key variants."""
     for key in keys:
         normalized = key.strip().lower().replace(".", "").replace(" ", "_")
         if normalized in col_map:
@@ -132,14 +139,17 @@ def get_cell(row, col_map, *keys, default=None):
     return default
 
 
-@router.post("/parse")
-async def parse_excel(
+# ============== UPLOAD & SAVE ==============
+
+@router.post("/upload")
+async def upload_and_save(
     file: UploadFile = File(...),
-    branch_filter: Optional[str] = Query(None, description="Filter by branch name")
+    created_by: str = Query("SYSTEM", description="User who uploaded")
 ):
     """
-    Parse a JewelStep Excel export (Gold or Diamond/Stone).
-    Returns aggregated data per Sales Person with purity breakdown.
+    Parse JewelStep Excel export and save invoice rows to DB.
+    Deduplicates by invoice_no — existing invoices are skipped.
+    Data accumulates month over month.
     """
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
@@ -150,7 +160,426 @@ async def parse_excel(
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
         ws = wb.active
 
-        # Find header row
+        header_row_idx, headers = find_header_row(ws)
+        if not headers:
+            raise HTTPException(status_code=400, detail="Could not find header row (expecting 'Branch' and 'Date' columns)")
+
+        col_map = build_col_map(headers)
+        file_type = detect_file_type(headers)
+        batch_id = str(uuid.uuid4())[:8]
+
+        # Collect all rows
+        rows_to_insert = []
+        all_invoice_nos = set()
+        branch_set = set()
+        date_min = None
+        date_max = None
+        total_rows = 0
+
+        for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
+            branch_val = get_cell(row, col_map, "Branch")
+            if not branch_val or str(branch_val).strip().upper() == "TOTAL":
+                continue
+
+            branch_name = str(branch_val).strip().upper()
+            branch_set.add(branch_name)
+            total_rows += 1
+
+            sp_raw = get_cell(row, col_map, "Sales Person", "Sales_Person")
+            sp_name = normalize_sales_person(str(sp_raw) if sp_raw else "")
+            if not sp_name:
+                continue
+
+            invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.") or "").strip()
+            if not invoice_no:
+                continue
+
+            all_invoice_nos.add(invoice_no)
+
+            # Parse date
+            date_raw = get_cell(row, col_map, "Date")
+            date_str = parse_excel_date(date_raw)
+
+            if date_str:
+                if date_min is None or date_str < date_min:
+                    date_min = date_str
+                if date_max is None or date_str > date_max:
+                    date_max = date_str
+
+            # Parse fields
+            article_raw = str(get_cell(row, col_map, "Article") or "").strip()
+            article_type = detect_article_type(article_raw)
+            purity = parse_purity(get_cell(row, col_map, "Purity"))
+
+            sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
+            is_return = is_sales_return(invoice_no)
+            if sales_amount < 0:
+                is_return = True
+
+            # Net Amount: try multiple column names, fallback to sales_amount
+            net_amount_raw = get_cell(row, col_map, "Net Amount", "Net_Amount", "Net Amt", "Net_Amt", "Net_Amt_")
+            net_amount = safe_float(net_amount_raw) if net_amount_raw is not None else sales_amount
+
+            gross_wt = safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt"))
+            net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
+            profit = safe_float(get_cell(row, col_map, "Profit"))
+            collected_making = safe_float(get_cell(row, col_map, "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
+            pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
+            if pcs == 0:
+                pcs = 1
+
+            diamond_carat = 0.0
+            gemstone_carat = 0.0
+            if file_type == "diamond_stone":
+                diamond_carat = safe_float(get_cell(row, col_map, "Diamond Carat", "Diamond_Carat", "D CT"))
+                gemstone_carat = safe_float(get_cell(row, col_map, "GemStone Carat", "Gemstone_Carat"))
+                if article_type == "OTHER":
+                    product = str(get_cell(row, col_map, "Product", "Product Category") or "").upper()
+                    if "UD " in product or "UNCUT" in product:
+                        article_type = "UDJW"
+                    elif "PR " in product or "PRECIOUS" in product:
+                        article_type = "PRJW"
+                    elif "DMD" in product or "DIAMOND" in product:
+                        article_type = "DJW"
+
+            rows_to_insert.append({
+                "invoice_no": invoice_no,
+                "date": date_str,
+                "branch": branch_name,
+                "sales_person": sp_name,
+                "article_raw": article_raw,
+                "article_type": article_type,
+                "purity": purity,
+                "gross_wt": round(gross_wt, 3),
+                "net_wt": round(net_wt, 3),
+                "sales_amount": round(sales_amount, 2),
+                "net_amount": round(net_amount, 2),
+                "collected_making": round(collected_making, 2),
+                "profit": round(profit, 2),
+                "pcs": pcs,
+                "diamond_carat": round(diamond_carat, 3),
+                "gemstone_carat": round(gemstone_carat, 3),
+                "is_return": is_return,
+                "file_type": file_type,
+                "upload_batch_id": batch_id,
+                "uploaded_at": datetime.now(timezone.utc).isoformat()
+            })
+
+        wb.close()
+
+        # Deduplication: find which invoice_nos already exist
+        existing_invoices = set()
+        if all_invoice_nos:
+            cursor = db[SALES_COLLECTION].find(
+                {"invoice_no": {"$in": list(all_invoice_nos)}},
+                {"_id": 0, "invoice_no": 1}
+            )
+            async for doc in cursor:
+                existing_invoices.add(doc["invoice_no"])
+
+        # Filter out duplicates
+        new_rows = [r for r in rows_to_insert if r["invoice_no"] not in existing_invoices]
+        duplicate_count = len(rows_to_insert) - len(new_rows)
+
+        # Insert new rows
+        inserted_count = 0
+        if new_rows:
+            await db[SALES_COLLECTION].insert_many(new_rows)
+            inserted_count = len(new_rows)
+
+        # Ensure indexes
+        await db[SALES_COLLECTION].create_index("invoice_no")
+        await db[SALES_COLLECTION].create_index("date")
+        await db[SALES_COLLECTION].create_index("branch")
+        await db[SALES_COLLECTION].create_index("sales_person")
+        await db[SALES_COLLECTION].create_index([("date", 1), ("branch", 1)])
+
+        # Save upload history
+        history_doc = {
+            "upload_id": batch_id,
+            "file_name": file.filename,
+            "file_type": file_type,
+            "total_rows": total_rows,
+            "new_rows_inserted": inserted_count,
+            "duplicates_skipped": duplicate_count,
+            "date_range": {"from": date_min, "to": date_max},
+            "branches": sorted(branch_set),
+            "created_by": created_by,
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db[UPLOAD_HISTORY].insert_one(history_doc)
+
+        return {
+            "success": True,
+            "file_name": file.filename,
+            "file_type": file_type,
+            "total_rows_parsed": total_rows,
+            "new_rows_inserted": inserted_count,
+            "duplicates_skipped": duplicate_count,
+            "date_range": {"from": date_min, "to": date_max},
+            "branches_found": sorted(branch_set),
+            "upload_batch_id": batch_id
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Excel upload error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to process Excel file: {str(e)}")
+
+
+# ============== QUERY ENDPOINTS ==============
+
+@router.get("/sales-data")
+async def get_sales_data(
+    from_date: str = Query(..., description="Start date YYYY-MM-DD"),
+    to_date: str = Query(..., description="End date YYYY-MM-DD"),
+    branch: Optional[str] = Query(None, description="Filter by branch")
+):
+    """
+    Query aggregated sales data for a date range.
+    Returns summary, branch totals, and per-salesperson breakdown.
+    """
+    match_filter = {
+        "date": {"$gte": from_date, "$lte": to_date},
+        "is_return": False
+    }
+    if branch:
+        match_filter["branch"] = branch.upper()
+
+    # Also get returns separately for net calculation
+    return_filter = {
+        "date": {"$gte": from_date, "$lte": to_date},
+        "is_return": True
+    }
+    if branch:
+        return_filter["branch"] = branch.upper()
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$facet": {
+            "by_sp_cat": [
+                {"$group": {
+                    "_id": {
+                        "sp": "$sales_person",
+                        "cat": "$article_type",
+                        "branch": "$branch"
+                    },
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_wt": {"$sum": "$net_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "profit": {"$sum": "$profit"},
+                    "pcs": {"$sum": "$pcs"},
+                    "diamond_carat": {"$sum": "$diamond_carat"},
+                    "gemstone_carat": {"$sum": "$gemstone_carat"}
+                }}
+            ],
+            "by_branch": [
+                {"$group": {
+                    "_id": "$branch",
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "salespeople": {"$addToSet": "$sales_person"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_wt": {"$sum": "$net_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "profit": {"$sum": "$profit"}
+                }},
+                {"$sort": {"sales_amount": -1}}
+            ],
+            "overall": [
+                {"$group": {
+                    "_id": None,
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "salespeople": {"$addToSet": "$sales_person"},
+                    "branches": {"$addToSet": "$branch"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_wt": {"$sum": "$net_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "profit": {"$sum": "$profit"}
+                }}
+            ]
+        }}
+    ]
+
+    result = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
+    facets = result[0] if result else {"by_sp_cat": [], "by_branch": [], "overall": []}
+
+    # Build overall summary
+    overall = facets["overall"][0] if facets["overall"] else {}
+    summary = {
+        "total_sales": round(overall.get("sales_amount", 0), 2),
+        "total_gross_wt": round(overall.get("gross_wt", 0), 3),
+        "turnover_net": round(overall.get("net_amount", 0), 2),
+        "total_profit": round(overall.get("profit", 0), 2),
+        "total_bills": len(overall.get("invoices", [])),
+        "total_collected_making": round(overall.get("collected_making", 0), 2),
+        "total_salespeople": len(overall.get("salespeople", [])),
+        "total_branches": len(overall.get("branches", []))
+    }
+
+    # Build branch totals
+    branch_totals = []
+    for b in facets["by_branch"]:
+        branch_totals.append({
+            "branch": b["_id"],
+            "bills": len(b["invoices"]),
+            "salespeople_count": len(b["salespeople"]),
+            "gross_wt": round(b["gross_wt"], 3),
+            "net_wt": round(b["net_wt"], 3),
+            "sales_amount": round(b["sales_amount"], 2),
+            "turnover_net": round(b["net_amount"], 2),
+            "collected_making": round(b["collected_making"], 2),
+            "profit": round(b["profit"], 2)
+        })
+
+    # Build per-salesperson with category breakdown
+    sp_map = {}
+    for row in facets["by_sp_cat"]:
+        sp_name = row["_id"]["sp"]
+        cat = row["_id"]["cat"]
+        br = row["_id"]["branch"]
+
+        if sp_name not in sp_map:
+            sp_map[sp_name] = {
+                "sales_person": sp_name,
+                "branch": br,
+                "categories": {},
+                "total_bills": 0,
+                "total_gross_wt": 0,
+                "total_net_wt": 0,
+                "total_sales_amount": 0,
+                "total_net_amount": 0,
+                "total_collected_making": 0,
+                "total_profit": 0
+            }
+
+        sp = sp_map[sp_name]
+        bills = len(row["invoices"])
+        cat_data = {
+            "article_type": cat,
+            "bills": bills,
+            "gross_wt": round(row["gross_wt"], 3),
+            "net_wt": round(row["net_wt"], 3),
+            "sales_amount": round(row["sales_amount"], 2),
+            "net_amount": round(row["net_amount"], 2),
+            "collected_making": round(row["collected_making"], 2),
+            "profit": round(row["profit"], 2),
+            "pcs": row["pcs"],
+            "diamond_carat": round(row.get("diamond_carat", 0), 3),
+            "gemstone_carat": round(row.get("gemstone_carat", 0), 3)
+        }
+        sp["categories"][cat] = cat_data
+        sp["total_bills"] += bills
+        sp["total_gross_wt"] += row["gross_wt"]
+        sp["total_net_wt"] += row["net_wt"]
+        sp["total_sales_amount"] += row["sales_amount"]
+        sp["total_net_amount"] += row["net_amount"]
+        sp["total_collected_making"] += row["collected_making"]
+        sp["total_profit"] += row["profit"]
+
+    # Round and sort
+    salespeople = []
+    for sp in sp_map.values():
+        sp["total_gross_wt"] = round(sp["total_gross_wt"], 3)
+        sp["total_net_wt"] = round(sp["total_net_wt"], 3)
+        sp["total_sales_amount"] = round(sp["total_sales_amount"], 2)
+        sp["total_net_amount"] = round(sp["total_net_amount"], 2)
+        sp["total_collected_making"] = round(sp["total_collected_making"], 2)
+        sp["total_profit"] = round(sp["total_profit"], 2)
+        salespeople.append(sp)
+
+    salespeople.sort(key=lambda x: x["total_sales_amount"], reverse=True)
+
+    return {
+        "from_date": from_date,
+        "to_date": to_date,
+        "branch_filter": branch,
+        "summary": summary,
+        "branch_totals": branch_totals,
+        "salespeople": salespeople
+    }
+
+
+@router.get("/date-range")
+async def get_date_range():
+    """Get the earliest and latest dates in the saved sales data."""
+    pipeline = [
+        {"$group": {
+            "_id": None,
+            "min_date": {"$min": "$date"},
+            "max_date": {"$max": "$date"},
+            "total_records": {"$sum": 1},
+            "branches": {"$addToSet": "$branch"}
+        }}
+    ]
+    result = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
+    if not result:
+        return {"min_date": None, "max_date": None, "total_records": 0, "branches": []}
+
+    r = result[0]
+    return {
+        "min_date": r.get("min_date"),
+        "max_date": r.get("max_date"),
+        "total_records": r.get("total_records", 0),
+        "branches": sorted(r.get("branches", []))
+    }
+
+
+@router.get("/branches")
+async def get_branches():
+    """Get all unique branches in the sales data."""
+    branches = await db[SALES_COLLECTION].distinct("branch")
+    return {"branches": sorted(branches)}
+
+
+@router.get("/history")
+async def get_upload_history(limit: int = 10):
+    """Get recent Excel upload history."""
+    uploads = []
+    async for doc in db[UPLOAD_HISTORY].find(
+        {}, {"_id": 0}
+    ).sort("created_at", -1).limit(limit):
+        uploads.append(doc)
+    return {"uploads": uploads}
+
+
+@router.delete("/clear-data")
+async def clear_all_sales_data(confirm: str = Query(...)):
+    """Clear all sales data (for admin use). Pass confirm=YES to proceed."""
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to clear all data")
+    result = await db[SALES_COLLECTION].delete_many({})
+    return {"deleted": result.deleted_count}
+
+
+# ============== LEGACY PARSE ENDPOINT (kept for backward compatibility) ==============
+
+@router.post("/parse")
+async def parse_excel(
+    file: UploadFile = File(...),
+    branch_filter: Optional[str] = Query(None, description="Filter by branch name")
+):
+    """
+    Parse a JewelStep Excel export (Gold or Diamond/Stone).
+    Returns aggregated data per Sales Person with purity breakdown.
+    NOTE: This endpoint does NOT save data. Use /upload for persistent storage.
+    """
+    if not file.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
+
+    try:
+        from openpyxl import load_workbook
+        content = await file.read()
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        ws = wb.active
+
         header_row_idx, headers = find_header_row(ws)
         if not headers:
             raise HTTPException(status_code=400, detail="Could not find header row (expecting 'Branch' and 'Date' columns)")
@@ -158,7 +587,6 @@ async def parse_excel(
         col_map = build_col_map(headers)
         file_type = detect_file_type(headers)
 
-        # Parse all data rows
         salespeople = {}
         all_invoices = set()
         total_rows = 0
@@ -166,7 +594,6 @@ async def parse_excel(
         branch_set = set()
 
         for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
-            # Skip empty rows and total rows
             branch_val = get_cell(row, col_map, "Branch")
             if not branch_val or str(branch_val).strip().upper() == "TOTAL":
                 continue
@@ -174,14 +601,12 @@ async def parse_excel(
             branch_name = str(branch_val).strip().upper()
             branch_set.add(branch_name)
 
-            # Apply branch filter if specified
             if branch_filter and branch_name != branch_filter.upper():
                 skipped_rows += 1
                 continue
 
             total_rows += 1
 
-            # Extract common fields
             sp_raw = get_cell(row, col_map, "Sales Person", "Sales_Person")
             sp_name = normalize_sales_person(str(sp_raw) if sp_raw else "")
             if not sp_name:
@@ -191,15 +616,11 @@ async def parse_excel(
             invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.") or "").strip()
             article_raw = str(get_cell(row, col_map, "Article") or "").strip()
 
-            # Determine if this is a sales return
             is_return = is_sales_return(invoice_no)
-
-            # Also check if values are negative (another indicator of returns)
             sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
             if sales_amount < 0:
                 is_return = True
 
-            # Get other numeric fields
             gross_wt = safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt"))
             net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
             profit = safe_float(get_cell(row, col_map, "Profit"))
@@ -208,16 +629,10 @@ async def parse_excel(
             if pcs == 0:
                 pcs = 1
 
-            # Purity
-            purity_raw = get_cell(row, col_map, "Purity")
-            purity = parse_purity(purity_raw)
-
-            # Article type detection
+            purity = parse_purity(get_cell(row, col_map, "Purity"))
             article_type = detect_article_type(article_raw)
 
-            # For diamond file, also check the Article column prefix
             if file_type == "diamond_stone" and article_type == "OTHER":
-                # Try to detect from other clues
                 product = str(get_cell(row, col_map, "Product", "Product Category") or "").upper()
                 if "UD " in product or "UNCUT" in product:
                     article_type = "UDJW"
@@ -226,14 +641,12 @@ async def parse_excel(
                 elif "DMD" in product or "DIAMOND" in product:
                     article_type = "DJW"
 
-            # Diamond-specific fields
             diamond_carat = 0
             gemstone_carat = 0
             if file_type == "diamond_stone":
                 diamond_carat = safe_float(get_cell(row, col_map, "Diamond Carat", "Diamond_Carat", "D CT"))
                 gemstone_carat = safe_float(get_cell(row, col_map, "GemStone Carat", "Gemstone_Carat"))
 
-            # Initialize salesperson if not exists
             if sp_name not in salespeople:
                 salespeople[sp_name] = {
                     "sales_person": sp_name,
@@ -252,7 +665,6 @@ async def parse_excel(
 
             sp = salespeople[sp_name]
 
-            # Track invoices (deduplicate for bill count)
             if invoice_no:
                 if is_return:
                     sp["return_invoices"].add(invoice_no)
@@ -260,7 +672,6 @@ async def parse_excel(
                     sp["invoices"].add(invoice_no)
                 all_invoices.add(invoice_no)
 
-            # Category key
             cat_key = article_type
             if cat_key not in sp["categories"]:
                 sp["categories"][cat_key] = {
@@ -276,14 +687,12 @@ async def parse_excel(
 
             cat = sp["categories"][cat_key]
 
-            # Add invoice to category (for unique bill count)
             if invoice_no and not is_return:
                 cat["bills"].add(invoice_no)
 
             if is_return:
                 cat["is_return_count"] += 1
 
-            # Accumulate values (returns will have negative amounts)
             cat["gross_wt"] += gross_wt
             cat["net_wt"] += net_wt
             cat["sales_amount"] += sales_amount
@@ -293,7 +702,6 @@ async def parse_excel(
             cat["diamond_carat"] += diamond_carat
             cat["gemstone_carat"] += gemstone_carat
 
-            # Purity breakdown within category
             if purity not in cat["purity_breakdown"]:
                 cat["purity_breakdown"][purity] = {
                     "gross_wt": 0, "net_wt": 0, "sales_amount": 0,
@@ -309,7 +717,6 @@ async def parse_excel(
             if invoice_no and not is_return:
                 pb["bills"].add(invoice_no)
 
-            # Totals
             sp["totals"]["gross_wt"] += gross_wt
             sp["totals"]["net_wt"] += net_wt
             sp["totals"]["sales_amount"] += sales_amount
@@ -319,7 +726,6 @@ async def parse_excel(
             sp["totals"]["diamond_carat"] += diamond_carat
             sp["totals"]["gemstone_carat"] += gemstone_carat
 
-            # Overall purity breakdown for salesperson
             if purity not in sp["purity_breakdown"]:
                 sp["purity_breakdown"][purity] = {
                     "gross_wt": 0, "net_wt": 0, "sales_amount": 0, "profit": 0
@@ -331,7 +737,6 @@ async def parse_excel(
 
         wb.close()
 
-        # Convert sets to counts and serialize
         result_salespeople = []
         store_totals = {
             "bills": 0, "gross_wt": 0, "net_wt": 0,
@@ -341,16 +746,14 @@ async def parse_excel(
             "categories": {}
         }
 
-        for sp_name, sp in sorted(salespeople.items()):
+        for sp_name_key, sp in sorted(salespeople.items()):
             unique_bills = len(sp["invoices"])
             sp["totals"]["bills"] = unique_bills
 
-            # Process categories
             cat_list = []
             for cat_key, cat in sp["categories"].items():
                 cat_bills = len(cat["bills"])
 
-                # Process purity breakdown - convert sets to counts
                 pb_serialized = {}
                 for purity, pb in cat["purity_breakdown"].items():
                     pb_serialized[purity] = {
@@ -380,7 +783,6 @@ async def parse_excel(
                 }
                 cat_list.append(cat_entry)
 
-                # Accumulate store totals per category
                 if cat_key not in store_totals["categories"]:
                     store_totals["categories"][cat_key] = {
                         "bills": 0, "gross_wt": 0, "net_wt": 0,
@@ -398,7 +800,6 @@ async def parse_excel(
                 st_cat["diamond_carat"] += cat["diamond_carat"]
                 st_cat["gemstone_carat"] += cat["gemstone_carat"]
 
-            # Purity breakdown serialized
             pb_overall = {}
             for purity, vals in sp["purity_breakdown"].items():
                 pb_overall[purity] = {
@@ -409,7 +810,7 @@ async def parse_excel(
                 }
 
             sp_entry = {
-                "sales_person": sp_name,
+                "sales_person": sp_name_key,
                 "branch": sp["branch"],
                 "total_bills": unique_bills,
                 "total_return_invoices": len(sp["return_invoices"]),
@@ -419,12 +820,10 @@ async def parse_excel(
             }
             result_salespeople.append(sp_entry)
 
-            # Accumulate store totals
             store_totals["bills"] += unique_bills
             for k in ["gross_wt", "net_wt", "sales_amount", "collected_making", "profit", "pcs", "diamond_carat", "gemstone_carat"]:
                 store_totals[k] += sp["totals"][k]
 
-        # Round store totals
         for cat_key in store_totals["categories"]:
             for k, v in store_totals["categories"][cat_key].items():
                 if isinstance(v, float):
@@ -451,39 +850,3 @@ async def parse_excel(
     except Exception as e:
         logger.error(f"Excel parse error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to parse Excel file: {str(e)}")
-
-
-@router.post("/save-parsed")
-async def save_parsed_data(
-    data: dict,
-    created_by: str = Query(...)
-):
-    """
-    Save parsed Excel data as an upload record for future reference.
-    """
-    upload_id = str(uuid.uuid4())[:8]
-    doc = {
-        "upload_id": upload_id,
-        "file_name": data.get("file_name", ""),
-        "file_type": data.get("file_type", ""),
-        "total_rows": data.get("total_rows_parsed", 0),
-        "salespeople_count": data.get("salespeople_count", 0),
-        "store_totals": data.get("store_totals", {}),
-        "salespeople": data.get("salespeople", []),
-        "created_by": created_by,
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    await db[COLLECTION].insert_one(doc)
-    doc.pop("_id", None)
-    return {"message": "Upload saved", "upload_id": upload_id}
-
-
-@router.get("/history")
-async def get_upload_history(limit: int = 10):
-    """Get recent Excel upload history."""
-    uploads = []
-    async for doc in db[COLLECTION].find(
-        {}, {"_id": 0, "salespeople": 0}
-    ).sort("created_at", -1).limit(limit):
-        uploads.append(doc)
-    return {"uploads": uploads}
