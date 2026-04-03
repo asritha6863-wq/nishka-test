@@ -7,7 +7,7 @@ import requests
 import os
 import json
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://payroll-dashboard-15.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://jewelry-erp-portal.preview.emergentagent.com').rstrip('/')
 
 # Test file paths
 GOLD_FILE = "/tmp/gold_test.xlsx"

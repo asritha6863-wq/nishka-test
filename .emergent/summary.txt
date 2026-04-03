@@ -3,49 +3,55 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include ERP Sales Analysis with Excel upload and deduplication, role-based Sales Dashboards for web and mobile (Expo), Target & Incentive calculations, and an AI SOP Generator using Emergent LLM (GPT-5.2). The foundation for a Microsoft SMTP Email Service for automated monthly performance reports has just been laid.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include ERP Sales Analysis, role-based Sales Dashboards, AI SOP Generator, and a newly built JewelStep-style **Notification Center**. This Notification Center allows granular configuration of Email/WhatsApp/SMS credentials and provides an Enable/Disable matrix mapping specific app events (HR, Payroll, Reports, System) to desired communication channels.
 
 **Last working item**: 
-    - Last item agent was working: Building the Microsoft SMTP Email Service and automated Monthly Performance Reports generator. The user decided to use a dedicated email () for all platform communications. The agent created the backend route files ( and ) and registered them in , but still needs to implement the logic and the frontend configuration UI.
-    - Status: IN PROGRESS
-    - Agent Testing Done: N
-    - Which testing method agent to use? both (testing_agent_v3_fork once the UI and backend logic are complete, plus manual curl/python testing for the SMTP connection).
+    - Last item agent was working: The user agreed to the agent's suggestion to add **real-time notification badges** in the Expo mobile app for new reports/alerts. The agent sent an  prompt to finalize the execution plan for this step.
+    - Status: BLOCKED (Waiting for user response to the  prompt)
+    - Agent Testing Done: Y (For the previously completed Notification Center feature)
+    - Which testing method agent to use? screenshot tool / testing_agent_v3_fork (For the upcoming mobile app UI changes)
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-*(None. Previous issues with Render deployment have been resolved.)*
+  Issue 1: Enter Live SMTP/WhatsApp Credentials
+     - Attempted fixes: The UI/Backend infrastructure is built, but live sending is mocked/disabled until the user provisions and enters the real Microsoft 365 SMTP credentials ().
+     - Next debug checklist: Admin Portal -> Notification Center -> Credentials tab.
+     - Why fix this issue and what will be achieved with the fix? Enables actual automated email/SMS distribution for the app.
+     - Status: USER VERIFICATION PENDING
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? Backend manual test (curl) once user provides credentials.
+     - Blocked on other issue: User providing the credentials.
 
 **In progress Task List**: 
-  Task 1: Complete Email Service & Monthly Performance Reports
-     - Where to resume: Implement the logic inside  and . Then, create the Admin Settings UI for email configuration (SMTP credentials, schedule, recipients) and a manual trigger/test email functionality.
-     - What will be achieved with this? Automated generation and distribution of AI-summarized monthly performance reports to branch directors and managers via Microsoft SMTP.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix? both
-     - Blocked on something: Waiting for the codebase implementation to finish. (Note: Use configurable environment variables or DB settings for SMTP credentials so the user can securely input them later).
+  Task 1: Real-time Notification Badges in Mobile App
+     - Where to resume: Read the user's response to the pending  tool. Then, proceed to implement UI notification badges in the Expo frontend (likely in  or similar navigation files). This will poll or fetch the existing  unread count.
+     - What will be achieved with this? Users will get visual cues (e.g., a red dot with a number) on their mobile app tabs when they receive automated reports, SOP assignments, or system alerts.
+     - Status: NOT STARTED
+     - Should Test frontend/backend/both after fix? frontend
+     - Blocked on something: User response to .
 
 **Upcoming and Future Tasks**
-  - 🟡 P1: WhatsApp Notifications (CRITICAL: Requires third-party integrations via ).
-  - 🟡 P2: Scheme Management Module (Creating promotional schemes tracked against uploaded sales data - user wants to defer this until their Excel upload format is fully ready).
+  - 🟡 P1: WhatsApp Notifications (CRITICAL: Requires third-party integrations via . The UI matrix is ready, but the actual sending logic is pending).
+  - 🟡 P2: Scheme Management Module (Creating promotional schemes tracked against uploaded sales data - deferred until user's Excel upload format is fully ready).
   - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc. - partially addressed, but may need expansions).
   - 🟢 P3: Custom Workflow Builder.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
   - ⚪ P4: Consolidate Product Categories into Masters.
 
 **Completed work in this session**
-- Render Deployment Fix: Cleaned  to remove incompatible native binaries/libraries, ensuring successful cloud deployment. (DONE)
-- Sales Analysis Overhaul: Added Gross weight, turnover, profitability metrics, and a Chart.js Monthly Trends chart. (DONE)
-- Web Sales Dashboard: Built role-based dashboard for Target Management and performance tracking. (DONE)
-- Mobile App Sales Dashboard: Added a role-aware  tab in the Expo app for personalized employee/manager views. (DONE)
-- AI SOP Generator: Added text-prompt-based SOP generation using GPT-5.2 via  with a modal in the Admin Portal. (DONE)
-- Base setup for  and . (DONE)
+- Built JewelStep-style Notification Center with 4 tabs: Credentials, Enable/Disable Matrix (12 events × 3 channels), Templates, and History. (DONE)
+- Implemented  API routes. (DONE)
+- Built Admin Settings UI for configuring Automated Monthly Performance Reports. (DONE)
+- Fixed route conflict between  and . (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying.
+  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app.
   - Recurrence count: ~5 times
-  - Status: RESOLVED (To fix this when modifying the React Native Expo app, you MUST run === Building Nishka One (Frontend + Backend) ===
+  - Status: RESOLVED
+  - Note: To fix this when modifying the React Native Expo app, you MUST run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and fully restart both 
   Usage: expo [command] [options]
 
@@ -115,36 +121,33 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[15:30:05]   Run a command with --help for more info 💡
-[15:30:05]     $ expo start --help
-[15:30:05] and  using supervisor).
+[16:11:47]   Run a command with --help for more info 💡
+[16:11:47]     $ expo start --help
+[16:11:47] and  using supervisor.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **FastAPI & Modular JS**: Backend serves APIs and static HTML/JS for the admin portal.
-- **Expo CI Mode**: React Native frontend runs in CI mode. Changes to  require running === Building Nishka One (Frontend + Backend) ===
+- FastAPI & Modular JS: Backend serves APIs and static HTML/JS for the admin portal.
+- Expo CI Mode: React Native frontend runs in CI mode. Changes to  require running === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync ---.
-- **Chart.js**: Used for the Monthly Trends visualization in the Web Portal.
-- **Emergent Integrations**: Used for AI SOP Generation.
+- Emergent Integrations: Used for AI SOP Generation and AI Summaries in Performance Reports.
 
 **key DB schema**
-  - : ERP Excel upload data.
-  - : Store and employee-level sales targets.
-  - : Standard Operating Procedures generated manually or via AI.
+  - : Stores Email/WhatsApp/SMS credentials and templates.
+  - : Enable/Disable matrix mapping event types to channels.
+  - : Config for automated reports.
 
 **changes in tech stack**
-  - Reduced Python dependencies in  to ensure Render.com compatibility.
-  - Added Chart.js via CDN in the admin portal.
+None.
 
 **All files of reference** 
--  (Created this session, logic pending)
--  (Created this session, logic pending)
--  (New)
--  (Modified with Monthly Trends)
--  (New Mobile Sales tab)
--  (Modified for AI text generation)
+-  
+-  
+- 
+-  
+-  
 
 **Areas that need refactoring**: 
 -  is extremely large (>3000 lines). It handles too many different masters and should be split into smaller modules.
@@ -155,9 +158,10 @@ None.
 - 
 
 **Critical Info for New Agent** 
-- You are currently halfway through building the Email Reporting feature. The files  and  were just created and registered in . 
-- The user confirmed they will use a dedicated Microsoft account (). Build the backend logic to use SMTP with configurable credentials (via  or DB settings), and build the Admin UI so the user can input these credentials, schedule the reports, and trigger tests.
-- **DO NOT** add heavy dev packages to  (like ============================= test session starts ==============================
+- **Route Prefix Watchout:** The agent originally tried , which conflicted with the existing user-specific route . The new admin settings are strictly under . Use this prefix for any further admin configurations.
+- **Expo Updates:** You are about to implement Mobile UI badges. Remember that you must run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- after touching  files for the web build to reflect changes properly.
+- **Dependencies:** DO NOT add heavy dev packages to  (like ============================= test session starts ==============================
 platform linux -- Python 3.11.15, pytest-9.0.2, pluggy-1.6.0
 rootdir: /app/frontend
 plugins: anyio-4.12.1
@@ -168,31 +172,28 @@ collected 0 items
 **documents and test reports created in this job** 
   - 
   - 
-  - 
-  - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Confirmed they want automated monthly performance reports emailed to branch directors.
-- Agent: Asked for clarification on scheduling, recipient targeting, and AI summarization inclusion.
-- User: Clarified reports should be configurable in admin settings (when to send, who gets it) and include AI summaries.
-- Agent: Asked how the user wants to handle the sender email (Microsoft SMTP) - whether to create a new sub-mail or use an existing one.
-- User: Asked for guidance on Microsoft email setup.
-- Agent: Suggested a dedicated mailbox () for all app communications (reports, OTPs, HR).
-- User: Agreed enthusiastically to the dedicated email approach.
-- *(Pending)*: Agent began creating the backend route files for the email service and performance reports. Pick up the task from here.
+- User: Provided screenshots of a tabular Notification Center from another app (JewelStep).
+- Agent: Confirmed understanding of the JewelStep UI structure and asked if they should build it.
+- User: Confirmed to build it (1 . c 2.yes , others we can add later 3 yes).
+- Agent: Built the Notification Center (UI + Backend), fixed route conflicts, tested, and finished the task. Suggested adding real-time notification badges to the mobile app next.
+- User: yes
+- *(Pending)*: Agent used  to confirm the plan for the next step. Await the user's response to this prompt and then implement the mobile notification badges.
 
 **Project Health Check:**
 - Broken: None.
-- Mocked: Email credentials (build the system to accept real credentials from the user securely).
+- Mocked: Live SMS/WhatsApp/Email sending. Infrastructure is ready but waits for actual API credentials from the user.
 
 **3rd Party Integrations** 
-	• OpenAI / Claude (Active) — Uses Emergent LLM Key (Used in AI SOP Generator).
-	• Microsoft SMTP (Upcoming) — Will require User Credentials (Email/App Password).
+	• OpenAI / Claude (Active) — Uses Emergent LLM Key (Used in AI summaries for reports).
+	• Microsoft SMTP (Pending) — Requires User Credentials.
+    • WhatsApp/SMS (Pending) — Will require User Credentials (Requires  when implementation begins).
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Tested 3 times successfully, iterations 101-103)
+  - Testing agent used after significant changes: YES (iteration_104)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: , , 
+  - Test files created: 
   - Known regressions: None
 
 **Credentials to test flow:**
@@ -201,4 +202,4 @@ collected 0 items
 - Employee:  / 
 
 **What agent forgot to execute**
-- Nothing was forgotten. The previous agent stopped naturally after creating the boilerplate files for the new Email/Reporting feature before their context limit was reached. Proceed with implementing the logic inside  and .</analysis>
+- Nothing was forgotten. The agent cleanly finished the Notification Center feature and successfully prompted the user for the next logical step (mobile app badges). Pick up from the user's pending response.</analysis>

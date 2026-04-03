@@ -14,7 +14,7 @@ import requests
 import os
 import time
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://payroll-dashboard-15.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://jewelry-erp-portal.preview.emergentagent.com')
 
 # Test credentials from the request
 TEST_USERS = {
