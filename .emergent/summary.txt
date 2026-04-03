@@ -1,0 +1,187 @@
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, and a full payroll processing module (HR > Finance > COO workflow) along with dynamic master settings.
+
+**User's preferred language**: English (INSTRUCT next agent to respond in the user's preferred language only)
+
+**what currently exists?** 
+A full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include role-based access, dynamic forms, attendance, complete payroll module, and ticket routing. Recent updates added a global exception handler to the backend to prevent frontend JSON parse crashes. The system now includes an Incentive Auto-Calculator for 6 jewelry categories (Gold, Diamond, Uncut, Precious, Platinum, Silver) and a JewelStep ERP API Integration Configuration page.
+
+**Last working item**: 
+    - Last item agent was working: Building the P1 Incentive Auto-Calculator UI and JewelStep ERP Integration config in the Admin Portal. The testing agent verified the complete flow and fixed minor fetch methodology bugs.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y
+    - Which testing method agent to use? NA (Testing already done)
+    - User Testing Done: N
+
+**All Pending/In progress Issue list**:  
+  *(No active bugs. The 500 API parsing error in the admin portal was completely resolved via global exception handling).*
+
+**In progress Task List**: 
+  *(None. The Incentive calculator and ERP integration config tasks were successfully completed).*
+
+**Upcoming and Future Tasks**
+  - 🟡 P2: AI SOP Generator in Admin Portal (Requires AI integration via ).
+  - 🟡 P2: Email & WhatsApp Notifications (Requires third-party integrations via ).
+  - 🟢 P3: Custom Workflow Builder.
+  - 🟢 P3: Reports Dashboard (Store Ranking, Consolidated, etc.).
+  - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing change).
+  - ⚪ P4: Consolidate Product Categories into Masters.
+
+**Completed work in this session**
+- **Admin Portal UI Crash Fix ( & )**: (DONE) Added  checks to fetch calls and implemented a global exception handler in FastAPI to ensure 500 errors return valid JSON () instead of plain text, preventing frontend crashes.
+- **Incentive Auto-Calculator UI & Backend**: (DONE) Added  and  to allow manual data entry and quick incentive calculations across 6 sales metrics.
+- **JewelStep ERP Integration Config**: (DONE) Added UI and backend routes () to store and validate the ERP Base URL and Auth Token.
+
+**Earlier issues found/mentioned but not fixed**
+None. All raised bugs were completely resolved.
+
+**Known issue recurrence from previous fork**
+  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying. 
+  - Recurrence count: ~5 times
+  - Status: RESOLVED (To fix this, you must run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- and fully restart both 
+  Usage: expo [command] [options]
+
+  Options:
+  
+    -V, --version                     output the version number
+    --non-interactive                 Fail, if an interactive prompt would be required to continue.
+    -h, --help                        output usage information
+  
+  Commands:
+
+    init [name]                       Create a new Expo project
+    start [path]                      Start a local dev server for the app
+    start:web [path]                  Start a Webpack dev server for the web app
+    export [path]                     Export the static files of the app for hosting it on a web server
+    install [packages...]             Install a module or other package to a project
+    run:android [path]                Run the Android app binary locally
+    run:ios [path]                    Run the iOS app binary locally
+    send [path]                       Share the project's URL to an email address
+
+    login                             Login to an Expo account
+    logout                            Logout of an Expo account
+    register                          Sign up for a new Expo account
+    whoami                            Return the currently authenticated account
+
+    client:install:ios                Install Expo Go for iOS on the simulator
+    client:install:android            Install Expo Go for Android on a connected device or emulator
+
+    config [path]                     Show the project config
+    doctor [path]                     Diagnose issues with the project
+    upgrade [sdk-version]             Upgrade the project packages and config for the given SDK version
+
+    customize:web [path]              Eject the default web files for customization
+    prebuild [path]                   Create native iOS and Android project files before building natively.
+                                      Learn more: https://docs.expo.dev/workflow/customizing/
+
+    build:web [path]                  Build the web app for production
+
+    credentials:manager [path]        Superseded by eas credentials in eas-cli
+
+    url [path]                        Log a URL for opening the project in Expo Go
+    url:ipa [path]                    Log the download URL for the standalone iOS binary
+    url:apk [path]                    Log the download URL for the standalone Android binary
+
+    webhooks [path]                   List all webhooks for a project
+    webhooks:add [path]               Add a webhook to a project
+    webhooks:remove [path]            Delete a webhook
+    webhooks:update [path]            Update an existing webhook
+
+    build:ios [path]                  Superseded by eas build in eas-cli
+    build:android [path]              Superseded by eas build in eas-cli
+    build:status [path]               Superseded by eas build:list in eas-cli
+    eject [path]                      Superseded by expo prebuild
+    fetch:ios:certs [path]            Superseded by eas credentials in eas-cli
+    fetch:android:keystore [path]     Superseded by eas credentials in eas-cli
+    fetch:android:hashes [path]       Superseded by eas credentials in eas-cli
+    fetch:android:upload-cert [path]  Superseded by eas credentials in eas-cli
+    publish [path]                    Superseded by eas update in eas-cli
+    publish:set [path]                Superseded by eas update:republish in eas-cli
+    publish:rollback [path]           Superseded by eas update:republish in eas-cli
+    publish:history [path]            Superseded by eas update:list in eas-cli
+    publish:details [path]            Superseded by eas update:view in eas-cli
+    push:android:upload [path]        Superseded by eas credentials in eas-cli
+    push:android:show [path]          Superseded by eas credentials in eas-cli
+    push:android:clear [path]         Superseded by eas credentials in eas-cli
+    upload:android [path]             Superseded by eas submit in eas-cli
+    upload:ios [path]                 Superseded by eas submit in eas-cli
+    client:ios [path]                 Superseded by Expo Dev Clients
+
+[10:52:18]   Run a command with --help for more info 💡
+[10:52:18]     $ expo start --help
+[10:52:18] and  using supervisor, then give it a few moments for Cloudflare cache to bust before verifying).
+
+**Code Architecture**
+
+
+**Key Technical Concepts**
+- **Expo CI Mode**: The React Native frontend runs in CI mode without hot-reload. Any changes made to  require running === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync ---.
+- **Global Error Handling**: The backend now universally returns JSON. Do not rely on plain text error messages in the frontend.
+- **JewelStep ERP Integration**: Uses standard OAuth 2.0 / API Token headers ().
+
+**key DB schema**
+  - : Stores the ERP API URL and token.
+  - : Stores manual or ERP-fetched sales data per employee/branch.
+  - : Configurable slab-based incentive structure.
+
+**changes in tech stack**
+  - None 
+
+**All files of reference** 
+-  (New): Handles saving/testing ERP config.
+-  (New): Handles sales entries and quick incentive calculations.
+-  (New): UI for calculator and ERP config.
+-  (Modified): Added global exception handler.
+-  (Modified): Added nav items for Incentive Calculator & ERP integration.
+-  (Modified): Error handling patched.
+-  (Updated)
+
+**Areas that need refactoring**: 
+-  is quite monolithic and could be split in the future.
+
+**key api endpoints**
+- 
+- 
+
+**Critical Info for New Agent** 
+- **Upcoming Integrations (CRITICAL)**: The next tasks (AI SOP Generator and Notifications) require 3rd-party services. You **MUST** call  to get the playbook and Emergent LLM key applicability before writing any code for these features.
+- **Cache Busting**: If you make frontend changes and they aren't reflecting, run === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- and restart the supervisor services (backend: ERROR (not running)
+expo: ERROR (not running)
+backend: started
+expo: started). Expect a brief preview timeout directly after a restart due to Cloudflare caching.
+
+**documents and test reports created in this job** 
+  - 
+  - 
+  - 
+
+**Last 10 User Messages and any pending HUMAN messages** 
+- User: Uploaded screenshots reporting 500 error in the admin portal () crashing the UI.
+- User: Confirmed the agent should deploy the 500-error fix to Render.
+- User: Uploaded screenshots of the JewelStep ERP API documentation showing OAuth/token structure.
+- User: Answered agent's clarification questions regarding incentive metrics (bills, net/gross weights, item categories).
+- *(Pending Human Message)*: Agent successfully built and tested the P1 Incentive Auto-Calculator and ERP config page. **Start the session by submitting an  confirming the user has tested the new Incentive Calculator, suggest the enhancement incentive comparison view, and ask if they are ready to proceed with P2: AI SOP Generator.**
+
+**Project Health Check:**
+- Broken: None
+- Mocked: None
+
+**3rd Party Integrations** 
+	• JewelStep ERP (Sales Data) — Custom integration, uses User API Token.
+	• OpenAI / Claude (Upcoming for P2 SOP Generator) — Will use Emergent LLM Key (MUST verify via integration subagent).
+
+**Testing status**
+  - Testing agent used after significant changes: YES (iteration_99.json - 19/19 passed)
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: 
+  - Known regressions: None
+
+**Credentials to test flow:**
+- SuperAdmin:  / 
+- Manager (Mussafah Branch):  /  
+- Employee/IT:  / 
+
+**What agent forgot to execute**
+- Nothing. The agent successfully built the UI, backend routes, and executed automated testing.</analysis>
