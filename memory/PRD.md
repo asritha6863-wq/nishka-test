@@ -2,77 +2,69 @@
 ## Product Requirements Document
 
 ### Original Problem Statement
-Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management with HR approval cycles, dynamic master settings, complete payroll module, JewelStep ERP Sales Analysis integration, and persistent monthly sales data accumulation.
+Multi-level employee performance management system "Nishka One" for Nishka Jewellery (UAE). Complex form creation, assessment workflows, role-based dashboards, module permissions, ticket routing, employee profiles, attendance/leave, payroll module, JewelStep ERP Sales Analysis integration, and role-based sales performance dashboards.
 
 ### Architecture
 - **Backend**: FastAPI + MongoDB (Motor async)
-- **Frontend**: Expo React Native (Web + Mobile)
-- **Admin Portal**: Modular JS architecture (core portal.html + JS modules)
-- **DB Sync**: `build.sh` exports preview DB to `production_sync_data.json`, server auto-populates email from work_email on startup
+- **Frontend**: Expo React Native (Web + Mobile) + Admin Portal (Modular JS)
 - **Deployment**: Render.com (nishka-backend) + MongoDB Atlas
 
 ### Core Modules Implemented
 1. Employee Management + Profile Approvals + Team Assignment
 2. Form Management + Score Dashboard
-3. Ticketing System (categories, routing, SLA, visibility settings, priority filter)
-4. Role-Based Access Control (RBAC) + Module Permissions
+3. Ticketing System (categories, routing, SLA, visibility, priority)
+4. RBAC + Module Permissions + User Permission Control
 5. SOP Management + Incentive Settings
 6. Database Backup & Restore
-7. Attendance & Leave Management
-8. Shift Master + Weekly Off Rules + Leave Accrual Rules
-9. Holiday Master + Roster Management
-10. Monthly Leave Accrual Auto-Run
-11. Payroll Module (Complete)
-12. Payroll Reminders & Escalation
-13. Payroll Analytics Dashboard (Chart.js)
-14. Ticket Visibility Settings (Admin UI)
-15. Phone & Email validation across all endpoints
-16. RBAC Sync
-17. Incentive Auto-Calculator (Phase 1 — Manual Entry)
-18. JewelStep ERP Integration Config
-19. Sales Entries CRUD (per employee/branch/month)
-20. **Sales Analysis v2 — Persistent Monthly Data** (NEW Apr 3, 2026)
+7. Attendance & Leave Management (Shifts, Weekly Off, Holiday, Roster, Accrual)
+8. Payroll Module (Complete: HR > Finance > COO workflow, Analytics, Reminders)
+9. Incentive Auto-Calculator (Manual Entry)
+10. JewelStep ERP Integration Config
+11. Sales Entries CRUD (per employee/branch/month)
+12. **Sales Analysis v2 — Persistent Monthly Data** (Apr 3, 2026)
+13. **Monthly Trends Chart** (Apr 3, 2026)
+14. **Sales Dashboard — Role-based Performance** (Apr 3, 2026)
+15. **Sales Target Management** (Branch + Employee monthly targets) (Apr 3, 2026)
+16. **Sales Visibility Settings** (Per-role configurable permissions) (Apr 3, 2026)
 
-### Sales Analysis v2 Features (Completed Apr 3, 2026)
-- **Persistent Monthly Data Storage**: Upload JewelStep Excel exports, data saved to `sales_invoices` collection at row level
-- **Invoice Deduplication**: Re-uploading same data = 0 new rows inserted (dedup by invoice_no)
-- **Date Range Calendar Filter**: From/To date picker to query sales by any period
-- **Branch Filter**: Filter by specific branch or view all branches
-- **Three View Modes**:
-  - **Overview**: Store performance cards by branch + salesperson rankings table
-  - **Branch Comparison**: Table with per-branch Bills, Salespeople, Gross Wt, Sales, Turnover, Making Charge, Profit, Margin %
-  - **By Salesperson**: Detailed category breakdown (GJW, GCGB, DJW, UDJW, PRJW) per person
-- **Summary Cards**: Total Sales, Gross Weight, Turnover (Net Amount), Profitability (with margin %), Total Bills
-- **Upload History**: Tracks each upload with new rows inserted, duplicates skipped, date range, branches
-- **Endpoints**:
-  - `POST /api/excel-upload/upload` — Parse & save to DB (dedup)
-  - `GET /api/excel-upload/sales-data?from_date=&to_date=&branch=` — Query aggregated data
-  - `GET /api/excel-upload/date-range` — Min/max dates in DB
-  - `GET /api/excel-upload/branches` — All branches
-  - `GET /api/excel-upload/history` — Upload history
-  - `POST /api/excel-upload/parse` — Legacy parse-only endpoint (no save)
+### Sales Analysis v2 (Completed)
+- Persistent monthly data storage in `sales_invoices` collection
+- Invoice deduplication by invoice_no
+- Date range calendar filter, branch filter, 3 view modes
+- Summary cards: Total Sales, Gross Weight, Turnover (Net), Profitability, Bills
+- Monthly Trends Chart (Chart.js line chart with per-branch breakdowns)
+- Upload History tracking
 
-### Render Deployment Fix (Apr 3, 2026)
-- Cleaned `requirements.txt` from 139 to 54 packages (removed emergentintegrations, jq, litellm, dev tools)
-- Made OpenAI import in sops.py safe with try/except
-- Deployment requires: Root Directory=backend, Start Command=uvicorn server:app --host 0.0.0.0 --port $PORT
-- Environment Variables: MONGO_URL (Atlas), DB_NAME
+### Sales Dashboard (Completed)
+- **Performance View**: Salesperson rankings with Rank, Sales, Target, Achievement %, Profit, Incentive
+- **Branch Summary Cards**: Per-branch achievement %, sales vs target, profit, team count, total incentive
+- **Target Management**: Set monthly AED targets per branch and per employee
+- **Incentive Auto-Calculation**: Uses existing incentive slab settings (0-60%, 60-80%, 80-100%, 100%+)
+- **Visibility Settings**: Admin-configurable per-role permissions (own_sales, own_target, own_incentive, own_ranking, team_sales, branch_sales, all_branches)
+
+### Key API Endpoints
+- `POST /api/excel-upload/upload` — Parse & save Excel to DB
+- `GET /api/excel-upload/sales-data` — Query aggregated sales
+- `GET /api/excel-upload/monthly-trends` — Monthly trend data for charts
+- `GET /api/sales-dashboard/performance` — Role-based performance with incentives
+- `POST/GET /api/sales-dashboard/targets/branch` — Branch target CRUD
+- `POST/GET /api/sales-dashboard/targets/employee` — Employee target CRUD
+- `GET/PUT /api/sales-dashboard/visibility` — Visibility settings
 
 ### Pending Tasks
 - P2: AI SOP Generator (requires OpenAI integration)
 - P2: Email & WhatsApp Notifications
+- P2: Mobile App Sales Dashboard (Expo frontend - employee/manager personalized views)
 - P3: Custom Workflow Builder
-- P3: Reports & Analytics Dashboard
+- P3: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Production Password Policy (DOB DDMMYYYY)
 - P4: Consolidate Product Categories into Masters
 
 ### Key Files
-- `/app/backend/routes/excel_upload.py` - Sales data upload, query, dedup, history
-- `/app/backend/static/js/sales-analysis.js` - Sales Analysis UI with 3 views
-- `/app/backend/routes/sales_entries.py` - Sales entry CRUD + incentive calculation
-- `/app/backend/routes/erp_integration.py` - JewelStep ERP config
-- `/app/backend/routes/incentive_settings.py` - Incentive slab settings
-- `/app/backend/static/js/incentive-calculator.js` - Calculator UI
-- `/app/backend/static/portal.html` - Admin portal navigation
-- `/app/backend/server.py` - Route registration + global error handler
-- `/app/backend/requirements.txt` - Production-clean dependencies (54 packages)
+- `/app/backend/routes/excel_upload.py` — Sales upload, query, trends, dedup
+- `/app/backend/routes/sales_dashboard.py` — Performance API, targets, visibility
+- `/app/backend/static/js/sales-analysis.js` — Analysis UI + Monthly Trends chart
+- `/app/backend/static/js/sales-dashboard.js` — Dashboard UI + Target management
+- `/app/backend/static/portal.html` — Admin portal navigation
+- `/app/backend/server.py` — Route registration
+- `/app/backend/requirements.txt` — Production-clean (54 packages)
