@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../../store/authStore';
+import { useNotificationStore } from '../../store/notificationStore';
 import { api, notificationsAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { BarChart, PieChart } from 'react-native-gifted-charts';
@@ -312,6 +313,9 @@ export default function Home() {
   const [drilldownLoading, setDrilldownLoading] = useState(false);
   const [showDrilldownModal, setShowDrilldownModal] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  // Use shared notification store for badge count
+  const globalUnreadCount = useNotificationStore((state) => state.unreadCount);
+  const fetchGlobalUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
   const [myIncentives, setMyIncentives] = useState<any>(null);
   const [sopStatus, setSopStatus] = useState<any>(null);
@@ -409,12 +413,13 @@ export default function Home() {
   const loadNotificationCount = useCallback(async () => {
     if (!user?.employee_id) return;
     try {
-      const response = await notificationsAPI.getNotifications(user.employee_id, true);
-      setUnreadNotifications(response.data.unread_count || 0);
+      await fetchGlobalUnreadCount(user.employee_id);
+      // Sync local state from global store for the header bell icon
+      setUnreadNotifications(useNotificationStore.getState().unreadCount);
     } catch (error) {
       console.error('Failed to load notification count:', error);
     }
-  }, [user?.employee_id]);
+  }, [user?.employee_id, fetchGlobalUnreadCount]);
 
   // Refresh notification count every time dashboard comes into focus (web-compatible)
   useEffect(() => {
@@ -703,10 +708,10 @@ export default function Home() {
                 data-testid="notification-btn"
               >
                 <Ionicons name="notifications-outline" size={24} color={Colors.primaryDark} />
-                {unreadNotifications > 0 && (
+                {globalUnreadCount > 0 && (
                   <View style={styles.platformNotificationBadge}>
                     <Text style={styles.platformNotificationBadgeText}>
-                      {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                      {globalUnreadCount > 99 ? '99+' : globalUnreadCount}
                     </Text>
                   </View>
                 )}

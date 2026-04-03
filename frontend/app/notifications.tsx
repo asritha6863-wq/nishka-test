@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { notificationsAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { useNotificationStore } from '../store/notificationStore';
 import Colors from '../constants/Colors';
 
 interface Notification {
@@ -29,6 +30,7 @@ interface Notification {
 export default function NotificationsScreen() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const fetchUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -67,6 +69,8 @@ export default function NotificationsScreen() {
             : n
         )
       );
+      // Refresh global badge count
+      if (user?.employee_id) fetchUnreadCount(user.employee_id);
     } catch (error) {
       console.error('Failed to mark as read:', error);
     }
@@ -77,6 +81,8 @@ export default function NotificationsScreen() {
     try {
       await notificationsAPI.markAllAsRead(user.employee_id);
       setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+      // Refresh global badge count
+      fetchUnreadCount(user.employee_id);
     } catch (error) {
       console.error('Failed to mark all as read:', error);
     }

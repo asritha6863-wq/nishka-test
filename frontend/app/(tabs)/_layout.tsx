@@ -1,12 +1,41 @@
 import { Tabs } from 'expo-router';
+import { useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
+import { useNotificationStore } from '../../store/notificationStore';
 import Colors from '../../constants/Colors';
-import { Text, View } from 'react-native';
+import { Text, View, Platform } from 'react-native';
 
 // Tab bar icons using emoji for web compatibility
 const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; color: string }) => (
   <View style={{ opacity: focused ? 1 : 0.85 }}>
     <Text style={{ fontSize: 22 }}>{emoji}</Text>
+  </View>
+);
+
+// Tab icon with notification badge
+const TabIconWithBadge = ({ emoji, focused, color, badgeCount }: { emoji: string; focused: boolean; color: string; badgeCount: number }) => (
+  <View style={{ opacity: focused ? 1 : 0.85, position: 'relative' }}>
+    <Text style={{ fontSize: 22 }}>{emoji}</Text>
+    {badgeCount > 0 && (
+      <View style={{
+        position: 'absolute',
+        top: -4,
+        right: -10,
+        backgroundColor: '#EF4444',
+        borderRadius: 9,
+        minWidth: 18,
+        height: 18,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: 4,
+        borderWidth: 2,
+        borderColor: Colors.cardBackground,
+      }}>
+        <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: 'bold' }}>
+          {badgeCount > 99 ? '99+' : badgeCount}
+        </Text>
+      </View>
+    )}
   </View>
 );
 
@@ -88,8 +117,42 @@ const tabIcons: Record<string, string> = {
 
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
+  const unreadCount = useNotificationStore((state) => state.unreadCount);
+  const fetchUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
   const role = user?.role || 'employee';
   const config = getTabsForRole(role);
+  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Background polling for notification count every 30 seconds
+  useEffect(() => {
+    if (!user?.employee_id) return;
+
+    // Initial fetch
+    fetchUnreadCount(user.employee_id);
+
+    // Poll every 30 seconds
+    pollingRef.current = setInterval(() => {
+      fetchUnreadCount(user.employee_id);
+    }, 30000);
+
+    // Web: also refresh on visibility change
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const handleVisibility = () => {
+        if (document.visibilityState === 'visible' && user?.employee_id) {
+          fetchUnreadCount(user.employee_id);
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibility);
+      return () => {
+        if (pollingRef.current) clearInterval(pollingRef.current);
+        document.removeEventListener('visibilitychange', handleVisibility);
+      };
+    }
+
+    return () => {
+      if (pollingRef.current) clearInterval(pollingRef.current);
+    };
+  }, [user?.employee_id]);
 
   // Check if a tab should be visible for the current role
   const isTabVisible = (tabName: string) => config.tabs.includes(tabName);
@@ -119,7 +182,7 @@ export default function TabsLayout() {
         options={{
           title: getTabLabel('index'),
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji={tabIcons.index} focused={focused} color={color} />
+            <TabIconWithBadge emoji={tabIcons.index} focused={focused} color={color} badgeCount={unreadCount} />
           ),
         }}
       />

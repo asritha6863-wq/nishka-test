@@ -17,49 +17,50 @@ from routes.tickets import TICKET_DEPARTMENT_ROUTING
 router = APIRouter(prefix="/api", tags=["Notifications"])
 
 @router.get("/notifications/{employee_id}")
-async def get_notifications(employee_id: str, limit: int = 100, unread_only: bool = False):
+async def get_employee_notifications(employee_id: str, limit: int = 100, unread_only: bool = False):
     """Get notifications for a specific employee (max 100)"""
     if limit > 100:
         limit = 100
-    query = {"recipient_employee_id": employee_id}
+    # Support both field names for backward compatibility
+    query = {"$or": [{"recipient_employee_id": employee_id}, {"recipient_id": employee_id}]}
     if unread_only:
         query["is_read"] = False
     
-    notifications = await db.notifications.find(query).sort("created_at", -1).limit(limit).to_list(limit)
+    notifications = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
     
     # Get unread count
     unread_count = await db.notifications.count_documents({
-        "recipient_employee_id": employee_id,
+        "$or": [{"recipient_employee_id": employee_id}, {"recipient_id": employee_id}],
         "is_read": False
     })
     
     return {
-        "notifications": [serialize_doc(n) for n in notifications],
+        "notifications": notifications,
         "unread_count": unread_count
     }
 
 @router.post("/notifications/{notification_id}/read")
-async def mark_notification_read(notification_id: str):
+async def mark_single_notification_read(notification_id: str):
     """Mark a notification as read"""
     result = await db.notifications.update_one(
         {"notification_id": notification_id},
-        {"$set": {"is_read": True}}
+        {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
     )
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="Notification not found")
     return {"message": "Notification marked as read"}
 
 @router.post("/notifications/{employee_id}/read-all")
-async def mark_all_notifications_read(employee_id: str):
+async def mark_all_employee_notifications_read(employee_id: str):
     """Mark all notifications as read for an employee"""
     result = await db.notifications.update_many(
-        {"recipient_employee_id": employee_id, "is_read": False},
-        {"$set": {"is_read": True}}
+        {"$or": [{"recipient_employee_id": employee_id}, {"recipient_id": employee_id}], "is_read": False},
+        {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
     )
     return {"message": f"Marked {result.modified_count} notifications as read"}
 
 @router.delete("/notifications/{notification_id}")
-async def delete_notification(notification_id: str):
+async def delete_single_notification(notification_id: str):
     """Delete a notification"""
     result = await db.notifications.delete_one({"notification_id": notification_id})
     if result.deleted_count == 0:
@@ -79,24 +80,12 @@ class NotificationCreate(BaseModel):
     reference_id: Optional[str] = None
     priority: str = "normal"  # low, normal, high, urgent
 
-@router.get("/notifications/{employee_id}")
-async def get_notifications(employee_id: str, unread_only: bool = False, limit: int = 50):
-    """Get notifications for an employee"""
-    query = {"recipient_id": employee_id}
-    if unread_only:
-        query["is_read"] = False
-    
-    notifications = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
-    unread_count = await db.notifications.count_documents({"recipient_id": employee_id, "is_read": False})
-    
-    return {"notifications": notifications, "unread_count": unread_count}
-
 @router.post("/notifications")
 async def create_notification(notification: NotificationCreate):
     """Create a new notification"""
     doc = {
         "notification_id": str(uuid.uuid4()),
-        "recipient_id": notification.recipient_id,
+        "recipient_employee_id": notification.recipient_id,
         "title": notification.title,
         "message": notification.message,
         "type": notification.type,
@@ -109,30 +98,6 @@ async def create_notification(notification: NotificationCreate):
     await db.notifications.insert_one(doc)
     doc.pop("_id", None)
     return doc
-
-@router.put("/notifications/{notification_id}/read")
-async def mark_notification_read(notification_id: str):
-    """Mark a notification as read"""
-    await db.notifications.update_one(
-        {"notification_id": notification_id},
-        {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
-    )
-    return {"message": "Notification marked as read"}
-
-@router.put("/notifications/{employee_id}/read-all")
-async def mark_all_notifications_read(employee_id: str):
-    """Mark all notifications as read for an employee"""
-    result = await db.notifications.update_many(
-        {"recipient_id": employee_id, "is_read": False},
-        {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
-    )
-    return {"message": f"Marked {result.modified_count} notifications as read"}
-
-@router.delete("/notifications/{notification_id}")
-async def delete_notification(notification_id: str):
-    """Delete a notification"""
-    await db.notifications.delete_one({"notification_id": notification_id})
-    return {"message": "Notification deleted"}
 
 @router.post("/notifications/run-sla-check")
 async def run_sla_check_job():
