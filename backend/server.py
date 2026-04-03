@@ -18,7 +18,8 @@ from routes import (
     auth, permissions, audit, users, branches, departments, designations,
     forms, responses, schemes, notifications, settings, sops, tasks,
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
-    profile_requests, masters, attendance, shifts, payroll
+    profile_requests, masters, attendance, shifts, payroll,
+    erp_integration, sales_entries
 )
 
 # API documentation metadata
@@ -47,6 +48,8 @@ tags_metadata = [
     {"name": "Attendance", "description": "Check-in/out tracking and leave management"},
     {"name": "Shifts & Roster", "description": "Shift master, weekly off rules, holidays, roster, leave accrual"},
     {"name": "Payroll", "description": "Salary grades, employee salary, advances, payroll processing, payslips"},
+    {"name": "ERP Integration", "description": "JewelStep ERP connection, config, and data sync"},
+    {"name": "Sales Entries", "description": "Manual and ERP-synced sales data for incentive calculation"},
 ]
 
 app = FastAPI(
@@ -87,6 +90,8 @@ app.include_router(masters.router)
 app.include_router(attendance.router)
 app.include_router(shifts.router)
 app.include_router(payroll.router)
+app.include_router(erp_integration.router)
+app.include_router(sales_entries.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
