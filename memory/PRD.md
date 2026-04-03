@@ -30,6 +30,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 17. **Incentive Auto-Calculator** (Phase 1 — Manual Entry) ✅ NEW
 18. **JewelStep ERP Integration Config** ✅ NEW
 19. **Sales Entries CRUD** (per employee/branch/month) ✅ NEW
+20. **Sales Analysis - Excel Upload** (JewelStep Gold/Diamond Excel parsing & analytics) ✅ NEW
 
 ### Incentive Calculator Features (P1 - Completed Apr 3, 2026)
 - 6 sales categories: Gold, Diamond, Uncut, Precious, Platinum, Silver
@@ -56,7 +57,6 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Global exception handler: All unhandled backend errors now return JSON instead of plain text "Internal Server Error"
 
 ### Pending Tasks
-- P1: **ERP Data Sync** — Needs JewelStep API Endpoints list (user to click "Endpoints" button in JewelStep docs). Will enable auto-fill of sales data in calculator
 - P2: AI SOP Generator (requires OpenAI integration)
 - P2: Email & WhatsApp Notifications
 - P3: Custom Workflow Builder
@@ -64,7 +64,23 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - P3: Production Password Policy (DOB DDMMYYYY)
 - P4: Consolidate Product Categories into Masters
 
+### Sales Analysis - Excel Upload Features (Completed Apr 3, 2026)
+- Upload JewelStep Gold and Diamond/Stone Excel exports
+- Auto-detect file type (Gold vs Diamond/Stone) based on column headers
+- Parse data per Sales Person with invoice deduplication (bill count = unique Sales Invoices only)
+- Article type classification: GJW (Gold Jewellery), GCGB (Coins/Bars), DJW (Diamond), UDJW (Uncut), PRJW (Precious)
+- Incentive eligibility: GJW/DJW/UDJW/PRJW = YES, GCGB = NO
+- Purity breakdown: 14K, 18K, 22K, 24K with "All" filter option
+- Store totals view: sum all employees = total store sales per category
+- Summary cards: Total Store Sales, Incentive-Eligible Sales, Total Profit, Total Bills
+- Branch filter, Purity filter, View toggle (Salesperson / Store Totals)
+- Upload history tracking
+- Backend: `/api/excel-upload/parse`, `/api/excel-upload/save-parsed`, `/api/excel-upload/history`
+- Frontend: `/api/portal-assets/sales-analysis.js`
+
 ### Key Files
+- `/app/backend/routes/excel_upload.py` - Excel parsing, save, history
+- `/app/backend/static/js/sales-analysis.js` - Sales Analysis UI
 - `/app/backend/routes/sales_entries.py` - Sales entry CRUD + incentive calculation
 - `/app/backend/routes/erp_integration.py` - JewelStep ERP config + test connection
 - `/app/backend/routes/incentive_settings.py` - Incentive slab settings + calculation engine
