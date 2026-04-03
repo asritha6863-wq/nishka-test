@@ -1490,7 +1490,10 @@ async def generate_sop_from_pdf(
     """
     import pdfplumber
     import io
-    from openai import OpenAI
+    try:
+        from openai import OpenAI
+    except ImportError:
+        OpenAI = None
     
     # Validate file type
     if not file.filename.lower().endswith('.pdf'):
