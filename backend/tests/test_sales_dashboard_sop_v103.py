@@ -17,7 +17,7 @@ import time
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 if not BASE_URL:
-    BASE_URL = "https://employee-mgmt-portal-1.preview.emergentagent.com"
+    BASE_URL = "https://employee-dashboard-33.preview.emergentagent.com"
 
 
 class TestMonthlyTrends:
