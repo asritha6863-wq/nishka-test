@@ -91,3 +91,7 @@ frontend/.metro-cache/
 
 # Emergent internal files (platform tracking, not app code)
 TEST_CREDENTIALS.md
+-e 
+# Environment files
+*.env
+*.env.*
