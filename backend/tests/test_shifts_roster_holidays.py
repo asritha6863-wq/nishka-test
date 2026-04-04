@@ -7,7 +7,7 @@ import requests
 import os
 from datetime import datetime
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://employee-hub-302.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://jewel-hr-mgmt.preview.emergentagent.com')
 
 @pytest.fixture(scope="module")
 def api_client():

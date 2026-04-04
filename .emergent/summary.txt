@@ -3,149 +3,12 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include ERP Sales Analysis, AI SOP Generator, role-based dashboards, a Daily HR Notification Scheduler, dynamic mobile tab visibility, and a newly added robust Employee Excel Import & Data Migration tool supporting both  and legacy  formats.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include ERP Sales Analysis, AI SOP Generator, role-based dashboards, a Daily HR Notification Scheduler, dynamic mobile tab visibility, and an Employee Excel Import & Data Migration tool.
 
 **Last working item**: 
-    - Last item agent was working: Fixing Render deployment crashes and dependency resolution errors (). The previous aiohappyeyeballs==2.6.1
-aiohttp==3.13.3
-aiosignal==1.4.0
-annotated-types==0.7.0
-anyio==4.12.1
-attrs==25.4.0
-bcrypt==4.1.3
-black==26.1.0
-boto3==1.42.42
-botocore==1.42.42
-certifi==2026.1.4
-cffi==2.0.0
-charset-normalizer==3.4.4
-click==8.3.1
-cryptography==46.0.4
-distro==1.9.0
-dnspython==2.8.0
-ecdsa==0.19.1
-email-validator==2.3.0
-emergentintegrations==0.1.1
-et_xmlfile==2.0.0
-fastapi==0.110.0
-fastuuid==0.14.0
-filelock==3.20.3
-flake8==7.3.0
-frozenlist==1.8.0
-fsspec==2026.1.0
-google-ai-generativelanguage==0.6.15
-google-api-core==2.29.0
-google-api-python-client==2.189.0
-google-auth==2.49.0.dev0
-google-auth-httplib2==0.3.0
-google-genai==1.62.0
-google-generativeai==0.8.6
-googleapis-common-protos==1.72.0
-grpcio==1.76.0
-grpcio-status==1.71.2
-h11==0.16.0
-hf-xet==1.2.0
-html5lib==1.1
-httpcore==1.0.9
-httplib2==0.31.2
-httptools==0.7.1
-httpx==0.28.1
-huggingface_hub==1.4.0
-idna==3.11
-importlib_metadata==8.7.1
-iniconfig==2.3.0
-isort==7.0.0
-Jinja2==3.1.6
-jiter==0.13.0
-jmespath==1.1.0
-jq==1.11.0
-jsonschema==4.26.0
-jsonschema-specifications==2025.9.1
-librt==0.7.8
-litellm==1.80.0
-lxml==6.0.2
-markdown-it-py==4.0.0
-MarkupSafe==3.0.3
-mccabe==0.7.0
-mdurl==0.1.2
-motor==3.3.2
-msoffcrypto-tool==6.0.0
-multidict==6.7.1
-mypy==1.19.1
-mypy_extensions==1.1.0
-numpy==2.4.2
-oauthlib==3.3.1
-olefile==0.47
-openai==1.99.9
-openpyxl==3.1.5
-packaging==26.0
-pandas==3.0.0
-passlib==1.7.4
-pathspec==1.0.4
-pdfminer.six==20221105
-pdfplumber==0.10.3
-pillow==12.1.0
-platformdirs==4.5.1
-pluggy==1.6.0
-propcache==0.4.1
-proto-plus==1.27.1
-protobuf==5.29.6
-pyasn1==0.6.2
-pyasn1_modules==0.4.2
-pycodestyle==2.14.0
-pycparser==3.0
-pydantic==2.12.5
-pydantic_core==2.41.5
-pyflakes==3.4.0
-Pygments==2.19.2
-PyJWT==2.11.0
-pymongo==4.5.0
-pyparsing==3.3.2
-PyPDF2==3.0.1
-pypdfium2==5.6.0
-pytest==9.0.2
-python-dateutil==2.9.0.post0
-python-dotenv==1.0.1
-python-jose==3.5.0
-python-multipart==0.0.22
-pytokens==0.4.1
-PyYAML==6.0.3
-referencing==0.37.0
-regex==2026.1.15
-reportlab==4.4.10
-requests==2.32.5
-requests-oauthlib==2.0.0
-rich==14.3.2
-rpds-py==0.30.0
-rsa==4.9.1
-s3transfer==0.16.0
-s5cmd==0.2.0
-shellingham==1.5.4
-six==1.17.0
-sniffio==1.3.1
-starlette==0.36.3
-stripe==14.3.0
-tenacity==9.1.2
-tiktoken==0.12.0
-tokenizers==0.22.2
-tqdm==4.67.3
-typer==0.21.1
-typer-slim==0.21.1
-typing-inspection==0.4.2
-typing_extensions==4.15.0
-tzdata==2025.3
-uritemplate==4.2.0
-urllib3==2.6.3
-uvicorn==0.25.0
-uvloop==0.22.1
-watchfiles==1.1.1
-webencodings==0.5.1
-websockets==15.0.1
-xlrd==2.0.2
-yarl==1.22.0
-zipp==3.23.0 command pinned incompatible transitive dependencies and lacked the private index for . The agent created a clean  with only direct dependencies to ensure Render deploys successfully.
-    - Status: USER VERIFICATION PENDING (User needs to trigger Save to Github to test the Render deployment)
-    - Agent Testing Done: Y (Testing agent validated actual application features prior to the deployment issues)
+    - Last item agent was working: Fixing a role vs. designation mismatch bug in the mobile app where an employee's designation (e.g., CHAIRMAN SECRETARY) was overriding their actual role (e.g., COO) in the UI badges and lists. Updated the  to properly fetch and store  and  flags upon reload.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y (Used screenshot tool and backend bash scripts to verify UI and API data)
     - Which testing method agent to use? NA 
     - User Testing Done: N
 
@@ -164,13 +27,12 @@ None.
   - ⚪ P4: Consolidate Product Categories into Masters.
 
 **Completed work in this session**
-- Fixed  crash in Employee Management by updating backend  to handle explicit nulls and adding defensive frontend rendering in  and  (DONE).
-- Built bulk Employee Excel Import endpoint () and auto-increment ID generation (DONE).
-- Added Active/Inactive visual filter tabs on the Employee Management page (DONE).
-- Fixed employee list sorting to display in ascending order by  (DONE).
-- Built a one-click Data Migration tool in the Admin Portal to clear old DB records and mass-upload fresh active/resigned Excel data (DONE).
-- Fixed File is not a zip file upload error by introducing  and  to parse legacy  files when  fails (DONE).
-- Resolved Render deployment crashes by providing a clean, hand-crafted  with direct dependencies and the proper  for  (DONE).
+- Fixed HR Hub Dashboard to count and display only active users instead of all (active + inactive) users (DONE).
+- Fixed the missing Branches tab in the HR Hub for users with proper RBAC permissions by adding it to the  and adding the corresponding frontend component (DONE).
+- Resolved Admin Portal login issue where users with  but lacking specific administrative roles (like employee ID 110) were denied access. The logic now checks if the user's  is allowed OR if  is true (DONE).
+- Updated the Admin Portal dashboard to correctly count only active users (DONE).
+- Fixed role mismatch bug in the mobile app frontend where  was overriding  in the UI badges (DONE).
+- Updated  to fetch and store  and  alongside the role on app reload (DONE).
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -249,9 +111,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[13:09:56]   Run a command with --help for more info 💡
-[13:09:56]     $ expo start --help
-[13:09:56] and  using supervisor.
+[13:52:15]   Run a command with --help for more info 💡
+[13:52:15]     $ expo start --help
+[13:52:15] and  using supervisor.
 
 **Code Architecture**
 
@@ -259,191 +121,54 @@ None.
 **Key Technical Concepts**
 - FastAPI & Modular JS: Backend serves APIs and static HTML/JS for the admin portal.
 - React Native Expo (CI Mode): Mobile frontend running in CI mode. Changes require running === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync ---.
-- Pandas & Openpyxl: Combined usage to gracefully parse multi-format Excel data ( and ) uploaded by users.
+--- Exporting database for production sync --- to compile correctly.
 
 **key DB schema**
-  - : Stores all employees. Now strictly utilizes  (boolean) to differentiate active employees from resigned/disabled employees.
+  - : Stores all employees. Uses  (boolean) to differentiate active employees from resigned/disabled employees. Admin portal access relies on  (boolean) in conjunction with .
 
 **changes in tech stack**
-- Added  and  to the Python environment to support parsing older  files.
+- None in this session.
 
 **All files of reference** 
--  (New file for data migration and excel imports)
--  (Fixed null data crashes and enforced sorting)
--  (Added Excel import modal and Active/Inactive filters)
--  (Fixed null data crashes)
--  (Added Data Migration sidebar tab and container logic)
--  (CRITICAL: Hand-crafted to prevent Render build failures)
+-  (Fixed Branches tab and active user filtering)
+-  (Fixed HR dashboard to count only active users)
+-  (Added  filter to endpoints where necessary)
+-  (Fixed login logic to respect , updated active user counts)
+-  (Updated login endpoint)
+- , ,  (Fixed role vs designation UI display)
+-  (Updated to properly store designation and is_admin)
 
 **Areas that need refactoring**: 
 -  is extremely large (>3000 lines). It handles too many different masters and should be split into smaller modules.
 
 **key api endpoints**
--  (Imports a single Excel file)
--  (Clears non-superadmin DB records and performs a clean mass-import)
--  (Calculates the next available auto-incrementing ID)
--  (Modified to sort by  ascending)
+-  (Modified to filter by active users)
+-  (Admin portal login relies on this)
+-  (Modified to return only active users when requested)
 
 **Critical Info for New Agent** 
 - **Requirements.txt Warning:** DO NOT use  to manage dependencies. Render's deployment environment fails with a  conflict when transitive dependencies are strictly pinned. If you add a package, append it manually to .
 - **emergentintegrations:** The custom  package requires the  flag at the top of .
-- **Excel Formats:** Users often upload  files renamed as . The backend now uses a resilient  helper in  that tries  first, then falls back to . Maintain this pattern for future Excel integrations.
+- **Expo Builds:** Always execute === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- followed by nginx-code-proxy: stopped
+mongodb: stopped
+backend: started
+expo: started
+mongodb: started
+nginx-code-proxy: started
+code-server: started to properly propagate frontend React Native changes.
 
 **documents and test reports created in this job** 
-  -  (Dashboard and Employee Management null crash fixes)
-  -  (Employee Excel Import tests)
+None created in this specific iteration (the agent effectively utilized bash and screenshots for targeted testing).
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: why there is error (Uploaded image showing File is not a zip file during  upload).
-- Agent: Explained  doesn't support , added / as a fallback parser.
-- User: again (Uploaded image showing Render deployment crash).
-- Agent: Realized  was missing from . Appended it.
-- User: how many times (Uploaded image showing Render deployment crash regarding ).
-- Agent: Added  to  for the private package.
-- User: how many times same error (Uploaded 3 images showing  dependency conflicts on Render).
-- Agent: Diagnosed that aiohappyeyeballs==2.6.1
-aiohttp==3.13.3
-aiosignal==1.4.0
-annotated-types==0.7.0
-anyio==4.12.1
-attrs==25.4.0
-bcrypt==4.1.3
-black==26.1.0
-boto3==1.42.42
-botocore==1.42.42
-certifi==2026.1.4
-cffi==2.0.0
-charset-normalizer==3.4.4
-click==8.3.1
-cryptography==46.0.4
-distro==1.9.0
-dnspython==2.8.0
-ecdsa==0.19.1
-email-validator==2.3.0
-emergentintegrations==0.1.1
-et_xmlfile==2.0.0
-fastapi==0.110.0
-fastuuid==0.14.0
-filelock==3.20.3
-flake8==7.3.0
-frozenlist==1.8.0
-fsspec==2026.1.0
-google-ai-generativelanguage==0.6.15
-google-api-core==2.29.0
-google-api-python-client==2.189.0
-google-auth==2.49.0.dev0
-google-auth-httplib2==0.3.0
-google-genai==1.62.0
-google-generativeai==0.8.6
-googleapis-common-protos==1.72.0
-grpcio==1.76.0
-grpcio-status==1.71.2
-h11==0.16.0
-hf-xet==1.2.0
-html5lib==1.1
-httpcore==1.0.9
-httplib2==0.31.2
-httptools==0.7.1
-httpx==0.28.1
-huggingface_hub==1.4.0
-idna==3.11
-importlib_metadata==8.7.1
-iniconfig==2.3.0
-isort==7.0.0
-Jinja2==3.1.6
-jiter==0.13.0
-jmespath==1.1.0
-jq==1.11.0
-jsonschema==4.26.0
-jsonschema-specifications==2025.9.1
-librt==0.7.8
-litellm==1.80.0
-lxml==6.0.2
-markdown-it-py==4.0.0
-MarkupSafe==3.0.3
-mccabe==0.7.0
-mdurl==0.1.2
-motor==3.3.2
-msoffcrypto-tool==6.0.0
-multidict==6.7.1
-mypy==1.19.1
-mypy_extensions==1.1.0
-numpy==2.4.2
-oauthlib==3.3.1
-olefile==0.47
-openai==1.99.9
-openpyxl==3.1.5
-packaging==26.0
-pandas==3.0.0
-passlib==1.7.4
-pathspec==1.0.4
-pdfminer.six==20221105
-pdfplumber==0.10.3
-pillow==12.1.0
-platformdirs==4.5.1
-pluggy==1.6.0
-propcache==0.4.1
-proto-plus==1.27.1
-protobuf==5.29.6
-pyasn1==0.6.2
-pyasn1_modules==0.4.2
-pycodestyle==2.14.0
-pycparser==3.0
-pydantic==2.12.5
-pydantic_core==2.41.5
-pyflakes==3.4.0
-Pygments==2.19.2
-PyJWT==2.11.0
-pymongo==4.5.0
-pyparsing==3.3.2
-PyPDF2==3.0.1
-pypdfium2==5.6.0
-pytest==9.0.2
-python-dateutil==2.9.0.post0
-python-dotenv==1.0.1
-python-jose==3.5.0
-python-multipart==0.0.22
-pytokens==0.4.1
-PyYAML==6.0.3
-referencing==0.37.0
-regex==2026.1.15
-reportlab==4.4.10
-requests==2.32.5
-requests-oauthlib==2.0.0
-rich==14.3.2
-rpds-py==0.30.0
-rsa==4.9.1
-s3transfer==0.16.0
-s5cmd==0.2.0
-shellingham==1.5.4
-six==1.17.0
-sniffio==1.3.1
-starlette==0.36.3
-stripe==14.3.0
-tenacity==9.1.2
-tiktoken==0.12.0
-tokenizers==0.22.2
-tqdm==4.67.3
-typer==0.21.1
-typer-slim==0.21.1
-typing-inspection==0.4.2
-typing_extensions==4.15.0
-tzdata==2025.3
-uritemplate==4.2.0
-urllib3==2.6.3
-uvicorn==0.25.0
-uvloop==0.22.1
-watchfiles==1.1.1
-webencodings==0.5.1
-websockets==15.0.1
-xlrd==2.0.2
-yarl==1.22.0
-zipp==3.23.0 pinned incompatible transitive dependencies. Re-wrote  entirely to only include direct, unpinned dependencies. Asked user to trigger Save to Github to complete deployment.
-- *(Pending)*: Awaiting user confirmation that the deployment succeeded on Render before moving on to WhatsApp integration.
+- User: why 165 , cannot see branches , eventhogh i have enabled , in front end show only active users , whose is currently active employees , see overview roles , atendance and depts is showing in 165, i want to know the reason , how should i correct it (Agent fixed HR Hub bugs, missing tabs, and active user filters)
+- User: How to add users in the backend? Because only super admin and 007 are working. How to add users on this platform? Even though I have enabled 165 and 110 as super admin, still they are not able to access the backend. Why is it so? (Agent identified the admin portal login check was ignoring  and only validating roles. Fixed logic in .)
+- User: For employee 165, I gave the role as COO, but in the front end it is showing as chairman. Why is it so? Why is there a major mismatch bug in this? (Agent fixed the frontend where  was visually overriding  in the UI elements, and updated )
+- *(Pending)*: Agent is awaiting user confirmation regarding the UI fixes for role/designation display.
 
 **Project Health Check:**
-- Broken: None. (Awaiting Render deployment confirmation).
+- Broken: None. 
 - Mocked: Live SMS and WhatsApp sending logic is currently mocked.
 
 **3rd Party Integrations** 
@@ -452,15 +177,17 @@ zipp==3.23.0 pinned incompatible transitive dependencies. Re-wrote  entirely to 
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires  when actual implementation begins).
 
 **Testing status**
-  - Testing agent used after significant changes: YES (, )
+  - Testing agent used after significant changes: NO (Agent performed manual targeted tests using screenshots and curl)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: Yes
+  - Test files created: None
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager:  /  
 - Employee:  / 
+- COO:  /  
+- Portal Admin Access test user:  / 
 
 **What agent forgot to execute**
-- Nothing was overlooked. The agent sequentially solved the reported null bugs, successfully built the requested data migration and import features, and methodically diagnosed and patched multiple Render deployment dependency conflicts. Testing was successful for all application features.</analysis>
+- Nothing was overlooked. The agent sequentially solved all 3 bugs reported by the user regarding HR Hub tab visibility, admin portal login logic, and role mismatch in the mobile UI.</analysis>
