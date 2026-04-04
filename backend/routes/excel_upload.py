@@ -608,9 +608,8 @@ async def get_monthly_trends(
 async def get_upload_history(limit: int = 10):
     """Get recent Excel upload history."""
     uploads = []
-    async for doc in db[UPLOAD_HISTORY].find(
-        {}, {"_id": 0}
-    ).sort("created_at", -1).limit(limit):
+    async for doc in db[UPLOAD_HISTORY].find({}).sort("created_at", -1).limit(limit):
+        doc["id"] = str(doc.pop("_id"))
         uploads.append(doc)
     return {"uploads": uploads}
 
@@ -630,13 +629,27 @@ async def delete_upload(upload_id: str, confirm: str = Query(...)):
     """Delete a specific upload and its associated sales records."""
     if confirm != "YES":
         raise HTTPException(status_code=400, detail="Pass confirm=YES to delete")
-    upload = await db[UPLOAD_HISTORY].find_one({"upload_id": upload_id}, {"_id": 0})
+
+    # Try multiple lookup strategies for robustness
+    upload = await db[UPLOAD_HISTORY].find_one({"upload_id": upload_id})
+    if not upload:
+        # Fallback: try by MongoDB _id string
+        from bson import ObjectId
+        try:
+            upload = await db[UPLOAD_HISTORY].find_one({"_id": ObjectId(upload_id)})
+        except Exception:
+            pass
+
     if not upload:
         raise HTTPException(status_code=404, detail="Upload not found")
-    # Delete associated sales records
-    deleted_sales = await db[SALES_COLLECTION].delete_many({"upload_id": upload_id})
+
+    # Use the upload_id from the found record (may differ from path param if found by _id)
+    actual_upload_id = upload.get("upload_id", upload_id)
+
+    # Delete associated sales records (field is upload_batch_id in sales_invoices)
+    deleted_sales = await db[SALES_COLLECTION].delete_many({"upload_batch_id": actual_upload_id})
     # Delete the upload history record
-    await db[UPLOAD_HISTORY].delete_one({"upload_id": upload_id})
+    await db[UPLOAD_HISTORY].delete_one({"_id": upload["_id"]})
     return {
         "deleted_sales_records": deleted_sales.deleted_count,
         "file_name": upload.get("file_name", ""),

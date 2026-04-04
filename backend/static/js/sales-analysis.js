@@ -541,7 +541,8 @@ async function loadSalesUploadHistory() {
       const dateRange = u.date_range ? `${u.date_range.from || '?'} to ${u.date_range.to || '?'}` : '-';
       const branches = (u.branches || []).join(', ') || '-';
       const date = u.created_at ? new Date(u.created_at).toLocaleString() : '';
-      const uploadId = u.upload_id || '';
+      const uploadId = u.upload_id || u.id || '';
+      const safeFileName = (u.file_name || '').replace(/'/g, "\\'");
       html += `<tr>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0">${u.file_name}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">${typeLabel}</td>`;
@@ -552,7 +553,7 @@ async function loadSalesUploadHistory() {
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${date}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">`;
       if (uploadId) {
-        html += `<button onclick="deleteUpload('${uploadId}','${u.file_name}')" style="background:#C04365;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="delete-upload-${uploadId}">Delete</button>`;
+        html += `<button onclick="deleteUpload('${uploadId}','${safeFileName}')" style="background:#C04365;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="delete-upload-${uploadId}">Delete</button>`;
       }
       html += `</td>`;
       html += '</tr>';

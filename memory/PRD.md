@@ -115,6 +115,15 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Auth: `/api/auth/*`
 - Payroll: `/api/payroll/*`
 
+### Recent Fixes (Apr 4, 2026 - Session 2)
+
+**BUG FIX: Sales Analysis Delete "Upload not found" (Apr 4, 2026)**
+- Root cause 1: Delete endpoint only looked up uploads by `upload_id` field — fails if production DB records were created by older code or have mismatched IDs
+- Fix: Added fallback lookup by MongoDB `_id` (ObjectId). History endpoint now returns `_id` as string `id` field for reliable identification
+- Root cause 2: Delete used `{"upload_id": ...}` to find sales records, but sales records use `upload_batch_id` — associated sales data was never actually deleted
+- Fix: Changed to `{"upload_batch_id": actual_upload_id}` for correct sales record cleanup
+- Files: `backend/routes/excel_upload.py`, `backend/static/js/sales-analysis.js`
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
