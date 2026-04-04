@@ -131,6 +131,8 @@ export const authAPI = {
 // User API
 export const userAPI = {
   createUser: (userData: any) => api.post('/users', userData),
+  createEmployeeFull: (data: any) => api.post('/employees/full', data),
+  getNextEmployeeId: () => api.get('/employees/next-id'),
   getAllUsers: (role?: string, branch_id?: string, department?: string) => {
     let url = '/users';
     const params = new URLSearchParams();

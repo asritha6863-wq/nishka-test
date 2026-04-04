@@ -44,6 +44,23 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 4. Alternate Phone missing country code + digit validation — Added country code dropdown and digit count hint to both Create and Edit forms
 5. Emergency Contact validation — Already had letter-only name validation and phone country code (confirmed working)
 
+**FIX: 5 Employee Management Bugs (Apr 4, 2026)**
+1. Role dropdown showing "--" in edit form — Fixed case-insensitive comparison for role selection
+2. COO badge color inconsistency — Fixed lowercase lookup in `roleColors` map
+3. Default tab was "All" instead of "Active" — Changed default to Active tab with auto-filter on load
+4. Alternate Phone missing country code + digit validation — Added country code dropdown and digit count hint to both Create and Edit forms
+5. Emergency Contact validation — Confirmed already working (letters-only name, phone with country code)
+
+**FIX: Render Deployment Build Failure (Apr 4, 2026)**
+- Root cause: Stale Python `requirements.txt` in `frontend/` directory + missing Node version specification + corrupted `.gitignore` with 170+ duplicate lines
+- Fix: Removed `frontend/requirements.txt` from git, created `.node-version` (20.20.1), added `build` script and `engines` field to `package.json`, cleaned `.gitignore`, removed test files/metro cache from git tracking
+- Result: Render `nishka-frontend` Static Site deploys successfully
+
+**FIX: Mobile "Add New Employee" Form (Apr 4, 2026)**
+- Verified that `create-employee.tsx` already has comprehensive 8-tab form (Personal, Address, Documents, Employment, Salary, Bank, Emergency, Other) matching the admin portal
+- Features: auto-generated employee ID, DOB/random password, country code phone validation, document uploads, gross salary calculator, approval chain auto-fill from branch
+- User's deployed Render version was showing old code due to previous deploy failures (now fixed)
+
 **BUG FIX: Role vs Designation Display in Mobile App (Apr 4, 2026)**
 - Fixed mobile app where `designation` was overriding `role` in UI badges
 - Updated `authStore.ts` to store `designation` and `is_admin` on reload
