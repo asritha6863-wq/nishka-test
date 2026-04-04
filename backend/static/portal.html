@@ -332,6 +332,7 @@ function renderSidebar() {
     html += '<div class="nav-item" onclick="navigate(\'notification-report\')">Notification Report</div>';
     html += '<div class="nav-item" onclick="navigate(\'profile-approvals\')">Profile Approvals</div>';
     html += '<div class="nav-item" onclick="navigate(\'db-backup\')">Database Backup</div>';
+    html += '<div class="nav-item" onclick="navigate(\'data-migration\')" style="font-weight:600;color:#DC2626">Data Migration</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
 }
@@ -499,7 +500,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-calculator':'Incentive Calculator','sales-analysis':'Sales Analysis','sales-dashboard':'Sales Dashboard','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-calculator':'Incentive Calculator','sales-analysis':'Sales Analysis','sales-dashboard':'Sales Dashboard','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration'};
   return titles[page] || page;
 }
 
@@ -562,6 +563,7 @@ async function renderPage(page) {
     case 'notification-center': await renderNotificationCenter(c); break;
     case 'hr-scheduler': await renderHrScheduler(c); break;
     case 'performance-reports': await renderPerformanceReports(c); break;
+    case 'data-migration': renderDataMigration(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
   }
 }
@@ -863,6 +865,133 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/notification-center.js"></script>
 <script src="/api/portal-assets/hr-scheduler.js"></script>
 <script src="/api/portal-assets/performance-reports.js"></script>
+
+<script>
+// === DATA MIGRATION PAGE ===
+function renderDataMigration(c) {
+  c.innerHTML = `
+    <div class="card" style="max-width:800px">
+      <h3 style="margin:0 0 8px;color:#1F1F1F">Employee Data Migration</h3>
+      <p style="color:#666;font-size:13px;margin:0 0 24px">One-click tool to clear old employee data and import fresh Active + Resigned lists from Excel. Superadmin account is always preserved.</p>
+
+      <div style="background:#FEF3C7;border:1px solid #F59E0B;border-radius:8px;padding:14px;margin-bottom:24px;font-size:13px;color:#92400E">
+        <strong>WARNING:</strong> This will DELETE all existing employee records (except superadmin) and re-create them from the uploaded Excel files. Existing sales data, forms, and other records linked by employee_id will remain — only the users collection is reset.
+      </div>
+
+      <div style="margin-bottom:20px">
+        <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Step 1: Active Employee List (.xlsx) <span style="color:#DC2626">*</span></label>
+        <input type="file" id="migrate-active-file" accept=".xlsx,.xls" style="width:100%;padding:10px;border:2px dashed #10B981;border-radius:8px;cursor:pointer" />
+        <small style="color:#666;font-size:11px">Upload your active employee profile list. These will be imported as Active status.</small>
+      </div>
+
+      <div style="margin-bottom:20px">
+        <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Step 2: Resigned Employee List (.xlsx) <span style="color:#999">(optional)</span></label>
+        <input type="file" id="migrate-resigned-file" accept=".xlsx,.xls" style="width:100%;padding:10px;border:2px dashed #EF4444;border-radius:8px;cursor:pointer" />
+        <small style="color:#666;font-size:11px">Upload resigned/inactive employee list. These will be imported as Inactive/Disabled status.</small>
+      </div>
+
+      <div style="margin-bottom:20px">
+        <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Default Password for New Employees</label>
+        <input type="text" id="migrate-password" value="1" style="width:200px;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px" />
+      </div>
+
+      <div style="margin-bottom:20px">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" id="migrate-clear" checked style="width:18px;height:18px;accent-color:#DC2626" />
+          <span style="font-size:14px;color:#333">Clear existing employees before import (recommended)</span>
+        </label>
+      </div>
+
+      <div id="migrate-progress" style="display:none;margin-bottom:20px">
+        <div style="background:#F3F4F6;border-radius:8px;padding:20px;text-align:center">
+          <div id="migrate-status-text" style="font-size:14px;color:#666;margin-bottom:10px">Starting migration...</div>
+          <div style="background:#E5E7EB;height:10px;border-radius:5px;overflow:hidden">
+            <div id="migrate-bar" style="background:#C04365;height:100%;width:0%;transition:width 0.5s ease;border-radius:5px"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="migrate-result" style="display:none;margin-bottom:20px"></div>
+
+      <div style="display:flex;gap:12px">
+        <button class="btn" onclick="executeMigration()" id="migrate-btn" style="background:#DC2626;color:#fff;padding:12px 32px;font-size:14px;font-weight:600;border-radius:8px">Run Migration</button>
+      </div>
+    </div>
+  `;
+}
+
+async function executeMigration() {
+  const activeFile = document.getElementById('migrate-active-file').files[0];
+  if (!activeFile) { alert('Please select the Active Employee List file'); return; }
+
+  const resignedFile = document.getElementById('migrate-resigned-file').files[0];
+  const password = document.getElementById('migrate-password').value || '1';
+  const clearExisting = document.getElementById('migrate-clear').checked;
+  const btn = document.getElementById('migrate-btn');
+  const progress = document.getElementById('migrate-progress');
+  const result = document.getElementById('migrate-result');
+  const bar = document.getElementById('migrate-bar');
+  const statusText = document.getElementById('migrate-status-text');
+
+  btn.disabled = true;
+  btn.textContent = 'Migrating...';
+  progress.style.display = 'block';
+  result.style.display = 'none';
+  bar.style.width = '10%';
+  statusText.textContent = 'Uploading files and processing...';
+
+  try {
+    const formData = new FormData();
+    formData.append('active_file', activeFile);
+    if (resignedFile) formData.append('resigned_file', resignedFile);
+
+    bar.style.width = '30%';
+    statusText.textContent = 'Clearing old data and importing...';
+
+    const url = API + '/employees/migrate?default_password=' + encodeURIComponent(password) + '&clear_existing=' + clearExisting;
+    const res = await fetch(url, { method: 'POST', body: formData });
+    bar.style.width = '80%';
+    statusText.textContent = 'Processing results...';
+
+    const data = await res.json();
+    bar.style.width = '100%';
+    statusText.textContent = 'Complete!';
+
+    if (data.success !== false) {
+      let stepsHtml = '';
+      (data.steps || []).forEach(step => {
+        const icon = step.status === 'done' ? '<span style="color:#10B981;font-weight:700">DONE</span>' : '<span style="color:#EF4444;font-weight:700">ERROR</span>';
+        let detail = '';
+        if (step.deleted !== undefined) detail = 'Deleted ' + step.deleted + ' old records';
+        if (step.created !== undefined) detail = step.created + ' created, ' + step.updated + ' updated, ' + step.skipped + ' skipped';
+        if (step.detail) detail = step.detail;
+        const errHtml = step.errors && step.errors.length > 0 ? '<div style="color:#DC2626;font-size:11px;margin-top:4px">' + step.errors.join(', ') + '</div>' : '';
+        stepsHtml += '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #F3F4F6"><div><strong>' + step.step + '</strong><div style="font-size:12px;color:#666">' + detail + '</div>' + errHtml + '</div>' + icon + '</div>';
+      });
+
+      const fc = data.final_count || {};
+      result.innerHTML = '<div style="background:#ECFDF5;border:1px solid #10B981;border-radius:8px;padding:20px">' +
+        '<div style="font-weight:700;color:#059669;font-size:16px;margin-bottom:12px">Migration Complete!</div>' +
+        stepsHtml +
+        '<div style="margin-top:16px;padding:12px;background:#fff;border-radius:6px;display:flex;gap:24px">' +
+        '<div><div style="font-size:24px;font-weight:700;color:#C04365">' + (fc.total || 0) + '</div><div style="font-size:11px;color:#666">Total</div></div>' +
+        '<div><div style="font-size:24px;font-weight:700;color:#10B981">' + (fc.active || 0) + '</div><div style="font-size:11px;color:#666">Active</div></div>' +
+        '<div><div style="font-size:24px;font-weight:700;color:#EF4444">' + (fc.inactive || 0) + '</div><div style="font-size:11px;color:#666">Inactive</div></div>' +
+        '</div></div>';
+      result.style.display = 'block';
+    } else {
+      result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:16px;color:#DC2626"><strong>Error:</strong> ' + (data.detail || JSON.stringify(data)) + '</div>';
+      result.style.display = 'block';
+    }
+  } catch (e) {
+    result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:16px;color:#DC2626"><strong>Error:</strong> ' + e.message + '</div>';
+    result.style.display = 'block';
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Run Migration';
+}
+</script>
 
 </body>
 </html>

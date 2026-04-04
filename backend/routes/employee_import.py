@@ -398,3 +398,120 @@ async def import_employees_from_url(body: dict):
         "errors": errors[:20],
         "total_processed": created + updated + skipped,
     }
+
+
+@router.post("/employees/migrate")
+async def migrate_employees(
+    active_file: UploadFile = File(..., alias="active_file"),
+    resigned_file: UploadFile = File(None, alias="resigned_file"),
+    default_password: str = Query("1", description="Default password for new employees"),
+    clear_existing: bool = Query(True, description="Clear all existing employees before import"),
+):
+    """
+    One-click data migration: clears old employees, imports active + resigned lists.
+    Keeps superadmin account intact.
+    """
+    results = {"steps": [], "success": True}
+
+    # Step 1: Clear existing employees (except superadmin)
+    if clear_existing:
+        delete_result = await db.users.delete_many({"employee_id": {"$ne": "superadmin"}})
+        results["steps"].append({
+            "step": "Clear old data",
+            "deleted": delete_result.deleted_count,
+            "status": "done"
+        })
+
+    # Step 2: Import Active employees
+    if active_file and active_file.filename:
+        contents = await active_file.read()
+        wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+        header_row = find_header_row(ws)
+        if not header_row:
+            results["steps"].append({"step": "Import Active", "status": "error", "detail": "No header row found"})
+        else:
+            headers = [cell.value for cell in ws[header_row]]
+            created, updated, skipped, errors = 0, 0, 0, []
+            for row_idx in range(header_row + 1, ws.max_row + 1):
+                row_values = [cell.value for cell in ws[row_idx]]
+                if all(v is None for v in row_values):
+                    continue
+                try:
+                    employee = parse_excel_row(headers, row_values, is_resigned=False)
+                    if not employee:
+                        skipped += 1
+                        continue
+                    emp_id = employee["employee_id"]
+                    existing = await db.users.find_one({"employee_id": emp_id})
+                    if existing:
+                        employee.pop("role", None)
+                        employee["updated_at"] = datetime.utcnow().isoformat()
+                        await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
+                        updated += 1
+                    else:
+                        employee["password"] = hash_password(default_password)
+                        employee["created_at"] = datetime.utcnow().isoformat()
+                        employee["updated_at"] = datetime.utcnow().isoformat()
+                        await db.users.insert_one(employee)
+                        employee.pop("_id", None)
+                        created += 1
+                except Exception as e:
+                    errors.append(str(e))
+            results["steps"].append({
+                "step": "Import Active Employees",
+                "created": created, "updated": updated, "skipped": skipped,
+                "errors": errors[:10], "status": "done"
+            })
+
+    # Step 3: Import Resigned employees (as inactive)
+    if resigned_file and resigned_file.filename:
+        contents = await resigned_file.read()
+        wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+        header_row = find_header_row(ws)
+        if not header_row:
+            results["steps"].append({"step": "Import Resigned", "status": "error", "detail": "No header row found"})
+        else:
+            headers = [cell.value for cell in ws[header_row]]
+            created, updated, skipped, errors = 0, 0, 0, []
+            for row_idx in range(header_row + 1, ws.max_row + 1):
+                row_values = [cell.value for cell in ws[row_idx]]
+                if all(v is None for v in row_values):
+                    continue
+                try:
+                    employee = parse_excel_row(headers, row_values, is_resigned=True)
+                    if not employee:
+                        skipped += 1
+                        continue
+                    emp_id = employee["employee_id"]
+                    existing = await db.users.find_one({"employee_id": emp_id})
+                    if existing:
+                        employee.pop("role", None)
+                        employee["updated_at"] = datetime.utcnow().isoformat()
+                        employee["is_active"] = False
+                        employee["status"] = "inactive"
+                        await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
+                        updated += 1
+                    else:
+                        employee["password"] = hash_password(default_password)
+                        employee["created_at"] = datetime.utcnow().isoformat()
+                        employee["updated_at"] = datetime.utcnow().isoformat()
+                        await db.users.insert_one(employee)
+                        employee.pop("_id", None)
+                        created += 1
+                except Exception as e:
+                    errors.append(str(e))
+            results["steps"].append({
+                "step": "Import Resigned Employees",
+                "created": created, "updated": updated, "skipped": skipped,
+                "errors": errors[:10], "status": "done"
+            })
+
+    # Final count
+    total = await db.users.count_documents({})
+    active = await db.users.count_documents({"is_active": {"$ne": False}})
+    inactive = await db.users.count_documents({"is_active": False})
+    results["final_count"] = {"total": total, "active": active, "inactive": inactive}
+
+    return results
