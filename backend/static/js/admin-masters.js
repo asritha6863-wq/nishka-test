@@ -88,11 +88,11 @@ async function renderAdminManagement(c) {
       const isSuperadmin = u.employee_id === 'superadmin';
       html += '<div style="background:#FFF5F7;border:1px solid #F0D4DB;border-radius:10px;padding:16px;width:280px;position:relative">';
       html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">';
-      html += '<div style="width:40px;height:40px;border-radius:50%;background:#C04365;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px">'+u.employee_id+'</div>';
-      html += '<div><div style="font-weight:600;font-size:14px">'+u.name+'</div>';
-      html += '<div style="font-size:11px;color:#666">'+u.designation+'</div></div></div>';
+      html += '<div style="width:40px;height:40px;border-radius:50%;background:#C04365;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px">'+(u.employee_id||'')+'</div>';
+      html += '<div><div style="font-weight:600;font-size:14px">'+(u.name||'Unknown')+'</div>';
+      html += '<div style="font-size:11px;color:#666">'+(u.designation||'')+'</div></div></div>';
       html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
-      html += '<span style="background:#C0436520;color:#C04365;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:600">'+u.role.toUpperCase()+'</span>';
+      html += '<span style="background:#C0436520;color:#C04365;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:600">'+(u.role||'employee').toUpperCase()+'</span>';
       html += '<span style="background:#C04365;color:#fff;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:600">ADMIN</span>';
       if(u.department) html += '<span style="background:#E5E7EB;color:#666;padding:2px 8px;border-radius:12px;font-size:10px">'+u.department+'</span>';
       html += '</div>';
@@ -1402,7 +1402,7 @@ async function renderTicketRouting(c) {
         s += '<div id="'+idPrefix+'-list" class="search-select-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:180px;overflow-y:auto;background:#fff;border:1px solid #ddd;border-radius:6px;z-index:50;margin-top:2px;box-shadow:0 4px 12px rgba(0,0,0,0.1)">';
         s += '<div class="ss-opt" data-value="" onclick="pickSearchSelect(\''+idPrefix+'\',\'\',\'-- Not Set --\')" style="padding:8px;cursor:pointer;font-size:12px;color:#999;border-bottom:1px solid #f0f0f0">-- Not Set --</div>';
         users.forEach(u => {
-          s += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+u.name.toLowerCase()+'" onclick="pickSearchSelect(\''+idPrefix+'\',\''+u.employee_id+'\',\''+u.employee_id+' - '+u.name.replace(/'/g,"\\'")+'\') " style="padding:8px;cursor:pointer;font-size:12px;border-bottom:1px solid #f0f0f0">'+u.employee_id+' - '+u.name+'</div>';
+          s += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+(u.name||'').toLowerCase()+'" onclick="pickSearchSelect(\''+idPrefix+'\',\''+u.employee_id+'\',\''+u.employee_id+' - '+(u.name||'Unknown').replace(/'/g,"\\'")+'\') " style="padding:8px;cursor:pointer;font-size:12px;border-bottom:1px solid #f0f0f0">'+u.employee_id+' - '+(u.name||'Unknown')+'</div>';
         });
         s += '</div></div>';
         return s;
@@ -1497,8 +1497,8 @@ async function renderUserPermControl(c) {
     html += '<div class="ss-opt" data-value="" onclick="pickPermUser(\'\',\'\')" style="padding:10px;cursor:pointer;font-size:13px;color:#999;border-bottom:1px solid #f0f0f0">-- Choose an employee --</div>';
     adminUsers.sort((a,b)=>a.employee_id.localeCompare(b.employee_id)).forEach(u => {
       const badge = u.is_admin ? ' [ADMIN]' : '';
-      const label = u.employee_id+' - '+u.name+' ('+u.role.toUpperCase()+')'+badge;
-      html += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+u.name.toLowerCase()+' '+u.role+'" onclick="pickPermUser(\''+u.employee_id+'\',\''+label.replace(/'/g,"\\'")+'\')" style="padding:10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f0f0">'+label+'</div>';
+      const label = u.employee_id+' - '+(u.name||'Unknown')+' ('+(u.role||'employee').toUpperCase()+')'+badge;
+      html += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+(u.name||'').toLowerCase()+' '+(u.role||'')+'" onclick="pickPermUser(\''+u.employee_id+'\',\''+label.replace(/'/g,"\\'")+'\')" style="padding:10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f0f0">'+label+'</div>';
     });
     html += '</div></div></div>';
 
@@ -1626,11 +1626,11 @@ async function renderPasswordManagement(c) {
       const statusColor = isLocked ? '#EF4444' : '#10B981';
       const statusText = isLocked ? 'Locked' : 'Active';
       
-      html += '<tr data-search="'+u.employee_id+' '+u.name+' '+(u.department||'')+'">';
-      html += '<td><strong>'+u.employee_id+'</strong></td>';
-      html += '<td>'+u.name+'</td>';
+      html += '<tr data-search="'+(u.employee_id||'')+' '+(u.name||'')+' '+(u.department||'')+'">';
+      html += '<td><strong>'+(u.employee_id||'')+'</strong></td>';
+      html += '<td>'+(u.name||'Unknown')+'</td>';
       html += '<td>'+(u.department||'-')+'</td>';
-      html += '<td><span style="background:#F8E8EC;color:#C04365;padding:2px 8px;border-radius:4px;font-size:11px">'+u.role.toUpperCase()+'</span></td>';
+      html += '<td><span style="background:#F8E8EC;color:#C04365;padding:2px 8px;border-radius:4px;font-size:11px">'+(u.role||'employee').toUpperCase()+'</span></td>';
       html += '<td style="font-family:monospace;font-weight:600">'+defaultPwd+'</td>';
       html += '<td><span style="background:'+statusColor+'20;color:'+statusColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+statusText+'</span></td>';
       html += '<td><button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:11px" onclick="resetEmployeePassword(\''+u.employee_id+'\',\''+u.name+'\')">Reset to Default</button></td>';

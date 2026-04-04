@@ -23,6 +23,13 @@ async function renderUsers(c) {
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
     users.forEach((u,i) => {
+      // Defensive null guards for all fields used in rendering
+      u.name = u.name || 'Unknown';
+      u.role = u.role || 'employee';
+      u.employee_id = u.employee_id || '';
+      u.designation = u.designation || '';
+      u.department = u.department || '';
+      u.branch_id = u.branch_id || '';
       const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
       const color = roleColors[u.role]||'#999';
       const isActive = u.is_active !== false;
@@ -66,6 +73,10 @@ async function viewEmployee(eid) {
   try {
     const res = await fetch(API+'/users/'+eid);
     const u = await res.json();
+    // Defensive null guards
+    u.name = u.name || 'Unknown';
+    u.role = u.role || 'employee';
+    u.employee_id = u.employee_id || eid;
     const branches = window._portalBranches || [];
     const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
     const isActive = u.is_active !== false;

@@ -1063,16 +1063,21 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
         query["department"] = department
     
     users = await db.users.find(query, {"_id": 0, "password": 0}).to_list(1000)
-    # Populate email from work_email (official) or personal_email if not set
+    # Populate email and ensure required fields have non-null defaults
     for u in users:
         if not u.get("email"):
             u["email"] = u.get("work_email") or u.get("personal_email") or None
-        # Ensure required fields have defaults to prevent frontend errors
-        u.setdefault("employee_id", "")
-        u.setdefault("name", "Unknown")
-        u.setdefault("role", "employee")
-        u.setdefault("is_admin", False)
-        u.setdefault("is_active", True)
+        # Use 'or' instead of setdefault to also handle explicit null values
+        u["employee_id"] = u.get("employee_id") or ""
+        u["name"] = u.get("name") or u.get("first_name") or "Unknown"
+        u["role"] = u.get("role") or "employee"
+        u["designation"] = u.get("designation") or ""
+        u["department"] = u.get("department") or ""
+        u["branch_id"] = u.get("branch_id") or ""
+        if u.get("is_admin") is None:
+            u["is_admin"] = False
+        if u.get("is_active") is None:
+            u["is_active"] = True
     return users
 
 @router.get("/users/team-assignments")
@@ -1107,6 +1112,10 @@ async def get_user(employee_id: str):
     # Populate email from work_email (official) or personal_email if not set
     if not user.get("email"):
         user["email"] = user.get("work_email") or user.get("personal_email") or None
+    # Ensure required fields are non-null
+    user["name"] = user.get("name") or user.get("first_name") or "Unknown"
+    user["role"] = user.get("role") or "employee"
+    user["employee_id"] = user.get("employee_id") or employee_id
     return user
 
 class BulkAssignRequest(BaseModel):
