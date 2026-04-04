@@ -37,6 +37,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Fix: Removed `frontend/requirements.txt` from git, created `.node-version` (20.20.1), added `"build": "expo export --platform web"` script and `engines` field to `package.json`, cleaned `.gitignore`, removed test files/metro cache/test reports from git tracking
 - Result: Render `nishka-frontend` Static Site now deploys successfully
 
+**FIX: 5 Employee Management Bugs (Apr 4, 2026)**
+1. Role dropdown showing "--" in edit form — Fixed case-insensitive comparison for role selection
+2. COO badge color inconsistency — Fixed lowercase lookup in `roleColors` map
+3. Default tab was "All" instead of "Active" — Changed default to Active tab with auto-filter on load
+4. Alternate Phone missing country code + digit validation — Added country code dropdown and digit count hint to both Create and Edit forms
+5. Emergency Contact validation — Already had letter-only name validation and phone country code (confirmed working)
+
 **BUG FIX: Role vs Designation Display in Mobile App (Apr 4, 2026)**
 - Fixed mobile app where `designation` was overriding `role` in UI badges
 - Updated `authStore.ts` to store `designation` and `is_admin` on reload

@@ -27,8 +27,8 @@ async function renderUsers(c) {
 
     // Status filter tabs
     html += '<div style="display:flex;gap:6px;margin-bottom:14px" id="status-filter-tabs">';
-    html += '<button class="btn status-filter-btn active-filter" data-filter="all" onclick="filterByStatus(\'all\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#C04365;color:#fff;border:none;cursor:pointer">All ('+users.length+')</button>';
-    html += '<button class="btn status-filter-btn" data-filter="active" onclick="filterByStatus(\'active\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">Active ('+activeCount+')</button>';
+    html += '<button class="btn status-filter-btn" data-filter="all" onclick="filterByStatus(\'all\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">All ('+users.length+')</button>';
+    html += '<button class="btn status-filter-btn active-filter" data-filter="active" onclick="filterByStatus(\'active\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#C04365;color:#fff;border:none;cursor:pointer">Active ('+activeCount+')</button>';
     html += '<button class="btn status-filter-btn" data-filter="inactive" onclick="filterByStatus(\'inactive\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">Resigned / Inactive ('+inactiveCount+')</button>';
     html += '</div>';
     
@@ -42,7 +42,7 @@ async function renderUsers(c) {
       u.department = u.department || '';
       u.branch_id = u.branch_id || '';
       const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
-      const color = roleColors[u.role]||'#999';
+      const color = roleColors[(u.role||'').toLowerCase()]||'#999';
       const isActive = u.is_active !== false;
       const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
       html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
@@ -72,6 +72,8 @@ async function renderUsers(c) {
     html += '</table></div></div>';
     html += '<div id="employee-modal-area"></div>';
     c.innerHTML = html;
+    // Default to Active tab on load
+    filterByStatus('active');
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
 
@@ -339,7 +341,7 @@ function showCreateEmployeeForm() {
   const _langListAdd = ['Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi','Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese','Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other'];
   html += '<div class="form-row"><div class="form-group"><label>Mobile *</label><div style="display:flex;gap:4px"><select id="emp-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-mobile_number" placeholder="Phone digits" style="flex:1"></div></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label><input id="emp-date_of_birth" type="date"></div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option><option>Male</option><option>Female</option><option>Other</option></select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="emp-personal_email" type="email" placeholder="name@personal.com"></div><div class="form-group"><label>Alternate Phone</label><input id="emp-alternate_phone" placeholder="Alternate phone number"></div><div class="form-group"><label>Marital Status</label><select id="emp-marital_status"><option value="">--</option><option>SINGLE</option><option>MARRIED</option><option>DIVORCED</option><option>WIDOWED</option></select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="emp-personal_email" type="email" placeholder="name@personal.com"></div><div class="form-group"><label>Alternate Phone</label><div style="display:flex;gap:4px"><select id="emp-alt_phone_cc" onchange="validateCreateAltPhone()" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-alternate_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateCreateAltPhone()" placeholder="Digits only" style="flex:1"></div><div id="create-alt-phone-hint" style="font-size:11px;color:#888;margin-top:2px">+971 requires 9 digits</div></div><div class="form-group"><label>Marital Status</label><select id="emp-marital_status"><option value="">--</option><option>SINGLE</option><option>MARRIED</option><option>DIVORCED</option><option>WIDOWED</option></select></div></div>';
   
   // UAE Address
   html += '<h4 style="color:#C04365;margin:16px 0 8px">UAE Address</h4>';
@@ -462,6 +464,12 @@ async function submitCreateEmployee() {
   if(ccElAdd && body.mobile_number) {
     body.mobile_number = ccElAdd.value + body.mobile_number.replace(/[^0-9]/g,'');
   }
+  // Compose alternate phone with country code
+  const altCcEl = document.getElementById('emp-alt_phone_cc');
+  const altPhEl = document.getElementById('emp-alternate_phone');
+  if(altCcEl && altPhEl && altPhEl.value) {
+    body.alternate_phone = altCcEl.value + altPhEl.value.replace(/[^0-9]/g,'');
+  }
   // Combine emergency phone with country code
   const emergCcEl = document.getElementById('emp-emergency_country_code');
   const emergPhEl = document.getElementById('emp-emergency_contact_phone');
@@ -571,7 +579,7 @@ async function editEmployee(eid) {
   const _ln = u.last_name || (_nameParts.length > 1 ? _nameParts[_nameParts.length-1] : '');
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Email</label><input id="edit-email" value="'+(u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'')===d?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(u.department===d.name?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+((u.role||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="edit-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'"'+(u.branch_id===b.branch_id?' selected':'')+'>'+b.name+'</option>').join('')+'</select></div><div class="form-group"></div></div>';
   
   // Personal Details
@@ -584,7 +592,12 @@ async function editEmployee(eid) {
   
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Personal Details</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Mobile Number</label><div style="display:flex;gap:4px"><select id="edit-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_mobCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-mobile_number" value="'+_mobNum+'" placeholder="Phone digits" style="flex:1"></div></div><div class="form-group"><label>Date of Birth</label><input type="date" id="edit-date_of_birth" value="'+(u.date_of_birth_iso||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="edit-personal_email" type="email" value="'+(u.personal_email||'')+'"></div><div class="form-group"><label>Alternate Phone</label><input id="edit-alternate_phone" value="'+(u.alternate_phone||'')+'"></div></div>';
+  // Parse existing alternate phone: detect country code
+  let _altCC = '+971', _altNum = u.alternate_phone || '';
+  for(const cc of _ccList) { if(_altNum.startsWith(cc.code)) { _altCC = cc.code; _altNum = _altNum.slice(cc.code.length); break; } }
+  _altNum = _altNum.replace(/[^0-9]/g,'');
+  
+  html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="edit-personal_email" type="email" value="'+(u.personal_email||'')+'"></div><div class="form-group"><label>Alternate Phone</label><div style="display:flex;gap:4px"><select id="edit-alt_phone_cc" onchange="validateEditAltPhone()" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_altCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-alternate_phone" value="'+_altNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateEditAltPhone()" placeholder="Digits only" style="flex:1"></div><div id="edit-alt-phone-hint" style="font-size:11px;color:#888;margin-top:2px"></div></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Gender</label><select id="edit-gender"><option value="">--</option>'+['Male','Female'].map(g=>'<option value="'+g+'"'+(u.gender===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="edit-nationality"><option value="">--</option>'+_natList.map(n=>'<option value="'+n+'"'+((u.nationality||'').toLowerCase()===n.toLowerCase()?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Blood Group</label><select id="edit-blood_group"><option value="">--</option>'+_bgList.map(g=>'<option value="'+g+'"'+(u.blood_group===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Marital Status</label><select id="edit-marital_status"><option value="">--</option>'+['SINGLE','MARRIED','DIVORCED','WIDOWED'].map(s=>'<option value="'+s+'"'+((u.marital_status||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="edit-religion"><option value="">--</option>'+_relList.map(r=>'<option value="'+r+'"'+((u.religion||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="edit-mother_tongue"><option value="">--</option>'+_langList.map(l=>'<option value="'+l+'"'+((u.mother_tongue||'').toLowerCase()===l.toLowerCase()?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>';
@@ -686,6 +699,7 @@ async function editEmployee(eid) {
     if(stateEl) stateEl.setAttribute('data-saved', (_homeAddr.state||''));
     updateStateDropdown();
     validateEmergencyPhone();
+    validateEditAltPhone();
   }, 100);
 }
 
@@ -753,6 +767,12 @@ async function submitEditEmployee(eid) {
   const ccEl = document.getElementById('edit-mobile_cc');
   if(ccEl && body.mobile_number) {
     body.mobile_number = ccEl.value + body.mobile_number.replace(/[^0-9]/g,'');
+  }
+  // Compose alternate phone with country code
+  const altCcEditEl = document.getElementById('edit-alt_phone_cc');
+  const altPhEditEl = document.getElementById('edit-alternate_phone');
+  if(altCcEditEl && altPhEditEl && altPhEditEl.value) {
+    body.alternate_phone = altCcEditEl.value + altPhEditEl.value.replace(/[^0-9]/g,'');
   }
   // Validate mobile number digits against country code
   const _phoneRulesEdit = {'+971':9,'+91':10,'+966':9,'+968':8,'+973':8,'+974':8,'+965':8,'+44':10,'+1':10,'+63':10,'+92':10,'+880':10,'+977':10,'+94':9,'+62':12,'+20':10,'+86':11,'+962':9,'+961':8};
@@ -914,6 +934,47 @@ function updateCreateStateDropdown() {
     if(parts.length === 2 && parts[1] === selectedCountry) states.push(parts[0]);
   });
   stateEl.innerHTML = '<option value="">--</option>' + states.map(s => '<option value="'+s+'">'+s+'</option>').join('');
+}
+
+function validateEditAltPhone() {
+  const codeEl = document.getElementById('edit-alt_phone_cc');
+  const numEl = document.getElementById('edit-alternate_phone');
+  const hintEl = document.getElementById('edit-alt-phone-hint');
+  if(!codeEl || !numEl || !hintEl) return;
+  const code = codeEl.value;
+  const expectedDigits = PHONE_DIGITS[code] || 10;
+  const num = numEl.value.replace(/[^0-9]/g,'');
+  numEl.value = num;
+  if(num.length > 0 && num.length !== expectedDigits) {
+    hintEl.style.color = '#C04365';
+    hintEl.textContent = code + ' requires exactly ' + expectedDigits + ' digits. Currently: ' + num.length;
+  } else if(num.length === expectedDigits) {
+    hintEl.style.color = '#4CAF50';
+    hintEl.textContent = 'Valid: ' + code + ' ' + num;
+  } else {
+    hintEl.textContent = code + ' requires ' + expectedDigits + ' digits';
+    hintEl.style.color = '#888';
+  }
+}
+function validateCreateAltPhone() {
+  const codeEl = document.getElementById('emp-alt_phone_cc');
+  const numEl = document.getElementById('emp-alternate_phone');
+  const hintEl = document.getElementById('create-alt-phone-hint');
+  if(!codeEl || !numEl || !hintEl) return;
+  const code = codeEl.value;
+  const expectedDigits = PHONE_DIGITS[code] || 10;
+  const num = numEl.value.replace(/[^0-9]/g,'');
+  numEl.value = num;
+  if(num.length > 0 && num.length !== expectedDigits) {
+    hintEl.style.color = '#C04365';
+    hintEl.textContent = code + ' requires exactly ' + expectedDigits + ' digits. Currently: ' + num.length;
+  } else if(num.length === expectedDigits) {
+    hintEl.style.color = '#4CAF50';
+    hintEl.textContent = 'Valid: ' + code + ' ' + num;
+  } else {
+    hintEl.textContent = code + ' requires ' + expectedDigits + ' digits';
+    hintEl.style.color = '#888';
+  }
 }
 
 function previewProfilePic(input) {
