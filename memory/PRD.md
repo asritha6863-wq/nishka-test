@@ -32,6 +32,12 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 
 ### Recent Fixes & Features (Apr 4, 2026)
 
+**CRITICAL BUG FIX: Null-safe user fields in backend + frontend (Apr 4, 2026)**
+- Root cause: Backend `GET /api/users` used `setdefault()` which only handles *missing* keys, not explicit `null` values. Production DB had records with `role: null` or `name: null`, causing `toUpperCase()` crash in Employee Management.
+- Fix (Backend): Changed `setdefault()` to `u.get("field") or "default"` pattern in `GET /api/users` and `GET /api/users/{employee_id}`. Covers: role, name, employee_id, designation, department, branch_id, is_admin, is_active.
+- Fix (Frontend): Added defensive null guards in `employees.js` (renderUsers, viewEmployee) and `admin-masters.js` (admin management, permission selector, password management) for all `u.role.toUpperCase()`, `u.name.toLowerCase()`, and `u.designation` usages.
+- Testing: 100% backend (13/13), 100% frontend verified (iteration_110.json)
+
 **CRITICAL BUG FIX: RBAC → Module Permissions Sync**
 - Root cause: When saving RBAC permissions via mobile app's Roles & Permissions page (POST /api/permissions), Module Permissions were NOT updated. Only the admin portal's PUT endpoint had the sync.
 - Fix: Added RBAC→Module sync to POST /permissions. Now when HR gets `employees: ["view"]` in RBAC, `hr_team: true` is automatically set in Module Permissions.
