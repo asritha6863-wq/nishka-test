@@ -32,6 +32,18 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 
 ### Recent Fixes & Features (Apr 4, 2026)
 
+**FEATURE: Employee Excel Import System (Apr 4, 2026)**
+- Built `POST /api/employees/import-excel` endpoint for bulk employee import from .xlsx files
+- Handles ERP-style Excel with merged header rows, auto-detects column headers
+- Maps 35+ fields: name, designation, department, branch, nationality, passport, emirates_id, bank, IBAN, employment_type, visa details, religion, etc.
+- Upsert logic: updates existing employees, creates new ones with hashed password
+- `mark_as_inactive` flag for resigned employee lists
+- Frontend: Import Excel modal with file upload, inactive checkbox, default password field, progress bar
+- Auto-increment: GET /api/employees/next-id correctly returns 170 (max employee_id = 169)
+- Imported: 119 active employees (7 new + 112 updated), 34 resigned employees (all new, marked inactive)
+- Total employees in DB: 154 (120 active + 34 resigned)
+- Testing: 100% backend (14/14), 100% frontend (iteration_111.json)
+
 **CRITICAL BUG FIX: Null-safe user fields in backend + frontend (Apr 4, 2026)**
 - Root cause: Backend `GET /api/users` used `setdefault()` which only handles *missing* keys, not explicit `null` values. Production DB had records with `role: null` or `name: null`, causing `toUpperCase()` crash in Employee Management.
 - Fix (Backend): Changed `setdefault()` to `u.get("field") or "default"` pattern in `GET /api/users` and `GET /api/users/{employee_id}`. Covers: role, name, employee_id, designation, department, branch_id, is_admin, is_active.
