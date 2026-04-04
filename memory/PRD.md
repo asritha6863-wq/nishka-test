@@ -124,6 +124,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Fix: Changed to `{"upload_batch_id": actual_upload_id}` for correct sales record cleanup
 - Files: `backend/routes/excel_upload.py`, `backend/static/js/sales-analysis.js`
 
+**FEATURE: 15-Second Undo Timer for Sales Data Deletion (Apr 4, 2026)**
+- Added undo bar with 15-second countdown for both "Delete upload" and "Clear All Sales Data" actions
+- Row/table immediately dims visually; actual API call fires only after countdown ends
+- Undo button restores the UI state and cancels the deletion
+- Dark bottom bar with countdown badge, progress bar, and Undo button
+- Files: `backend/static/js/sales-analysis.js`
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)

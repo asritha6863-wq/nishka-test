@@ -678,27 +678,130 @@ async function loadMonthlyTrendsChart(fromDate, toDate, branch) {
 }
 
 
+// ============== UNDO DELETE SYSTEM ==============
+let _pendingDelete = null; // {type: 'single'|'all', uploadId, fileName, timer, countdown, intervalId}
+
+function showUndoBar(message, onConfirm, onUndo) {
+  clearPendingDelete(); // cancel any existing pending delete
+
+  let seconds = 15;
+  const bar = document.createElement('div');
+  bar.id = 'undo-delete-bar';
+  bar.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:9999;background:#1a1a2e;color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;font-size:14px;box-shadow:0 -4px 20px rgba(0,0,0,0.3);animation:slideUp 0.3s ease';
+  bar.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px">
+      <i class="fa fa-trash" style="color:#C04365"></i>
+      <span id="undo-msg">${message}</span>
+      <span id="undo-timer" style="background:#C04365;padding:2px 10px;border-radius:12px;font-weight:700;font-size:13px;min-width:32px;text-align:center">${seconds}s</span>
+    </div>
+    <button id="undo-btn" style="background:#fff;color:#1a1a2e;border:none;padding:8px 22px;border-radius:6px;cursor:pointer;font-weight:700;font-size:13px">Undo</button>
+  `;
+
+  // Add animation style
+  if (!document.getElementById('undo-anim-style')) {
+    const style = document.createElement('style');
+    style.id = 'undo-anim-style';
+    style.textContent = '@keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}';
+    document.head.appendChild(style);
+  }
+
+  document.body.appendChild(bar);
+
+  // Progress bar
+  const progress = document.createElement('div');
+  progress.style.cssText = 'position:absolute;bottom:0;left:0;height:3px;background:#C04365;transition:width 1s linear;width:100%';
+  bar.appendChild(progress);
+
+  const intervalId = setInterval(() => {
+    seconds--;
+    const timerEl = document.getElementById('undo-timer');
+    if (timerEl) timerEl.textContent = seconds + 's';
+    progress.style.width = ((seconds / 15) * 100) + '%';
+    if (seconds <= 0) {
+      clearInterval(intervalId);
+      removeUndoBar();
+      onConfirm();
+      _pendingDelete = null;
+    }
+  }, 1000);
+
+  document.getElementById('undo-btn').onclick = () => {
+    clearInterval(intervalId);
+    removeUndoBar();
+    if (onUndo) onUndo();
+    _pendingDelete = null;
+  };
+
+  _pendingDelete = { intervalId };
+}
+
+function removeUndoBar() {
+  const bar = document.getElementById('undo-delete-bar');
+  if (bar) bar.remove();
+}
+
+function clearPendingDelete() {
+  if (_pendingDelete) {
+    clearInterval(_pendingDelete.intervalId);
+    removeUndoBar();
+    _pendingDelete = null;
+  }
+}
+
 // Delete a specific upload and its associated sales records
 async function deleteUpload(uploadId, fileName) {
-  if (!confirm(`Delete "${fileName}" and all its sales records?\n\nThis action cannot be undone.`)) return;
-  try {
-    const res = await fetch(API + `/excel-upload/upload/${uploadId}?confirm=YES`, { method: 'DELETE' });
-    if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Delete failed')); return; }
-    const data = await res.json();
-    alert(`Deleted: ${data.deleted_sales_records} sales records from "${fileName}"`);
-    // Reload the page to refresh all data
-    initSalesAnalysis();
-  } catch(e) { alert('Error deleting upload: ' + e.message); }
+  if (!confirm(`Delete "${fileName}" and all its sales records?`)) return;
+
+  // Visually remove the row immediately
+  const btn = document.querySelector(`[data-testid="delete-upload-${uploadId}"]`);
+  const row = btn ? btn.closest('tr') : null;
+  if (row) row.style.cssText = 'opacity:0.3;pointer-events:none;transition:opacity 0.3s';
+
+  showUndoBar(
+    `Deleting "${fileName}"...`,
+    async () => {
+      // Actually delete after 15s
+      try {
+        const res = await fetch(API + `/excel-upload/upload/${uploadId}?confirm=YES`, { method: 'DELETE' });
+        if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Delete failed')); }
+        else {
+          const data = await res.json();
+          alert(`Deleted: ${data.deleted_sales_records} sales records from "${fileName}"`);
+        }
+      } catch(e) { alert('Error deleting upload: ' + e.message); }
+      navigate('sales-analysis');
+    },
+    () => {
+      // Undo — restore the row
+      if (row) row.style.cssText = '';
+    }
+  );
 }
 
 // Clear all sales data
 async function clearAllSalesData() {
-  if (!confirm('DELETE ALL SALES DATA?\n\nThis will remove ALL uploaded sales records and history.\nThis action cannot be undone.')) return;
-  try {
-    const res = await fetch(API + '/excel-upload/clear-data?confirm=YES', { method: 'DELETE' });
-    if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Clear failed')); return; }
-    const data = await res.json();
-    alert(`Cleared ${data.deleted} sales records`);
-    initSalesAnalysis();
-  } catch(e) { alert('Error clearing data: ' + e.message); }
+  if (!confirm('DELETE ALL SALES DATA?\n\nThis will remove ALL uploaded sales records and history.')) return;
+
+  // Visually dim the history table
+  const historyDiv = document.getElementById('sa-upload-history');
+  if (historyDiv) historyDiv.style.cssText = 'opacity:0.3;pointer-events:none;transition:opacity 0.3s';
+
+  showUndoBar(
+    'Clearing ALL sales data...',
+    async () => {
+      try {
+        const res = await fetch(API + '/excel-upload/clear-data?confirm=YES', { method: 'DELETE' });
+        if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Clear failed')); }
+        else {
+          const data = await res.json();
+          alert(`Cleared ${data.deleted} sales records`);
+        }
+      } catch(e) { alert('Error clearing data: ' + e.message); }
+      navigate('sales-analysis');
+    },
+    () => {
+      // Undo — restore opacity
+      if (historyDiv) historyDiv.style.cssText = '';
+    }
+  );
 }
