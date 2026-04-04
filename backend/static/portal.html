@@ -144,7 +144,8 @@ textarea:not([id*="email"]) {
     </div>
     <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
     <div class="allowed-roles">
-      <strong>Allowed Roles:</strong> HR, COO, Chairman, MD, Director, Super Admin, IT
+      <strong>Allowed Roles:</strong> HR, COO, Chairman, MD, Director, Super Admin, IT<br>
+      <small style="opacity:0.8">Users with Admin access can also log in</small>
     </div>
   </div>
 </div>
@@ -261,6 +262,12 @@ document.addEventListener('click', function(e) {
 
 // Allowed roles for portal access
 const ALLOWED_ROLES = ['hr', 'coo', 'chairman', 'superadmin', 'it', 'md', 'director'];
+
+// Check if user can access portal (role-based OR is_admin flag)
+function canAccessPortal(user) {
+  if (!user) return false;
+  return ALLOWED_ROLES.includes(user.role) || user.is_admin === true;
+}
 
 // Render sidebar based on user's is_admin flag
 function renderSidebar() {
@@ -402,8 +409,8 @@ function checkAuth() {
   const user = localStorage.getItem('portal_user');
   if (user) {
     currentUser = JSON.parse(user);
-    if (!ALLOWED_ROLES.includes(currentUser.role)) {
-      alert('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, and IT.');
+    if (!canAccessPortal(currentUser)) {
+      alert('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.');
       logout();
       return false;
     }
@@ -447,8 +454,8 @@ async function portalLogin() {
     const data = await res.json();
     
     if (res.ok && data.user) {
-      if (!ALLOWED_ROLES.includes(data.user.role)) {
-        error.textContent = 'Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, and IT.';
+      if (!canAccessPortal(data.user)) {
+        error.textContent = 'Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.';
         error.style.display = 'block';
         btn.disabled = false;
         btn.textContent = 'Login';
@@ -581,7 +588,7 @@ async function dashboardPage() {
     expiringDocs = ed.ok ? await ed.json().catch(()=>expiringDocs) : expiringDocs;
     securityAlerts = sa.ok ? await sa.json().catch(()=>securityAlerts) : securityAlerts;
     payrollReminders = pr.ok ? await pr.json().catch(()=>payrollReminders) : payrollReminders;
-    stats = {users:Array.isArray(users)?users.length:0,forms:Array.isArray(forms)?forms.length:0,branches:Array.isArray(branches)?branches.length:0,responses:0};
+    stats = {users:Array.isArray(users)?users.filter(function(u){return u.is_active!==false}).length:0,forms:Array.isArray(forms)?forms.length:0,branches:Array.isArray(branches)?branches.length:0,responses:0};
   } catch(e) { console.error('Dashboard load error:', e); }
   
   let expiryHtml = '';
@@ -660,7 +667,7 @@ async function dashboardPage() {
   
   return `
     <div class="stats-grid">
-      <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Total Users</div></div>
+      <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Active Employees</div></div>
       <div class="stat-box"><div class="num">${stats.forms}</div><div class="label">Forms</div></div>
       <div class="stat-box"><div class="num">${stats.branches}</div><div class="label">Branches</div></div>
       <div class="stat-box" style="${expiringDocs.summary.total_expiring > 0 ? 'border:2px solid #EF4444;background:#FFF5F5' : ''}"><div class="num" style="${expiringDocs.summary.total_expiring > 0 ? 'color:#EF4444' : ''}">${expiringDocs.summary.total_expiring}</div><div class="label">Expiring Documents</div></div>
