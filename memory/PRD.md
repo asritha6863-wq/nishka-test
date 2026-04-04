@@ -30,62 +30,65 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 17. **Performance Reports** — Monthly AI-summarized reports, configurable settings, report history
 18. **HR Scheduler** — Automated daily birthday/anniversary email notifications (8:00 AM UAE)
 
-### Recent Features (Apr 4, 2026)
-- **Bug Fix: Dashboard 'undefined' Total Users** — Removed strict Pydantic response_model from GET /users, added defensive Array.isArray() checks in frontend JS
-- **Bug Fix: Employee Management 'users.forEach is not a function'** — Added HTTP status checking and error handling for API responses
-- **Mobile Tab Visibility from Module Permissions** — Updated _layout.tsx to fetch /my-modules/{employee_id} and dynamically show/hide tabs based on admin-configured module permissions
-- **HR Notification Scheduler** — Background cron job checking employee DOB/joining dates daily at 8:00 AM UAE, auto-sending birthday/anniversary emails via configured SMTP. Admin UI with status, preview, dry run, toggle, and run history.
+### Recent Fixes & Features (Apr 4, 2026)
 
-### Previous Features (Apr 3, 2026)
-- **Live SMTP Email**: Configured Microsoft 365 SMTP (nishkaone@nishkajewellery.com)
-- **3 New HR Event Types**: Birthday Wishes, Work Anniversary Wishes, Joining Anniversary Wishes
-- **45 Pre-built Notification Templates**: All 15 events x 3 channels with HTML email templates
-- **Real-time Notification Badges**: Global unread count with 30s polling + Zustand store
-- **Notification Center**: 4-tab management (Credentials, Enable/Disable, Templates, Log)
-- **Performance Reports**: Monthly AI-powered reports (Generate, Settings, History)
+**CRITICAL BUG FIX: RBAC → Module Permissions Sync**
+- Root cause: When saving RBAC permissions via mobile app's Roles & Permissions page (POST /api/permissions), Module Permissions were NOT updated. Only the admin portal's PUT endpoint had the sync.
+- Fix: Added RBAC→Module sync to POST /permissions. Now when HR gets `employees: ["view"]` in RBAC, `hr_team: true` is automatically set in Module Permissions.
+- Also fixed `hr_departments` → `departments` key mismatch in hr.tsx Admin tab
+
+**Bug Fix: Dashboard "undefined" Total Users**
+- Removed strict `response_model=List[User]` from GET /users
+- Added defensive Array.isArray() checks in dashboard JS
+
+**Bug Fix: Employee Management "users.forEach is not a function"**
+- Added HTTP status checking and error handling for API responses
+
+**Feature: Mobile Tab Visibility from Module Permissions**
+- Updated _layout.tsx to fetch /my-modules/{employee_id} and dynamically show/hide tabs based on admin-configured module permissions
+
+**Feature: HR Notification Scheduler**
+- Background cron job runs daily at 8:00 AM UAE time
+- Checks employee DOB/joining dates and sends birthday/anniversary emails via SMTP
+- Admin portal page: status, preview, dry run, toggle, run history
 
 ### Key API Endpoints
-- HR Scheduler: `/api/hr-scheduler/status`, `/api/hr-scheduler/preview-today`, `/api/hr-scheduler/run-now`, `/api/hr-scheduler/toggle`, `/api/hr-scheduler/log`
-- Notification Config: `/api/notification-config/channels`, `/api/notification-config/events`, `/api/notification-config/templates`, `/api/notification-config/log`
-- Reports: `/api/reports/generate`, `/api/reports/settings`, `/api/reports/history`
-- Email: `/api/email/config`, `/api/email/send-test`, `/api/email/log`
+- HR Scheduler: `/api/hr-scheduler/status`, `/preview-today`, `/run-now`, `/toggle`, `/log`
+- Permissions: `POST /api/permissions` (bulk save + sync), `PUT /api/permissions/{role}`, `GET /api/my-modules/{emp_id}`
+- Notification: `/api/notification-config/*`, `/api/email/*`
+- Reports: `/api/reports/*`
 - Sales: `/api/excel-upload/*`, `/api/sales-dashboard/*`
-- SOPs: `/api/sops/*`, `/api/sops/ai-generate-from-text`
+- SOPs: `/api/sops/*`
 - Auth: `/api/auth/*`
 - Payroll: `/api/payroll/*`
-- Module Permissions: `/api/module-permissions`, `/api/my-modules/{employee_id}`
 
 ### Pending Tasks
-- P1: WhatsApp integration (requires 3rd party API provider selection)
-- P1: SMS integration (requires provider selection - Twilio/MSG91/TextLocal)
+- P1: WhatsApp integration (requires 3rd party API provider)
+- P1: SMS integration (requires provider)
 - P2: Scheme Management Module
 - P3: Custom Workflow Builder
 - P3: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
 - P4: Consolidate Product Categories into Masters
-- P4: Refactor admin-masters.js (3000+ lines, needs splitting)
+- P4: Refactor admin-masters.js (3000+ lines)
 
 ### Key Files
-- `/app/backend/routes/hr_scheduler.py` — Daily HR notification scheduler with background loop
+- `/app/backend/routes/permissions.py` — RBAC + Module permissions + sync logic
+- `/app/backend/routes/hr_scheduler.py` — Daily HR notification scheduler
 - `/app/backend/static/js/hr-scheduler.js` — Admin portal HR Scheduler UI
-- `/app/backend/routes/notification_center.py` — Channel credentials, event matrix, templates, log
+- `/app/backend/routes/notification_center.py` — Channel credentials, events, templates
 - `/app/backend/routes/email_service.py` — Email sending via SMTP
-- `/app/backend/routes/users.py` — User CRUD (fixed response_model)
-- `/app/backend/routes/permissions.py` — RBAC + Module permissions + my-modules endpoint
+- `/app/backend/routes/users.py` — User CRUD
 - `/app/backend/static/portal.html` — Admin portal navigation
-- `/app/backend/static/js/employees.js` — Employee management UI (fixed array check)
-- `/app/frontend/app/(tabs)/_layout.tsx` — Tab layout with module permission filtering + notification badge
-- `/app/frontend/app/(tabs)/index.tsx` — Dashboard with bell icon badge
-- `/app/backend/server.py` — Route registration + scheduler startup
+- `/app/backend/static/js/employees.js` — Employee management UI
+- `/app/frontend/app/(tabs)/_layout.tsx` — Tab layout with module permission filtering
+- `/app/frontend/app/(tabs)/hr.tsx` — Admin tab with RBAC-gated action tiles
+- `/app/frontend/app/admin/roles-permissions.tsx` — Roles & Permissions page
 
 ### DB Collections
-- `hr_scheduler_log` — Scheduler run history
-- `notification_event_config` — Event x channel enable/disable matrix (incl. 3 HR events)
-- `notification_templates` — Message templates per event per channel
-- `notification_channels` — Email/WhatsApp/SMS credentials
-- `notification_log` — Send history
-- `email_config` — Email SMTP config
-- `report_settings` — Schedule, recipients, content preferences
-- `report_history` — Generated report archive
-- `module_permissions` — Role-based module visibility matrix
+- `rbac_permissions` — Role-based CRUD permissions
+- `module_permissions` — Role-based tab visibility (auto-synced from RBAC)
 - `employee_module_overrides` — Per-employee permission overrides
+- `hr_scheduler_log` — Scheduler run history
+- `notification_event_config` — Event x channel enable/disable matrix
+- `notification_templates` — Message templates per event per channel
