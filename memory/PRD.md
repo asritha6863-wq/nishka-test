@@ -131,6 +131,16 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Dark bottom bar with countdown badge, progress bar, and Undo button
 - Files: `backend/static/js/sales-analysis.js`
 
+**BUG FIX: Sales Analysis "No branch data found" — Date Parsing (Apr 4, 2026)**
+- Root cause: Date parser didn't handle Excel serial dates (numeric), Python date objects, or alternative date column names ("Inv Date", "Invoice Date", etc.)
+- Fix: Enhanced `parse_excel_date()` to handle Excel serial dates, Python date objects, and 15+ string formats
+- Fix: Expanded header detection to accept Date column variants: "Inv Date", "Invoice Date", "Trans Date"
+- Fix: All query filters now include `$or: [{date range}, {date: null}]` so null-dated records still appear
+- Fix: `get_date_range` now uses `$facet` to compute min/max from non-null dates only while still counting all records
+- Added `GET /api/excel-upload/debug-dates` diagnostic endpoint
+- Upload response now returns `null_date_rows` count and `detected_columns` for debugging
+- Files: `backend/routes/excel_upload.py`
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)

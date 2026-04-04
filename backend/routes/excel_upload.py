@@ -97,14 +97,48 @@ def safe_int(val) -> int:
 
 def parse_excel_date(val) -> str:
     """Parse date from Excel cell. Returns ISO date string YYYY-MM-DD or None."""
+    from datetime import date as date_cls, timedelta
+
     if val is None:
         return None
+
+    # Handle datetime objects
     if isinstance(val, datetime):
         return val.strftime("%Y-%m-%d")
+
+    # Handle date objects (not datetime)
+    if isinstance(val, date_cls):
+        return val.strftime("%Y-%m-%d")
+
+    # Handle Excel serial date numbers (e.g., 45292 = 2024-01-01)
+    if isinstance(val, (int, float)):
+        try:
+            serial = int(val)
+            if 1 < serial < 100000:
+                excel_epoch = datetime(1899, 12, 30)
+                result = excel_epoch + timedelta(days=serial)
+                return result.strftime("%Y-%m-%d")
+        except (ValueError, OverflowError):
+            pass
+
     s = str(val).strip()
     if not s:
         return None
-    for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y", "%Y-%m-%d %H:%M:%S"]:
+
+    # Try numeric string (Excel serial date as string)
+    try:
+        serial = int(float(s))
+        if 1 < serial < 100000:
+            excel_epoch = datetime(1899, 12, 30)
+            result = excel_epoch + timedelta(days=serial)
+            return result.strftime("%Y-%m-%d")
+    except (ValueError, OverflowError):
+        pass
+
+    for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y",
+                "%Y-%m-%d %H:%M:%S", "%d-%m-%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S",
+                "%d-%m-%Y %H:%M", "%d/%m/%Y %H:%M", "%Y/%m/%d", "%Y.%m.%d",
+                "%d.%m.%Y", "%b %d, %Y", "%B %d, %Y"]:
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
         except ValueError:
@@ -115,7 +149,14 @@ def parse_excel_date(val) -> str:
 def find_header_row(ws):
     for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
         cells = [str(c).strip().lower() if c else "" for c in row]
-        if "branch" in cells and "date" in cells:
+        has_branch = "branch" in cells
+        has_date = "date" in cells or "inv date" in cells or "invoice date" in cells or "inv. date" in cells or "trans date" in cells
+        if has_branch and has_date:
+            return row_idx, [str(c).strip() if c else "" for c in row]
+    # Fallback: just look for "branch" without requiring "date"
+    for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
+        cells = [str(c).strip().lower() if c else "" for c in row]
+        if "branch" in cells and ("invoice" in cells or "sales person" in cells or "sales_person" in cells):
             return row_idx, [str(c).strip() if c else "" for c in row]
     return None, None
 
@@ -196,9 +237,12 @@ async def upload_and_save(
 
             all_invoice_nos.add(invoice_no)
 
-            # Parse date
-            date_raw = get_cell(row, col_map, "Date")
+            # Parse date - try multiple column name variations
+            date_raw = get_cell(row, col_map, "Date", "Inv Date", "Inv. Date", "Invoice Date", "Trans Date", "Transaction Date")
             date_str = parse_excel_date(date_raw)
+
+            if not date_str and date_raw is not None and total_rows <= 3:
+                logger.warning(f"Unparsable date in row {total_rows}: raw={date_raw!r}, type={type(date_raw).__name__}")
 
             if date_str:
                 if date_min is None or date_str < date_min:
@@ -309,6 +353,9 @@ async def upload_and_save(
         }
         await db[UPLOAD_HISTORY].insert_one(history_doc)
 
+        # Count null dates for debugging
+        null_date_count = sum(1 for r in new_rows if r.get("date") is None)
+
         return {
             "success": True,
             "file_name": file.filename,
@@ -316,9 +363,11 @@ async def upload_and_save(
             "total_rows_parsed": total_rows,
             "new_rows_inserted": inserted_count,
             "duplicates_skipped": duplicate_count,
+            "null_date_rows": null_date_count,
             "date_range": {"from": date_min, "to": date_max},
             "branches_found": sorted(branch_set),
-            "upload_batch_id": batch_id
+            "upload_batch_id": batch_id,
+            "detected_columns": list(col_map.keys())
         }
 
     except HTTPException:
@@ -341,7 +390,10 @@ async def get_sales_data(
     Returns summary, branch totals, and per-salesperson breakdown.
     """
     match_filter = {
-        "date": {"$gte": from_date, "$lte": to_date},
+        "$or": [
+            {"date": {"$gte": from_date, "$lte": to_date}},
+            {"date": None}
+        ],
         "is_return": False
     }
     if branch:
@@ -349,7 +401,10 @@ async def get_sales_data(
 
     # Also get returns separately for net calculation
     return_filter = {
-        "date": {"$gte": from_date, "$lte": to_date},
+        "$or": [
+            {"date": {"$gte": from_date, "$lte": to_date}},
+            {"date": None}
+        ],
         "is_return": True
     }
     if branch:
@@ -511,12 +566,22 @@ async def get_sales_data(
 async def get_date_range():
     """Get the earliest and latest dates in the saved sales data."""
     pipeline = [
-        {"$group": {
-            "_id": None,
-            "min_date": {"$min": "$date"},
-            "max_date": {"$max": "$date"},
-            "total_records": {"$sum": 1},
-            "branches": {"$addToSet": "$branch"}
+        {"$facet": {
+            "dated": [
+                {"$match": {"date": {"$ne": None}}},
+                {"$group": {
+                    "_id": None,
+                    "min_date": {"$min": "$date"},
+                    "max_date": {"$max": "$date"},
+                }}
+            ],
+            "totals": [
+                {"$group": {
+                    "_id": None,
+                    "total_records": {"$sum": 1},
+                    "branches": {"$addToSet": "$branch"}
+                }}
+            ]
         }}
     ]
     result = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
@@ -524,11 +589,15 @@ async def get_date_range():
         return {"min_date": None, "max_date": None, "total_records": 0, "branches": []}
 
     r = result[0]
+    dated = r.get("dated", [{}])
+    totals = r.get("totals", [{}])
+    d = dated[0] if dated else {}
+    t = totals[0] if totals else {}
     return {
-        "min_date": r.get("min_date"),
-        "max_date": r.get("max_date"),
-        "total_records": r.get("total_records", 0),
-        "branches": sorted(r.get("branches", []))
+        "min_date": d.get("min_date"),
+        "max_date": d.get("max_date"),
+        "total_records": t.get("total_records", 0),
+        "branches": sorted(t.get("branches", []))
     }
 
 
@@ -547,7 +616,10 @@ async def get_monthly_trends(
 ):
     """Monthly aggregated sales data for trend charts."""
     match_filter = {
-        "date": {"$gte": from_date, "$lte": to_date},
+        "$or": [
+            {"date": {"$gte": from_date, "$lte": to_date}},
+            {"date": None}
+        ],
         "is_return": False
     }
     if branch:
@@ -655,6 +727,33 @@ async def delete_upload(upload_id: str, confirm: str = Query(...)):
         "file_name": upload.get("file_name", ""),
         "message": f"Deleted upload and {deleted_sales.deleted_count} sales records"
     }
+
+
+
+@router.get("/debug-dates")
+async def debug_dates():
+    """Debug: show sample date values from sales_invoices to diagnose parsing issues."""
+    # Get a sample of records with null dates
+    null_dates = []
+    async for doc in db[SALES_COLLECTION].find({"date": None}, {"_id": 0, "invoice_no": 1, "date": 1, "branch": 1, "sales_person": 1}).limit(5):
+        null_dates.append(doc)
+
+    # Get a sample of records with valid dates
+    valid_dates = []
+    async for doc in db[SALES_COLLECTION].find({"date": {"$ne": None}}, {"_id": 0, "invoice_no": 1, "date": 1, "branch": 1}).limit(5):
+        valid_dates.append(doc)
+
+    total = await db[SALES_COLLECTION].count_documents({})
+    null_count = await db[SALES_COLLECTION].count_documents({"date": None})
+
+    return {
+        "total_records": total,
+        "null_date_count": null_count,
+        "valid_date_count": total - null_count,
+        "sample_null_dates": null_dates,
+        "sample_valid_dates": valid_dates
+    }
+
 
 
 # ============== LEGACY PARSE ENDPOINT (kept for backward compatibility) ==============
