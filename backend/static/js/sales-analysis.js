@@ -534,12 +534,14 @@ async function loadSalesUploadHistory() {
     html += '<th style="padding:6px 8px;border:1px solid #e0e0e0">Date Range</th>';
     html += '<th style="padding:6px 8px;border:1px solid #e0e0e0">Branches</th>';
     html += '<th style="padding:6px 8px;border:1px solid #e0e0e0">Uploaded</th>';
+    html += '<th style="padding:6px 8px;border:1px solid #e0e0e0">Action</th>';
     html += '</tr></thead><tbody>';
     data.uploads.forEach(u => {
       const typeLabel = u.file_type === 'gold' ? 'Gold' : 'Diamond/Stone';
       const dateRange = u.date_range ? `${u.date_range.from || '?'} to ${u.date_range.to || '?'}` : '-';
       const branches = (u.branches || []).join(', ') || '-';
       const date = u.created_at ? new Date(u.created_at).toLocaleString() : '';
+      const uploadId = u.upload_id || '';
       html += `<tr>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0">${u.file_name}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">${typeLabel}</td>`;
@@ -548,9 +550,15 @@ async function loadSalesUploadHistory() {
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${dateRange}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${branches}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${date}</td>`;
+      html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">`;
+      if (uploadId) {
+        html += `<button onclick="deleteUpload('${uploadId}','${u.file_name}')" style="background:#C04365;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="delete-upload-${uploadId}">Delete</button>`;
+      }
+      html += `</td>`;
       html += '</tr>';
     });
     html += '</tbody></table>';
+    html += '<div style="margin-top:10px;text-align:right"><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
     div.innerHTML = html;
   } catch(e) { /* ignore */ }
 }
@@ -666,4 +674,30 @@ async function loadMonthlyTrendsChart(fromDate, toDate, branch) {
   } catch(e) {
     console.error('Trends chart error:', e);
   }
+}
+
+
+// Delete a specific upload and its associated sales records
+async function deleteUpload(uploadId, fileName) {
+  if (!confirm(`Delete "${fileName}" and all its sales records?\n\nThis action cannot be undone.`)) return;
+  try {
+    const res = await fetch(API + `/excel-upload/upload/${uploadId}?confirm=YES`, { method: 'DELETE' });
+    if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Delete failed')); return; }
+    const data = await res.json();
+    alert(`Deleted: ${data.deleted_sales_records} sales records from "${fileName}"`);
+    // Reload the page to refresh all data
+    initSalesAnalysis();
+  } catch(e) { alert('Error deleting upload: ' + e.message); }
+}
+
+// Clear all sales data
+async function clearAllSalesData() {
+  if (!confirm('DELETE ALL SALES DATA?\n\nThis will remove ALL uploaded sales records and history.\nThis action cannot be undone.')) return;
+  try {
+    const res = await fetch(API + '/excel-upload/clear-data?confirm=YES', { method: 'DELETE' });
+    if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Clear failed')); return; }
+    const data = await res.json();
+    alert(`Cleared ${data.deleted} sales records`);
+    initSalesAnalysis();
+  } catch(e) { alert('Error clearing data: ' + e.message); }
 }

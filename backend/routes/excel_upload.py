@@ -621,7 +621,27 @@ async def clear_all_sales_data(confirm: str = Query(...)):
     if confirm != "YES":
         raise HTTPException(status_code=400, detail="Pass confirm=YES to clear all data")
     result = await db[SALES_COLLECTION].delete_many({})
-    return {"deleted": result.deleted_count}
+    await db[UPLOAD_HISTORY].delete_many({})
+    return {"deleted": result.deleted_count, "uploads_cleared": True}
+
+
+@router.delete("/upload/{upload_id}")
+async def delete_upload(upload_id: str, confirm: str = Query(...)):
+    """Delete a specific upload and its associated sales records."""
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to delete")
+    upload = await db[UPLOAD_HISTORY].find_one({"upload_id": upload_id}, {"_id": 0})
+    if not upload:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    # Delete associated sales records
+    deleted_sales = await db[SALES_COLLECTION].delete_many({"upload_id": upload_id})
+    # Delete the upload history record
+    await db[UPLOAD_HISTORY].delete_one({"upload_id": upload_id})
+    return {
+        "deleted_sales_records": deleted_sales.deleted_count,
+        "file_name": upload.get("file_name", ""),
+        "message": f"Deleted upload and {deleted_sales.deleted_count} sales records"
+    }
 
 
 # ============== LEGACY PARSE ENDPOINT (kept for backward compatibility) ==============
