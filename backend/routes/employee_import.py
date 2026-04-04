@@ -1,0 +1,400 @@
+"""Employee Import from Excel files - bulk upload/update"""
+from fastapi import APIRouter, UploadFile, File, HTTPException, Query
+from datetime import datetime
+from typing import Optional
+import openpyxl
+import io
+import logging
+import re
+
+from database import db
+from helpers.auth import hash_password
+
+router = APIRouter(prefix="/api", tags=["Employee Import"])
+logger = logging.getLogger(__name__)
+
+# Location (Excel) → branch_id (DB) mapping
+LOCATION_TO_BRANCH = {
+    "HO": "HO",
+    "HEAD OFFICE": "HO",
+    "AL KARAMA": "AL Karama",
+    "AL BARSHA": "Al Barsha",
+    "HAMDAN": "Hamdan",
+    "MEENA BAZAR": "Meena Bazar",
+    "MUSSAFAH": "Mussafah",
+    "SAFARI MALL-SHARJAH": "SAFARI MALL-SHARJAH",
+}
+
+# Section → department mapping (from the Excel structure)
+SECTION_TO_DEPARTMENT = {
+    "HO": "HEAD OFFICE",
+    "ADMINISTRATION": "HEAD OFFICE",
+}
+
+def parse_date(val):
+    """Parse date from Excel (can be datetime object or string)."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.strftime("%Y-%m-%d")
+    s = str(val).strip()
+    if not s or s.lower() in ('na', '-', 'n/a', ''):
+        return None
+    # Try common formats
+    for fmt in ["%d-%b-%Y", "%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%m/%d/%Y"]:
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def clean_phone(val):
+    """Clean phone number."""
+    if not val:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ('na', '-', 'n/a'):
+        return None
+    # Remove spaces, dashes
+    s = re.sub(r'[\s\-]', '', s)
+    return s if s else None
+
+
+def clean_text(val):
+    """Clean text field, return None for empty/NA."""
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ('na', '-', 'n/a', 'none', '0'):
+        return None
+    return s
+
+
+def clean_text_upper(val):
+    """Clean text field and uppercase."""
+    v = clean_text(val)
+    return v.upper() if v else None
+
+
+def clean_emirates_id(val):
+    """Clean Emirates ID - remove dashes."""
+    v = clean_text(val)
+    if not v:
+        return None
+    return v.replace('-', '').replace(' ', '')
+
+
+def find_header_row(ws):
+    """Find the row containing column headers (looks for 'Employee ID')."""
+    for row_idx in range(1, min(20, ws.max_row + 1)):
+        for cell in ws[row_idx]:
+            if cell.value and str(cell.value).strip().lower() == 'employee id':
+                return row_idx
+    return None
+
+
+def parse_excel_row(headers, row_values, is_resigned=False):
+    """Parse a single Excel row into an employee dict."""
+    # Build column map
+    col_map = {}
+    for i, h in enumerate(headers):
+        if h:
+            col_map[str(h).strip().lower()] = i
+
+    def get(key):
+        idx = col_map.get(key.lower())
+        if idx is not None and idx < len(row_values):
+            return row_values[idx]
+        return None
+
+    # Skip empty rows
+    emp_id = get('employee id')
+    emp_name = get('employee name')
+    if not emp_id or not emp_name:
+        return None
+
+    emp_id_str = str(emp_id).strip().lstrip('0') or '0'
+    # Pad to 3 digits
+    emp_id_str = emp_id_str.zfill(3)
+
+    # Parse name parts
+    name = clean_text_upper(emp_name) or "UNKNOWN"
+    name_parts = name.split()
+    first_name = name_parts[0] if name_parts else name
+    last_name = name_parts[-1] if len(name_parts) > 1 else ""
+    middle_name = " ".join(name_parts[1:-1]) if len(name_parts) > 2 else ""
+
+    # Location → branch_id
+    location = clean_text(get('location')) or clean_text(get('section'))
+    branch_id = None
+    if location:
+        branch_id = LOCATION_TO_BRANCH.get(location.upper(), location)
+
+    # Department
+    department = clean_text_upper(get('department'))
+
+    # Designation
+    designation = clean_text_upper(get('designation'))
+
+    # Role mapping based on designation
+    role = "employee"
+    if designation:
+        d_lower = designation.lower()
+        if 'chairman' in d_lower:
+            role = "chairman"
+        elif 'managing director' in d_lower or d_lower.startswith('md'):
+            role = "md"
+        elif 'coo' in d_lower:
+            role = "coo"
+        elif 'head-' in d_lower or 'head -' in d_lower:
+            role = "coo"
+        elif 'director' in d_lower:
+            role = "director"
+        elif 'manager' in d_lower or 'store head' in d_lower:
+            role = "manager"
+        elif 'hod' in d_lower:
+            role = "hod"
+
+    # Emails
+    work_email = clean_text(get('bussiness email') or get('bussiness   email'))
+    if work_email:
+        work_email = work_email.lower()
+    personal_email = clean_text(get('personal email'))
+    if personal_email:
+        personal_email = personal_email.lower()
+
+    # Phones
+    business_contact = clean_phone(get('bussiness contact'))
+    personal_mobile = clean_phone(get('personal mobile'))
+
+    # Dates
+    doj = parse_date(get('doj'))
+    passport_expiry = parse_date(get('passportexpirydate'))
+    eid_expiry = parse_date(get('idexpirydate'))
+    labour_card_expiry = parse_date(get('labour card expiry date') or get('laboucontractexpiry'))
+    labour_card_issue = parse_date(get('labour card issue date'))
+
+    # Build employee dict
+    employee = {
+        "employee_id": emp_id_str,
+        "name": name,
+        "first_name": first_name,
+        "last_name": last_name,
+        "middle_name": middle_name if middle_name else None,
+        "designation": designation,
+        "grade": clean_text_upper(get('grade')),
+        "date_of_joining": doj,
+        "division": clean_text_upper(get('division')),
+        "department": department,
+        "section": clean_text_upper(get('section')),
+        "branch_id": branch_id,
+        "country": clean_text_upper(get('country')),
+        "payroll_group": clean_text(get('payrollgroup')),
+        "nationality": clean_text_upper(get('nationality')),
+        "years_of_service": clean_text(get('y/s')),
+        "gender": clean_text_upper(get('gender')),
+        "age": clean_text(get('age')),
+        "employment_category": clean_text_upper(get('employment category') or get('employmentcategory')),
+        "employment_type": clean_text_upper(get('employmenttype')),
+        "visa_type": clean_text_upper(get('visatype')),
+        "visa_company": clean_text(get('visacompany')),
+        "passport_number": clean_text_upper(get('passportno')),
+        "passport_expiry": passport_expiry,
+        "emirates_id": clean_emirates_id(get('emiratesid')),
+        "emirates_id_expiry": eid_expiry,
+        "bank_name": clean_text_upper(get('bank')),
+        "iban": clean_text(get('iban no')),
+        "mother_tongue": clean_text_upper(get('mothertongue')),
+        "work_email": work_email,
+        "email": work_email,
+        "personal_email": personal_email,
+        "mobile_number": business_contact or personal_mobile,
+        "alternate_phone": personal_mobile if business_contact and personal_mobile and business_contact != personal_mobile else None,
+        "blood_group": clean_text_upper(get('bloodgroup')),
+        "labour_id": clean_text(get('labour id')),
+        "labour_card_issue_date": labour_card_issue,
+        "labour_card_expiry": labour_card_expiry,
+        "mol_number": clean_text(get('mol no')),
+        "religion": clean_text_upper(get('religion')),
+        "role": role,
+        "status": "inactive" if is_resigned else "active",
+        "is_active": not is_resigned,
+    }
+
+    # Remove None values to avoid overwriting existing data with nulls
+    employee = {k: v for k, v in employee.items() if v is not None}
+
+    return employee
+
+
+@router.post("/employees/import-excel")
+async def import_employees_from_excel(
+    file: UploadFile = File(...),
+    mark_as_inactive: bool = Query(False, description="Mark imported employees as inactive (for resigned lists)"),
+    default_password: str = Query("test123", description="Default password for new employees"),
+):
+    """Import employees from Excel file. Updates existing, creates new."""
+    if not file.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
+
+    contents = await file.read()
+    wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
+    ws = wb.active
+
+    # Find header row
+    header_row = find_header_row(ws)
+    if not header_row:
+        raise HTTPException(status_code=400, detail="Could not find header row with 'Employee ID' column")
+
+    headers = [cell.value for cell in ws[header_row]]
+
+    created = 0
+    updated = 0
+    skipped = 0
+    errors = []
+
+    for row_idx in range(header_row + 1, ws.max_row + 1):
+        row_values = [cell.value for cell in ws[row_idx]]
+
+        # Skip completely empty rows
+        if all(v is None for v in row_values):
+            continue
+
+        try:
+            employee = parse_excel_row(headers, row_values, is_resigned=mark_as_inactive)
+            if not employee:
+                skipped += 1
+                continue
+
+            emp_id = employee["employee_id"]
+
+            # Check if employee exists
+            existing = await db.users.find_one({"employee_id": emp_id})
+
+            if existing:
+                # Update existing - don't overwrite password or certain admin fields
+                employee.pop("role", None)  # Don't change role on update
+                employee["updated_at"] = datetime.utcnow().isoformat()
+                # For resigned import, always set inactive
+                if mark_as_inactive:
+                    employee["is_active"] = False
+                    employee["status"] = "inactive"
+                    employee["deactivated_at"] = datetime.utcnow().isoformat()
+
+                await db.users.update_one(
+                    {"employee_id": emp_id},
+                    {"$set": employee}
+                )
+                updated += 1
+            else:
+                # Create new employee
+                employee["password"] = hash_password(default_password)
+                employee["created_at"] = datetime.utcnow().isoformat()
+                employee["updated_at"] = datetime.utcnow().isoformat()
+                if "is_active" not in employee:
+                    employee["is_active"] = True
+                if "status" not in employee:
+                    employee["status"] = "active"
+
+                await db.users.insert_one(employee)
+                # Remove _id that MongoDB adds
+                employee.pop("_id", None)
+                created += 1
+
+        except Exception as e:
+            emp_id_val = row_values[1] if len(row_values) > 1 else f"row {row_idx}"
+            errors.append(f"Row {row_idx} (ID: {emp_id_val}): {str(e)}")
+            logger.error(f"Import error row {row_idx}: {e}")
+
+    return {
+        "success": True,
+        "message": f"Import complete: {created} created, {updated} updated, {skipped} skipped",
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors[:20],  # Limit error list
+        "total_processed": created + updated + skipped,
+    }
+
+
+@router.post("/employees/import-url")
+async def import_employees_from_url(body: dict):
+    """Import employees from a URL to an Excel file. Used for server-side processing."""
+    import aiohttp
+
+    url = body.get("url")
+    mark_as_inactive = body.get("mark_as_inactive", False)
+    default_password = body.get("default_password", "test123")
+
+    if not url:
+        raise HTTPException(status_code=400, detail="URL is required")
+
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url) as resp:
+            if resp.status != 200:
+                raise HTTPException(status_code=400, detail=f"Failed to download file: {resp.status}")
+            contents = await resp.read()
+
+    wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
+    ws = wb.active
+
+    header_row = find_header_row(ws)
+    if not header_row:
+        raise HTTPException(status_code=400, detail="Could not find header row with 'Employee ID' column")
+
+    headers = [cell.value for cell in ws[header_row]]
+
+    created = 0
+    updated = 0
+    skipped = 0
+    errors = []
+
+    for row_idx in range(header_row + 1, ws.max_row + 1):
+        row_values = [cell.value for cell in ws[row_idx]]
+        if all(v is None for v in row_values):
+            continue
+
+        try:
+            employee = parse_excel_row(headers, row_values, is_resigned=mark_as_inactive)
+            if not employee:
+                skipped += 1
+                continue
+
+            emp_id = employee["employee_id"]
+            existing = await db.users.find_one({"employee_id": emp_id})
+
+            if existing:
+                employee.pop("role", None)
+                employee["updated_at"] = datetime.utcnow().isoformat()
+                if mark_as_inactive:
+                    employee["is_active"] = False
+                    employee["status"] = "inactive"
+                    employee["deactivated_at"] = datetime.utcnow().isoformat()
+                await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
+                updated += 1
+            else:
+                employee["password"] = hash_password(default_password)
+                employee["created_at"] = datetime.utcnow().isoformat()
+                employee["updated_at"] = datetime.utcnow().isoformat()
+                if "is_active" not in employee:
+                    employee["is_active"] = True
+                if "status" not in employee:
+                    employee["status"] = "active"
+                await db.users.insert_one(employee)
+                employee.pop("_id", None)
+                created += 1
+
+        except Exception as e:
+            emp_id_val = row_values[1] if len(row_values) > 1 else f"row {row_idx}"
+            errors.append(f"Row {row_idx} (ID: {emp_id_val}): {str(e)}")
+
+    return {
+        "success": True,
+        "message": f"Import complete: {created} created, {updated} updated, {skipped} skipped",
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors[:20],
+        "total_processed": created + updated + skipped,
+    }

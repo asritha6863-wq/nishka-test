@@ -21,7 +21,7 @@ from routes import (
     profile_requests, masters, attendance, shifts, payroll,
     erp_integration, sales_entries, excel_upload, sales_dashboard,
     email_service, performance_reports, notification_center,
-    hr_scheduler
+    hr_scheduler, employee_import
 )
 
 # API documentation metadata
@@ -100,6 +100,7 @@ app.include_router(email_service.router)
 app.include_router(performance_reports.router)
 app.include_router(notification_center.router)
 app.include_router(hr_scheduler.router)
+app.include_router(employee_import.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])

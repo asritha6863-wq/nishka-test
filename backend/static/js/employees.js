@@ -18,6 +18,7 @@ async function renderUsers(c) {
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     html += '<button class="btn btn-success" onclick="downloadEmployeeExcel()" style="font-size:12px">Export Excel</button>';
+    if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
     if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
     
@@ -918,4 +919,115 @@ function downloadEmployeeExcel() {
   a.href = url; a.download = 'Nishka_Employee_List_'+new Date().toISOString().slice(0,10)+'.csv';
   a.click(); URL.revokeObjectURL(url);
 }
+
+// === IMPORT EXCEL FUNCTIONALITY ===
+function showImportEmployeeModal() {
+  const modal = document.createElement('div');
+  modal.id = 'import-modal';
+  modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:10000';
+  modal.innerHTML = `
+    <div style="background:#fff;border-radius:12px;padding:32px;width:520px;max-width:90vw;box-shadow:0 20px 60px rgba(0,0,0,0.15)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px">
+        <h3 style="margin:0;color:#1F1F1F">Import Employees from Excel</h3>
+        <button onclick="document.getElementById('import-modal').remove()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#999">&times;</button>
+      </div>
+      <div style="background:#FEF3C7;border:1px solid #F59E0B;border-radius:8px;padding:12px;margin-bottom:20px;font-size:13px;color:#92400E">
+        <strong>Note:</strong> Excel file should have columns: Employee ID, Employee Name, Designation, Department, etc. Existing employees will be updated, new ones created.
+      </div>
+      <div style="margin-bottom:16px">
+        <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Select Excel File (.xlsx)</label>
+        <input type="file" id="import-file" accept=".xlsx,.xls" style="width:100%;padding:10px;border:2px dashed #C04365;border-radius:8px;cursor:pointer" />
+      </div>
+      <div style="margin-bottom:16px">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" id="import-inactive" style="width:18px;height:18px;accent-color:#C04365" />
+          <span style="font-size:14px;color:#333">Mark all imported employees as <strong>Inactive/Resigned</strong></span>
+        </label>
+      </div>
+      <div style="margin-bottom:20px">
+        <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Default Password for New Employees</label>
+        <input type="text" id="import-password" value="1" style="width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px" />
+        <small style="color:#666;font-size:11px">Only applies to employees not already in the system</small>
+      </div>
+      <div id="import-progress" style="display:none;margin-bottom:16px">
+        <div style="background:#F3F4F6;border-radius:8px;padding:16px;text-align:center">
+          <div style="font-size:14px;color:#666;margin-bottom:8px">Importing...</div>
+          <div style="background:#E5E7EB;height:8px;border-radius:4px;overflow:hidden">
+            <div id="import-bar" style="background:#C04365;height:100%;width:0%;transition:width 0.5s ease;border-radius:4px"></div>
+          </div>
+        </div>
+      </div>
+      <div id="import-result" style="display:none;margin-bottom:16px"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn" onclick="document.getElementById('import-modal').remove()" style="background:#E5E7EB;color:#333">Cancel</button>
+        <button class="btn btn-primary" id="import-btn" onclick="executeImport()">Upload & Import</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+async function executeImport() {
+  const fileInput = document.getElementById('import-file');
+  const file = fileInput.files[0];
+  if (!file) { alert('Please select an Excel file'); return; }
+
+  const markInactive = document.getElementById('import-inactive').checked;
+  const defaultPwd = document.getElementById('import-password').value || '1';
+  const btn = document.getElementById('import-btn');
+  const progress = document.getElementById('import-progress');
+  const result = document.getElementById('import-result');
+
+  btn.disabled = true;
+  btn.textContent = 'Importing...';
+  progress.style.display = 'block';
+  result.style.display = 'none';
+  document.getElementById('import-bar').style.width = '30%';
+
+  try {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&default_password=' + encodeURIComponent(defaultPwd);
+    document.getElementById('import-bar').style.width = '60%';
+
+    const res = await fetch(url, { method: 'POST', body: formData });
+    document.getElementById('import-bar').style.width = '90%';
+
+    const data = await res.json();
+    document.getElementById('import-bar').style.width = '100%';
+
+    if (data.success) {
+      const errHtml = data.errors && data.errors.length > 0
+        ? '<div style="margin-top:8px;color:#DC2626;font-size:12px"><strong>Errors:</strong><ul style="margin:4px 0 0 16px">' + data.errors.map(e => '<li>' + e + '</li>').join('') + '</ul></div>'
+        : '';
+      result.innerHTML = '<div style="background:#ECFDF5;border:1px solid #10B981;border-radius:8px;padding:14px">' +
+        '<div style="font-weight:600;color:#059669;font-size:15px">Import Successful!</div>' +
+        '<div style="margin-top:6px;font-size:13px;color:#333">' +
+        '<span style="color:#10B981;font-weight:600">' + data.created + '</span> created, ' +
+        '<span style="color:#3B82F6;font-weight:600">' + data.updated + '</span> updated, ' +
+        '<span style="color:#9CA3AF">' + data.skipped + '</span> skipped' +
+        '</div>' + errHtml + '</div>';
+      result.style.display = 'block';
+      // Refresh list after 1.5s
+      setTimeout(() => {
+        document.getElementById('import-modal')?.remove();
+        const c = document.getElementById('page-content');
+        if (c) renderUsers(c);
+      }, 1500);
+    } else {
+      result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#DC2626">' +
+        '<strong>Error:</strong> ' + (data.detail || data.message || 'Import failed') + '</div>';
+      result.style.display = 'block';
+    }
+  } catch (e) {
+    result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#DC2626">' +
+      '<strong>Error:</strong> ' + e.message + '</div>';
+    result.style.display = 'block';
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Upload & Import';
+}
+
 
