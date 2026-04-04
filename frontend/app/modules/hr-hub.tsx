@@ -27,6 +27,7 @@ const HR_TABS_CONFIG = [
   { key: 'team-reviews', label: 'Team Reviews', icon: 'checkmark-done-outline', roles: ['manager', 'director', 'coo', 'chairman'] },
   { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['appraisals', 'view'] as [string, string] },
   { key: 'roles', label: 'Roles', icon: 'shield-checkmark-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['roles_permissions', 'view'] as [string, string] },
+  { key: 'branches', label: 'Branches', icon: 'storefront-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['branches', 'view'] as [string, string] },
   { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
   { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['departments', 'view'] as [string, string] },
 ];
@@ -171,6 +172,8 @@ export default function HRHubPage() {
         return <AppraisalsContent router={router} />;
       case 'roles':
         return <RolesPermissionsContent router={router} />;
+      case 'branches':
+        return <BranchesContent router={router} />;
       case 'attendance':
         return <AttendanceContent />;
       case 'departments':
@@ -213,6 +216,12 @@ export default function HRHubPage() {
       case 'departments':
         return hasPermission('hr_departments', 'add') ? (
           <TouchableOpacity onPress={() => router.push('/hr/departments')} style={styles.addButton}>
+            <Ionicons name="add-circle-outline" size={22} color={Colors.primary} />
+          </TouchableOpacity>
+        ) : <View style={{ width: 40 }} />;
+      case 'branches':
+        return hasPermission('branches', 'add') ? (
+          <TouchableOpacity onPress={() => router.push('/hr/branches')} style={styles.addButton}>
             <Ionicons name="add-circle-outline" size={22} color={Colors.primary} />
           </TouchableOpacity>
         ) : <View style={{ width: 40 }} />;
@@ -430,7 +439,10 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
   
   const roles = ['all', 'employee', 'manager', 'director', 'hr', 'coo', 'md', 'chairman'];
   
-  const filteredEmployees = employees.filter(emp => {
+  // Only show active employees
+  const activeEmployees = employees.filter(emp => emp.is_active !== false);
+  
+  const filteredEmployees = activeEmployees.filter(emp => {
     const matchesSearch = searchQuery === '' || 
       emp.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       emp.employee_id?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -1331,6 +1343,76 @@ const AppraisalsContent: React.FC<{ router: any }> = ({ router }) => {
           <Text style={styles.featureButtonText}>View Reviews</Text>
         </TouchableOpacity>
       </View>
+    </View>
+  );
+};
+
+// ==================== Branches Content ====================
+const BranchesContent: React.FC<{ router: any }> = ({ router }) => {
+  const [branches, setBranches] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadBranches();
+  }, []);
+
+  const loadBranches = async () => {
+    try {
+      const response = await api.get('/branches');
+      setBranches(response.data || []);
+    } catch (error) {
+      console.error('Error loading branches:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.tabContent}>
+        <ActivityIndicator size="small" color={Colors.primary} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.tabContent}>
+      <View style={styles.resultHeader}>
+        <Text style={styles.resultCount}>{branches.length} branches</Text>
+        <TouchableOpacity onPress={() => router.push('/hr/branches')}>
+          <Text style={styles.viewAllLink}>Manage</Text>
+        </TouchableOpacity>
+      </View>
+
+      {branches.map((branch: any) => (
+        <TouchableOpacity
+          key={branch.branch_id || branch.name}
+          style={styles.departmentCard}
+          onPress={() => router.push(`/hr/branches`)}
+          data-testid={`branch-card-${branch.branch_id}`}
+        >
+          <View style={[styles.deptIcon, { backgroundColor: '#79554820' }]}>
+            <Ionicons name="storefront-outline" size={22} color="#795548" />
+          </View>
+          <View style={styles.deptInfo}>
+            <Text style={styles.deptName}>{branch.name}</Text>
+            <Text style={styles.deptMeta}>{branch.location || branch.city || ''}</Text>
+          </View>
+          <View style={[styles.statusBadge, { backgroundColor: branch.is_active !== false ? '#d1fae5' : '#fee2e2' }]}>
+            <Text style={[styles.statusText, { color: branch.is_active !== false ? '#059669' : '#dc2626' }]}>
+              {branch.is_active !== false ? 'Active' : 'Inactive'}
+            </Text>
+          </View>
+        </TouchableOpacity>
+      ))}
+
+      <TouchableOpacity
+        style={styles.addDeptButton}
+        onPress={() => router.push('/hr/branches')}
+      >
+        <Ionicons name="add-circle-outline" size={20} color={Colors.primary} />
+        <Text style={styles.addDeptText}>Manage Branches</Text>
+      </TouchableOpacity>
     </View>
   );
 };

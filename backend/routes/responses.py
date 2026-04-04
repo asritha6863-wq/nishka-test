@@ -1020,8 +1020,11 @@ async def get_pending_responses(employee_id: str):
 # Dashboard Routes
 @router.get("/dashboard/hr")
 async def get_hr_dashboard():
-    # Count all users and group by role dynamically
-    all_users = await db.users.find({}, {"role": 1, "_id": 0}).to_list(5000)
+    # Count only ACTIVE users and group by role dynamically
+    all_users = await db.users.find(
+        {"is_active": {"$ne": False}},
+        {"role": 1, "_id": 0}
+    ).to_list(5000)
     role_counts = {}
     for u in all_users:
         role = u.get("role", "unknown")
