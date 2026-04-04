@@ -110,7 +110,7 @@ The following test accounts have been created for testing:
 
 - **Web Preview**: Check your Expo console for the web URL
 - **Mobile**: Scan QR code with Expo Go app
-- **Backend API**: https://employee-dashboard-33.preview.emergentagent.com/api
+- **Backend API**: https://employee-hub-302.preview.emergentagent.com/api
 
 ---
 
