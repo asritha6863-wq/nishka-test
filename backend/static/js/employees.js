@@ -14,6 +14,9 @@ async function renderUsers(c) {
     window._portalMasters = mastersData;
     const roleColors = {superadmin:'#7C3AED',hr:'#EC4899',coo:'#F59E0B',chairman:'#6366F1',director:'#3B82F6',hod:'#06B6D4',manager:'#10B981',employee:'#6B7280'};
     
+    const activeCount = users.filter(u => u.is_active !== false).length;
+    const inactiveCount = users.filter(u => u.is_active === false).length;
+
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
@@ -21,6 +24,13 @@ async function renderUsers(c) {
     if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
     if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
+
+    // Status filter tabs
+    html += '<div style="display:flex;gap:6px;margin-bottom:14px" id="status-filter-tabs">';
+    html += '<button class="btn status-filter-btn active-filter" data-filter="all" onclick="filterByStatus(\'all\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#C04365;color:#fff;border:none;cursor:pointer">All ('+users.length+')</button>';
+    html += '<button class="btn status-filter-btn" data-filter="active" onclick="filterByStatus(\'active\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">Active ('+activeCount+')</button>';
+    html += '<button class="btn status-filter-btn" data-filter="inactive" onclick="filterByStatus(\'inactive\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">Resigned / Inactive ('+inactiveCount+')</button>';
+    html += '</div>';
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
     users.forEach((u,i) => {
@@ -35,7 +45,7 @@ async function renderUsers(c) {
       const color = roleColors[u.role]||'#999';
       const isActive = u.is_active !== false;
       const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
@@ -67,7 +77,28 @@ async function renderUsers(c) {
 
 function filterUsers() {
   const q = document.getElementById('user-search').value.toLowerCase();
-  document.querySelectorAll('.user-row').forEach(r => { r.style.display = r.dataset.search.includes(q) ? '' : 'none'; });
+  const activeFilter = document.querySelector('.status-filter-btn.active-filter')?.dataset.filter || 'all';
+  document.querySelectorAll('.user-row').forEach(r => {
+    const matchSearch = !q || r.dataset.search.includes(q);
+    const matchStatus = activeFilter === 'all' || r.dataset.status === activeFilter;
+    r.style.display = (matchSearch && matchStatus) ? '' : 'none';
+  });
+}
+
+function filterByStatus(status) {
+  // Update active tab styling
+  document.querySelectorAll('.status-filter-btn').forEach(btn => {
+    if (btn.dataset.filter === status) {
+      btn.classList.add('active-filter');
+      btn.style.background = '#C04365';
+      btn.style.color = '#fff';
+    } else {
+      btn.classList.remove('active-filter');
+      btn.style.background = '#E5E7EB';
+      btn.style.color = '#333';
+    }
+  });
+  filterUsers();
 }
 
 async function viewEmployee(eid) {
