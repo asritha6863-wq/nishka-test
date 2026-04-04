@@ -3,6 +3,7 @@ from fastapi import APIRouter, UploadFile, File, HTTPException, Query
 from datetime import datetime
 from typing import Optional
 import openpyxl
+import pandas as pd
 import io
 import logging
 import re
@@ -92,6 +93,68 @@ def find_header_row(ws):
             if cell.value and str(cell.value).strip().lower() == 'employee id':
                 return row_idx
     return None
+
+
+def read_excel_to_rows(contents: bytes):
+    """
+    Read Excel file and return (headers, data_rows) list.
+    Supports both .xlsx (openpyxl) and .xls (xlrd via pandas) formats.
+    Falls back to pandas if openpyxl fails.
+    """
+    # Try openpyxl first (.xlsx format)
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+        header_row = find_header_row(ws)
+        if header_row:
+            headers = [cell.value for cell in ws[header_row]]
+            data_rows = []
+            for row_idx in range(header_row + 1, ws.max_row + 1):
+                row_values = [cell.value for cell in ws[row_idx]]
+                if not all(v is None for v in row_values):
+                    data_rows.append(row_values)
+            return headers, data_rows
+    except Exception as e:
+        logger.info(f"openpyxl failed ({e}), falling back to pandas")
+
+    # Fallback to pandas (handles .xls, .xlsx, and other formats)
+    try:
+        # Try multiple engines
+        for engine in ['openpyxl', 'xlrd', None]:
+            try:
+                kwargs = {"engine": engine} if engine else {}
+                df = pd.read_excel(io.BytesIO(contents), header=None, **kwargs)
+                break
+            except Exception:
+                continue
+        else:
+            raise ValueError("Could not read file with any Excel engine")
+
+        # Find header row in dataframe
+        header_row_idx = None
+        for idx, row in df.iterrows():
+            for val in row:
+                if val and str(val).strip().lower() == 'employee id':
+                    header_row_idx = idx
+                    break
+            if header_row_idx is not None:
+                break
+
+        if header_row_idx is None:
+            raise ValueError("Could not find 'Employee ID' column header")
+
+        headers = [str(v).strip() if pd.notna(v) else None for v in df.iloc[header_row_idx]]
+        data_rows = []
+        for idx in range(header_row_idx + 1, len(df)):
+            row = df.iloc[idx]
+            row_values = [v if pd.notna(v) else None for v in row]
+            if not all(v is None for v in row_values):
+                data_rows.append(row_values)
+
+        return headers, data_rows
+
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not read Excel file: {str(e)}")
 
 
 def parse_excel_row(headers, row_values, is_resigned=False):
@@ -236,31 +299,17 @@ async def import_employees_from_excel(
 ):
     """Import employees from Excel file. Updates existing, creates new."""
     if not file.filename.endswith(('.xlsx', '.xls')):
-        raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
+        raise HTTPException(status_code=400, detail="Only Excel files (.xlsx, .xls) are supported")
 
     contents = await file.read()
-    wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
-    ws = wb.active
-
-    # Find header row
-    header_row = find_header_row(ws)
-    if not header_row:
-        raise HTTPException(status_code=400, detail="Could not find header row with 'Employee ID' column")
-
-    headers = [cell.value for cell in ws[header_row]]
+    headers, data_rows = read_excel_to_rows(contents)
 
     created = 0
     updated = 0
     skipped = 0
     errors = []
 
-    for row_idx in range(header_row + 1, ws.max_row + 1):
-        row_values = [cell.value for cell in ws[row_idx]]
-
-        # Skip completely empty rows
-        if all(v is None for v in row_values):
-            continue
-
+    for row_values in data_rows:
         try:
             employee = parse_excel_row(headers, row_values, is_resigned=mark_as_inactive)
             if not employee:
@@ -336,25 +385,14 @@ async def import_employees_from_url(body: dict):
                 raise HTTPException(status_code=400, detail=f"Failed to download file: {resp.status}")
             contents = await resp.read()
 
-    wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
-    ws = wb.active
-
-    header_row = find_header_row(ws)
-    if not header_row:
-        raise HTTPException(status_code=400, detail="Could not find header row with 'Employee ID' column")
-
-    headers = [cell.value for cell in ws[header_row]]
+    headers, data_rows = read_excel_to_rows(contents)
 
     created = 0
     updated = 0
     skipped = 0
     errors = []
 
-    for row_idx in range(header_row + 1, ws.max_row + 1):
-        row_values = [cell.value for cell in ws[row_idx]]
-        if all(v is None for v in row_values):
-            continue
-
+    for row_values in data_rows:
         try:
             employee = parse_excel_row(headers, row_values, is_resigned=mark_as_inactive)
             if not employee:
@@ -425,18 +463,10 @@ async def migrate_employees(
     # Step 2: Import Active employees
     if active_file and active_file.filename:
         contents = await active_file.read()
-        wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
-        ws = wb.active
-        header_row = find_header_row(ws)
-        if not header_row:
-            results["steps"].append({"step": "Import Active", "status": "error", "detail": "No header row found"})
-        else:
-            headers = [cell.value for cell in ws[header_row]]
+        try:
+            headers, data_rows = read_excel_to_rows(contents)
             created, updated, skipped, errors = 0, 0, 0, []
-            for row_idx in range(header_row + 1, ws.max_row + 1):
-                row_values = [cell.value for cell in ws[row_idx]]
-                if all(v is None for v in row_values):
-                    continue
+            for row_values in data_rows:
                 try:
                     employee = parse_excel_row(headers, row_values, is_resigned=False)
                     if not employee:
@@ -463,22 +493,16 @@ async def migrate_employees(
                 "created": created, "updated": updated, "skipped": skipped,
                 "errors": errors[:10], "status": "done"
             })
+        except Exception as e:
+            results["steps"].append({"step": "Import Active", "status": "error", "detail": str(e)})
 
     # Step 3: Import Resigned employees (as inactive)
     if resigned_file and resigned_file.filename:
         contents = await resigned_file.read()
-        wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
-        ws = wb.active
-        header_row = find_header_row(ws)
-        if not header_row:
-            results["steps"].append({"step": "Import Resigned", "status": "error", "detail": "No header row found"})
-        else:
-            headers = [cell.value for cell in ws[header_row]]
+        try:
+            headers, data_rows = read_excel_to_rows(contents)
             created, updated, skipped, errors = 0, 0, 0, []
-            for row_idx in range(header_row + 1, ws.max_row + 1):
-                row_values = [cell.value for cell in ws[row_idx]]
-                if all(v is None for v in row_values):
-                    continue
+            for row_values in data_rows:
                 try:
                     employee = parse_excel_row(headers, row_values, is_resigned=True)
                     if not employee:
@@ -507,6 +531,8 @@ async def migrate_employees(
                 "created": created, "updated": updated, "skipped": skipped,
                 "errors": errors[:10], "status": "done"
             })
+        except Exception as e:
+            results["steps"].append({"step": "Import Resigned", "status": "error", "detail": str(e)})
 
     # Final count
     total = await db.users.count_documents({})
