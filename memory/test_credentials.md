@@ -1,15 +1,20 @@
-# Test Credentials
+# Test Credentials for Nishka One
 
-## Admin Portal
-- **SuperAdmin**: employee_id=`superadmin`, password=`1`
-- **Manager**: employee_id=`018`, password=`1`
-- **Employee**: employee_id=`019`, password=`1`
+## Mobile App Login
+| Role | Employee ID | Password |
+|------|-----------|----------|
+| SuperAdmin | superadmin | 1 |
+| Manager | 018 | 1 |
+| Employee | 019 | 1 |
+| COO | 165 | 1 |
 
-## Portal URL
-- Preview: `{REACT_APP_BACKEND_URL}/api/portal`
-- Production: `https://nishka-backend.onrender.com/api/portal`
+## Admin Portal Access
+| Role | Employee ID | Password | Notes |
+|------|-----------|----------|-------|
+| SuperAdmin | superadmin | 1 | Full access |
+| Admin User | 110 | 1 | Has `is_admin: true` |
+| COO | 165 | 1 | Has `is_admin: true` |
 
-## Login Form Selectors (Admin Portal)
-- Employee ID field: `#login-emp-id`
-- Password field: `#login-pwd`
-- Login button: `#login-btn`
+## Render Deployment
+- Frontend: https://nishka-frontend.onrender.com (Static Site)
+- Backend: https://nishka-backend.onrender.com (Web Service)

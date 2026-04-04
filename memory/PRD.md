@@ -32,6 +32,17 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 
 ### Recent Fixes & Features (Apr 4, 2026)
 
+**FIX: Render Deployment Build Failure (Apr 4, 2026)**
+- Root cause: Stale Python `requirements.txt` in `frontend/` directory + missing Node version specification + corrupted `.gitignore` with 170+ duplicate lines + 93 test files and 2000+ metro cache files committed to git causing noisy 50+ file commits
+- Fix: Removed `frontend/requirements.txt` from git, created `.node-version` (20.20.1), added `"build": "expo export --platform web"` script and `engines` field to `package.json`, cleaned `.gitignore`, removed test files/metro cache/test reports from git tracking
+- Result: Render `nishka-frontend` Static Site now deploys successfully
+
+**BUG FIX: Role vs Designation Display in Mobile App (Apr 4, 2026)**
+- Fixed mobile app where `designation` was overriding `role` in UI badges
+- Updated `authStore.ts` to store `designation` and `is_admin` on reload
+- Fixed HR Hub to count only active users, added missing Branches tab
+- Fixed Admin Portal login to respect `is_admin` flag
+
 **FEATURE: Employee Excel Import System (Apr 4, 2026)**
 - Built `POST /api/employees/import-excel` endpoint for bulk employee import from .xlsx files
 - Handles ERP-style Excel with merged header rows, auto-detects column headers
