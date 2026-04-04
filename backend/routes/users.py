@@ -1062,7 +1062,7 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
     if department:
         query["department"] = department
     
-    users = await db.users.find(query, {"_id": 0, "password": 0}).to_list(1000)
+    users = await db.users.find(query, {"_id": 0, "password": 0}).sort("employee_id", 1).to_list(1000)
     # Populate email and ensure required fields have non-null defaults
     for u in users:
         if not u.get("email"):
