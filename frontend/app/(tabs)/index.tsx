@@ -698,7 +698,7 @@ export default function Home() {
               <Text style={styles.platformUserName}>{user?.name}</Text>
               <View style={styles.platformRoleBadge}>
                 <Ionicons name="shield-checkmark" size={12} color={Colors.white} />
-                <Text style={styles.platformRoleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
+                <Text style={styles.platformRoleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
               </View>
             </View>
             <View style={styles.platformHeaderRight}>
@@ -928,7 +928,7 @@ export default function Home() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.teamMemberName} numberOfLines={1}>{member.name}</Text>
-                      <Text style={styles.teamMemberMeta}>{member.designation || member.role} {member.branch_id ? `- ${member.branch_id}` : ''}</Text>
+                      <Text style={styles.teamMemberMeta}>{member.role?.toUpperCase()} {member.designation ? `| ${member.designation}` : ''} {member.branch_id ? `- ${member.branch_id}` : ''}</Text>
                     </View>
                     <View style={styles.teamMemberStats}>
                       {member.open_tickets > 0 && (
@@ -1315,7 +1315,7 @@ export default function Home() {
                       <Text style={[styles.storeRankNum, { color: emp.rank <= 3 ? '#4CAF50' : Colors.textSecondary }]}>#{emp.rank}</Text>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.storeRankName}>{emp.name}</Text>
-                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{emp.designation || emp.role.toUpperCase()}</Text>
+                        <Text style={{ fontSize: 10, color: Colors.textSecondary }}>{emp.role?.toUpperCase() || emp.designation}</Text>
                       </View>
                       <Text style={styles.storeRankScore}>{emp.avg_score}</Text>
                     </View>

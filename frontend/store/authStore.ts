@@ -121,6 +121,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               personal_email: res.data.personal_email || cachedUser.personal_email,
               work_email: res.data.work_email || cachedUser.work_email,
               role: res.data.role || cachedUser.role,
+              designation: res.data.designation || cachedUser.designation,
+              is_admin: res.data.is_admin ?? cachedUser.is_admin,
               department: res.data.department || cachedUser.department,
               branch_id: res.data.branch_id || cachedUser.branch_id,
               profile_picture: res.data.profile_picture || cachedUser.profile_picture,

@@ -86,7 +86,7 @@ export default function Profile() {
           <Text style={styles.userName}>{user?.name}</Text>
           <Text style={styles.userEmail}>{(user as any)?.work_email || user?.email || (user as any)?.personal_email || ''}</Text>
           <View style={styles.roleBadge} data-testid="designation-badge">
-            <Text style={styles.roleText}>{user?.designation || user?.role?.toUpperCase()}</Text>
+            <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
           </View>
         </View>
 
