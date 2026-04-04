@@ -22,7 +22,7 @@ const actions: { route: string; emoji: string; color: string; title: string; sub
   { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms', perm: ['forms', 'view'] },
   { route: '/hr/profile-requests', emoji: '🔔', color: '#DC2626', title: 'Profile Requests', sub: 'Approve/reject employee profile edits', perm: ['employees', 'update'] },
   { route: '/hr/create-employee', emoji: '➕', color: Colors.success, title: 'Add Employee', sub: 'Create new user account', perm: ['employees', 'add'] },
-  { route: '/hr/departments', emoji: '🏢', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments', perm: ['hr_departments', 'view'] },
+  { route: '/hr/departments', emoji: '🏢', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments', perm: ['departments', 'view'] },
   { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees', perm: ['employees', 'update'] },
   { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store', perm: ['forms', 'view'] },
   { route: '/hr/sop-from-pdf', emoji: '🤖', color: '#8B5CF6', title: 'AI SOP Generator', sub: 'Generate SOP from PDF documents', perm: ['sop', 'add'] },

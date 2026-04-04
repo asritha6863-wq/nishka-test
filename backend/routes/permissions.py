@@ -584,6 +584,14 @@ async def save_all_permissions(data: PermissionsUpdate):
     """Save RBAC permissions for all roles at once"""
     saved_count = 0
     
+    # Map RBAC modules → module_permission keys
+    rbac_to_mod = {
+        "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+        "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+        "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+        "branches": "branches",
+    }
+    
     for role, perms in data.permissions.items():
         await db.rbac_permissions.update_one(
             {"role": role},
@@ -595,6 +603,25 @@ async def save_all_permissions(data: PermissionsUpdate):
             upsert=True
         )
         saved_count += 1
+        
+        # Sync RBAC → Module Permissions (so tab visibility matches RBAC access)
+        if role != "superadmin":
+            sync_modules = {}
+            for rbac_key, mod_key in rbac_to_mod.items():
+                if rbac_key in perms:
+                    sync_modules[mod_key] = "view" in perms[rbac_key]
+            if sync_modules:
+                current_mod_perm = await db.module_permissions.find_one({"role": role})
+                if current_mod_perm:
+                    current_modules = current_mod_perm.get("modules", {})
+                else:
+                    current_modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+                current_modules.update(sync_modules)
+                await db.module_permissions.update_one(
+                    {"role": role},
+                    {"$set": {"role": role, "modules": current_modules, "updated_at": datetime.utcnow()}},
+                    upsert=True
+                )
     
     return {"message": f"Permissions saved for {saved_count} roles", "saved_count": saved_count}
 
