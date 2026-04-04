@@ -20,7 +20,8 @@ from routes import (
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
     profile_requests, masters, attendance, shifts, payroll,
     erp_integration, sales_entries, excel_upload, sales_dashboard,
-    email_service, performance_reports, notification_center
+    email_service, performance_reports, notification_center,
+    hr_scheduler
 )
 
 # API documentation metadata
@@ -98,6 +99,7 @@ app.include_router(sales_dashboard.router)
 app.include_router(email_service.router)
 app.include_router(performance_reports.router)
 app.include_router(notification_center.router)
+app.include_router(hr_scheduler.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -213,6 +215,11 @@ async def startup_db_client():
                     logger.info(f"  Populated email for {email_fixed} users from work_email/personal_email")
             except Exception as sync_err:
                 logger.warning(f"Auto-sync skipped: {sync_err}")
+        
+        # Start HR notification scheduler (daily birthday/anniversary emails)
+        from routes.hr_scheduler import start_scheduler
+        start_scheduler()
+        
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
 

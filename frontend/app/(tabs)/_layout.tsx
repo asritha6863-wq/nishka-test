@@ -1,9 +1,10 @@
 import { Tabs } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import Colors from '../../constants/Colors';
 import { Text, View, Platform } from 'react-native';
+import { api } from '../../services/api';
 
 // Tab bar icons using emoji for web compatibility
 const TabIcon = ({ emoji, focused, color }: { emoji: string; focused: boolean; color: string }) => (
@@ -115,6 +116,17 @@ const tabIcons: Record<string, string> = {
   tasks: '📌',
 };
 
+// Map tab names to module permission keys
+const TAB_PERMISSION_MAP: Record<string, string> = {
+  sales: 'sales',
+  sops: 'sop',
+  team: 'hr_team',
+  assessments: 'appraisals',
+  incentives: 'incentives',
+  tasks: 'tasks',
+  reports: 'reports',
+};
+
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
   const unreadCount = useNotificationStore((state) => state.unreadCount);
@@ -122,6 +134,20 @@ export default function TabsLayout() {
   const role = user?.role || 'employee';
   const config = getTabsForRole(role);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [modulePerms, setModulePerms] = useState<Record<string, boolean>>({});
+
+  // Fetch module permissions for the logged-in user
+  const loadModulePerms = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const res = await api.get(`/my-modules/${user.employee_id}`);
+      setModulePerms(res.data?.modules || {});
+    } catch {
+      setModulePerms({});
+    }
+  }, [user?.employee_id]);
+
+  useEffect(() => { loadModulePerms(); }, [loadModulePerms]);
 
   // Background polling for notification count every 30 seconds
   useEffect(() => {
@@ -154,8 +180,17 @@ export default function TabsLayout() {
     };
   }, [user?.employee_id]);
 
-  // Check if a tab should be visible for the current role
-  const isTabVisible = (tabName: string) => config.tabs.includes(tabName);
+  // Check if a tab should be visible: must be in role config AND allowed by module permissions
+  const isTabVisible = (tabName: string) => {
+    if (!config.tabs.includes(tabName)) return false;
+    // index, profile, hr (admin) are always shown if in role config
+    if (['index', 'profile', 'hr'].includes(tabName)) return true;
+    // If permissions haven't loaded yet, fall back to role config
+    if (Object.keys(modulePerms).length === 0) return true;
+    const permKey = TAB_PERMISSION_MAP[tabName];
+    if (permKey && modulePerms.hasOwnProperty(permKey)) return modulePerms[permKey];
+    return true;
+  };
   
   // Get label for a tab
   const getTabLabel = (tabName: string) => config.labels[tabName] || tabName;
