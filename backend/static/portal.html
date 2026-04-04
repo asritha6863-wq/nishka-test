@@ -571,12 +571,14 @@ async function dashboardPage() {
   let payrollReminders = {reminders:[],reminder_count:0,current_payroll:null};
   try {
     const [u,f,b,ed,sa,pr] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24'),fetch(API+'/payroll/reminders')]);
-    const users=await u.json(), forms=await f.json(), branches=await b.json();
-    expiringDocs = await ed.json();
-    securityAlerts = await sa.json();
-    payrollReminders = await pr.json();
-    stats = {users:users.length,forms:forms.length,branches:branches.length,responses:0};
-  } catch(e) {}
+    const users = u.ok ? await u.json().catch(()=>[]) : [];
+    const forms = f.ok ? await f.json().catch(()=>[]) : [];
+    const branches = b.ok ? await b.json().catch(()=>[]) : [];
+    expiringDocs = ed.ok ? await ed.json().catch(()=>expiringDocs) : expiringDocs;
+    securityAlerts = sa.ok ? await sa.json().catch(()=>securityAlerts) : securityAlerts;
+    payrollReminders = pr.ok ? await pr.json().catch(()=>payrollReminders) : payrollReminders;
+    stats = {users:Array.isArray(users)?users.length:0,forms:Array.isArray(forms)?forms.length:0,branches:Array.isArray(branches)?branches.length:0,responses:0};
+  } catch(e) { console.error('Dashboard load error:', e); }
   
   let expiryHtml = '';
   if(expiringDocs.summary.total_expiring > 0) {

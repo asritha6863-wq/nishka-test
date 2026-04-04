@@ -2,10 +2,12 @@ async function renderUsers(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
   try {
     const [usersRes, branchRes, deptRes, mastersRes] = await Promise.all([fetch(API+'/users'), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters')]);
-    const users = await usersRes.json();
-    const branches = await branchRes.json();
-    const depts = await deptRes.json();
-    const mastersData = await mastersRes.json();
+    if (!usersRes.ok) throw new Error('Failed to load employees (Server returned ' + usersRes.status + ')');
+    const usersRaw = await usersRes.json();
+    const users = Array.isArray(usersRaw) ? usersRaw : [];
+    const branches = await branchRes.json().catch(()=>[]);
+    const depts = await deptRes.json().catch(()=>[]);
+    const mastersData = await mastersRes.json().catch(()=>[]);
     window._portalBranches = branches;
     window._portalDepts = depts;
     window._portalUsers = users;

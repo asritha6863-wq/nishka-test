@@ -1052,7 +1052,7 @@ async def get_expiring_documents_list(days: int = None):
         "employees": expiring
     }
 
-@router.get("/users", response_model=List[User])
+@router.get("/users")
 async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None):
     query = {}
     if role:
@@ -1067,6 +1067,12 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
     for u in users:
         if not u.get("email"):
             u["email"] = u.get("work_email") or u.get("personal_email") or None
+        # Ensure required fields have defaults to prevent frontend errors
+        u.setdefault("employee_id", "")
+        u.setdefault("name", "Unknown")
+        u.setdefault("role", "employee")
+        u.setdefault("is_admin", False)
+        u.setdefault("is_active", True)
     return users
 
 @router.get("/users/team-assignments")
