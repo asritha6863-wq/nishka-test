@@ -49,6 +49,7 @@ function tmRenderPage(c) {
     html += '<button class="btn btn-outline" data-testid="tm-from-template-btn" onclick="tmShowFromTemplateModal()" style="padding:8px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6">From Template</button>';
   }
   html += '<button class="btn btn-primary" data-testid="tm-create-btn" onclick="tmShowCreateModal()" style="padding:8px 18px;font-size:13px">+ New Task</button>';
+  html += '<button class="btn btn-outline" data-testid="tm-export-csv" onclick="tmExportCSV()" style="padding:8px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export filtered tasks as CSV">Export CSV</button>';
   html += '</div>';
 
   // Filters
@@ -873,4 +874,45 @@ async function tmCreateFromTemplate() {
     tmCloseModal();
     await tmReloadTasks();
   } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== EXPORT CSV ====================
+function tmExportCSV() {
+  const tasks = tmGetFiltered();
+  if (tasks.length === 0) return alert('No tasks to export');
+
+  const headers = ['Task ID','Title','Description','Status','Priority','Category','Assigned To','Assigned To Name','Assigned By','Due Date','Recurring','Recurrence Pattern','Subtasks Total','Subtasks Done','Comments','Created At','Accepted At','Completed At'];
+  const rows = tasks.map(t => {
+    const stTotal = (t.subtasks||[]).length;
+    const stDone = (t.subtasks||[]).filter(s=>s.completed).length;
+    return [
+      t.task_id,
+      '"'+(t.title||'').replace(/"/g,'""')+'"',
+      '"'+(t.description||'').replace(/"/g,'""')+'"',
+      TM_STATUS_LABELS[t.status]||t.status,
+      t.priority,
+      t.category||'general',
+      t.assigned_to,
+      tmUserName(t.assigned_to),
+      t.assigned_by,
+      t.due_date||'',
+      t.is_recurring?'Yes':'No',
+      t.recurrence_pattern||'',
+      stTotal,
+      stDone,
+      (t.comments||[]).length,
+      t.created_at?t.created_at.slice(0,19).replace('T',' '):'',
+      t.accepted_at?t.accepted_at.slice(0,19).replace('T',' '):'',
+      t.completed_at?t.completed_at.slice(0,19).replace('T',' '):''
+    ].join(',');
+  });
+
+  const csv = [headers.join(','), ...rows].join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'tasks_export_'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click();
+  URL.revokeObjectURL(url);
 }

@@ -43,6 +43,11 @@ function crmRenderPage(c) {
   html += '<div style="margin-left:auto;display:flex;gap:6px">';
   html += '<button class="btn btn-primary" data-testid="crm-add-lead" onclick="crmShowLeadModal()" style="padding:7px 16px;font-size:13px">+ New Lead</button>';
   html += '<button class="btn btn-outline" data-testid="crm-add-contact" onclick="crmShowContactModal()" style="padding:7px 16px;font-size:13px">+ New Contact</button>';
+  if (_crmView === 'leads') {
+    html += '<button class="btn btn-outline" data-testid="crm-export-leads" onclick="crmExportLeadsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export leads as CSV">Export Leads</button>';
+  } else if (_crmView === 'contacts') {
+    html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export contacts as CSV">Export Contacts</button>';
+  }
   html += '</div></div>';
 
   if (_crmView === 'dashboard') html += crmDashboardView();
@@ -421,4 +426,62 @@ async function crmDeleteContact(contactId) {
     await fetch(API+'/crm/contacts/'+contactId, {method:'DELETE'});
     await crmReload();
   } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== EXPORT CSV ====================
+function crmExportLeadsCSV() {
+  if (_crmLeads.length === 0) return alert('No leads to export');
+  const headers = ['Lead ID','Title','Contact Name','Phone','Email','Source','Stage','Priority','Estimated Value (AED)','Product Interest','Next Follow-up','Branch','Notes','Created By','Created At'];
+  const rows = _crmLeads.map(l => [
+    l.lead_id,
+    '"'+(l.title||'').replace(/"/g,'""')+'"',
+    '"'+(l.contact_name||'').replace(/"/g,'""')+'"',
+    l.contact_phone||'',
+    l.contact_email||'',
+    l.source||'',
+    l.stage||'',
+    l.priority||'',
+    l.estimated_value||0,
+    '"'+(l.product_interest||'').replace(/"/g,'""')+'"',
+    l.next_follow_up||'',
+    l.branch||'',
+    '"'+(l.notes||'').replace(/"/g,'""')+'"',
+    l.created_by||'',
+    l.created_at?l.created_at.slice(0,19).replace('T',' '):''
+  ].join(','));
+  const csv = [headers.join(','), ...rows].join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'crm_leads_'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function crmExportContactsCSV() {
+  if (_crmContacts.length === 0) return alert('No contacts to export');
+  const headers = ['Contact ID','Name','Phone','Email','Category','Branch','Address','Total Purchases','Total Value (AED)','Notes','Created By','Created At'];
+  const rows = _crmContacts.map(ct => [
+    ct.contact_id,
+    '"'+(ct.name||'').replace(/"/g,'""')+'"',
+    ct.phone||'',
+    ct.email||'',
+    ct.category||'regular',
+    ct.branch||'',
+    '"'+(ct.address||'').replace(/"/g,'""')+'"',
+    ct.total_purchases||0,
+    ct.total_value||0,
+    '"'+(ct.notes||'').replace(/"/g,'""')+'"',
+    ct.created_by||'',
+    ct.created_at?ct.created_at.slice(0,19).replace('T',' '):''
+  ].join(','));
+  const csv = [headers.join(','), ...rows].join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'crm_contacts_'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click();
+  URL.revokeObjectURL(url);
 }

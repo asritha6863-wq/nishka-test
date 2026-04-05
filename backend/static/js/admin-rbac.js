@@ -18,8 +18,9 @@ async function renderRBAC(c) {
     {key:'sales_dashboard',label:'Sales Dashboard'},
     {key:'sales_reports',label:'Sales Reports'},
     {key:'task_management',label:'Task Management'},
+    {key:'crm',label:'CRM'},
   ];
-  const allActions = ['view','add','update','delete','publish'];
+  const allActions = ['view','add','update','delete','publish','export','assign'];
   const roles = ['superadmin','hr','coo','chairman','director','hod','manager','employee'];
   try {
     const res = await fetch(API+'/permissions');
@@ -104,8 +105,8 @@ function rbacViewOnly(role) {
 
 async function saveRBAC(role) {
   if(role==='superadmin') return;
-  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','incentives','helpdesk','sop','sales_dashboard','sales_reports','task_management'];
-  const allActions = ['view','add','update','delete','publish'];
+  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','incentives','helpdesk','sop','sales_dashboard','sales_reports','task_management','crm'];
+  const allActions = ['view','add','update','delete','publish','export','assign'];
   const permissions = {};
   allModules.forEach(mod => {
     const actions = [];
@@ -136,12 +137,12 @@ async function resetRBACRole(role) {
 const PERM_MODULES = [
   {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','export']},
   {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','approve','publish']},
-  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete']},
-  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete']},
+  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export']},
+  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export']},
   {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','approve','export']},
-  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update']},
-  {key:'tasks',label:'Tasks',rbac:'task_management',actions:['view','add','update','delete','assign']},
-  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','assign']},
+  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','export']},
+  {key:'tasks',label:'Tasks',rbac:'task_management',actions:['view','add','update','delete','assign','export']},
+  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','assign','export']},
   {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','approve']},
   {key:'quarterly',label:'Quarterly',rbac:'quarterly',actions:['view','approve']},
   {key:'workflows',label:'Workflows',rbac:'workflows',actions:['view','add','update']},

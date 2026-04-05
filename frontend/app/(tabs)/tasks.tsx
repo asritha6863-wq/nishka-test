@@ -35,6 +35,16 @@ export default function TasksPage() {
   const [detail, setDetail] = useState<Task|null>(null);
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newPriority, setNewPriority] = useState('medium');
+  const [newDue, setNewDue] = useState('');
+  const [users, setUsers] = useState<{employee_id:string;name:string}[]>([]);
+  const [newAssignee, setNewAssignee] = useState('');
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [selTemplate, setSelTemplate] = useState('');
+  const [canCreate, setCanCreate] = useState(false);
 
   const load = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -46,6 +56,24 @@ export default function TasksPage() {
   }, [user?.employee_id]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [uRes, tRes] = await Promise.all([api.get('/users'), api.get('/tasks/templates')]);
+        setUsers((uRes.data || []).filter((u:any) => u.is_active !== false));
+        setTemplates(tRes.data || []);
+      } catch {}
+      // Check RBAC permissions for task creation
+      if (user?.employee_id) {
+        try {
+          const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
+          const perms = rbacRes.data?.effective_permissions?.task_management || [];
+          setCanCreate(perms.includes('add'));
+        } catch { setCanCreate(true); } // fallback: allow if API fails
+      }
+    })();
+  }, [user?.employee_id]);
 
   const filtered = tasks.filter(t => {
     if (filter === 'active') return !['approved','cancelled'].includes(t.status);
@@ -103,6 +131,26 @@ export default function TasksPage() {
     } catch { setDetail(task); }
   };
 
+  const createTask = async () => {
+    if (!newTitle.trim()) return Alert.alert('Error', 'Title is required');
+    const assignTo = newAssignee || user?.employee_id;
+    setBusy(true);
+    try {
+      if (selTemplate) {
+        await api.post(`/tasks/from-template/${selTemplate}?assigned_to=${assignTo}&assigned_by=${user?.employee_id}${newDue?'&due_date='+newDue:''}`);
+      } else {
+        await api.post('/tasks', {
+          title: newTitle.trim(), description: newDesc.trim()||null,
+          assigned_to: assignTo, assigned_by: user?.employee_id,
+          priority: newPriority, due_date: newDue||null, category: 'general',
+        });
+      }
+      setShowCreate(false); setNewTitle(''); setNewDesc(''); setNewPriority('medium'); setNewDue(''); setNewAssignee(''); setSelTemplate('');
+      load();
+    } catch (e:any) { Alert.alert('Error', e?.response?.data?.detail||'Failed'); }
+    finally { setBusy(false); }
+  };
+
   const fmtDate = (d?: string) => {
     if (!d) return null;
     const dt = new Date(d);
@@ -123,8 +171,18 @@ export default function TasksPage() {
   return (
     <SafeAreaView style={s.container}>
       <View style={s.header}>
-        <Text style={s.headerTitle} data-testid="tasks-header">Task Management</Text>
-        <Text style={s.headerSub}>{tasks.length} tasks assigned to you</Text>
+        <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+          <View>
+            <Text style={s.headerTitle} data-testid="tasks-header">Task Management</Text>
+            <Text style={s.headerSub}>{tasks.length} tasks assigned to you</Text>
+          </View>
+          {canCreate && (
+            <TouchableOpacity style={s.createBtn} onPress={()=>setShowCreate(true)} data-testid="create-task-btn">
+              <Ionicons name="add-circle" size={20} color="#fff" />
+              <Text style={s.createBtnTxt}>Create</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {/* Stats */}
@@ -178,6 +236,83 @@ export default function TasksPage() {
         })}
         <View style={{height:100}} />
       </ScrollView>
+
+      {/* Create Task Modal */}
+      <Modal visible={showCreate} animationType="slide" transparent onRequestClose={()=>setShowCreate(false)}>
+        <View style={s.modalBg}>
+          <View style={s.modalBox}>
+            <ScrollView>
+              <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+                <Text style={{fontSize:18,fontWeight:'800',color:Colors.text}}>Create Task</Text>
+                <TouchableOpacity onPress={()=>setShowCreate(false)}><Ionicons name="close" size={24} color="#999" /></TouchableOpacity>
+              </View>
+
+              {templates.length > 0 && (
+                <View style={s.formGroup}>
+                  <Text style={s.formLabel}>Use Template (optional)</Text>
+                  <View style={s.pickerWrap}>
+                    {[{v:'',l:'Blank Task'},...templates.map((t:any)=>({v:t.template_id,l:t.name}))].map(o => (
+                      <TouchableOpacity key={o.v} style={[s.chip,selTemplate===o.v&&s.chipActive]} onPress={()=>{setSelTemplate(o.v);if(o.v){const t=templates.find((x:any)=>x.template_id===o.v);if(t){setNewTitle(t.name);setNewPriority(t.priority);}}}}>
+                        <Text style={[s.chipTxt,selTemplate===o.v&&s.chipTxtActive]}>{o.l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {!selTemplate && (
+                <>
+                  <View style={s.formGroup}>
+                    <Text style={s.formLabel}>Title *</Text>
+                    <TextInput style={s.formInput} placeholder="Task title..." value={newTitle} onChangeText={setNewTitle} data-testid="new-task-title" />
+                  </View>
+                  <View style={s.formGroup}>
+                    <Text style={s.formLabel}>Description</Text>
+                    <TextInput style={[s.formInput,{height:70,textAlignVertical:'top'}]} placeholder="Description..." value={newDesc} onChangeText={setNewDesc} multiline />
+                  </View>
+                </>
+              )}
+
+              <View style={s.formGroup}>
+                <Text style={s.formLabel}>Assign To (leave empty = self)</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{maxHeight:40}}>
+                  <View style={{flexDirection:'row',gap:6}}>
+                    <TouchableOpacity style={[s.chip,!newAssignee&&s.chipActive]} onPress={()=>setNewAssignee('')}>
+                      <Text style={[s.chipTxt,!newAssignee&&s.chipTxtActive]}>Self</Text>
+                    </TouchableOpacity>
+                    {users.slice(0,20).map(u => (
+                      <TouchableOpacity key={u.employee_id} style={[s.chip,newAssignee===u.employee_id&&s.chipActive]} onPress={()=>setNewAssignee(u.employee_id)}>
+                        <Text style={[s.chipTxt,newAssignee===u.employee_id&&s.chipTxtActive]} numberOfLines={1}>{u.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+              </View>
+
+              <View style={s.formGroup}>
+                <Text style={s.formLabel}>Priority</Text>
+                <View style={{flexDirection:'row',gap:6}}>
+                  {(['low','medium','high','critical'] as const).map(p => (
+                    <TouchableOpacity key={p} style={[s.chip,newPriority===p&&{backgroundColor:PRIORITY_COLORS[p]}]} onPress={()=>setNewPriority(p)}>
+                      <Text style={[s.chipTxt,newPriority===p&&{color:'#fff'}]}>{p}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+
+              <View style={s.formGroup}>
+                <Text style={s.formLabel}>Due Date (YYYY-MM-DD)</Text>
+                <TextInput style={s.formInput} placeholder="2026-04-15" value={newDue} onChangeText={setNewDue} />
+              </View>
+
+              <TouchableOpacity style={s.submitBtn} onPress={createTask} disabled={busy} data-testid="submit-task-btn">
+                {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.submitBtnTxt}>{selTemplate?'Create from Template':'Create Task'}</Text>}
+              </TouchableOpacity>
+              <View style={{height:30}} />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* Detail Modal */}
       <Modal visible={!!detail} animationType="slide" transparent onRequestClose={()=>setDetail(null)}>
@@ -338,6 +473,18 @@ const s = StyleSheet.create({
   commentInput:{flexDirection:'row',alignItems:'center',backgroundColor:Colors.cardBackground,borderRadius:10,paddingHorizontal:12,marginTop:8},
   commentField:{flex:1,paddingVertical:10,fontSize:14,color:Colors.text,maxHeight:80},
   commentSend:{padding:8},
+  createBtn:{flexDirection:'row',alignItems:'center',gap:6,backgroundColor:Colors.primary,paddingHorizontal:14,paddingVertical:8,borderRadius:10},
+  createBtnTxt:{color:'#fff',fontSize:13,fontWeight:'700'},
+  formGroup:{marginBottom:14},
+  formLabel:{fontSize:12,fontWeight:'600',color:Colors.textSecondary,marginBottom:6},
+  formInput:{backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,fontSize:14,color:Colors.text,borderWidth:1,borderColor:'#e5e7eb'},
+  pickerWrap:{flexDirection:'row',flexWrap:'wrap',gap:6},
+  chip:{paddingHorizontal:12,paddingVertical:7,borderRadius:16,backgroundColor:Colors.cardBackground,borderWidth:1,borderColor:'#e5e7eb'},
+  chipActive:{backgroundColor:Colors.primary,borderColor:Colors.primary},
+  chipTxt:{fontSize:12,fontWeight:'600',color:Colors.textSecondary},
+  chipTxtActive:{color:'#fff'},
+  submitBtn:{backgroundColor:Colors.primary,paddingVertical:14,borderRadius:12,alignItems:'center',marginTop:8},
+  submitBtnTxt:{color:'#fff',fontSize:15,fontWeight:'700'},
   logRow:{flexDirection:'row',gap:8,paddingVertical:4,borderBottomWidth:1,borderBottomColor:'#f5f5f5'},
   logTime:{fontSize:10,color:'#999',width:110},
   logTxt:{fontSize:12,color:Colors.textSecondary,flex:1},
