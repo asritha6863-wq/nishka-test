@@ -170,6 +170,16 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `frontend/app/(tabs)/index.tsx`, `frontend/app/(tabs)/team.tsx`
 - Testing: 100% backend (14/14), 100% frontend verified (iteration_113.json)
 
+**FEATURE: 6 Issues Fixed + CRM Module (Apr 5, 2026)**
+1. **Payslips merged**: Removed separate "Payslips" tile, merged into "Attendance, Leave & Payslips"
+2. **Sales & Turnover module**: Added dedicated "Sales & Turnover" module tile visible to COO, Directors, Managers, HR
+3. **CRM module (Advanced)**: Full CRM backend (`/api/crm/*`) with Contacts, Leads pipeline (7 stages), Activities logging, Dashboard, config. Frontend at `/crm` with Dashboard/Leads/Contacts tabs, lead creation, stage management, priority tracking
+4. **Assigned Branches**: Added multi-select branch assignment to Expo Create Employee + Edit form for director/cluster_director/zonal_director roles
+5. **Auto employee ID**: Fixed - removed 3-4 digit restriction and zero-padding. Added "Auto" button in admin portal
+6. **Emergency contact conditions**: Removed all "LETTERS ONLY", "DIGITS ONLY" placeholders and "X digits required" hints from phone inputs in both admin portal and Expo app
+- Files: `backend/routes/crm.py` (new), `backend/server.py`, `backend/static/js/employees.js`, `frontend/app/(tabs)/index.tsx`, `frontend/app/crm.tsx` (new), `frontend/app/hr/create-employee.tsx`, `frontend/app/hr/user-detail.tsx`
+- Testing: 100% backend (13/13), 100% frontend verified (iteration_114.json)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
