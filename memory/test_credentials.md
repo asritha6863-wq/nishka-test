@@ -1,20 +1,16 @@
-# Test Credentials for Nishka One
+# Test Credentials
 
-## Mobile App Login
-| Role | Employee ID | Password |
-|------|-----------|----------|
-| SuperAdmin | superadmin | 1 |
-| Manager | 018 | 1 |
-| Employee | 019 | 1 |
-| COO | 165 | 1 |
+## Admin Portal (Web)
+- URL: /api/portal
+- SuperAdmin: `superadmin` / `1`
+- Manager: `018` / `1`
+- Employee: `019` / `1`
+- Chairman/COO: `165` / `1`
+- Portal Admin: `110` / `1`
 
-## Admin Portal Access
-| Role | Employee ID | Password | Notes |
-|------|-----------|----------|-------|
-| SuperAdmin | superadmin | 1 | Full access |
-| Admin User | 110 | 1 | Has `is_admin: true` |
-| COO | 165 | 1 | Has `is_admin: true` |
-
-## Render Deployment
-- Frontend: https://nishka-frontend.onrender.com (Static Site)
-- Backend: https://nishka-backend.onrender.com (Web Service)
+## Mobile App (Expo)
+- Same credentials as above
+- SuperAdmin sees all branches in Sales Dashboard
+- Manager 018 sees Mussafah branch only
+- Employee 019 (HO) has no sales dashboard
+- Chairman 165 sees all branches (management role)

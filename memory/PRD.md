@@ -144,9 +144,23 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 **FEATURE: Article Type Multi-Select Filter + Separated Gross Weight + Profit (Apr 5, 2026)**
 - Added Article Type multi-select filter (All, GJW, GCGB, DJW, PRJW, UDJW) next to Branch filter
 - Backend accepts `article_types` comma-separated query parameter for filtering
-- Summary cards now show 6 metrics: Total Sales, Gold Gross Wt (excludes DJW), Diamond/Silver Value (DJW net value), Turnover Net, Profit (with margin %), Total Bills
+- Summary cards now show 6 metrics: Total Sales, Gold Gross Wt (GJW + GCGB only), Diamond/Silver Value (DJW net value), Turnover Net, Profit (with margin %), Total Bills
 - Backend pipeline uses `$facet` to compute gold_gross_wt and diamond_silver_value separately
 - Files: `backend/routes/excel_upload.py`, `backend/static/js/sales-analysis.js`
+
+**FEATURE: Gold Gross Weight Fix + Last Data Date + Assigned Branches + Role-Based Sales Dashboard (Apr 5, 2026)**
+- **Gold Gross Weight**: Changed GOLD_WEIGHT_TYPES from {GJW, GCGB, PRJW, UDJW} to {GJW, GCGB} only. Updated frontend label to "GJW + GCGB"
+- **Last Data Date**: Added "Data till DD/MM/YYYY" label in Sales Analysis info bar and "Data available till" badge in Sales Dashboard
+- **Assigned Branches (Create Form)**: Added multi-select branch checkboxes in Create Employee form for Directors/Zonal/Cluster roles (was already in Edit form)
+- **Role-Based Sales Dashboard (Backend)**: New `GET /api/sales-dashboard/my-dashboard` endpoint with role-based access:
+  - Management (superadmin, coo, chairman, md, hr, hod): Full access to all branches
+  - Directors/Zonal/Cluster: Access to their assigned_branches only
+  - Managers: Access to their branch only
+  - Employees: Own sales data + ranking (HO employees = no dashboard)
+- **Admin Portal Sales Dashboard Drill-Down**: Branch cards now expandable — click to reveal team members with individual performance metrics. `toggleBranchDrill()` expand/collapse.
+- **Mobile App Sales Tab**: Complete rewrite with role-based drill-down (BranchDrillDown component), month navigation, "My Performance" card, incentive breakdown, expandable branch cards
+- Files: `backend/routes/excel_upload.py`, `backend/routes/sales_dashboard.py`, `backend/static/js/sales-analysis.js`, `backend/static/js/sales-dashboard.js`, `backend/static/js/employees.js`, `frontend/app/(tabs)/sales.tsx`
+- Testing: 100% backend (11/11), 100% frontend verified (iteration_112.json)
 
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
