@@ -1,519 +1,344 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  RefreshControl,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  ActivityIndicator, RefreshControl, TextInput, Alert, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-interface ManualTask {
-  task_id: string;
-  title: string;
-  description: string | null;
-  is_completed: boolean;
-  is_completed_today: boolean;
-  completed_at: string | null;
-  due_date: string | null;
-  priority: string;
-  category: string;
-  assigned_by: string;
-  is_recurring: boolean;
-  my_completion: any;
+const STATUS_COLORS: Record<string,string> = {created:'#6B7280',accepted:'#3B82F6',in_progress:'#F59E0B',under_review:'#8B5CF6',approved:'#10B981',rejected:'#EF4444',cancelled:'#9CA3AF'};
+const STATUS_LABELS: Record<string,string> = {created:'New',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected',cancelled:'Cancelled'};
+const PRIORITY_COLORS: Record<string,string> = {low:'#6B7280',medium:'#3B82F6',high:'#F59E0B',critical:'#EF4444'};
+const TRANSITIONS: Record<string,string[]> = {created:['accepted'],accepted:['in_progress'],in_progress:['under_review'],rejected:['in_progress']};
+const ACTION_LABELS: Record<string,string> = {accepted:'Accept Task',in_progress:'Start Working',under_review:'Submit for Review'};
+
+interface Task {
+  task_id: string; title: string; description?: string; status: string;
+  priority: string; category: string; due_date?: string; assigned_by: string;
+  assigned_to: string; is_recurring: boolean; recurrence_pattern?: string;
+  subtasks?: {idx:number;title:string;completed:boolean;completed_at?:string;completed_by?:string}[];
+  comments?: {id:string;employee_id:string;employee_name:string;text:string;created_at:string}[];
+  dependencies?: string[]; tags?: string[];
+  created_at?: string; accepted_at?: string; completed_at?: string;
+  activity_log?: {action:string;by:string;at:string;details:string}[];
 }
 
-export default function AssignmentsPage() {
-  const router = useRouter();
-  const user = useAuthStore((state) => state.user);
-  const [tasks, setTasks] = useState<ManualTask[]>([]);
+export default function TasksPage() {
+  const user = useAuthStore((s) => s.user);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('all');
-  const [completingTask, setCompletingTask] = useState<string | null>(null);
+  const [filter, setFilter] = useState<string>('active');
+  const [detail, setDetail] = useState<Task|null>(null);
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const loadTasks = useCallback(async () => {
+  const load = useCallback(async () => {
     if (!user?.employee_id) return;
     try {
-      const response = await api.get(`/tasks/my-tasks/${user.employee_id}?include_completed=true`);
-      setTasks(response.data);
-    } catch (error) {
-      console.error('Failed to load tasks:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+      const res = await api.get(`/tasks/my/${user.employee_id}?include_done=true`);
+      setTasks(res.data || []);
+    } catch (e) { console.error('Load tasks error', e); }
+    finally { setLoading(false); setRefreshing(false); }
   }, [user?.employee_id]);
 
-  useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
+  useEffect(() => { load(); }, [load]);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadTasks();
-  };
-
-  const completeTask = async (task: ManualTask) => {
-    if (task.is_completed_today || (!task.is_recurring && task.my_completion)) return;
-    
-    setCompletingTask(task.task_id);
-    
-    try {
-      await api.post(`/tasks/${task.task_id}/complete`, {
-        employee_id: user?.employee_id
-      });
-      await loadTasks();
-    } catch (error) {
-      console.error('Failed to complete task:', error);
-    } finally {
-      setCompletingTask(null);
-    }
-  };
-
-  const filteredTasks = tasks.filter(task => {
-    const isComplete = task.is_recurring ? task.is_completed_today : !!task.my_completion;
-    if (filter === 'pending') return !isComplete;
-    if (filter === 'completed') return isComplete;
+  const filtered = tasks.filter(t => {
+    if (filter === 'active') return !['approved','cancelled'].includes(t.status);
+    if (filter === 'review') return t.status === 'under_review';
+    if (filter === 'done') return t.status === 'approved';
     return true;
   });
 
-  const pendingCount = tasks.filter(t => t.is_recurring ? !t.is_completed_today : !t.my_completion).length;
-  const completedCount = tasks.filter(t => t.is_recurring ? t.is_completed_today : !!t.my_completion).length;
-
-  const formatDueDate = (dateStr: string | null) => {
-    if (!dateStr) return null;
-    const date = new Date(dateStr);
-    const today = new Date();
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    
-    if (date.toDateString() === today.toDateString()) return 'Today';
-    if (date.toDateString() === tomorrow.toDateString()) return 'Tomorrow';
-    
-    const isOverdue = date < today;
-    const formatted = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    return isOverdue ? `Overdue (${formatted})` : formatted;
+  const counts = {
+    active: tasks.filter(t => !['approved','cancelled'].includes(t.status)).length,
+    review: tasks.filter(t => t.status === 'under_review').length,
+    done: tasks.filter(t => t.status === 'approved').length,
   };
 
-  const getPriorityColor = (priority: string) => {
-    switch (priority) {
-      case 'urgent': return '#DC2626';
-      case 'high': return '#EA580C';
-      case 'medium': return Colors.warning;
-      case 'low': return Colors.textSecondary;
-      default: return Colors.textSecondary;
-    }
+  const changeStatus = async (task: Task, newStatus: string) => {
+    setBusy(true);
+    try {
+      const res = await api.put(`/tasks/${task.task_id}/status`, {
+        status: newStatus, employee_id: user?.employee_id
+      });
+      await load();
+      setDetail(res.data);
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.detail || 'Failed to update status');
+    } finally { setBusy(false); }
   };
 
-  const formatTime = (dateStr: string | null) => {
-    if (!dateStr) return '';
-    const date = new Date(dateStr);
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  const toggleSubtask = async (task: Task, idx: number) => {
+    try {
+      await api.put(`/tasks/${task.task_id}/subtasks/${idx}`, { employee_id: user?.employee_id });
+      const res = await api.get(`/tasks/${task.task_id}`);
+      setDetail(res.data);
+      load();
+    } catch (e) { console.error(e); }
   };
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Loading assignments...</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const addComment = async (task: Task) => {
+    if (!comment.trim()) return;
+    setBusy(true);
+    try {
+      await api.post(`/tasks/${task.task_id}/comments`, {
+        employee_id: user?.employee_id, employee_name: user?.name, text: comment.trim()
+      });
+      setComment('');
+      const res = await api.get(`/tasks/${task.task_id}`);
+      setDetail(res.data);
+    } catch (e) { console.error(e); }
+    finally { setBusy(false); }
+  };
+
+  const openDetail = async (task: Task) => {
+    try {
+      const res = await api.get(`/tasks/${task.task_id}`);
+      setDetail(res.data);
+    } catch { setDetail(task); }
+  };
+
+  const fmtDate = (d?: string) => {
+    if (!d) return null;
+    const dt = new Date(d);
+    const today = new Date(); today.setHours(0,0,0,0);
+    const diff = Math.floor((dt.getTime() - today.getTime()) / 86400000);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Tomorrow';
+    if (diff < 0) return `Overdue (${dt.toLocaleDateString('en-GB',{day:'numeric',month:'short'})})`;
+    return dt.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+  };
+
+  if (loading) return (
+    <SafeAreaView style={s.container}>
+      <View style={s.center}><ActivityIndicator size="large" color={Colors.primary} /><Text style={s.loadTxt}>Loading tasks...</Text></View>
+    </SafeAreaView>
+  );
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Assignments</Text>
-        <Text style={styles.headerSubtitle}>Tasks assigned by your manager</Text>
+    <SafeAreaView style={s.container}>
+      <View style={s.header}>
+        <Text style={s.headerTitle} data-testid="tasks-header">Task Management</Text>
+        <Text style={s.headerSub}>{tasks.length} tasks assigned to you</Text>
       </View>
 
-      <ScrollView
-        style={styles.content}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
-      >
-        {/* Stats */}
-        {tasks.length > 0 && (
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{tasks.length}</Text>
-              <Text style={styles.statLabel}>Total</Text>
-            </View>
-            <View style={[styles.statCard, styles.statCardPending]}>
-              <Text style={[styles.statValue, styles.statValuePending]}>{pendingCount}</Text>
-              <Text style={[styles.statLabel, styles.statLabelPending]}>Pending</Text>
-            </View>
-            <View style={[styles.statCard, styles.statCardComplete]}>
-              <Text style={[styles.statValue, styles.statValueComplete]}>{completedCount}</Text>
-              <Text style={[styles.statLabel, styles.statLabelComplete]}>Done</Text>
-            </View>
-          </View>
-        )}
+      {/* Stats */}
+      <View style={s.statsRow}>
+        <View style={[s.stat,{borderTopColor:'#3B82F6'}]}><Text style={[s.statNum,{color:'#3B82F6'}]}>{counts.active}</Text><Text style={s.statLbl}>Active</Text></View>
+        <View style={[s.stat,{borderTopColor:'#8B5CF6'}]}><Text style={[s.statNum,{color:'#8B5CF6'}]}>{counts.review}</Text><Text style={s.statLbl}>In Review</Text></View>
+        <View style={[s.stat,{borderTopColor:'#10B981'}]}><Text style={[s.statNum,{color:'#10B981'}]}>{counts.done}</Text><Text style={s.statLbl}>Done</Text></View>
+      </View>
 
-        {/* Filter Tabs */}
-        <View style={styles.filterTabs}>
-          {[
-            { key: 'all', label: 'All', count: tasks.length },
-            { key: 'pending', label: 'Pending', count: pendingCount },
-            { key: 'completed', label: 'Completed', count: completedCount },
-          ].map((f) => (
-            <TouchableOpacity
-              key={f.key}
-              style={[styles.filterTab, filter === f.key && styles.filterTabActive]}
-              onPress={() => setFilter(f.key as any)}
-            >
-              <Text style={[styles.filterTabText, filter === f.key && styles.filterTabTextActive]}>
-                {f.label} ({f.count})
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Empty State */}
-        {tasks.length === 0 && (
-          <View style={styles.emptyState}>
-            <Ionicons name="clipboard-outline" size={64} color={Colors.textSecondary} />
-            <Text style={styles.emptyTitle}>No Assignments</Text>
-            <Text style={styles.emptyText}>
-              You don't have any tasks assigned yet. Your manager will assign tasks when needed.
-            </Text>
-          </View>
-        )}
-
-        {/* Filtered Empty */}
-        {tasks.length > 0 && filteredTasks.length === 0 && (
-          <View style={styles.emptyState}>
-            <Ionicons 
-              name={filter === 'completed' ? 'hourglass-outline' : 'checkmark-done-circle-outline'} 
-              size={48} 
-              color={Colors.textSecondary} 
-            />
-            <Text style={styles.emptyText}>
-              {filter === 'completed' ? 'No completed tasks yet' : 'All tasks completed!'}
-            </Text>
-          </View>
-        )}
-
-        {/* Task List */}
-        <View style={styles.taskList}>
-          {filteredTasks.map((task) => {
-            const isComplete = task.is_recurring ? task.is_completed_today : !!task.my_completion;
-            const isToggling = completingTask === task.task_id;
-            const dueDate = formatDueDate(task.due_date);
-            const isOverdue = dueDate?.startsWith('Overdue');
-            
-            return (
-              <TouchableOpacity
-                key={task.task_id}
-                style={[styles.taskItem, isComplete && styles.taskItemCompleted]}
-                onPress={() => completeTask(task)}
-                disabled={isToggling || isComplete}
-                activeOpacity={0.7}
-              >
-                <View style={styles.taskCheckbox}>
-                  {isToggling ? (
-                    <ActivityIndicator size="small" color={Colors.primary} />
-                  ) : isComplete ? (
-                    <View style={styles.checkboxChecked}>
-                      <Ionicons name="checkmark" size={16} color={Colors.white} />
-                    </View>
-                  ) : (
-                    <View style={styles.checkboxUnchecked} />
-                  )}
-                </View>
-                <View style={styles.taskContent}>
-                  <View style={styles.taskTitleRow}>
-                    <Text style={[styles.taskTitle, isComplete && styles.taskTitleCompleted]} numberOfLines={2}>
-                      {task.title}
-                    </Text>
-                    {task.is_recurring && (
-                      <View style={styles.recurringBadge}>
-                        <Ionicons name="repeat" size={12} color={Colors.primary} />
-                      </View>
-                    )}
-                  </View>
-                  {task.description && (
-                    <Text style={styles.taskDescription} numberOfLines={2}>
-                      {task.description}
-                    </Text>
-                  )}
-                  <View style={styles.taskMeta}>
-                    {dueDate && (
-                      <View style={[styles.dueBadge, isOverdue && styles.dueBadgeOverdue]}>
-                        <Ionicons 
-                          name="calendar-outline" 
-                          size={12} 
-                          color={isOverdue ? '#DC2626' : Colors.textSecondary} 
-                        />
-                        <Text style={[styles.dueText, isOverdue && styles.dueTextOverdue]}>
-                          {dueDate}
-                        </Text>
-                      </View>
-                    )}
-                    <View style={[styles.priorityBadge, { backgroundColor: getPriorityColor(task.priority) + '20' }]}>
-                      <Text style={[styles.priorityText, { color: getPriorityColor(task.priority) }]}>
-                        {task.priority}
-                      </Text>
-                    </View>
-                  </View>
-                  {isComplete && task.my_completion?.completed_at && (
-                    <Text style={styles.completedTime}>
-                      ✓ Completed at {formatTime(task.my_completion.completed_at)}
-                    </Text>
-                  )}
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        <View style={{ height: 100 }} />
+      {/* Filter Tabs */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterRow} contentContainerStyle={{paddingHorizontal:16,gap:8}}>
+        {[{k:'active',l:'Active'},{k:'review',l:'In Review'},{k:'done',l:'Done'},{k:'all',l:'All'}].map(f => (
+          <TouchableOpacity key={f.k} style={[s.filterTab, filter===f.k && s.filterActive]} onPress={()=>setFilter(f.k)}>
+            <Text style={[s.filterTxt, filter===f.k && s.filterTxtActive]}>{f.l}</Text>
+          </TouchableOpacity>
+        ))}
       </ScrollView>
+
+      <ScrollView style={{flex:1}} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={()=>{setRefreshing(true);load()}} />}>
+        {filtered.length === 0 ? (
+          <View style={s.empty}>
+            <Ionicons name="clipboard-outline" size={56} color="#ccc" />
+            <Text style={s.emptyTxt}>No tasks in this category</Text>
+          </View>
+        ) : filtered.map(task => {
+          const sColor = STATUS_COLORS[task.status] || '#999';
+          const pColor = PRIORITY_COLORS[task.priority] || '#999';
+          const due = fmtDate(task.due_date);
+          const isOverdue = due?.startsWith('Overdue');
+          const stDone = (task.subtasks||[]).filter(s=>s.completed).length;
+          const stTotal = (task.subtasks||[]).length;
+
+          return (
+            <TouchableOpacity key={task.task_id} style={s.card} onPress={()=>openDetail(task)} activeOpacity={0.7} data-testid={`task-card-${task.task_id}`}>
+              <View style={[s.cardBorder,{backgroundColor:sColor}]} />
+              <View style={s.cardBody}>
+                <View style={s.cardTop}>
+                  <Text style={s.cardId}>{task.task_id}</Text>
+                  <View style={[s.badge,{backgroundColor:sColor+'20'}]}><Text style={[s.badgeTxt,{color:sColor}]}>{STATUS_LABELS[task.status]}</Text></View>
+                </View>
+                <Text style={s.cardTitle} numberOfLines={2}>{task.title}</Text>
+                <View style={s.cardMeta}>
+                  <View style={[s.badge,{backgroundColor:pColor+'15'}]}><Text style={[s.badgeTxt,{color:pColor}]}>{task.priority}</Text></View>
+                  {due && <Text style={[s.dueTxt,isOverdue&&{color:'#EF4444',fontWeight:'700'}]}>{due}</Text>}
+                  {stTotal > 0 && <Text style={s.metaTxt}>{stDone}/{stTotal} subtasks</Text>}
+                  {(task.comments||[]).length > 0 && <Text style={s.metaTxt}>{(task.comments||[]).length} comments</Text>}
+                </View>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+        <View style={{height:100}} />
+      </ScrollView>
+
+      {/* Detail Modal */}
+      <Modal visible={!!detail} animationType="slide" transparent onRequestClose={()=>setDetail(null)}>
+        {detail && (
+          <View style={s.modalBg}>
+            <View style={s.modalBox}>
+              <ScrollView>
+                {/* Header */}
+                <View style={s.modalHeader}>
+                  <View style={{flex:1}}>
+                    <Text style={s.modalId}>{detail.task_id}</Text>
+                    <Text style={s.modalTitle}>{detail.title}</Text>
+                  </View>
+                  <TouchableOpacity onPress={()=>setDetail(null)} data-testid="close-detail"><Ionicons name="close" size={24} color="#999" /></TouchableOpacity>
+                </View>
+
+                {/* Status + Priority */}
+                <View style={s.rowWrap}>
+                  <View style={[s.badge,{backgroundColor:(STATUS_COLORS[detail.status]||'#999')+'20',paddingHorizontal:12,paddingVertical:4}]}>
+                    <Text style={[s.badgeTxt,{color:STATUS_COLORS[detail.status]||'#999'}]}>{STATUS_LABELS[detail.status]}</Text>
+                  </View>
+                  <View style={[s.badge,{backgroundColor:(PRIORITY_COLORS[detail.priority]||'#999')+'15',paddingHorizontal:12,paddingVertical:4}]}>
+                    <Text style={[s.badgeTxt,{color:PRIORITY_COLORS[detail.priority]||'#999',textTransform:'uppercase'}]}>{detail.priority}</Text>
+                  </View>
+                  {detail.category && <View style={[s.badge,{backgroundColor:'#f0f0f0'}]}><Text style={s.badgeTxt}>{detail.category}</Text></View>}
+                </View>
+
+                {detail.description ? <Text style={s.descTxt}>{detail.description}</Text> : null}
+
+                {/* Info */}
+                <View style={s.infoGrid}>
+                  <View style={s.infoItem}><Text style={s.infoLbl}>Due Date</Text><Text style={s.infoVal}>{fmtDate(detail.due_date) || 'None'}</Text></View>
+                  <View style={s.infoItem}><Text style={s.infoLbl}>Assigned By</Text><Text style={s.infoVal}>{detail.assigned_by}</Text></View>
+                  {detail.is_recurring && <View style={s.infoItem}><Text style={s.infoLbl}>Recurring</Text><Text style={s.infoVal}>{detail.recurrence_pattern}</Text></View>}
+                </View>
+
+                {/* Actions */}
+                {(TRANSITIONS[detail.status] || []).length > 0 && (
+                  <View style={s.actionRow}>
+                    {(TRANSITIONS[detail.status]||[]).map(ns => (
+                      <TouchableOpacity key={ns} style={[s.actionBtn,{backgroundColor:STATUS_COLORS[ns]}]} onPress={()=>changeStatus(detail,ns)} disabled={busy} data-testid={`action-${ns}`}>
+                        {busy ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.actionTxt}>{ACTION_LABELS[ns]||STATUS_LABELS[ns]}</Text>}
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                {detail.status === 'rejected' && (
+                  <View style={s.rejBox}><Ionicons name="alert-circle" size={16} color="#EF4444" /><Text style={s.rejTxt}>Task was rejected. You can restart working on it.</Text></View>
+                )}
+
+                {/* Subtasks */}
+                {(detail.subtasks||[]).length > 0 && (
+                  <View style={s.section}>
+                    <Text style={s.sectionTitle}>Subtasks ({(detail.subtasks||[]).filter(s=>s.completed).length}/{(detail.subtasks||[]).length})</Text>
+                    <View style={s.progressBar}><View style={[s.progressFill,{width:`${Math.round((detail.subtasks||[]).filter(s=>s.completed).length/(detail.subtasks||[]).length*100)}%`}]} /></View>
+                    {(detail.subtasks||[]).map((st,i) => (
+                      <TouchableOpacity key={i} style={s.subtaskRow} onPress={()=>toggleSubtask(detail,st.idx)} data-testid={`subtask-${i}`}>
+                        <Ionicons name={st.completed?'checkbox':'square-outline'} size={22} color={st.completed?'#10B981':'#ccc'} />
+                        <Text style={[s.subtaskTxt,st.completed&&{textDecorationLine:'line-through',color:'#999'}]}>{st.title}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+
+                {/* Comments */}
+                <View style={s.section}>
+                  <Text style={s.sectionTitle}>Comments ({(detail.comments||[]).length})</Text>
+                  {(detail.comments||[]).map(cm => (
+                    <View key={cm.id} style={s.commentBox}>
+                      <View style={s.commentHead}><Text style={s.commentName}>{cm.employee_name||cm.employee_id}</Text><Text style={s.commentTime}>{cm.created_at?.slice(0,16).replace('T',' ')}</Text></View>
+                      <Text style={s.commentBody}>{cm.text}</Text>
+                    </View>
+                  ))}
+                  <View style={s.commentInput}>
+                    <TextInput style={s.commentField} placeholder="Add comment..." value={comment} onChangeText={setComment} multiline data-testid="comment-input" />
+                    <TouchableOpacity style={s.commentSend} onPress={()=>addComment(detail)} disabled={busy||!comment.trim()} data-testid="send-comment">
+                      <Ionicons name="send" size={18} color={comment.trim()?Colors.primary:'#ccc'} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Activity */}
+                {(detail.activity_log||[]).length > 0 && (
+                  <View style={s.section}>
+                    <Text style={s.sectionTitle}>Activity</Text>
+                    {(detail.activity_log||[]).slice().reverse().slice(0,5).map((log,i) => (
+                      <View key={i} style={s.logRow}><Text style={s.logTime}>{log.at?.slice(0,16).replace('T',' ')}</Text><Text style={s.logTxt}>{log.by}: {log.action}{log.details?' - '+log.details:''}</Text></View>
+                    ))}
+                  </View>
+                )}
+                <View style={{height:40}} />
+              </ScrollView>
+            </View>
+          </View>
+        )}
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    color: Colors.textSecondary,
-  },
-  header: {
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-    backgroundColor: Colors.cardBackground,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-  },
-  headerSubtitle: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginTop: 4,
-  },
-  content: {
-    flex: 1,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    padding: 16,
-    gap: 12,
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: Colors.cardBackground,
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  statCardPending: {
-    backgroundColor: Colors.warning + '10',
-    borderColor: Colors.warning + '30',
-  },
-  statCardComplete: {
-    backgroundColor: Colors.success + '10',
-    borderColor: Colors.success + '30',
-  },
-  statValue: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-  },
-  statValuePending: {
-    color: Colors.warning,
-  },
-  statValueComplete: {
-    color: Colors.success,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-    marginTop: 4,
-  },
-  statLabelPending: {
-    color: Colors.warning,
-  },
-  statLabelComplete: {
-    color: Colors.success,
-  },
-  filterTabs: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    gap: 8,
-    marginBottom: 8,
-  },
-  filterTab: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: Colors.cardBackground,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  filterTabActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  filterTabText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  filterTabTextActive: {
-    color: Colors.white,
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 48,
-    paddingHorizontal: 24,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-    marginTop: 16,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 20,
-  },
-  taskList: {
-    paddingHorizontal: 16,
-  },
-  taskItem: {
-    flexDirection: 'row',
-    backgroundColor: Colors.cardBackground,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  taskItemCompleted: {
-    backgroundColor: Colors.success + '08',
-    borderColor: Colors.success + '30',
-  },
-  taskCheckbox: {
-    width: 28,
-    height: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  checkboxUnchecked: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: Colors.border,
-  },
-  checkboxChecked: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: Colors.success,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  taskContent: {
-    flex: 1,
-  },
-  taskTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  taskTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-    flex: 1,
-  },
-  taskTitleCompleted: {
-    textDecorationLine: 'line-through',
-    color: Colors.textSecondary,
-  },
-  recurringBadge: {
-    backgroundColor: Colors.primary + '15',
-    padding: 4,
-    borderRadius: 4,
-  },
-  taskDescription: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginTop: 6,
-    lineHeight: 20,
-  },
-  taskMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 10,
-    gap: 10,
-  },
-  dueBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.background,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  dueBadgeOverdue: {
-    backgroundColor: '#DC262615',
-  },
-  dueText: {
-    fontSize: 11,
-    color: Colors.textSecondary,
-  },
-  dueTextOverdue: {
-    color: '#DC2626',
-    fontWeight: '600',
-  },
-  priorityBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  priorityText: {
-    fontSize: 10,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-  },
-  completedTime: {
-    fontSize: 11,
-    color: Colors.success,
-    marginTop: 8,
-  },
+const s = StyleSheet.create({
+  container:{flex:1,backgroundColor:Colors.background},
+  center:{flex:1,justifyContent:'center',alignItems:'center'},
+  loadTxt:{marginTop:12,color:Colors.textSecondary},
+  header:{paddingHorizontal:20,paddingTop:16,paddingBottom:8},
+  headerTitle:{fontSize:24,fontWeight:'800',color:Colors.text},
+  headerSub:{fontSize:13,color:Colors.textSecondary,marginTop:2},
+  statsRow:{flexDirection:'row',paddingHorizontal:16,gap:8,marginBottom:8},
+  stat:{flex:1,backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,borderTopWidth:3,alignItems:'center'},
+  statNum:{fontSize:22,fontWeight:'800'},
+  statLbl:{fontSize:11,color:Colors.textSecondary,marginTop:2},
+  filterRow:{maxHeight:44,marginBottom:8},
+  filterTab:{paddingHorizontal:16,paddingVertical:8,borderRadius:20,backgroundColor:Colors.cardBackground},
+  filterActive:{backgroundColor:Colors.primary},
+  filterTxt:{fontSize:13,fontWeight:'600',color:Colors.textSecondary},
+  filterTxtActive:{color:'#fff'},
+  empty:{alignItems:'center',paddingTop:60},
+  emptyTxt:{fontSize:14,color:'#999',marginTop:12},
+  card:{flexDirection:'row',backgroundColor:Colors.cardBackground,borderRadius:12,marginHorizontal:16,marginBottom:10,overflow:'hidden',elevation:1,shadowColor:'#000',shadowOpacity:0.05,shadowRadius:4},
+  cardBorder:{width:4},
+  cardBody:{flex:1,padding:14},
+  cardTop:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:4},
+  cardId:{fontSize:11,color:'#999',fontWeight:'600'},
+  badge:{paddingHorizontal:8,paddingVertical:2,borderRadius:6},
+  badgeTxt:{fontSize:11,fontWeight:'600'},
+  cardTitle:{fontSize:15,fontWeight:'700',color:Colors.text,marginBottom:6,lineHeight:20},
+  cardMeta:{flexDirection:'row',flexWrap:'wrap',gap:8,alignItems:'center'},
+  dueTxt:{fontSize:11,color:Colors.textSecondary},
+  metaTxt:{fontSize:11,color:'#aaa'},
+  // Modal
+  modalBg:{flex:1,backgroundColor:'rgba(0,0,0,0.4)',justifyContent:'flex-end'},
+  modalBox:{backgroundColor:Colors.background,borderTopLeftRadius:20,borderTopRightRadius:20,maxHeight:'92%',paddingHorizontal:20,paddingTop:20},
+  modalHeader:{flexDirection:'row',alignItems:'flex-start',marginBottom:12},
+  modalId:{fontSize:11,color:'#999',fontWeight:'600'},
+  modalTitle:{fontSize:18,fontWeight:'800',color:Colors.text,marginTop:2},
+  rowWrap:{flexDirection:'row',flexWrap:'wrap',gap:8,marginBottom:12},
+  descTxt:{fontSize:14,color:Colors.text,lineHeight:22,backgroundColor:Colors.cardBackground,padding:12,borderRadius:10,marginBottom:12},
+  infoGrid:{flexDirection:'row',flexWrap:'wrap',gap:10,marginBottom:14},
+  infoItem:{backgroundColor:Colors.cardBackground,borderRadius:8,padding:10,minWidth:'45%' as any},
+  infoLbl:{fontSize:11,color:Colors.textSecondary},
+  infoVal:{fontSize:13,fontWeight:'700',color:Colors.text,marginTop:2},
+  actionRow:{flexDirection:'row',gap:10,marginBottom:14},
+  actionBtn:{flex:1,paddingVertical:12,borderRadius:10,alignItems:'center'},
+  actionTxt:{color:'#fff',fontSize:14,fontWeight:'700'},
+  rejBox:{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:'#FEE2E2',padding:12,borderRadius:10,marginBottom:14},
+  rejTxt:{fontSize:13,color:'#991B1B',flex:1},
+  section:{marginBottom:16},
+  sectionTitle:{fontSize:15,fontWeight:'700',color:Colors.text,marginBottom:8},
+  progressBar:{height:5,backgroundColor:'#E5E7EB',borderRadius:3,marginBottom:10},
+  progressFill:{height:'100%',backgroundColor:'#10B981',borderRadius:3},
+  subtaskRow:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:8,borderBottomWidth:1,borderBottomColor:'#f0f0f0'},
+  subtaskTxt:{fontSize:14,color:Colors.text,flex:1},
+  commentBox:{backgroundColor:Colors.cardBackground,borderRadius:10,padding:10,marginBottom:6},
+  commentHead:{flexDirection:'row',justifyContent:'space-between',marginBottom:4},
+  commentName:{fontSize:12,fontWeight:'700',color:Colors.primary},
+  commentTime:{fontSize:10,color:'#999'},
+  commentBody:{fontSize:13,color:Colors.text,lineHeight:18},
+  commentInput:{flexDirection:'row',alignItems:'center',backgroundColor:Colors.cardBackground,borderRadius:10,paddingHorizontal:12,marginTop:8},
+  commentField:{flex:1,paddingVertical:10,fontSize:14,color:Colors.text,maxHeight:80},
+  commentSend:{padding:8},
+  logRow:{flexDirection:'row',gap:8,paddingVertical:4,borderBottomWidth:1,borderBottomColor:'#f5f5f5'},
+  logTime:{fontSize:10,color:'#999',width:110},
+  logTxt:{fontSize:12,color:Colors.textSecondary,flex:1},
 });

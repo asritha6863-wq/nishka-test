@@ -1,52 +1,104 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
-from fastapi.responses import StreamingResponse
+"""Advanced Task Management System for Nishka One"""
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
-from bson import ObjectId
+from typing import List, Optional
+from datetime import datetime, timezone, timedelta
 import uuid
-import logging
 
 from database import db
-from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 
-router = APIRouter(prefix="/api", tags=["Tasks"])
+router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
+
+# Status workflow
+STATUSES = ["created", "accepted", "in_progress", "under_review", "approved", "rejected", "cancelled"]
+PRIORITIES = ["low", "medium", "high", "critical"]
+CATEGORIES = ["general", "inventory", "sales", "hr", "compliance", "operations", "maintenance", "other"]
+RECURRENCE = ["daily", "weekly", "biweekly", "monthly"]
+
+# Valid status transitions
+TRANSITIONS = {
+    "created": ["accepted", "cancelled"],
+    "accepted": ["in_progress", "cancelled"],
+    "in_progress": ["under_review", "cancelled"],
+    "under_review": ["approved", "rejected"],
+    "rejected": ["in_progress"],
+    "approved": [],
+    "cancelled": [],
+}
+
+
+class SubtaskModel(BaseModel):
+    title: str
+    completed: bool = False
+
 
 class TaskCreate(BaseModel):
     title: str
     description: Optional[str] = None
-    assigned_to: List[str]  # List of employee_ids
-    assigned_by: str  # employee_id of assigner
-    due_date: Optional[str] = None  # ISO date string
-    priority: str = "medium"  # low, medium, high, urgent
-    category: str = "general"  # general, inventory, sales, hr, compliance, other
+    assigned_to: str
+    assigned_by: str
+    due_date: Optional[str] = None
+    priority: str = "medium"
+    category: str = "general"
+    branch_id: Optional[str] = None
+    department: Optional[str] = None
     is_recurring: bool = False
-    recurrence_pattern: Optional[str] = None  # daily, weekly, monthly
-    branch_id: Optional[str] = None  # Optional branch assignment
+    recurrence_pattern: Optional[str] = None
+    subtasks: Optional[List[SubtaskModel]] = None
+    dependencies: Optional[List[str]] = None
+    tags: Optional[List[str]] = None
+
 
 class TaskUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
-    assigned_to: Optional[List[str]] = None
+    assigned_to: Optional[str] = None
     due_date: Optional[str] = None
     priority: Optional[str] = None
     category: Optional[str] = None
-    status: Optional[str] = None  # pending, in_progress, completed, cancelled
+    branch_id: Optional[str] = None
+    department: Optional[str] = None
+    tags: Optional[List[str]] = None
 
-class TaskCompleteRequest(BaseModel):
+
+class StatusUpdate(BaseModel):
+    status: str
     employee_id: str
     notes: Optional[str] = None
 
 
-@router.post("/tasks")
+class CommentCreate(BaseModel):
+    employee_id: str
+    employee_name: Optional[str] = None
+    text: str
+
+
+class SubtaskToggle(BaseModel):
+    employee_id: str
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _log_entry(action, by, details=None):
+    return {"action": action, "by": by, "at": _now(), "details": details or ""}
+
+
+# ============ CRUD ============
+
+@router.post("")
 async def create_task(task: TaskCreate):
-    """Create a new task and assign to employees (Manager/HR only)"""
-    import uuid
-    
     task_id = f"TASK-{uuid.uuid4().hex[:8].upper()}"
-    
-    task_data = {
+    now = _now()
+
+    subtasks = []
+    if task.subtasks:
+        for i, st in enumerate(task.subtasks):
+            subtasks.append({"idx": i, "title": st.title, "completed": False, "completed_at": None, "completed_by": None})
+
+    doc = {
         "task_id": task_id,
         "title": task.title,
         "description": task.description,
@@ -55,262 +107,448 @@ async def create_task(task: TaskCreate):
         "due_date": task.due_date,
         "priority": task.priority,
         "category": task.category,
+        "branch_id": task.branch_id,
+        "department": task.department,
+        "status": "created",
         "is_recurring": task.is_recurring,
         "recurrence_pattern": task.recurrence_pattern,
-        "branch_id": task.branch_id,
-        "status": "pending",
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow(),
-        "completions": []  # Track who completed and when
+        "subtasks": subtasks,
+        "dependencies": task.dependencies or [],
+        "tags": task.tags or [],
+        "comments": [],
+        "activity_log": [_log_entry("created", task.assigned_by, f"Task assigned to {task.assigned_to}")],
+        "created_at": now,
+        "updated_at": now,
+        "accepted_at": None,
+        "submitted_at": None,
+        "completed_at": None,
     }
-    
-    await db.tasks.insert_one(task_data)
-    task_data["_id"] = None
-    
-    return task_data
 
-@router.get("/tasks/my-tasks/{employee_id}")
-async def get_my_tasks(employee_id: str, include_completed: bool = False):
-    """Get all tasks assigned to an employee"""
-    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    
-    query = {"assigned_to": employee_id}
-    if not include_completed:
-        query["status"] = {"$in": ["pending", "in_progress"]}
-    
-    tasks = await db.tasks.find(query, {"_id": 0}).to_list(100)
-    
-    # Check if employee has completed each task today (for recurring)
-    for task in tasks:
-        task["is_completed_today"] = any(
-            c["employee_id"] == employee_id and 
-            datetime.fromisoformat(c["completed_at"].replace('Z', '')) >= today
-            for c in task.get("completions", [])
-            if isinstance(c.get("completed_at"), str)
-        ) if task.get("is_recurring") else task.get("status") == "completed"
-        
-        # Get completion info for this employee
-        my_completion = next(
-            (c for c in task.get("completions", []) if c["employee_id"] == employee_id),
-            None
+    await db.tasks.insert_one(doc)
+
+    try:
+        assigner = await db.users.find_one({"employee_id": task.assigned_by}, {"_id": 0, "name": 1})
+        assigner_name = assigner["name"] if assigner else task.assigned_by
+        await create_notification(
+            db, task.assigned_to,
+            f"New task: {task.title}",
+            f"Assigned by {assigner_name}. Priority: {task.priority.upper()}",
+            "task"
         )
-        task["my_completion"] = my_completion
-    
+    except Exception:
+        pass
+
+    doc.pop("_id", None)
+    return doc
+
+
+@router.get("")
+async def list_tasks(
+    status: str = Query(None),
+    priority: str = Query(None),
+    assigned_to: str = Query(None),
+    assigned_by: str = Query(None),
+    category: str = Query(None),
+    branch_id: str = Query(None),
+    department: str = Query(None),
+    search: str = Query(None),
+    overdue_only: bool = Query(False),
+    skip: int = 0,
+    limit: int = 200
+):
+    query = {}
+    if status:
+        query["status"] = status if "," not in status else {"$in": status.split(",")}
+    if priority:
+        query["priority"] = priority
+    if assigned_to:
+        query["assigned_to"] = assigned_to
+    if assigned_by:
+        query["assigned_by"] = assigned_by
+    if category:
+        query["category"] = category
+    if branch_id:
+        query["branch_id"] = branch_id
+    if department:
+        query["department"] = department
+    if search:
+        query["$or"] = [
+            {"title": {"$regex": search, "$options": "i"}},
+            {"task_id": {"$regex": search, "$options": "i"}},
+            {"description": {"$regex": search, "$options": "i"}},
+        ]
+    if overdue_only:
+        query["due_date"] = {"$lt": _now()[:10]}
+        query["status"] = {"$nin": ["approved", "cancelled"]}
+
+    tasks = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.tasks.count_documents(query)
+    return {"tasks": tasks, "total": total}
+
+
+@router.get("/analytics")
+async def task_analytics(assigned_by: str = Query(None), branch_id: str = Query(None)):
+    match = {}
+    if assigned_by:
+        match["assigned_by"] = assigned_by
+    if branch_id:
+        match["branch_id"] = branch_id
+
+    all_tasks = await db.tasks.find(match, {"_id": 0, "status": 1, "priority": 1, "due_date": 1, "assigned_to": 1, "created_at": 1, "completed_at": 1, "category": 1}).to_list(5000)
+
+    total = len(all_tasks)
+    by_status = {}
+    by_priority = {}
+    by_category = {}
+    overdue = 0
+    today = _now()[:10]
+
+    for t in all_tasks:
+        s = t.get("status", "created")
+        by_status[s] = by_status.get(s, 0) + 1
+        p = t.get("priority", "medium")
+        by_priority[p] = by_priority.get(p, 0) + 1
+        cat = t.get("category", "general")
+        by_category[cat] = by_category.get(cat, 0) + 1
+        if t.get("due_date") and t["due_date"] < today and s not in ("approved", "cancelled"):
+            overdue += 1
+
+    approved = by_status.get("approved", 0)
+    completion_rate = round((approved / total * 100) if total > 0 else 0, 1)
+
+    # Top assignees
+    assignee_map = {}
+    for t in all_tasks:
+        aid = t.get("assigned_to", "")
+        # Handle old tasks where assigned_to might be a list
+        if isinstance(aid, list):
+            aid = aid[0] if aid else ""
+        if aid not in assignee_map:
+            assignee_map[aid] = {"total": 0, "approved": 0}
+        assignee_map[aid]["total"] += 1
+        if t.get("status") == "approved":
+            assignee_map[aid]["approved"] += 1
+
+    top_assignees = []
+    for eid, data in sorted(assignee_map.items(), key=lambda x: x[1]["total"], reverse=True)[:10]:
+        emp = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1})
+        top_assignees.append({
+            "employee_id": eid,
+            "name": emp["name"] if emp else eid,
+            "total": data["total"],
+            "approved": data["approved"],
+            "rate": round((data["approved"] / data["total"] * 100) if data["total"] > 0 else 0, 1)
+        })
+
+    return {
+        "total": total,
+        "by_status": by_status,
+        "by_priority": by_priority,
+        "by_category": by_category,
+        "overdue": overdue,
+        "completion_rate": completion_rate,
+        "top_assignees": top_assignees,
+    }
+
+
+@router.get("/my/{employee_id}")
+async def get_my_tasks(employee_id: str, include_done: bool = False):
+    query = {"assigned_to": employee_id}
+    if not include_done:
+        query["status"] = {"$nin": ["approved", "cancelled"]}
+    tasks = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
     return tasks
 
-@router.get("/tasks/assigned-by/{manager_id}")
+
+@router.get("/assigned-by/{manager_id}")
 async def get_tasks_assigned_by(manager_id: str):
-    """Get all tasks assigned by a manager"""
-    tasks = await db.tasks.find(
-        {"assigned_by": manager_id},
-        {"_id": 0}
-    ).to_list(100)
+    tasks = await db.tasks.find({"assigned_by": manager_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
     return tasks
 
-@router.get("/tasks/{task_id}")
+
+@router.get("/{task_id}")
 async def get_task(task_id: str):
-    """Get a specific task by ID"""
     task = await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
 
-@router.put("/tasks/{task_id}")
-async def update_task(task_id: str, task: TaskUpdate):
-    """Update a task"""
-    update_data = {k: v for k, v in task.dict().items() if v is not None}
-    update_data["updated_at"] = datetime.utcnow()
-    
-    result = await db.tasks.update_one(
-        {"task_id": task_id},
-        {"$set": update_data}
-    )
-    
+
+@router.put("/{task_id}")
+async def update_task(task_id: str, data: TaskUpdate):
+    update = {k: v for k, v in data.dict().items() if v is not None}
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    update["updated_at"] = _now()
+
+    result = await db.tasks.update_one({"task_id": task_id}, {"$set": update})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
-    
-    updated = await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
-    return updated
 
-@router.post("/tasks/{task_id}/complete")
-async def complete_task(task_id: str, data: TaskCompleteRequest):
-    """Mark a task as complete by an employee"""
-    task = await db.tasks.find_one({"task_id": task_id})
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    
-    if data.employee_id not in task.get("assigned_to", []):
-        raise HTTPException(status_code=403, detail="Task not assigned to this employee")
-    
-    completion = {
-        "employee_id": data.employee_id,
-        "completed_at": datetime.utcnow().isoformat(),
-        "notes": data.notes
-    }
-    
-    # For recurring tasks, add to completions array
-    # For one-time tasks, mark as completed
-    if task.get("is_recurring"):
-        await db.tasks.update_one(
-            {"task_id": task_id},
-            {
-                "$push": {"completions": completion},
-                "$set": {"updated_at": datetime.utcnow()}
-            }
-        )
-    else:
-        # Check if all assigned employees have completed
-        existing_completions = task.get("completions", [])
-        completed_by = {c["employee_id"] for c in existing_completions}
-        completed_by.add(data.employee_id)
-        
-        all_completed = len(completed_by) >= len(task.get("assigned_to", []))
-        
-        await db.tasks.update_one(
-            {"task_id": task_id},
-            {
-                "$push": {"completions": completion},
-                "$set": {
-                    "status": "completed" if all_completed else "in_progress",
-                    "updated_at": datetime.utcnow()
-                }
-            }
-        )
-    
-    return {"message": "Task completed successfully", "completed_at": completion["completed_at"]}
+    return await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
 
-@router.delete("/tasks/{task_id}")
+
+@router.delete("/{task_id}")
 async def delete_task(task_id: str):
-    """Delete a task"""
     result = await db.tasks.delete_one({"task_id": task_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
-    return {"message": "Task deleted successfully"}
+    return {"message": "Task deleted"}
 
-@router.get("/tasks/unified/{employee_id}")
+
+# ============ STATUS WORKFLOW ============
+
+@router.put("/{task_id}/status")
+async def update_status(task_id: str, data: StatusUpdate):
+    task = await db.tasks.find_one({"task_id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    current = task["status"]
+    new_status = data.status
+
+    if new_status not in TRANSITIONS.get(current, []):
+        raise HTTPException(status_code=400, detail=f"Cannot move from '{current}' to '{new_status}'. Allowed: {TRANSITIONS.get(current, [])}")
+
+    # Check dependencies for 'accepted'
+    if new_status == "accepted" and task.get("dependencies"):
+        for dep_id in task["dependencies"]:
+            dep = await db.tasks.find_one({"task_id": dep_id}, {"_id": 0, "status": 1})
+            if dep and dep["status"] != "approved":
+                raise HTTPException(status_code=400, detail=f"Dependency {dep_id} not yet approved")
+
+    updates = {"status": new_status, "updated_at": _now()}
+    if new_status == "accepted":
+        updates["accepted_at"] = _now()
+    elif new_status == "under_review":
+        updates["submitted_at"] = _now()
+    elif new_status == "approved":
+        updates["completed_at"] = _now()
+
+    log = _log_entry(f"status_{new_status}", data.employee_id, data.notes or f"Status changed to {new_status}")
+    await db.tasks.update_one({"task_id": task_id}, {"$set": updates, "$push": {"activity_log": log}})
+
+    # Notify
+    try:
+        if new_status in ("under_review",):
+            await create_notification(db, task["assigned_by"], f"Task submitted for review: {task['title']}", f"By {data.employee_id}", "task")
+        elif new_status in ("approved", "rejected"):
+            await create_notification(db, task["assigned_to"], f"Task {new_status}: {task['title']}", data.notes or "", "task")
+    except Exception:
+        pass
+
+    return await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
+
+
+# ============ COMMENTS ============
+
+@router.post("/{task_id}/comments")
+async def add_comment(task_id: str, data: CommentCreate):
+    task = await db.tasks.find_one({"task_id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    if not data.employee_name:
+        emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0, "name": 1})
+        data.employee_name = emp["name"] if emp else data.employee_id
+
+    comment = {
+        "id": uuid.uuid4().hex[:8],
+        "employee_id": data.employee_id,
+        "employee_name": data.employee_name,
+        "text": data.text,
+        "created_at": _now(),
+    }
+
+    await db.tasks.update_one({"task_id": task_id}, {"$push": {"comments": comment}, "$set": {"updated_at": _now()}})
+
+    # Notify the other party
+    try:
+        notify_to = task["assigned_by"] if data.employee_id == task["assigned_to"] else task["assigned_to"]
+        await create_notification(db, notify_to, f"New comment on: {task['title']}", data.text[:100], "task")
+    except Exception:
+        pass
+
+    return comment
+
+
+# ============ SUBTASKS ============
+
+@router.post("/{task_id}/subtasks")
+async def add_subtask(task_id: str, subtask: SubtaskModel):
+    task = await db.tasks.find_one({"task_id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    idx = len(task.get("subtasks", []))
+    st = {"idx": idx, "title": subtask.title, "completed": False, "completed_at": None, "completed_by": None}
+
+    await db.tasks.update_one({"task_id": task_id}, {"$push": {"subtasks": st}, "$set": {"updated_at": _now()}})
+    return st
+
+
+@router.put("/{task_id}/subtasks/{idx}")
+async def toggle_subtask(task_id: str, idx: int, data: SubtaskToggle):
+    task = await db.tasks.find_one({"task_id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    subtasks = task.get("subtasks", [])
+    if idx >= len(subtasks):
+        raise HTTPException(status_code=404, detail="Subtask not found")
+
+    current = subtasks[idx].get("completed", False)
+    subtasks[idx]["completed"] = not current
+    subtasks[idx]["completed_at"] = _now() if not current else None
+    subtasks[idx]["completed_by"] = data.employee_id if not current else None
+
+    await db.tasks.update_one({"task_id": task_id}, {"$set": {"subtasks": subtasks, "updated_at": _now()}})
+    return {"toggled": not current, "subtask": subtasks[idx]}
+
+
+# ============ RECURRING GENERATION ============
+
+@router.post("/recurring/generate")
+async def generate_recurring():
+    today = _now()[:10]
+    recurring = await db.tasks.find({"is_recurring": True, "status": {"$nin": ["cancelled"]}}, {"_id": 0}).to_list(500)
+
+    created = 0
+    for t in recurring:
+        pattern = t.get("recurrence_pattern", "daily")
+        last_gen = t.get("last_generated", "")
+
+        if pattern == "daily" and last_gen == today:
+            continue
+        if pattern == "weekly" and last_gen and (datetime.fromisoformat(today) - datetime.fromisoformat(last_gen)).days < 7:
+            continue
+        if pattern == "monthly" and last_gen and (datetime.fromisoformat(today) - datetime.fromisoformat(last_gen)).days < 28:
+            continue
+
+        new_id = f"TASK-{uuid.uuid4().hex[:8].upper()}"
+        new_due = None
+        if t.get("due_date"):
+            new_due = today
+
+        new_task = {
+            "task_id": new_id,
+            "title": t["title"],
+            "description": t.get("description"),
+            "assigned_to": t["assigned_to"],
+            "assigned_by": t["assigned_by"],
+            "due_date": new_due,
+            "priority": t.get("priority", "medium"),
+            "category": t.get("category", "general"),
+            "branch_id": t.get("branch_id"),
+            "department": t.get("department"),
+            "status": "created",
+            "is_recurring": False,
+            "recurrence_pattern": None,
+            "subtasks": [{"idx": i, "title": st["title"], "completed": False, "completed_at": None, "completed_by": None} for i, st in enumerate(t.get("subtasks", []))],
+            "dependencies": [],
+            "tags": t.get("tags", []),
+            "comments": [],
+            "activity_log": [_log_entry("auto_created", "system", f"Recurring from {t['task_id']}")],
+            "parent_task_id": t["task_id"],
+            "created_at": _now(),
+            "updated_at": _now(),
+            "accepted_at": None,
+            "submitted_at": None,
+            "completed_at": None,
+        }
+        await db.tasks.insert_one(new_task)
+        await db.tasks.update_one({"task_id": t["task_id"]}, {"$set": {"last_generated": today}})
+        created += 1
+
+    return {"message": f"Generated {created} recurring tasks"}
+
+
+# ============ BACKWARD COMPAT (old mobile endpoints) ============
+
+@router.get("/my-tasks/{employee_id}")
+async def get_my_tasks_legacy(employee_id: str, include_completed: bool = False):
+    query = {"assigned_to": employee_id}
+    if not include_completed:
+        query["status"] = {"$nin": ["approved", "cancelled"]}
+    tasks = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+    # Add compat fields
+    for t in tasks:
+        t["is_completed"] = t.get("status") == "approved"
+        t["is_completed_today"] = False
+        t["my_completion"] = None
+        if t.get("completed_at"):
+            t["is_completed_today"] = t["completed_at"][:10] == _now()[:10]
+            t["my_completion"] = {"completed_at": t["completed_at"]}
+
+    return tasks
+
+
+@router.get("/unified/{employee_id}")
 async def get_unified_tasks(employee_id: str):
-    """Get all tasks for an employee - both SOP daily tasks and manual tasks"""
-    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    
-    # Get employee info
+    today_dt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
     employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not employee:
         return {"sop_tasks": [], "manual_tasks": [], "stats": {"total": 0, "completed": 0, "percentage": 0}}
-    
+
     user_role = employee.get("role", "employee")
-    
-    # ===== SOP DAILY TASKS =====
-    acknowledged_sops = await db.sop_acknowledgments.find(
-        {"employee_id": employee_id},
-        {"_id": 0, "sop_code": 1}
-    ).to_list(1000)
+
+    # SOP daily tasks
+    acknowledged_sops = await db.sop_acknowledgments.find({"employee_id": employee_id}, {"_id": 0, "sop_code": 1}).to_list(1000)
     acknowledged_codes = [ack["sop_code"] for ack in acknowledged_sops]
-    
-    daily_sops = await db.sops.find(
-        {
-            "sop_code": {"$in": acknowledged_codes},
-            "status": "active",
-            "requires_daily_checklist": True,
-            "roles_applicable": {"$in": [user_role, "all"]}
-        },
-        {"_id": 0}
-    ).to_list(100)
-    
-    # Get today's SOP completions
+
+    daily_sops = await db.sops.find({
+        "sop_code": {"$in": acknowledged_codes},
+        "status": "active",
+        "requires_daily_checklist": True,
+        "roles_applicable": {"$in": [user_role, "all"]}
+    }, {"_id": 0}).to_list(100)
+
     sop_completions = await db.sop_daily_completions.find(
-        {"employee_id": employee_id, "completed_date": {"$gte": today}},
-        {"_id": 0}
+        {"employee_id": employee_id, "completed_date": {"$gte": today_dt}}, {"_id": 0}
     ).to_list(1000)
     sop_completion_keys = {f"{c['sop_code']}_{c['step_no']}" for c in sop_completions}
-    
+
     sop_tasks = []
     for sop in daily_sops:
         for step in sop.get("steps", []):
             task_key = f"{sop['sop_code']}_{step['step_no']}"
             completion = next((c for c in sop_completions if f"{c['sop_code']}_{c['step_no']}" == task_key), None)
             sop_tasks.append({
-                "type": "sop",
-                "sop_code": sop["sop_code"],
-                "sop_title": sop["title"],
-                "step_no": step["step_no"],
-                "title": step["step_title"],
+                "type": "sop", "sop_code": sop["sop_code"], "sop_title": sop["title"],
+                "step_no": step["step_no"], "title": step["step_title"],
                 "description": step["step_description"],
                 "is_completed": task_key in sop_completion_keys,
                 "completed_at": completion["completed_at"].isoformat() if completion else None,
-                "priority": "medium",
-                "category": sop.get("category", "store_operations")
+                "priority": "medium", "category": sop.get("category", "store_operations")
             })
-    
-    # ===== MANUAL TASKS =====
-    manual_tasks_raw = await db.tasks.find(
-        {"assigned_to": employee_id, "status": {"$in": ["pending", "in_progress"]}},
-        {"_id": 0}
-    ).to_list(100)
-    
-    manual_tasks = []
-    for task in manual_tasks_raw:
-        # Check if completed today for recurring, or overall completion
-        is_completed = False
-        completed_at = None
-        
-        if task.get("is_recurring"):
-            for c in task.get("completions", []):
-                if c["employee_id"] == employee_id:
-                    try:
-                        comp_date = datetime.fromisoformat(c["completed_at"].replace('Z', ''))
-                        if comp_date >= today:
-                            is_completed = True
-                            completed_at = c["completed_at"]
-                            break
-                    except:
-                        pass
-        else:
-            my_completion = next(
-                (c for c in task.get("completions", []) if c["employee_id"] == employee_id),
-                None
-            )
-            if my_completion:
-                is_completed = True
-                completed_at = my_completion.get("completed_at")
-        
-        manual_tasks.append({
-            "type": "manual",
-            "task_id": task["task_id"],
-            "title": task["title"],
-            "description": task.get("description"),
-            "is_completed": is_completed,
-            "completed_at": completed_at,
-            "due_date": task.get("due_date"),
-            "priority": task.get("priority", "medium"),
-            "category": task.get("category", "general"),
-            "assigned_by": task.get("assigned_by"),
-            "is_recurring": task.get("is_recurring", False)
-        })
-    
-    # ===== STATS =====
+
+    # Manual tasks
+    manual_raw = await db.tasks.find({"assigned_to": employee_id, "status": {"$nin": ["approved", "cancelled"]}}, {"_id": 0}).to_list(200)
+    manual_tasks = [{
+        "type": "manual", "task_id": t["task_id"], "title": t["title"],
+        "description": t.get("description"), "is_completed": t.get("status") == "approved",
+        "completed_at": t.get("completed_at"), "due_date": t.get("due_date"),
+        "priority": t.get("priority", "medium"), "category": t.get("category", "general"),
+        "assigned_by": t.get("assigned_by"), "is_recurring": t.get("is_recurring", False),
+        "status": t.get("status", "created")
+    } for t in manual_raw]
+
     total_sop = len(sop_tasks)
     completed_sop = len([t for t in sop_tasks if t["is_completed"]])
     total_manual = len(manual_tasks)
     completed_manual = len([t for t in manual_tasks if t["is_completed"]])
-    
     total = total_sop + total_manual
     completed = completed_sop + completed_manual
-    percentage = round((completed / total * 100) if total > 0 else 0)
-    
+
     return {
         "sop_tasks": sop_tasks,
         "manual_tasks": manual_tasks,
         "stats": {
-            "total": total,
-            "completed": completed,
-            "pending": total - completed,
-            "percentage": percentage,
-            "sop_total": total_sop,
-            "sop_completed": completed_sop,
-            "manual_total": total_manual,
-            "manual_completed": completed_manual
+            "total": total, "completed": completed, "pending": total - completed,
+            "percentage": round((completed / total * 100) if total > 0 else 0),
+            "sop_total": total_sop, "sop_completed": completed_sop,
+            "manual_total": total_manual, "manual_completed": completed_manual
         }
     }
-
-
-# Serve the web portal
