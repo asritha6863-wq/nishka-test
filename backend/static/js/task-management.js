@@ -2,7 +2,9 @@
 let _tmTasks = [];
 let _tmUsers = [];
 let _tmBranches = [];
-let _tmView = 'kanban'; // kanban | list | analytics
+let _tmTemplates = [];
+let _tmView = 'kanban'; // kanban | list | analytics | templates
+let _tmDragId = null; // currently dragging task_id
 let _tmFilters = {search:'',priority:'',assigned_to:'',assigned_by:'',category:'',branch_id:'',department:''};
 const TM_STATUSES = ['created','accepted','in_progress','under_review','approved','rejected'];
 const TM_STATUS_LABELS = {created:'Created',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected',pending:'Pending',cancelled:'Cancelled'};
@@ -13,15 +15,17 @@ const TM_CATEGORIES = ['general','inventory','sales','hr','compliance','operatio
 async function renderTaskManagement(c) {
   c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading tasks...</p></div>';
   try {
-    const [taskRes, userRes, brRes] = await Promise.all([
+    const [taskRes, userRes, brRes, tplRes] = await Promise.all([
       fetch(API+'/tasks?limit=500'),
       fetch(API+'/users'),
-      fetch(API+'/branches')
+      fetch(API+'/branches'),
+      fetch(API+'/tasks/templates')
     ]);
     const taskData = await taskRes.json();
     _tmTasks = taskData.tasks || [];
     _tmUsers = (await userRes.json()) || [];
     _tmBranches = (await brRes.json()) || [];
+    _tmTemplates = (await tplRes.json()) || [];
   } catch(e) {
     c.innerHTML = '<div class="card"><h3>Error</h3><p>'+e.message+'</p></div>';
     return;
@@ -38,7 +42,12 @@ function tmRenderPage(c) {
   html += '<button class="btn '+ (_tmView==='kanban'?'btn-primary':'btn-outline') +'" data-testid="tm-view-kanban" onclick="_tmView=\'kanban\';tmRenderPage(document.getElementById(\'content\'))" style="padding:6px 14px;font-size:13px">Kanban</button>';
   html += '<button class="btn '+ (_tmView==='list'?'btn-primary':'btn-outline') +'" data-testid="tm-view-list" onclick="_tmView=\'list\';tmRenderPage(document.getElementById(\'content\'))" style="padding:6px 14px;font-size:13px">List</button>';
   html += '<button class="btn '+ (_tmView==='analytics'?'btn-primary':'btn-outline') +'" data-testid="tm-view-analytics" onclick="_tmView=\'analytics\';tmRenderPage(document.getElementById(\'content\'))" style="padding:6px 14px;font-size:13px">Analytics</button>';
+  html += '<button class="btn '+ (_tmView==='templates'?'btn-primary':'btn-outline') +'" data-testid="tm-view-templates" onclick="_tmView=\'templates\';tmRenderPage(document.getElementById(\'content\'))" style="padding:6px 14px;font-size:13px">Templates</button>';
   html += '</div>';
+  html += '<div style="display:flex;gap:6px">';
+  if (_tmTemplates.length > 0) {
+    html += '<button class="btn btn-outline" data-testid="tm-from-template-btn" onclick="tmShowFromTemplateModal()" style="padding:8px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6">From Template</button>';
+  }
   html += '<button class="btn btn-primary" data-testid="tm-create-btn" onclick="tmShowCreateModal()" style="padding:8px 18px;font-size:13px">+ New Task</button>';
   html += '</div>';
 
@@ -63,6 +72,7 @@ function tmRenderPage(c) {
   html += '<div id="tm-view-container">';
   if (_tmView === 'kanban') html += tmKanbanView();
   else if (_tmView === 'list') html += tmListView();
+  else if (_tmView === 'templates') html += tmTemplatesView();
   else html += '<div id="tm-analytics"></div>';
   html += '</div>';
 
@@ -106,7 +116,7 @@ function tmKanbanView() {
   cols.forEach(status => {
     const colTasks = tasks.filter(t => t.status === status);
     const color = TM_STATUS_COLORS[status];
-    html += '<div style="min-width:250px;flex:1;background:#F9FAFB;border-radius:10px;padding:10px;border-top:3px solid '+color+'" data-testid="tm-col-'+status+'">';
+    html += '<div style="min-width:250px;flex:1;background:#F9FAFB;border-radius:10px;padding:10px;border-top:3px solid '+color+';transition:background 0.2s" data-testid="tm-col-'+status+'" data-status="'+status+'" ondragover="tmDragOver(event)" ondragenter="tmDragEnter(event,this)" ondragleave="tmDragLeave(event,this)" ondrop="tmDrop(event,\''+status+'\')">';
     html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding:0 4px">';
     html += '<span style="font-weight:700;font-size:13px;color:'+color+'">'+TM_STATUS_LABELS[status]+'</span>';
     html += '<span style="background:'+color+'20;color:'+color+';font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600">'+colTasks.length+'</span>';
@@ -122,7 +132,7 @@ function tmKanbanView() {
       const subtasksTotal = (t.subtasks||[]).length;
       const commentsCount = (t.comments||[]).length;
 
-      html += '<div onclick="tmShowDetail(\''+t.task_id+'\')" style="background:#fff;border-radius:8px;padding:12px;margin-bottom:8px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,0.08);border-left:3px solid '+pColor+';transition:box-shadow 0.15s" onmouseenter="this.style.boxShadow=\'0 4px 12px rgba(0,0,0,0.12)\'" onmouseleave="this.style.boxShadow=\'0 1px 3px rgba(0,0,0,0.08)\'" data-testid="tm-card-'+t.task_id+'">';
+      html += '<div onclick="tmShowDetail(\''+t.task_id+'\')" draggable="true" ondragstart="tmDragStart(event,\''+t.task_id+'\')" ondragend="tmDragEnd(event)" style="background:#fff;border-radius:8px;padding:12px;margin-bottom:8px;cursor:grab;box-shadow:0 1px 3px rgba(0,0,0,0.08);border-left:3px solid '+pColor+';transition:box-shadow 0.15s,opacity 0.15s,transform 0.15s" onmouseenter="this.style.boxShadow=\'0 4px 12px rgba(0,0,0,0.12)\'" onmouseleave="this.style.boxShadow=\'0 1px 3px rgba(0,0,0,0.08)\'" data-testid="tm-card-'+t.task_id+'">';
       html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">';
       html += '<span style="font-size:10px;color:#999;font-weight:600">'+t.task_id+'</span>';
       html += '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+t.priority+'</span>';
@@ -544,6 +554,322 @@ async function tmDeleteTask(taskId) {
   if (!confirm('Delete this task permanently?')) return;
   try {
     await fetch(API+'/tasks/'+taskId, {method:'DELETE'});
+    tmCloseModal();
+    await tmReloadTasks();
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+
+// ==================== DRAG AND DROP ====================
+const TM_VALID_TRANSITIONS = {created:['accepted','cancelled'],accepted:['in_progress','cancelled'],in_progress:['under_review','cancelled'],under_review:['approved','rejected'],rejected:['in_progress'],approved:[],cancelled:[],pending:['accepted','in_progress']};
+
+function tmDragStart(e, taskId) {
+  _tmDragId = taskId;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', taskId);
+  setTimeout(() => { if (e.target) e.target.style.opacity = '0.4'; }, 0);
+}
+
+function tmDragEnd(e) {
+  e.target.style.opacity = '1';
+  _tmDragId = null;
+  // Remove all highlights
+  document.querySelectorAll('[data-status]').forEach(col => {
+    col.style.background = '#F9FAFB';
+    col.style.outline = 'none';
+  });
+}
+
+function tmDragOver(e) {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+}
+
+function tmDragEnter(e, col) {
+  e.preventDefault();
+  if (!_tmDragId) return;
+  const task = _tmTasks.find(t => t.task_id === _tmDragId);
+  if (!task) return;
+  const targetStatus = col.getAttribute('data-status');
+  const allowed = TM_VALID_TRANSITIONS[task.status] || [];
+  if (allowed.includes(targetStatus)) {
+    col.style.background = '#E8F5E9';
+    col.style.outline = '2px dashed #10B981';
+  } else if (targetStatus !== task.status) {
+    col.style.background = '#FFEBEE';
+    col.style.outline = '2px dashed #EF4444';
+  }
+}
+
+function tmDragLeave(e, col) {
+  col.style.background = '#F9FAFB';
+  col.style.outline = 'none';
+}
+
+async function tmDrop(e, targetStatus) {
+  e.preventDefault();
+  const col = e.currentTarget;
+  col.style.background = '#F9FAFB';
+  col.style.outline = 'none';
+
+  const taskId = e.dataTransfer.getData('text/plain') || _tmDragId;
+  if (!taskId) return;
+
+  const task = _tmTasks.find(t => t.task_id === taskId);
+  if (!task || task.status === targetStatus) return;
+
+  const allowed = TM_VALID_TRANSITIONS[task.status] || [];
+  if (!allowed.includes(targetStatus)) {
+    alert('Cannot move from "'+TM_STATUS_LABELS[task.status]+'" to "'+TM_STATUS_LABELS[targetStatus]+'"\n\nAllowed transitions: '+allowed.map(s=>TM_STATUS_LABELS[s]||s).join(', '));
+    return;
+  }
+
+  // Special handling for rejection
+  let notes = null;
+  if (targetStatus === 'rejected') {
+    notes = prompt('Rejection reason:');
+    if (!notes) return;
+  }
+
+  try {
+    const res = await fetch(API+'/tasks/'+taskId+'/status', {
+      method:'PUT', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({status:targetStatus, employee_id:currentUser.employee_id, notes:notes})
+    });
+    if (!res.ok) { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); return; }
+    await tmReloadTasks();
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== TEMPLATES VIEW ====================
+function tmTemplatesView() {
+  let html = '<div data-testid="tm-templates-view">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+  html += '<div><h3 style="margin:0;font-size:16px;color:#333">Task Templates</h3><p style="font-size:12px;color:#888;margin:2px 0 0">Create reusable task templates for common workflows</p></div>';
+  html += '<button class="btn btn-primary" data-testid="tm-create-template-btn" onclick="tmShowTemplateModal()" style="padding:8px 16px;font-size:13px">+ New Template</button>';
+  html += '</div>';
+
+  if (_tmTemplates.length === 0) {
+    html += '<div style="text-align:center;padding:40px;color:#999"><p>No templates yet</p></div>';
+  } else {
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px">';
+    _tmTemplates.forEach(tpl => {
+      const pColor = TM_PRIORITY_COLORS[tpl.priority] || '#999';
+      const subtaskCount = (tpl.subtasks||[]).length;
+      html += '<div class="card" style="padding:18px;cursor:pointer;transition:box-shadow 0.15s;position:relative" onmouseenter="this.style.boxShadow=\'0 4px 16px rgba(0,0,0,0.1)\'" onmouseleave="this.style.boxShadow=\'none\'" data-testid="tpl-card-'+tpl.template_id+'">';
+      if (tpl.is_system) html += '<span style="position:absolute;top:10px;right:10px;font-size:9px;padding:2px 6px;border-radius:4px;background:#EEF2FF;color:#6366F1;font-weight:600">SYSTEM</span>';
+      html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">';
+      html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;font-weight:600;background:'+pColor+'15;color:'+pColor+';text-transform:uppercase">'+tpl.priority+'</span>';
+      html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;background:#f0f0f0;text-transform:capitalize">'+(tpl.category||'general')+'</span>';
+      if (tpl.is_recurring) html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;background:#ECFDF5;color:#059669;font-weight:600">'+tpl.recurrence_pattern+'</span>';
+      html += '</div>';
+      html += '<h4 style="margin:0 0 6px;font-size:15px">'+tpl.name+'</h4>';
+      if (tpl.description) html += '<p style="font-size:12px;color:#666;margin:0 0 10px;line-height:1.4">'+tpl.description.substring(0,120)+(tpl.description.length>120?'...':'')+'</p>';
+      if (subtaskCount > 0) {
+        html += '<div style="font-size:12px;color:#888;margin-bottom:10px">'+subtaskCount+' subtasks</div>';
+        html += '<div style="font-size:12px;color:#555">';
+        (tpl.subtasks||[]).slice(0,3).forEach(st => {
+          html += '<div style="padding:3px 0;border-bottom:1px solid #f5f5f5">- '+st.title+'</div>';
+        });
+        if (subtaskCount > 3) html += '<div style="padding:3px 0;color:#999">...and '+(subtaskCount-3)+' more</div>';
+        html += '</div>';
+      }
+      html += '<div style="display:flex;gap:6px;margin-top:12px;border-top:1px solid #f0f0f0;padding-top:10px">';
+      html += '<button class="btn btn-primary" onclick="event.stopPropagation();tmUseTemplate(\''+tpl.template_id+'\')" style="padding:5px 14px;font-size:12px;flex:1">Use Template</button>';
+      html += '<button class="btn btn-outline" onclick="event.stopPropagation();tmShowTemplateModal(\''+tpl.template_id+'\')" style="padding:5px 12px;font-size:12px">Edit</button>';
+      if (!tpl.is_system) html += '<button onclick="event.stopPropagation();tmDeleteTemplate(\''+tpl.template_id+'\')" style="padding:5px 12px;font-size:12px;background:#FEE2E2;color:#EF4444;border:none;border-radius:6px;cursor:pointer">Delete</button>';
+      html += '</div>';
+      html += '</div>';
+    });
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+// ==================== TEMPLATE CRUD ====================
+function tmShowTemplateModal(editId) {
+  const tpl = editId ? _tmTemplates.find(t => t.template_id === editId) : null;
+
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)tmCloseModal()" id="tm-modal">';
+  html += '<div style="background:#fff;border-radius:14px;width:600px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="tm-template-modal">';
+  html += '<h3 style="margin-bottom:18px;color:#8B5CF6">'+(tpl?'Edit Template':'Create Template')+'</h3>';
+
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Template Name *</label>';
+  html += '<input type="text" id="tpl-name" data-testid="tpl-name" value="'+(tpl?tpl.name.replace(/"/g,'&quot;'):'')+'" placeholder="e.g. Weekly Inventory Check" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
+
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Description</label>';
+  html += '<textarea id="tpl-desc" rows="2" placeholder="What is this template for?" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(tpl?tpl.description||'':'')+'</textarea></div>';
+
+  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
+  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Category</label>';
+  html += '<select id="tpl-cat" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  TM_CATEGORIES.forEach(cat => { html += '<option value="'+cat+'" '+((tpl?tpl.category:'general')===cat?'selected':'')+'>'+cat.charAt(0).toUpperCase()+cat.slice(1)+'</option>'; });
+  html += '</select></div>';
+  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Default Priority</label>';
+  html += '<select id="tpl-priority" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  ['low','medium','high','critical'].forEach(p => { html += '<option value="'+p+'" '+((tpl?tpl.priority:'medium')===p?'selected':'')+'>'+p.charAt(0).toUpperCase()+p.slice(1)+'</option>'; });
+  html += '</select></div></div>';
+
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px"><input type="checkbox" id="tpl-recurring" '+(tpl&&tpl.is_recurring?'checked':'')+' onchange="document.getElementById(\'tpl-recurrence-wrap\').style.display=this.checked?\'block\':\'none\'" style="margin-right:6px">Recurring by default</label>';
+  html += '<div id="tpl-recurrence-wrap" style="display:'+(tpl&&tpl.is_recurring?'block':'none')+';margin-top:6px"><select id="tpl-recurrence" style="padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  ['daily','weekly','biweekly','monthly'].forEach(r => { html += '<option value="'+r+'" '+((tpl&&tpl.recurrence_pattern===r)?'selected':'')+'>'+r.charAt(0).toUpperCase()+r.slice(1)+'</option>'; });
+  html += '</select></div></div>';
+
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:6px">Subtasks / Checklist Items</label>';
+  html += '<div id="tpl-subtask-list">';
+  (tpl?tpl.subtasks||[]:[]).forEach((st, i) => {
+    html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px" class="tpl-st-row"><input type="text" value="'+st.title.replace(/"/g,'&quot;')+'" style="flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" class="tpl-st-input"><button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px">x</button></div>';
+  });
+  html += '</div>';
+  html += '<button onclick="tmAddTplSubtask()" style="background:#f5f5f5;border:1px dashed #ccc;border-radius:6px;padding:6px 14px;font-size:12px;cursor:pointer;color:#666;width:100%;margin-top:4px">+ Add Subtask</button></div>';
+
+  html += '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">';
+  html += '<button class="btn btn-outline" onclick="tmCloseModal()">Cancel</button>';
+  html += '<button class="btn" data-testid="tpl-save-btn" onclick="tmSaveTemplate('+(editId?'\''+editId+'\'':'null')+')" style="background:#8B5CF6;color:#fff;padding:8px 18px;border:none;border-radius:8px;font-size:13px;cursor:pointer">'+(tpl?'Update':'Create Template')+'</button>';
+  html += '</div>';
+
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function tmAddTplSubtask() {
+  const list = document.getElementById('tpl-subtask-list');
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:4px';
+  row.className = 'tpl-st-row';
+  row.innerHTML = '<input type="text" placeholder="Subtask..." style="flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" class="tpl-st-input"><button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px">x</button>';
+  list.appendChild(row);
+  row.querySelector('input').focus();
+}
+
+async function tmSaveTemplate(editId) {
+  const name = document.getElementById('tpl-name').value.trim();
+  if (!name) return alert('Template name is required');
+
+  const subtasks = [];
+  document.querySelectorAll('.tpl-st-input').forEach(inp => {
+    const v = inp.value.trim();
+    if (v) subtasks.push({title: v, completed: false});
+  });
+
+  const body = {
+    name: name,
+    description: document.getElementById('tpl-desc').value.trim() || null,
+    category: document.getElementById('tpl-cat').value,
+    priority: document.getElementById('tpl-priority').value,
+    is_recurring: document.getElementById('tpl-recurring').checked,
+    recurrence_pattern: document.getElementById('tpl-recurring').checked ? document.getElementById('tpl-recurrence').value : null,
+    subtasks: subtasks,
+    tags: []
+  };
+
+  try {
+    let res;
+    if (editId) {
+      res = await fetch(API+'/tasks/templates/'+editId, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    } else {
+      res = await fetch(API+'/tasks/templates', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    }
+    if (!res.ok) { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); return; }
+    tmCloseModal();
+    const tplRes = await fetch(API+'/tasks/templates');
+    _tmTemplates = await tplRes.json();
+    tmRenderPage(document.getElementById('content'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function tmDeleteTemplate(templateId) {
+  if (!confirm('Delete this template?')) return;
+  try {
+    await fetch(API+'/tasks/templates/'+templateId, {method:'DELETE'});
+    const tplRes = await fetch(API+'/tasks/templates');
+    _tmTemplates = await tplRes.json();
+    tmRenderPage(document.getElementById('content'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== USE TEMPLATE (Create Task From Template) ====================
+function tmUseTemplate(templateId) {
+  tmShowFromTemplateModal(templateId);
+}
+
+function tmShowFromTemplateModal(preselectedId) {
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)tmCloseModal()" id="tm-modal">';
+  html += '<div style="background:#fff;border-radius:14px;width:560px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="tm-from-template-modal">';
+  html += '<h3 style="margin-bottom:18px;color:#8B5CF6">Create Task from Template</h3>';
+
+  // Template selector
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Select Template *</label>';
+  html += '<select id="ft-template" data-testid="ft-template" onchange="tmPreviewTemplate()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Choose a template...</option>';
+  _tmTemplates.forEach(tpl => {
+    html += '<option value="'+tpl.template_id+'" '+(preselectedId===tpl.template_id?'selected':'')+'>'+tpl.name+' ('+tpl.category+', '+(tpl.subtasks||[]).length+' subtasks)</option>';
+  });
+  html += '</select></div>';
+
+  // Preview area
+  html += '<div id="ft-preview" style="margin-bottom:14px"></div>';
+
+  // Assignee
+  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assign To *</label>';
+  html += '<select id="ft-assignee" data-testid="ft-assignee" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Select employee...</option>';
+  _tmUsers.filter(u=>u.is_active!==false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).forEach(u => {
+    html += '<option value="'+u.employee_id+'">'+u.employee_id+' - '+u.name+'</option>';
+  });
+  html += '</select></div>';
+
+  // Due Date
+  html += '<div style="margin-bottom:18px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Due Date</label>';
+  html += '<input type="date" id="ft-due" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+
+  html += '<div style="display:flex;justify-content:flex-end;gap:8px">';
+  html += '<button class="btn btn-outline" onclick="tmCloseModal()">Cancel</button>';
+  html += '<button class="btn" data-testid="ft-create-btn" onclick="tmCreateFromTemplate()" style="background:#8B5CF6;color:#fff;padding:8px 18px;border:none;border-radius:8px;font-size:13px;cursor:pointer">Create Task</button>';
+  html += '</div>';
+
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+
+  if (preselectedId) setTimeout(tmPreviewTemplate, 100);
+}
+
+function tmPreviewTemplate() {
+  const tplId = document.getElementById('ft-template').value;
+  const preview = document.getElementById('ft-preview');
+  if (!tplId || !preview) { if (preview) preview.innerHTML = ''; return; }
+
+  const tpl = _tmTemplates.find(t => t.template_id === tplId);
+  if (!tpl) return;
+
+  let html = '<div style="background:#F9FAFB;border-radius:10px;padding:14px;border-left:3px solid #8B5CF6">';
+  html += '<div style="font-size:14px;font-weight:700;margin-bottom:4px">'+tpl.name+'</div>';
+  if (tpl.description) html += '<p style="font-size:12px;color:#666;margin:0 0 8px">'+tpl.description+'</p>';
+  html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">';
+  const pColor = TM_PRIORITY_COLORS[tpl.priority]||'#999';
+  html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+tpl.priority+'</span>';
+  html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:#f0f0f0;text-transform:capitalize">'+tpl.category+'</span>';
+  if (tpl.is_recurring) html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:#ECFDF5;color:#059669">Recurring: '+tpl.recurrence_pattern+'</span>';
+  html += '</div>';
+  if ((tpl.subtasks||[]).length > 0) {
+    html += '<div style="font-size:12px;color:#555;margin-top:6px"><strong>'+(tpl.subtasks||[]).length+' Subtasks:</strong><ul style="margin:4px 0 0;padding-left:18px">';
+    (tpl.subtasks||[]).forEach(st => { html += '<li style="margin-bottom:2px">'+st.title+'</li>'; });
+    html += '</ul></div>';
+  }
+  html += '</div>';
+  preview.innerHTML = html;
+}
+
+async function tmCreateFromTemplate() {
+  const tplId = document.getElementById('ft-template').value;
+  const assignee = document.getElementById('ft-assignee').value;
+  if (!tplId) return alert('Please select a template');
+  if (!assignee) return alert('Please select an assignee');
+
+  const due = document.getElementById('ft-due').value || '';
+  try {
+    const url = API+'/tasks/from-template/'+tplId+'?assigned_to='+assignee+'&assigned_by='+currentUser.employee_id+(due?'&due_date='+due:'');
+    const res = await fetch(url, {method:'POST'});
+    if (!res.ok) { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); return; }
     tmCloseModal();
     await tmReloadTasks();
   } catch(e) { alert('Error: '+e.message); }

@@ -266,6 +266,245 @@ async def get_tasks_assigned_by(manager_id: str):
     return tasks
 
 
+
+# ============ TASK TEMPLATES ============
+
+class TemplateCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    category: str = "general"
+    priority: str = "medium"
+    subtasks: Optional[List[SubtaskModel]] = None
+    tags: Optional[List[str]] = None
+    is_recurring: bool = False
+    recurrence_pattern: Optional[str] = None
+    is_system: bool = False
+
+
+class TemplateUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    category: Optional[str] = None
+    priority: Optional[str] = None
+    subtasks: Optional[List[SubtaskModel]] = None
+    tags: Optional[List[str]] = None
+    is_recurring: Optional[bool] = None
+    recurrence_pattern: Optional[str] = None
+
+
+DEFAULT_TEMPLATES = [
+    {
+        "template_id": "TPL-ONBOARDING",
+        "name": "Employee Onboarding Checklist",
+        "description": "Complete onboarding checklist for new employees joining the team",
+        "category": "hr",
+        "priority": "high",
+        "subtasks": [
+            {"idx": 0, "title": "Complete employee registration form", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 1, "title": "Submit ID & visa documents", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 2, "title": "Collect uniform and name badge", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 3, "title": "System access setup (POS, email)", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 4, "title": "Complete product knowledge training", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 5, "title": "Review SOPs and acknowledge", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 6, "title": "Store tour and safety briefing", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 7, "title": "Buddy assignment and introduction", "completed": False, "completed_at": None, "completed_by": None},
+        ],
+        "tags": ["onboarding", "hr", "new-employee"],
+        "is_recurring": False,
+        "is_system": True,
+    },
+    {
+        "template_id": "TPL-STORE-AUDIT",
+        "name": "Store Audit",
+        "description": "Comprehensive store audit covering display, inventory, cleanliness, and compliance",
+        "category": "compliance",
+        "priority": "high",
+        "subtasks": [
+            {"idx": 0, "title": "Check display arrangement and lighting", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 1, "title": "Verify price tags on all items", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 2, "title": "Inspect jewellery storage and safe", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 3, "title": "Review CCTV and security systems", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 4, "title": "Check staff grooming and uniform", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 5, "title": "Verify inventory count vs system", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 6, "title": "Inspect cleaning and housekeeping", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 7, "title": "Review customer feedback log", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 8, "title": "Check fire safety equipment", "completed": False, "completed_at": None, "completed_by": None},
+        ],
+        "tags": ["audit", "store", "compliance"],
+        "is_recurring": False,
+        "is_system": True,
+    },
+    {
+        "template_id": "TPL-INVENTORY",
+        "name": "Inventory Check",
+        "description": "Weekly inventory count and reconciliation process",
+        "category": "inventory",
+        "priority": "medium",
+        "subtasks": [
+            {"idx": 0, "title": "Print current stock report from system", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 1, "title": "Physical count - Gold jewellery", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 2, "title": "Physical count - Diamond jewellery", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 3, "title": "Physical count - Silver items", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 4, "title": "Physical count - Accessories", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 5, "title": "Reconcile physical vs system count", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 6, "title": "Report discrepancies to manager", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 7, "title": "Update system with corrections", "completed": False, "completed_at": None, "completed_by": None},
+        ],
+        "tags": ["inventory", "count", "reconciliation"],
+        "is_recurring": True,
+        "recurrence_pattern": "weekly",
+        "is_system": True,
+    },
+    {
+        "template_id": "TPL-DAILY-OPS",
+        "name": "Daily Opening/Closing Procedures",
+        "description": "Standard opening and closing procedures for store operations",
+        "category": "operations",
+        "priority": "medium",
+        "subtasks": [
+            {"idx": 0, "title": "Open safe and verify overnight seal", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 1, "title": "Set up display counters", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 2, "title": "Power on POS systems and test", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 3, "title": "Check AC and lighting", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 4, "title": "Review daily targets and promotions", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 5, "title": "End-of-day sales reconciliation", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 6, "title": "Secure all jewellery in safe/vault", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 7, "title": "Close POS, print Z-report", "completed": False, "completed_at": None, "completed_by": None},
+            {"idx": 8, "title": "Final security check and lock up", "completed": False, "completed_at": None, "completed_by": None},
+        ],
+        "tags": ["daily", "opening", "closing", "operations"],
+        "is_recurring": True,
+        "recurrence_pattern": "daily",
+        "is_system": True,
+    },
+]
+
+@router.get("/templates")
+async def list_templates():
+    templates = await db.task_templates.find({}, {"_id": 0}).sort("name", 1).to_list(100)
+    return templates
+
+
+@router.get("/templates/{template_id}")
+async def get_template(template_id: str):
+    tpl = await db.task_templates.find_one({"template_id": template_id}, {"_id": 0})
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return tpl
+
+
+@router.post("/templates")
+async def create_template(data: TemplateCreate):
+    template_id = f"TPL-{uuid.uuid4().hex[:8].upper()}"
+
+    subtasks = []
+    if data.subtasks:
+        for i, st in enumerate(data.subtasks):
+            subtasks.append({"idx": i, "title": st.title, "completed": False, "completed_at": None, "completed_by": None})
+
+    doc = {
+        "template_id": template_id,
+        "name": data.name,
+        "description": data.description,
+        "category": data.category,
+        "priority": data.priority,
+        "subtasks": subtasks,
+        "tags": data.tags or [],
+        "is_recurring": data.is_recurring,
+        "recurrence_pattern": data.recurrence_pattern,
+        "is_system": False,
+        "created_at": _now(),
+    }
+    await db.task_templates.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@router.put("/templates/{template_id}")
+async def update_template(template_id: str, data: TemplateUpdate):
+    update = {k: v for k, v in data.dict().items() if v is not None}
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    if "subtasks" in update and update["subtasks"]:
+        update["subtasks"] = [{"idx": i, "title": st["title"], "completed": False, "completed_at": None, "completed_by": None} for i, st in enumerate(update["subtasks"])]
+
+    result = await db.task_templates.update_one({"template_id": template_id}, {"$set": update})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return await db.task_templates.find_one({"template_id": template_id}, {"_id": 0})
+
+
+@router.delete("/templates/{template_id}")
+async def delete_template(template_id: str):
+    result = await db.task_templates.delete_one({"template_id": template_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return {"message": "Template deleted"}
+
+
+@router.post("/templates/seed")
+async def seed_templates():
+    """Seed default templates if they don't exist"""
+    seeded = 0
+    for tpl in DEFAULT_TEMPLATES:
+        exists = await db.task_templates.find_one({"template_id": tpl["template_id"]})
+        if not exists:
+            tpl["created_at"] = _now()
+            await db.task_templates.insert_one(tpl)
+            seeded += 1
+    return {"message": f"Seeded {seeded} templates", "total": await db.task_templates.count_documents({})}
+
+
+@router.post("/from-template/{template_id}")
+async def create_task_from_template(template_id: str, assigned_to: str = Query(...), assigned_by: str = Query(...), due_date: str = Query(None)):
+    """Create a new task from a template"""
+    tpl = await db.task_templates.find_one({"template_id": template_id}, {"_id": 0})
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    task_id = f"TASK-{uuid.uuid4().hex[:8].upper()}"
+    now = _now()
+
+    subtasks = [{"idx": i, "title": st["title"], "completed": False, "completed_at": None, "completed_by": None} for i, st in enumerate(tpl.get("subtasks", []))]
+
+    doc = {
+        "task_id": task_id,
+        "title": tpl["name"],
+        "description": tpl.get("description"),
+        "assigned_to": assigned_to,
+        "assigned_by": assigned_by,
+        "due_date": due_date,
+        "priority": tpl.get("priority", "medium"),
+        "category": tpl.get("category", "general"),
+        "status": "created",
+        "is_recurring": tpl.get("is_recurring", False),
+        "recurrence_pattern": tpl.get("recurrence_pattern"),
+        "subtasks": subtasks,
+        "dependencies": [],
+        "tags": tpl.get("tags", []),
+        "comments": [],
+        "activity_log": [_log_entry("created", assigned_by, f"Created from template: {tpl['name']}")],
+        "template_id": template_id,
+        "created_at": now,
+        "updated_at": now,
+        "accepted_at": None,
+        "submitted_at": None,
+        "completed_at": None,
+    }
+
+    await db.tasks.insert_one(doc)
+
+    try:
+        assigner = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0, "name": 1})
+        assigner_name = assigner["name"] if assigner else assigned_by
+        await create_notification(db, assigned_to, f"New task: {tpl['name']}", f"Assigned by {assigner_name}. Priority: {tpl.get('priority','medium').upper()}", "task")
+    except Exception:
+        pass
+
+    doc.pop("_id", None)
+    return doc
+
 @router.get("/{task_id}")
 async def get_task(task_id: str):
     task = await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
@@ -552,3 +791,7 @@ async def get_unified_tasks(employee_id: str):
             "manual_total": total_manual, "manual_completed": completed_manual
         }
     }
+
+
+
+
