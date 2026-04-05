@@ -1338,6 +1338,11 @@ async function renderTeamAssignment(c) {
   // Filters row
   html += '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px">';
   
+  // Employee search
+  html += '<div style="flex:1;min-width:200px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Search Employee</label>';
+  html += '<input type="text" id="ta-search" data-testid="ta-search-input" placeholder="Search by name, ID, dept..." oninput="taRenderTable()" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  html += '</div>';
+  
   // Branch filter
   html += '<div style="flex:1;min-width:200px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Branch</label>';
   html += '<select id="ta-branch" onchange="taFilterBranch(this.value)" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
@@ -1399,6 +1404,19 @@ function taRenderTable() {
   
   let filtered = _taEmployees;
   if (_taSelectedBranch) filtered = filtered.filter(e => e.branch_id === _taSelectedBranch);
+  
+  // Apply text search
+  const searchEl = document.getElementById('ta-search');
+  const sq = searchEl ? searchEl.value.toLowerCase().trim() : '';
+  if (sq) {
+    filtered = filtered.filter(e => 
+      (e.employee_id||'').toLowerCase().includes(sq) ||
+      (e.name||'').toLowerCase().includes(sq) ||
+      (e.department||'').toLowerCase().includes(sq) ||
+      (e.role||'').toLowerCase().includes(sq) ||
+      (e.branch_id||'').toLowerCase().includes(sq)
+    );
+  }
   
   // Build a lookup for manager names
   const mgrMap = {};

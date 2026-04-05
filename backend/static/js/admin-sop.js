@@ -9,15 +9,19 @@ async function renderSOPManagement(c) {
     html += '<h3 style="margin:0">Standard Operating Procedures ('+sops.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><button class="btn" data-testid="ai-sop-btn" style="background:linear-gradient(135deg,#4361ee,#7c3aed);color:#fff;padding:8px 16px;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600" onclick="showAISOPGenerator()"><i class="fa fa-magic" style="margin-right:4px"></i>AI Generate SOP</button>';
     html += '<button class="btn btn-primary" onclick="showCreateSOPModal()">+ Create Manual SOP</button></div></div>';
+    
+    // Search bar
+    html += '<div style="margin-bottom:14px"><input type="text" id="sop-search-filter" data-testid="sop-search-input" placeholder="Search SOPs by code, title, department..." oninput="sopFilterTable()" style="width:100%;max-width:400px;padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px"></div>';
 
     if(sops.length === 0) {
       html += '<p style="text-align:center;padding:30px;color:#999">No SOPs created yet. Click "Create New SOP" to get started.</p>';
     } else {
-      html += '<table><tr><th>SOP Code</th><th>Title</th><th>Department</th><th>Version</th><th>Status</th><th>Steps</th><th>Daily?</th><th>Actions</th></tr>';
+      html += '<table id="sop-table"><tr><th>SOP Code</th><th>Title</th><th>Department</th><th>Version</th><th>Status</th><th>Steps</th><th>Daily?</th><th>Actions</th></tr>';
       sops.forEach(s => {
         const st = (s.status||'draft').replace(/_/g,' ').toUpperCase();
         const stColor = statusColors[s.status]||'#999';
-        html += '<tr><td><strong>'+s.sop_code+'</strong></td>';
+        html += '<tr data-search="'+((s.sop_code||'')+' '+(s.title||'')+' '+(s.department||'')+' '+(s.status||'')).toLowerCase()+'">';
+        html += '<td><strong>'+s.sop_code+'</strong></td>';
         html += '<td>'+s.title+'</td>';
         html += '<td>'+(s.department||'-')+'</td>';
         html += '<td style="text-align:center">'+(s.version||1)+'</td>';
@@ -419,4 +423,15 @@ async function saveTimeWindows(sopCode, stepCount) {
       alert('Error: '+(d.detail||'Save failed'));
     }
   } catch(e) { alert('Error: '+e.message); }
+}
+
+
+// SOP table search filter
+function sopFilterTable() {
+  const q = (document.getElementById('sop-search-filter').value || '').toLowerCase().trim();
+  const rows = document.querySelectorAll('#sop-table tr[data-search]');
+  rows.forEach(row => {
+    const text = row.getAttribute('data-search');
+    row.style.display = (!q || text.includes(q)) ? '' : 'none';
+  });
 }
