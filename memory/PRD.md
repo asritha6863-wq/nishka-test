@@ -141,6 +141,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Upload response now returns `null_date_rows` count and `detected_columns` for debugging
 - Files: `backend/routes/excel_upload.py`
 
+**FEATURE: Article Type Multi-Select Filter + Separated Gross Weight + Profit (Apr 5, 2026)**
+- Added Article Type multi-select filter (All, GJW, GCGB, DJW, PRJW, UDJW) next to Branch filter
+- Backend accepts `article_types` comma-separated query parameter for filtering
+- Summary cards now show 6 metrics: Total Sales, Gold Gross Wt (excludes DJW), Diamond/Silver Value (DJW net value), Turnover Net, Profit (with margin %), Total Bills
+- Backend pipeline uses `$facet` to compute gold_gross_wt and diamond_silver_value separately
+- Files: `backend/routes/excel_upload.py`, `backend/static/js/sales-analysis.js`
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)

@@ -383,7 +383,8 @@ async def upload_and_save(
 async def get_sales_data(
     from_date: str = Query(..., description="Start date YYYY-MM-DD"),
     to_date: str = Query(..., description="End date YYYY-MM-DD"),
-    branch: Optional[str] = Query(None, description="Filter by branch")
+    branch: Optional[str] = Query(None, description="Filter by branch"),
+    article_types: Optional[str] = Query(None, description="Comma-separated article types e.g. GJW,GCGB,DJW")
 ):
     """
     Query aggregated sales data for a date range.
@@ -398,6 +399,10 @@ async def get_sales_data(
     }
     if branch:
         match_filter["branch"] = branch.upper()
+    if article_types:
+        types_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
+        if types_list:
+            match_filter["article_type"] = {"$in": types_list}
 
     # Also get returns separately for net calculation
     return_filter = {
@@ -409,6 +414,15 @@ async def get_sales_data(
     }
     if branch:
         return_filter["branch"] = branch.upper()
+    if article_types:
+        types_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
+        if types_list:
+            return_filter["article_type"] = {"$in": types_list}
+
+    # Categories whose gross weight counts as "gold weight"
+    GOLD_WEIGHT_TYPES = {"GJW", "GCGB", "PRJW", "UDJW"}
+    # Categories treated as "value sales" (no weight tracking)
+    VALUE_SALES_TYPES = {"DJW"}
 
     pipeline = [
         {"$match": match_filter},
@@ -459,18 +473,32 @@ async def get_sales_data(
                     "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": "$profit"}
                 }}
+            ],
+            "gold_weight": [
+                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}}}
+            ],
+            "value_sales": [
+                {"$match": {"article_type": {"$in": list(VALUE_SALES_TYPES)}}},
+                {"$group": {"_id": None, "net_amount": {"$sum": "$net_amount"}, "sales_amount": {"$sum": "$sales_amount"}}}
             ]
         }}
     ]
 
     result = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
-    facets = result[0] if result else {"by_sp_cat": [], "by_branch": [], "overall": []}
+    facets = result[0] if result else {"by_sp_cat": [], "by_branch": [], "overall": [], "gold_weight": [], "value_sales": []}
 
     # Build overall summary
     overall = facets["overall"][0] if facets["overall"] else {}
+    gold_wt_data = facets["gold_weight"][0] if facets.get("gold_weight") else {}
+    value_sales_data = facets["value_sales"][0] if facets.get("value_sales") else {}
+
     summary = {
         "total_sales": round(overall.get("sales_amount", 0), 2),
         "total_gross_wt": round(overall.get("gross_wt", 0), 3),
+        "gold_gross_wt": round(gold_wt_data.get("gross_wt", 0), 3),
+        "diamond_silver_value": round(value_sales_data.get("net_amount", 0), 2),
+        "diamond_silver_sales": round(value_sales_data.get("sales_amount", 0), 2),
         "turnover_net": round(overall.get("net_amount", 0), 2),
         "total_profit": round(overall.get("profit", 0), 2),
         "total_bills": len(overall.get("invoices", [])),

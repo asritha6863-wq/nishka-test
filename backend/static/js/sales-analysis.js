@@ -85,6 +85,31 @@ async function renderSalesAnalysis(c) {
   });
   html += '</select></div>';
 
+  // Article Type multi-select
+  html += '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:4px">ARTICLE TYPE</label>';
+  html += '<div id="sa-article-wrap" style="position:relative">';
+  html += '<button id="sa-article-btn" onclick="toggleArticleDropdown()" type="button" style="padding:7px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;background:#fff;cursor:pointer;min-width:130px;text-align:left;display:flex;justify-content:space-between;align-items:center" data-testid="sa-article-filter">';
+  html += '<span id="sa-article-label">All Articles</span> <i class="fa fa-caret-down" style="margin-left:6px;color:#888"></i></button>';
+  html += '<div id="sa-article-dropdown" style="display:none;position:absolute;top:100%;left:0;background:#fff;border:1px solid #ccc;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.15);z-index:100;min-width:160px;padding:6px 0;margin-top:2px">';
+  const articleOpts = [
+    {val:'', label:'All Articles', color:'#555'},
+    {val:'GJW', label:'GJW - Gold Jewellery', color:'#92400e'},
+    {val:'GCGB', label:'GCGB - Gold Coins/Bars', color:'#E65100'},
+    {val:'DJW', label:'DJW - Diamond', color:'#1565C0'},
+    {val:'PRJW', label:'PRJW - Precious', color:'#880E4F'},
+    {val:'UDJW', label:'UDJW - Uncut Diamond', color:'#6A1B9A'}
+  ];
+  articleOpts.forEach(a => {
+    if (a.val === '') {
+      html += `<label style="display:flex;align-items:center;padding:5px 12px;cursor:pointer;font-size:12px;color:${a.color}" data-testid="article-opt-all">`;
+      html += `<input type="checkbox" id="sa-article-all" checked onchange="handleArticleAll()" style="margin-right:8px"> ${a.label}</label>`;
+    } else {
+      html += `<label style="display:flex;align-items:center;padding:5px 12px;cursor:pointer;font-size:12px;color:${a.color}" data-testid="article-opt-${a.val.toLowerCase()}">`;
+      html += `<input type="checkbox" class="sa-article-cb" value="${a.val}" checked onchange="handleArticleCb()" style="margin-right:8px"> ${a.label}</label>`;
+    }
+  });
+  html += '</div></div></div>';
+
   // View mode
   html += '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:4px">VIEW</label>';
   html += '<select id="sa-view" style="padding:7px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px" data-testid="sa-view-select">';
@@ -199,6 +224,9 @@ async function loadSalesAnalysis() {
   const branch = document.getElementById('sa-branch').value;
   const view = document.getElementById('sa-view').value;
 
+  // Get selected article types
+  const articleTypes = getSelectedArticleTypes();
+
   if (!fromDate || !toDate) return;
 
   const resultsDiv = document.getElementById('sa-results');
@@ -207,6 +235,7 @@ async function loadSalesAnalysis() {
   try {
     let url = API + `/excel-upload/sales-data?from_date=${fromDate}&to_date=${toDate}`;
     if (branch) url += `&branch=${encodeURIComponent(branch)}`;
+    if (articleTypes) url += `&article_types=${encodeURIComponent(articleTypes)}`;
 
     const res = await fetch(url);
     if (!res.ok) throw new Error('Failed to load data');
@@ -228,6 +257,53 @@ async function loadSalesAnalysis() {
   }
 }
 
+// Article dropdown helpers
+function toggleArticleDropdown() {
+  const dd = document.getElementById('sa-article-dropdown');
+  dd.style.display = dd.style.display === 'none' ? 'block' : 'none';
+}
+
+function handleArticleAll() {
+  const allCb = document.getElementById('sa-article-all');
+  document.querySelectorAll('.sa-article-cb').forEach(cb => { cb.checked = allCb.checked; });
+  updateArticleLabel();
+}
+
+function handleArticleCb() {
+  const cbs = document.querySelectorAll('.sa-article-cb');
+  const allChecked = [...cbs].every(cb => cb.checked);
+  document.getElementById('sa-article-all').checked = allChecked;
+  updateArticleLabel();
+}
+
+function updateArticleLabel() {
+  const cbs = document.querySelectorAll('.sa-article-cb');
+  const checked = [...cbs].filter(cb => cb.checked);
+  const label = document.getElementById('sa-article-label');
+  if (checked.length === cbs.length || checked.length === 0) {
+    label.textContent = 'All Articles';
+  } else {
+    label.textContent = checked.map(cb => cb.value).join(', ');
+  }
+}
+
+function getSelectedArticleTypes() {
+  const cbs = document.querySelectorAll('.sa-article-cb');
+  if (!cbs.length) return '';
+  const checked = [...cbs].filter(cb => cb.checked);
+  if (checked.length === cbs.length || checked.length === 0) return '';
+  return checked.map(cb => cb.value).join(',');
+}
+
+// Close dropdown on outside click
+document.addEventListener('click', function(e) {
+  const wrap = document.getElementById('sa-article-wrap');
+  if (wrap && !wrap.contains(e.target)) {
+    const dd = document.getElementById('sa-article-dropdown');
+    if (dd) dd.style.display = 'none';
+  }
+});
+
 
 function renderSummaryCards(s) {
   const div = document.getElementById('sa-summary');
@@ -238,29 +314,36 @@ function renderSummaryCards(s) {
   div.style.display = 'block';
 
   const profitMargin = s.total_sales > 0 ? ((s.total_profit / s.total_sales) * 100).toFixed(1) : '0.0';
+  const cardStyle = 'background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center';
 
   div.innerHTML = `
-    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px" data-testid="sa-summary-cards">
-      <div style="background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center">
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:10px" data-testid="sa-summary-cards">
+      <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Total Sales</div>
-        <div style="font-size:20px;font-weight:800;color:#4FC3F7;margin-top:4px">AED ${s.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:18px;font-weight:800;color:#4FC3F7;margin-top:4px">AED ${s.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
       </div>
-      <div style="background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center">
-        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gross Weight</div>
-        <div style="font-size:20px;font-weight:800;color:#e9c46a;margin-top:4px">${s.total_gross_wt.toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
+      <div style="${cardStyle}">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gold Gross Wt</div>
+        <div style="font-size:18px;font-weight:800;color:#e9c46a;margin-top:4px">${(s.gold_gross_wt||0).toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">GJW + GCGB + PRJW + UDJW</div>
       </div>
-      <div style="background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center">
+      <div style="${cardStyle}">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Diamond/Silver Value</div>
+        <div style="font-size:18px;font-weight:800;color:#90CAF9;margin-top:4px">AED ${(s.diamond_silver_value||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">Net value (DJW)</div>
+      </div>
+      <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Turnover (Net)</div>
-        <div style="font-size:20px;font-weight:800;color:#2ecc71;margin-top:4px">AED ${s.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:18px;font-weight:800;color:#2ecc71;margin-top:4px">AED ${s.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
       </div>
-      <div style="background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center">
-        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Profitability</div>
-        <div style="font-size:20px;font-weight:800;color:${s.total_profit>=0?'#2ecc71':'#e76f51'};margin-top:4px">AED ${s.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+      <div style="${cardStyle}">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Profit</div>
+        <div style="font-size:18px;font-weight:800;color:${s.total_profit>=0?'#2ecc71':'#e76f51'};margin-top:4px">AED ${s.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
         <div style="font-size:10px;color:#aaa;margin-top:2px">${profitMargin}% margin</div>
       </div>
-      <div style="background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center">
+      <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Total Bills</div>
-        <div style="font-size:20px;font-weight:800;color:#fff;margin-top:4px">${s.total_bills.toLocaleString()}</div>
+        <div style="font-size:18px;font-weight:800;color:#fff;margin-top:4px">${s.total_bills.toLocaleString()}</div>
         <div style="font-size:10px;color:#aaa;margin-top:2px">${s.total_salespeople} salespeople</div>
       </div>
     </div>`;
