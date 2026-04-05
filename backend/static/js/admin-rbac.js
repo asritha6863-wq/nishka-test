@@ -146,7 +146,8 @@ const PERM_MODULES = [
   {key:'quarterly',label:'Quarterly',rbac:'quarterly',actions:['view','approve']},
   {key:'workflows',label:'Workflows',rbac:'workflows',actions:['view','add','update']},
   {key:'reports',label:'Reports',rbac:'sales_reports',actions:['view','export']},
-  {key:'incidents',label:'Incidents',rbac:'incidents',actions:['view','add','update']}
+  {key:'incidents',label:'Incidents',rbac:'incidents',actions:['view','add','update']},
+  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export']}
 ];
 const ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign'};
 const PERM_ROLES = ['chairman','md','coo','director','hod','manager','hr','employee'];

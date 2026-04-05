@@ -92,7 +92,7 @@ const PLATFORM_MODULES = [
   { 
     key: 'task-management', icon: 'checkbox-outline', title: 'Task Management', 
     description: 'Assign, track & manage tasks',
-    color: '#FF6F00', route: null, roles: ['all'], comingSoon: true, priority: 10
+    color: '#FF6F00', route: '/tasks', roles: ['all'], priority: 10
   },
 ];
 
@@ -218,7 +218,7 @@ export default function Home() {
       'incentives': 'incentives', 'attendance': 'attendance', 'payroll': 'attendance',
       'tasks': 'tasks', 'task-management': 'tasks', 'tickets': 'tickets',
       'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows',
-      'reports': 'reports', 'incidents': 'incidents',
+      'reports': 'reports', 'incidents': 'incidents', 'crm': 'crm',
       'branch-performance': 'branch-performance', 'branches': 'branches',
     };
     if (Object.keys(modulePermissions).length === 0) {
