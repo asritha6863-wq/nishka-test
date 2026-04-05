@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-backend.onrender.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-admin-suite.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }
