@@ -205,12 +205,20 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **admin-masters.js Refactoring**: Split 3237-line file into 5 modules (admin-masters 1519, admin-sop 422, admin-rbac 386, admin-tickets 496, admin-incentives 416)
 - Testing: 21/21 frontend tests passed (iteration_116)
 
+### Completed: Export CSV + RBAC Fix + Mobile Task Permissions (Apr 6, 2026)
+- **Export CSV — Task Management**: Added "Export CSV" button to admin portal Task Management header. Exports all filtered tasks with 18 columns (ID, title, status, priority, category, assignee, due date, subtasks, comments, timestamps, etc.)
+- **Export CSV — CRM**: Added "Export Leads" button on CRM Leads tab (15 columns) and "Export Contacts" button on CRM Contacts tab (12 columns). Buttons conditionally appear only on their respective tabs.
+- **RBAC Save Fix**: Fixed critical bug where `saveRBAC()` in `admin-rbac.js` had hardcoded `allModules` and `allActions` arrays missing `crm` module and `export`/`assign` actions. Saving permissions was silently dropping these. Now includes all 17 modules and 7 actions.
+- **Mobile Task Create — RBAC Gating**: Create Task button on mobile `tasks.tsx` now checks RBAC `task_management.add` permission via `/user-rbac/{employee_id}` API. Button hidden for users without 'add' permission.
+- **Mobile Task Create — Missing Styles**: Added 11 missing StyleSheet entries (createBtn, formGroup, formLabel, formInput, pickerWrap, chip, chipActive, chipTxt, chipTxtActive, submitBtn, submitBtnTxt) that were injected in previous session but never defined.
+- Testing: 14/14 features verified (iteration_120)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
 - P2: Scheme Management Module
+- P2: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Custom Workflow Builder
-- P3: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
 
 ### Key Files
