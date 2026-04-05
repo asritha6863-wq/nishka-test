@@ -42,7 +42,13 @@ const PLATFORM_MODULES = [
     color: '#9C27B0', route: '/modules/tickets-hub', roles: ['all'], priority: 4
   },
   { 
-    key: 'sales', icon: 'bar-chart-outline', title: 'Form Scores', 
+    key: 'sales-turnover', icon: 'trending-up-outline', title: 'Sales & Turnover', 
+    description: 'Store sales, ranking & performance',
+    color: '#1565C0', route: '/(tabs)/sales', 
+    roles: ['hr', 'superadmin', 'coo', 'chairman', 'md', 'director', 'cluster_director', 'zonal_director', 'manager', 'hod'], priority: 4.5
+  },
+  { 
+    key: 'form-scores', icon: 'bar-chart-outline', title: 'Form Scores', 
     description: 'View employee form scores by branch',
     color: '#4CAF50', route: '/hr/score-dashboard', 
     roles: ['hr', 'superadmin', 'coo', 'chairman', 'director', 'cluster_director', 'zonal_director'], priority: 5
@@ -53,14 +59,14 @@ const PLATFORM_MODULES = [
     color: '#D4AF37', route: '/incentives', roles: ['all'], priority: 6
   },
   { 
-    key: 'attendance', icon: 'time-outline', title: 'Attendance & Leave', 
-    description: 'Track attendance & manage leave',
+    key: 'attendance', icon: 'time-outline', title: 'Attendance, Leave & Payslips', 
+    description: 'Attendance, leave management & payslips',
     color: '#0288D1', route: '/attendance', roles: ['all'], priority: 6.2
   },
   { 
-    key: 'payroll', icon: 'wallet-outline', title: 'Payslips', 
-    description: 'View salary & download payslips',
-    color: '#2E7D32', route: '/payroll/payslips', roles: ['all'], priority: 6.3
+    key: 'crm', icon: 'people-circle-outline', title: 'CRM', 
+    description: 'Customer relationships & lead tracking',
+    color: '#E91E63', route: '/crm', roles: ['all'], priority: 6.4
   },
   { 
     key: 'branch-performance', icon: 'analytics-outline', title: 'Branch Performance', 

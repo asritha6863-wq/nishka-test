@@ -118,6 +118,7 @@ export default function UserDetailPage() {
       emirates_id: u.emirates_id || '', emirates_id_expiry: isoToDDMMYYYY(u.emirates_id_expiry),
       emirates_id_issue_date: isoToDDMMYYYY(u.emirates_id_issue_date),
       date_of_joining: isoToDDMMYYYY(u.date_of_joining),
+      assigned_branches: u.assigned_branches || [],
     });
     try {
       const [dRes, bRes, uRes, mastersRes] = await Promise.all([api.get('/departments'), api.get('/branches'), api.get('/users'), api.get('/masters')]);
@@ -414,11 +415,40 @@ export default function UserDetailPage() {
 
               {/* Employment */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Employment</Text>
-              <SearchableDropdown label="Role" options={['employee','manager','hod','director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase(), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
+              <SearchableDropdown label="Role" options={['employee','manager','hod','director','cluster_director','zonal_director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase().replace(/_/g, ' '), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
               <SearchableDropdown label="Department" options={departments.map(d => ({label: d, value: d}))} selectedValue={editForm.department} onSelect={v => setEditForm({...editForm, department: v})} placeholder="-- Select --" testID="edit-dept" />
               <SearchableDropdown label="Branch / Location" options={branches.map(b => ({label: b.name, value: b.branch_id}))} selectedValue={editForm.branch_id} onSelect={v => setEditForm({...editForm, branch_id: v})} placeholder="-- Select --" testID="edit-branch" />
               <Text style={styles.editLabel}>Date of Joining (DD/MM/YYYY)</Text>
               <TextInput style={styles.editInput} value={editForm.date_of_joining} onChangeText={v => setEditForm({...editForm, date_of_joining: v})} placeholder="DD/MM/YYYY" />
+
+              {/* Assigned Branches - for Director, Zonal, Cluster roles */}
+              {['director', 'cluster_director', 'zonal_director'].includes(editForm.role) && (
+                <View style={{ marginTop: 12 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.primary, marginBottom: 6 }}>Assigned Branches</Text>
+                  <Text style={{ fontSize: 11, color: '#888', marginBottom: 8 }}>Select branches this person manages</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {branches.map(b => {
+                      const brId = b.branch_id || b.name;
+                      const curr = editForm.assigned_branches || [];
+                      const isSel = curr.includes(brId);
+                      return (
+                        <TouchableOpacity
+                          key={brId}
+                          data-testid={`edit-assign-branch-${brId}`}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: Colors.primary, backgroundColor: isSel ? Colors.primary : Colors.cardBackground }}
+                          onPress={() => {
+                            const updated = isSel ? curr.filter((x: string) => x !== brId) : [...curr, brId];
+                            setEditForm({...editForm, assigned_branches: updated});
+                          }}
+                        >
+                          <Ionicons name={isSel ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={isSel ? '#fff' : Colors.primary} />
+                          <Text style={{ fontSize: 13, fontWeight: '600', color: isSel ? '#fff' : Colors.primary }}>{brId}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
 
               {/* Documents */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Documents</Text>

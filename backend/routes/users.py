@@ -621,7 +621,7 @@ async def get_next_numeric_employee_id():
     next_num = max_num + 1
     return {
         "next_number": next_num,
-        "next_id": str(next_num).zfill(3)
+        "next_id": str(next_num)
     }
 
 @router.get("/employees/next-id/{prefix}")

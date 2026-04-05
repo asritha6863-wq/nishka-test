@@ -155,6 +155,7 @@ interface FormData {
   reviewer_3: string;
   shift: string;
   work_schedule: string;
+  assigned_branches: string[];
   
   // Salary
   basic_salary: string;
@@ -263,6 +264,7 @@ const initialFormData: FormData = {
   reviewer_3: '',
   shift: '',
   work_schedule: '6-day',
+  assigned_branches: [],
   // Salary
   basic_salary: '',
   housing_allowance: '',
@@ -785,6 +787,7 @@ export default function CreateEmployeePage() {
         reviewer_3: formData.reviewer_3,
         shift: formData.shift,
         work_schedule: formData.work_schedule,
+        assigned_branches: formData.assigned_branches || [],
         // Salary
         basic_salary: formData.basic_salary ? parseFloat(formData.basic_salary) : null,
         housing_allowance: formData.housing_allowance ? parseFloat(formData.housing_allowance) : null,
@@ -879,7 +882,6 @@ export default function CreateEmployeePage() {
     required?: boolean
   ) => {
     const selectedCode = formData[codeField];
-    const country = COUNTRY_CODES.find(c => c.code === selectedCode);
     
     return (
       <View style={styles.inputGroup}>
@@ -907,18 +909,11 @@ export default function CreateEmployeePage() {
             style={styles.phoneNumberInput}
             value={formData[numberField]}
             onChangeText={(value) => updateField(numberField, value.replace(/\D/g, ''))}
-            placeholder={country ? `${country.digits} digits` : 'Phone number'}
             placeholderTextColor={Colors.textDisabled}
             keyboardType="phone-pad"
-            maxLength={country?.digits || 15}
             data-testid={`input-${numberField}`}
           />
         </View>
-        {country && (
-          <Text style={styles.phoneHint}>
-            {country.country}: {country.digits} digits required
-          </Text>
-        )}
       </View>
     );
   };
@@ -1169,6 +1164,38 @@ export default function CreateEmployeePage() {
       {renderPicker('Reporting Manager', 'manager_id', managers.map(m => ({ label: `${m.name} (${m.employee_id})`, value: m.employee_id })))}
       {renderPicker('Director', 'director_id', directors.map(d => ({ label: `${d.name} (${d.employee_id})`, value: d.employee_id })))}
       {renderPicker('HOD (Head Office)', 'hod_id', hods.map(h => ({ label: `${h.name} (${h.employee_id})`, value: h.employee_id })))}
+      
+      {/* Assigned Branches - for Director, Zonal, Cluster roles */}
+      {['director', 'cluster_director', 'zonal_director'].includes(formData.role) && (
+        <>
+          <Text style={styles.subSectionTitle}>Assigned Branches</Text>
+          <Text style={[styles.sectionDescription, { marginBottom: 8 }]}>Select branches this person manages</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {branches.map(b => {
+              const brId = b.branch_id || b.name;
+              const isSelected = formData.assigned_branches.includes(brId);
+              return (
+                <TouchableOpacity
+                  key={brId}
+                  data-testid={`assign-branch-${brId}`}
+                  style={[styles.branchChip, isSelected && styles.branchChipSelected]}
+                  onPress={() => {
+                    const curr = formData.assigned_branches;
+                    if (isSelected) {
+                      setFormData(prev => ({ ...prev, assigned_branches: curr.filter((x: string) => x !== brId) }));
+                    } else {
+                      setFormData(prev => ({ ...prev, assigned_branches: [...curr, brId] }));
+                    }
+                  }}
+                >
+                  <Ionicons name={isSelected ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={isSelected ? '#fff' : Colors.primary} />
+                  <Text style={[styles.branchChipText, isSelected && { color: '#fff' }]}>{brId}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </>
+      )}
       
       <Text style={styles.subSectionTitle}>Approval Chain (Form Reviews)</Text>
       <TouchableOpacity style={styles.autoFillButton} onPress={autoFillApprovalChain}>
@@ -1633,5 +1660,25 @@ const styles = StyleSheet.create({
     marginTop: -8,
     marginBottom: 8,
     marginLeft: 4,
+  },
+  branchChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.cardBackground,
+  },
+  branchChipSelected: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  branchChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.primary,
   },
 });
