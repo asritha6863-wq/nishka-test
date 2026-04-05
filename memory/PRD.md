@@ -180,6 +180,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/crm.py` (new), `backend/server.py`, `backend/static/js/employees.js`, `frontend/app/(tabs)/index.tsx`, `frontend/app/crm.tsx` (new), `frontend/app/hr/create-employee.tsx`, `frontend/app/hr/user-detail.tsx`
 - Testing: 100% backend (13/13), 100% frontend verified (iteration_114.json)
 
+### Completed: Bug Fixes — Task Management & CRM Integration (Apr 5, 2026)
+- **Task Management "Coming Soon" fix**: Removed comingSoon flag, set route to '/tasks' on mobile home screen
+- **CRM Admin Portal**: Built full CRM management page with Dashboard (5 stat cards, pipeline chart, sources/priorities), Leads table (search/stage/priority filters, CRUD modal), Contacts table (search/category filter, CRUD modal)
+- **CRM in RBAC**: Added CRM to module permissions with 5 actions (view/add/update/delete/export)
+- **CRM in navigation**: Sidebar nav, Ctrl+K command palette, title mapping, script tag
+- Testing: 16/16 frontend tests passed (iteration_119)
+
 ### Completed: Kanban Drag-and-Drop + Task Templates (Apr 5, 2026)
 - **Kanban Drag-and-Drop**: HTML5 drag API on task cards, visual feedback (green=allowed, red=blocked), workflow transition enforcement on drop, rejection reason prompt
 - **Task Templates**: 4 pre-loaded system templates (Employee Onboarding 8 subtasks, Store Audit 9, Inventory Check 8, Daily Ops 9), full CRUD for custom templates, "Create from Template" flow with preview, category/priority/recurring config
