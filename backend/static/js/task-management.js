@@ -5,8 +5,8 @@ let _tmBranches = [];
 let _tmView = 'kanban'; // kanban | list | analytics
 let _tmFilters = {search:'',priority:'',assigned_to:'',assigned_by:'',category:'',branch_id:'',department:''};
 const TM_STATUSES = ['created','accepted','in_progress','under_review','approved','rejected'];
-const TM_STATUS_LABELS = {created:'Created',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected'};
-const TM_STATUS_COLORS = {created:'#6B7280',accepted:'#3B82F6',in_progress:'#F59E0B',under_review:'#8B5CF6',approved:'#10B981',rejected:'#EF4444'};
+const TM_STATUS_LABELS = {created:'Created',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected',pending:'Pending',cancelled:'Cancelled'};
+const TM_STATUS_COLORS = {created:'#6B7280',accepted:'#3B82F6',in_progress:'#F59E0B',under_review:'#8B5CF6',approved:'#10B981',rejected:'#EF4444',pending:'#6B7280',cancelled:'#9CA3AF'};
 const TM_PRIORITY_COLORS = {low:'#6B7280',medium:'#3B82F6',high:'#F59E0B',critical:'#EF4444'};
 const TM_CATEGORIES = ['general','inventory','sales','hr','compliance','operations','maintenance','other'];
 

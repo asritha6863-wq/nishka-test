@@ -180,6 +180,12 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/crm.py` (new), `backend/server.py`, `backend/static/js/employees.js`, `frontend/app/(tabs)/index.tsx`, `frontend/app/crm.tsx` (new), `frontend/app/hr/create-employee.tsx`, `frontend/app/hr/user-detail.tsx`
 - Testing: 100% backend (13/13), 100% frontend verified (iteration_114.json)
 
+### Completed: Advanced Task Management System (Apr 5, 2026)
+- **Backend API** (`/api/tasks`): Full CRUD, status workflow (created->accepted->in_progress->under_review->approved/rejected), subtasks/checklists, comments, activity log, analytics, recurring task generation, dependency enforcement, backward-compatible endpoints for mobile
+- **Admin Portal** (Kanban + List + Analytics): 6-column Kanban board, task creation modal with subtasks/dependencies/recurring config, detail panel with full workflow controls, filters (search/priority/category/assignee), analytics dashboard with completion rates and team performance
+- **Mobile App** (tasks.tsx): Rewritten with status workflow, task detail modal with accept/start/submit actions, subtask toggle, comments, activity log, stats cards
+- Testing: 18/18 backend + 21/21 frontend tests passed (iteration_117). Fixed analytics crash with legacy data.
+
 ### Completed: Quick Search & Admin Portal Enhancements (Apr 5, 2026)
 - **Ctrl+K Command Palette**: 52 modules with category badges, keyboard nav (Arrow/Enter/Escape), topbar button, overlay with backdrop blur
 - **Team Assignment Search**: Filters employees by name, ID, department, role, or branch in real-time
@@ -196,6 +202,9 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
 
 ### Key Files
+- `/app/backend/routes/tasks.py` — Advanced Task Management API
+- `/app/backend/static/js/task-management.js` — Admin Portal Task Management (Kanban/List/Analytics)
+- `/app/frontend/app/(tabs)/tasks.tsx` — Mobile Task Management screen
 - `/app/backend/routes/permissions.py` — RBAC + Module permissions + sync logic
 - `/app/backend/routes/hr_scheduler.py` — Daily HR notification scheduler
 - `/app/backend/static/js/hr-scheduler.js` — Admin portal HR Scheduler UI
