@@ -180,6 +180,16 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/crm.py` (new), `backend/server.py`, `backend/static/js/employees.js`, `frontend/app/(tabs)/index.tsx`, `frontend/app/crm.tsx` (new), `frontend/app/hr/create-employee.tsx`, `frontend/app/hr/user-detail.tsx`
 - Testing: 100% backend (13/13), 100% frontend verified (iteration_114.json)
 
+### Completed: Refactor admin-masters.js (Apr 5, 2026)
+- Split 3237-line `admin-masters.js` into 5 modular files:
+  - `admin-masters.js` (1519 lines) — Login Audit, Admin Mgmt, Helpdesk/SLA, Audit Log, User Perms, Password Mgmt, DB Backup, Feedback, Notifications, Profile Approvals, Master Settings, Team Assignment
+  - `admin-sop.js` (422 lines) — SOP Management, AI SOP Generator, Time Windows
+  - `admin-rbac.js` (386 lines) — RBAC Roles & Permissions, Module Permissions, Employee Overrides
+  - `admin-tickets.js` (496 lines) — Ticket Categories, Routing, Dashboard, Visibility Settings
+  - `admin-incentives.js` (416 lines) — Incentive Settings with slab management
+- Updated `portal.html` with new `<script>` tags for all 4 new files
+- All pages verified working with zero JS console errors
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
@@ -187,8 +197,6 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - P3: Custom Workflow Builder
 - P3: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
-- P4: Consolidate Product Categories into Masters
-- P4: Refactor admin-masters.js (3000+ lines)
 
 ### Key Files
 - `/app/backend/routes/permissions.py` — RBAC + Module permissions + sync logic
@@ -197,7 +205,12 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - `/app/backend/routes/notification_center.py` — Channel credentials, events, templates
 - `/app/backend/routes/email_service.py` — Email sending via SMTP
 - `/app/backend/routes/users.py` — User CRUD
-- `/app/backend/static/portal.html` — Admin portal navigation
+- `/app/backend/static/portal.html` — Admin portal navigation + script tags
+- `/app/backend/static/js/admin-masters.js` — Core admin functions (1519 lines)
+- `/app/backend/static/js/admin-sop.js` — SOP Management module
+- `/app/backend/static/js/admin-rbac.js` — RBAC & Module Permissions
+- `/app/backend/static/js/admin-tickets.js` — Ticket management functions
+- `/app/backend/static/js/admin-incentives.js` — Incentive settings
 - `/app/backend/static/js/employees.js` — Employee management UI
 - `/app/frontend/app/(tabs)/_layout.tsx` — Tab layout with module permission filtering
 - `/app/frontend/app/(tabs)/hr.tsx` — Admin tab with RBAC-gated action tiles

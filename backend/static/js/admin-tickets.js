@@ -1,0 +1,496 @@
+// ========== TICKET CATEGORIES MANAGEMENT ==========
+async function renderTicketCategoriesMgmt(c) {
+  c.innerHTML = '<div class="card"><h3>Loading Ticket Categories...</h3></div>';
+  try {
+    const res = await fetch(API+'/ticket-categories-all');
+    const categories = await res.json();
+    let html = '<div class="card"><h3 style="color:#C04365;margin:0 0 8px">Ticket Categories Management</h3>';
+    html += '<p style="color:#666;margin-bottom:16px">Add, edit, or deactivate ticket categories and their issue types. Changes apply immediately to the mobile app.</p>';
+    html += '<button class="btn btn-primary" onclick="showAddCategoryForm()" style="margin-bottom:20px">+ Add New Category</button>';
+    html += '<div id="add-category-form-area"></div>';
+    html += '<div id="categories-list">';
+    
+    for (const cat of categories) {
+      const active = cat.is_active !== false;
+      const typeCount = (cat.types||[]).length;
+      html += '<div class="card" style="margin:12px 0;border-left:4px solid '+(active?cat.color:'#ccc')+';opacity:'+(active?'1':'0.6')+'">';
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+      html += '<div><strong style="font-size:16px;color:'+(active?cat.color:'#999')+'">'+cat.name+'</strong>';
+      html += ' <span style="color:#888;font-size:12px">('+cat.category_id+')</span>';
+      if(!active) html += ' <span style="background:#EF4444;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;margin-left:8px">INACTIVE</span>';
+      html += '</div>';
+      html += '<div style="display:flex;gap:8px">';
+      html += '<button class="btn" style="background:#3B82F6;color:#fff;padding:4px 12px;font-size:12px" onclick="editCategory(\''+cat.category_id+'\')">Edit</button>';
+      if(active) html += '<button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:12px" onclick="deactivateCategory(\''+cat.category_id+'\')">Deactivate</button>';
+      else html += '<button class="btn" style="background:#10B981;color:#fff;padding:4px 12px;font-size:12px" onclick="reactivateCategory(\''+cat.category_id+'\')">Reactivate</button>';
+      html += '</div></div>';
+      html += '<div style="color:#666;font-size:13px;margin-bottom:8px">'+cat.description+'</div>';
+      html += '<div style="color:#888;font-size:12px">Routes to: <strong>'+cat.routes_to+'</strong> | Icon: '+cat.icon+' | '+typeCount+' issue types</div>';
+      
+      // Show types in a compact table
+      if(typeCount > 0) {
+        html += '<details style="margin-top:8px"><summary style="cursor:pointer;color:#C04365;font-size:13px">View Issue Types ('+typeCount+')</summary>';
+        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th></tr>';
+        for(const t of cat.types) {
+          const pColor = {critical:'#EF4444',high:'#F97316',medium:'#EAB308',low:'#3B82F6'}[t.priority]||'#666';
+          html += '<tr><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.code+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.name+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0"><span style="color:'+pColor+';font-weight:600">'+t.priority+'</span></td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.sla_hours+'</td></tr>';
+        }
+        html += '</table></details>';
+      }
+      html += '</div>';
+    }
+    html += '</div></div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="card" style="color:red">Error loading categories: '+e.message+'</div>'; }
+}
+
+window._editCatData = null;
+
+function showAddCategoryForm() {
+  const area = document.getElementById('add-category-form-area');
+  area.innerHTML = '<div class="card" style="border:2px solid #C04365;margin-bottom:16px">'+
+    '<h4 style="color:#C04365;margin:0 0 12px">Add New Category</h4>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+
+    '<div class="form-group"><label>Category ID (lowercase, underscores)</label><input type="text" id="new-cat-id" placeholder="e.g. security" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Display Name</label><input type="text" id="new-cat-name" placeholder="e.g. Security" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Icon (Ionicons name)</label><input type="text" id="new-cat-icon" value="help-circle-outline" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Color (hex)</label><input type="color" id="new-cat-color" value="#607D8B" style="width:60px;height:36px;border:none;cursor:pointer"></div>'+
+    '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="new-cat-desc" placeholder="Brief description" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '<div class="form-group"><label>Routes To (department)</label><input type="text" id="new-cat-routes" value="general" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
+    '</div>'+
+    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
+    '<div id="new-cat-types"></div>'+
+    '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'new-cat-types\')">+ Add Issue Type</button>'+
+    '<div style="text-align:right;margin-top:16px">'+
+    '<button class="btn btn-outline" onclick="document.getElementById(\'add-category-form-area\').innerHTML=\'\'">Cancel</button> '+
+    '<button class="btn btn-primary" onclick="saveNewCategory()">Save Category</button>'+
+    '</div></div>';
+}
+
+function addTypeRow(containerId) {
+  const container = document.getElementById(containerId);
+  const idx = container.children.length;
+  const row = document.createElement('div');
+  row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
+  row.innerHTML = '<input type="text" class="type-code" placeholder="Code" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+    '<input type="text" class="type-name" placeholder="Issue name" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+    '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical">Critical</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>'+
+    '<input type="number" class="type-sla" value="24" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+    '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
+  container.appendChild(row);
+}
+
+function collectTypes(containerId) {
+  const container = document.getElementById(containerId);
+  const types = [];
+  for(const row of container.children) {
+    const code = row.querySelector('.type-code')?.value?.trim();
+    const name = row.querySelector('.type-name')?.value?.trim();
+    const priority = row.querySelector('.type-priority')?.value;
+    const sla = parseInt(row.querySelector('.type-sla')?.value)||24;
+    if(code && name) types.push({code, name, priority, sla_hours: sla});
+  }
+  return types;
+}
+
+async function saveNewCategory() {
+  const id = document.getElementById('new-cat-id').value.trim().toLowerCase().replace(/\s+/g,'_');
+  const name = document.getElementById('new-cat-name').value.trim();
+  if(!id || !name) { alert('Category ID and Name are required'); return; }
+  const body = {
+    category_id: id, name,
+    icon: document.getElementById('new-cat-icon').value.trim(),
+    color: document.getElementById('new-cat-color').value,
+    description: document.getElementById('new-cat-desc').value.trim(),
+    routes_to: document.getElementById('new-cat-routes').value.trim(),
+    types: collectTypes('new-cat-types')
+  };
+  try {
+    const res = await fetch(API+'/ticket-categories',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await res.json();
+    if(res.ok) { alert('Category created!'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function editCategory(catId) {
+  try {
+    const res = await fetch(API+'/ticket-categories-all');
+    const all = await res.json();
+    const cat = all.find(c=>c.category_id===catId);
+    if(!cat) { alert('Category not found'); return; }
+    
+    const area = document.getElementById('add-category-form-area');
+    area.innerHTML = '<div class="card" style="border:2px solid #3B82F6;margin-bottom:16px">'+
+      '<h4 style="color:#3B82F6;margin:0 0 12px">Edit Category: '+cat.name+'</h4>'+
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+
+      '<div class="form-group"><label>Display Name</label><input type="text" id="edit-cat-name" value="'+cat.name+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Icon</label><input type="text" id="edit-cat-icon" value="'+cat.icon+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Color</label><input type="color" id="edit-cat-color" value="'+cat.color+'" style="width:60px;height:36px;border:none"></div>'+
+      '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+cat.routes_to+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+(cat.description||'')+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '</div>'+
+      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
+      '<div id="edit-cat-types"></div>'+
+      '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'edit-cat-types\')">+ Add Issue Type</button>'+
+      '<div style="text-align:right;margin-top:16px">'+
+      '<button class="btn btn-outline" onclick="document.getElementById(\'add-category-form-area\').innerHTML=\'\'">Cancel</button> '+
+      '<button class="btn btn-primary" onclick="saveEditCategory(\''+catId+'\')">Save Changes</button>'+
+      '</div></div>';
+    
+    // Populate existing types
+    const container = document.getElementById('edit-cat-types');
+    for(const t of (cat.types||[])) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
+      row.innerHTML = '<input type="text" class="type-code" value="'+t.code+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<input type="text" class="type-name" value="'+t.name+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"'+(t.priority==='critical'?' selected':'')+'>Critical</option><option value="high"'+(t.priority==='high'?' selected':'')+'>High</option><option value="medium"'+(t.priority==='medium'?' selected':'')+'>Medium</option><option value="low"'+(t.priority==='low'?' selected':'')+'>Low</option></select>'+
+        '<input type="number" class="type-sla" value="'+t.sla_hours+'" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
+      container.appendChild(row);
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function saveEditCategory(catId) {
+  const body = {
+    name: document.getElementById('edit-cat-name').value.trim(),
+    icon: document.getElementById('edit-cat-icon').value.trim(),
+    color: document.getElementById('edit-cat-color').value,
+    description: document.getElementById('edit-cat-desc').value.trim(),
+    routes_to: document.getElementById('edit-cat-routes').value.trim(),
+    types: collectTypes('edit-cat-types')
+  };
+  try {
+    const res = await fetch(API+'/ticket-categories/'+catId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await res.json();
+    if(res.ok) { alert('Category updated!'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function deactivateCategory(catId) {
+  if(!confirm('Deactivate this category? It will be hidden from the ticket creation form.')) return;
+  try {
+    const res = await fetch(API+'/ticket-categories/'+catId,{method:'DELETE'});
+    const data = await res.json();
+    if(res.ok) { alert(data.message); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function reactivateCategory(catId) {
+  try {
+    const res = await fetch(API+'/ticket-categories/'+catId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active:true})});
+    const data = await res.json();
+    if(res.ok) { alert('Category reactivated!'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+
+// ========== TICKET ROUTING SETTINGS ==========
+async function renderTicketRouting(c) {
+  try {
+    const [routingRes, usersRes, catsRes] = await Promise.all([
+      fetch(API+'/ticket-routing-settings'), fetch(API+'/users'), fetch(API+'/ticket-categories')
+    ]);
+    const routing = await routingRes.json();
+    const users = await usersRes.json();
+    const categories = await catsRes.json();
+    
+    const catKeys = Object.keys(categories);
+    
+    let html = '<div class="card"><h3>Ticket Routing & Escalation Settings</h3>';
+    html += '<p style="color:#666;margin-bottom:20px">Configure who receives tickets for each category. Set up multi-level escalation with automatic escalation timers.</p>';
+    
+    html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;text-align:center">';
+    html += '<div style="padding:12px;background:#DBEAFE;border-radius:8px"><strong style="color:#1D4ED8">Level 1</strong><br><span style="font-size:12px;color:#666">Immediate Assignment</span></div>';
+    html += '<div style="padding:12px;background:#FEF3C7;border-radius:8px"><strong style="color:#92400E">Level 2</strong><br><span style="font-size:12px;color:#666">Escalation if unresolved</span></div>';
+    html += '<div style="padding:12px;background:#FEE2E2;border-radius:8px"><strong style="color:#991B1B">Level 3</strong><br><span style="font-size:12px;color:#666">Final escalation</span></div>';
+    html += '</div>';
+    
+    catKeys.forEach(catKey => {
+      const cat = categories[catKey];
+      const config = routing[catKey] || {};
+      
+      html += '<div style="border:1px solid #E5E7EB;border-radius:12px;padding:16px;margin-bottom:16px">';
+      html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><div style="width:8px;height:8px;border-radius:50%;background:'+(cat.color||'#666')+'"></div><h4 style="margin:0;color:#333">'+cat.name+'</h4></div>';
+      
+      html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">';
+      
+      // Helper to build searchable combobox
+      function buildSearchSelect(idPrefix, level, label, labelColor, selectedEid) {
+        let s = '<div style="background:#F8FAFC;padding:12px;border-radius:8px">';
+        s += '<label style="font-size:12px;font-weight:600;color:'+labelColor+';display:block;margin-bottom:6px">'+label+'</label>';
+        s += '<div style="position:relative" class="search-select-wrap">';
+        s += '<input type="text" class="search-select-input" id="'+idPrefix+'-search" autocomplete="off" placeholder="Search employee..." onfocus="openSearchSelect(\''+idPrefix+'\')" oninput="filterSearchSelect(\''+idPrefix+'\')" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px;box-sizing:border-box"';
+        // Pre-fill with selected name
+        const selUser = selectedEid ? users.find(x=>x.employee_id===selectedEid) : null;
+        if(selUser) s += ' value="'+selUser.employee_id+' - '+selUser.name+'"';
+        s += '>';
+        s += '<input type="hidden" id="'+idPrefix+'" value="'+(selectedEid||'')+'">';
+        s += '<div id="'+idPrefix+'-list" class="search-select-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:180px;overflow-y:auto;background:#fff;border:1px solid #ddd;border-radius:6px;z-index:50;margin-top:2px;box-shadow:0 4px 12px rgba(0,0,0,0.1)">';
+        s += '<div class="ss-opt" data-value="" onclick="pickSearchSelect(\''+idPrefix+'\',\'\',\'-- Not Set --\')" style="padding:8px;cursor:pointer;font-size:12px;color:#999;border-bottom:1px solid #f0f0f0">-- Not Set --</div>';
+        users.forEach(u => {
+          s += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+(u.name||'').toLowerCase()+'" onclick="pickSearchSelect(\''+idPrefix+'\',\''+u.employee_id+'\',\''+u.employee_id+' - '+(u.name||'Unknown').replace(/'/g,"\\'")+'\') " style="padding:8px;cursor:pointer;font-size:12px;border-bottom:1px solid #f0f0f0">'+u.employee_id+' - '+(u.name||'Unknown')+'</div>';
+        });
+        s += '</div></div>';
+        return s;
+      }
+      
+      // Level 1
+      let l1Html = buildSearchSelect('route-'+catKey+'-l1', 'l1', 'Level 1 - First Assignee', '#1D4ED8', config.level_1?.employee_id);
+      l1Html += '</div>';
+      html += l1Html;
+      
+      // Level 2
+      let l2Html = buildSearchSelect('route-'+catKey+'-l2', 'l2', 'Level 2 - Escalation', '#92400E', config.level_2?.employee_id);
+      l2Html += '<label style="font-size:11px;color:#666;margin-top:6px;display:block">Escalate after (days):</label>';
+      l2Html += '<input type="number" id="route-'+catKey+'-l2d" value="'+(config.level_2?config.level_2.escalate_after_days||3:3)+'" min="1" max="30" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      l2Html += '</div>';
+      html += l2Html;
+      
+      // Level 3
+      let l3Html = buildSearchSelect('route-'+catKey+'-l3', 'l3', 'Level 3 - Final Escalation', '#991B1B', config.level_3?.employee_id);
+      l3Html += '<label style="font-size:11px;color:#666;margin-top:6px;display:block">Escalate after (days):</label>';
+      l3Html += '<input type="number" id="route-'+catKey+'-l3d" value="'+(config.level_3?config.level_3.escalate_after_days||7:7)+'" min="1" max="60" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+      l3Html += '</div>';
+      html += l3Html;
+      
+      html += '</div>';
+      
+      html += '<button class="btn btn-primary" onclick="saveRouting(\''+catKey+'\')" style="margin-top:10px;padding:8px 20px;font-size:13px">Save '+cat.name+' Routing</button>';
+      html += '</div>';
+    });
+    
+    html += '</div>';
+    c.innerHTML = html;
+    
+    window.saveRouting = async function(catKey) {
+      const l1 = document.getElementById('route-'+catKey+'-l1').value;
+      const l2 = document.getElementById('route-'+catKey+'-l2').value;
+      const l2d = parseInt(document.getElementById('route-'+catKey+'-l2d').value) || 3;
+      const l3 = document.getElementById('route-'+catKey+'-l3').value;
+      const l3d = parseInt(document.getElementById('route-'+catKey+'-l3d').value) || 7;
+      
+      const body = {
+        category: catKey,
+        level_1: l1 ? {employee_id:l1, escalate_after_days:0} : null,
+        level_2: l2 ? {employee_id:l2, escalate_after_days:l2d} : null,
+        level_3: l3 ? {employee_id:l3, escalate_after_days:l3d} : null
+      };
+      
+      try {
+        const res = await fetch(API+'/ticket-routing-settings/'+catKey, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(res.ok) { alert('Routing saved for '+catKey); }
+        else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
+      } catch(e) { alert('Error: '+e.message); }
+    };
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+
+
+// ========== TICKETING DASHBOARD ==========
+async function renderTicketDashboard(c) {
+  try {
+    const [ticketsRes, usersRes, deptsRes] = await Promise.all([
+      fetch(API+'/tickets'), fetch(API+'/users'), fetch(API+'/departments')
+    ]);
+    if (!ticketsRes.ok) throw new Error('Tickets API failed (HTTP '+ticketsRes.status+'): ' + await ticketsRes.text().catch(()=>''));
+    if (!usersRes.ok) throw new Error('Users API failed (HTTP '+usersRes.status+'): ' + await usersRes.text().catch(()=>''));
+    if (!deptsRes.ok) throw new Error('Departments API failed (HTTP '+deptsRes.status+'): ' + await deptsRes.text().catch(()=>''));
+    const ticketsData = await ticketsRes.json();
+    const tickets = ticketsData.tickets || ticketsData || [];
+    const users = await usersRes.json();
+    const depts = await deptsRes.json();
+    
+    // Stats
+    const total = tickets.length;
+    const open = tickets.filter(t=>t.status==='open').length;
+    const inProgress = tickets.filter(t=>t.status==='in_progress').length;
+    const resolved = tickets.filter(t=>t.status==='resolved'||t.status==='closed').length;
+    const critical = tickets.filter(t=>t.priority==='critical'||t.priority==='high').length;
+    
+    // By department
+    const byDept = {};
+    tickets.forEach(t => {
+      const dept = t.department || 'Unassigned';
+      if(!byDept[dept]) byDept[dept] = {open:0,in_progress:0,resolved:0,total:0};
+      byDept[dept].total++;
+      if(t.status==='open') byDept[dept].open++;
+      else if(t.status==='in_progress') byDept[dept].in_progress++;
+      else byDept[dept].resolved++;
+    });
+    
+    let html = '<div class="card"><h3>Ticketing Dashboard</h3>';
+    html += '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:20px">';
+    html += '<div style="text-align:center;padding:16px;background:#F0F9FF;border-radius:8px"><h2 style="color:#3B82F6;margin:0">'+total+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Total Tickets</p></div>';
+    html += '<div style="text-align:center;padding:16px;background:#FEF3C7;border-radius:8px"><h2 style="color:#F59E0B;margin:0">'+open+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Open</p></div>';
+    html += '<div style="text-align:center;padding:16px;background:#DBEAFE;border-radius:8px"><h2 style="color:#2563EB;margin:0">'+inProgress+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">In Progress</p></div>';
+    html += '<div style="text-align:center;padding:16px;background:#D1FAE5;border-radius:8px"><h2 style="color:#10B981;margin:0">'+resolved+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Resolved</p></div>';
+    html += '<div style="text-align:center;padding:16px;background:#FEE2E2;border-radius:8px"><h2 style="color:#EF4444;margin:0">'+critical+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">High Priority</p></div>';
+    html += '</div>';
+    
+    // Department breakdown
+    html += '<h4 style="color:#C04365;margin:16px 0 8px">By Department</h4>';
+    html += '<table><tr><th>Department</th><th>Total</th><th>Open</th><th>In Progress</th><th>Resolved</th></tr>';
+    Object.keys(byDept).sort().forEach(dept => {
+      const d = byDept[dept];
+      html += '<tr><td><strong>'+dept+'</strong></td><td>'+d.total+'</td>';
+      html += '<td><span style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:4px;font-size:12px">'+d.open+'</span></td>';
+      html += '<td><span style="background:#DBEAFE;color:#1D4ED8;padding:2px 8px;border-radius:4px;font-size:12px">'+d.in_progress+'</span></td>';
+      html += '<td><span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:4px;font-size:12px">'+d.resolved+'</span></td></tr>';
+    });
+    html += '</table>';
+    
+    // Recent tickets
+    html += '<h4 style="color:#C04365;margin:16px 0 8px">All Tickets</h4>';
+    if(tickets.length === 0) {
+      html += '<p style="text-align:center;padding:20px;color:#999">No tickets found.</p>';
+    } else {
+      html += '<table><tr><th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th></tr>';
+      const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
+      const statusColors = {open:'#F59E0B',in_progress:'#3B82F6',resolved:'#10B981',closed:'#6B7280'};
+      tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
+        const creator = users.find(u=>u.employee_id===t.created_by);
+        const creatorName = creator ? creator.name : (t.created_by||'-');
+        const ts = t.created_at ? new Date(t.created_at).toLocaleDateString() : '-';
+        const pColor = priorityColors[t.priority] || '#999';
+        const sColor = statusColors[t.status] || '#999';
+        html += '<tr><td><strong>'+(t.ticket_id||'-')+'</strong></td>';
+        html += '<td>'+(t.subject||t.title||'-')+'</td>';
+        html += '<td style="font-size:12px">'+creatorName+'</td>';
+        html += '<td>'+(t.department||'-')+'</td>';
+        html += '<td><span style="background:'+pColor+'20;color:'+pColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.priority||'medium').toUpperCase()+'</span></td>';
+        html += '<td><span style="background:'+sColor+'20;color:'+sColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.status||'open').replace(/_/g,' ').toUpperCase()+'</span></td>';
+        html += '<td style="font-size:12px">'+ts+'</td></tr>';
+      });
+      html += '</table>';
+    }
+    html += '</div>';
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+
+// ==================== TICKET VISIBILITY SETTINGS ====================
+
+async function renderTicketVisibilitySettings(c) {
+  if(!currentUser.is_admin) {
+    c.innerHTML = '<div class="card"><h3>Access Denied</h3><p>Only admins can manage ticket visibility.</p></div>';
+    return;
+  }
+
+  let settings = [];
+  try { const r = await fetch(API+'/ticket-visibility-settings'); settings = await r.json(); } catch(e) {}
+
+  const levelLabels = {all:'All Tickets',branch:'Branch Only',own:'Own Only'};
+  const levelColors = {all:'#22C55E',branch:'#3B82F6',own:'#F59E0B'};
+  const roleLabels = {superadmin:'Super Admin',chairman:'Chairman',md:'Managing Director',coo:'COO',hr:'HR',director:'Director',manager:'Manager',it_engineer:'IT Engineer',it_manager:'IT Manager',employee:'Employee'};
+  const roleOrder = ['superadmin','chairman','md','coo','hr','director','manager','it_engineer','it_manager','employee'];
+
+  let html = '<div class="page-header"><h2>Ticket Visibility Settings</h2></div>';
+
+  // Info box
+  html += '<div class="card" style="border-left:4px solid #C04365;margin-bottom:20px">';
+  html += '<h3 style="margin:0 0 8px">How Ticket Visibility Works</h3>';
+  html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>All Tickets</strong> — Employee sees every ticket across the organization</p>';
+  html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Branch Only</strong> — Employee sees all tickets from their branch + any ticket they created, assigned to, or need their approval (even from other branches)</p>';
+  html += '<p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Own Only</strong> — Employee sees only tickets they created, are assigned to, or need their approval</p>';
+  html += '<p style="margin:0;font-size:12px;color:#999">Employee-specific overrides take priority over role-based defaults. If no setting exists, the system uses built-in defaults (COO/HR/Super Admin = All, Directors = Branch, Others = Own).</p>';
+  html += '</div>';
+
+  // Add new rule form
+  html += '<div class="card" style="margin-bottom:20px" data-testid="visibility-add-form">';
+  html += '<h3>Add Visibility Rule</h3>';
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end">';
+  html += '<div class="form-group"><label>Type</label><select id="vis-type" onchange="document.getElementById(\'vis-role-group\').style.display=this.value===\'role\'?\'block\':\'none\';document.getElementById(\'vis-emp-group\').style.display=this.value===\'employee\'?\'block\':\'none\'"><option value="employee">Employee Override</option><option value="role">Role Default</option></select></div>';
+  html += '<div class="form-group" id="vis-emp-group"><label>Employee ID</label><input id="vis-emp-id" placeholder="e.g. 006"></div>';
+  html += '<div class="form-group" id="vis-role-group" style="display:none"><label>Role</label><select id="vis-role">';
+  roleOrder.forEach(r => { html += '<option value="'+r+'">'+(roleLabels[r]||r)+'</option>'; });
+  html += '</select></div>';
+  html += '<div class="form-group"><label>Visibility Level</label><select id="vis-level"><option value="all">All Tickets</option><option value="branch">Branch Only</option><option value="own">Own Only</option></select></div>';
+  html += '<button class="btn btn-primary" onclick="saveVisibilitySetting()" data-testid="visibility-save-btn">Save</button>';
+  html += '</div></div>';
+
+  // Current rules table
+  html += '<div class="card" data-testid="visibility-rules-table">';
+  html += '<h3>Current Visibility Rules ('+settings.length+')</h3>';
+  if(!settings.length) {
+    html += '<p style="color:#999;font-size:13px">No custom rules. System defaults apply (COO/HR/Super Admin = All, Directors = Branch, Others = Own).</p>';
+  } else {
+    html += '<table><tr><th>Type</th><th>ID / Role</th><th>Name</th><th>Branch</th><th>Visibility</th><th>Actions</th></tr>';
+    settings.forEach(s => {
+      const isEmp = !!s.employee_id;
+      const levelColor = levelColors[s.visibility_level] || '#999';
+      const displayRole = isEmp ? (s.employee_id) : (roleLabels[s.role] || s.role);
+      html += '<tr>';
+      html += '<td><span style="background:'+(isEmp?'#E0E7FF':'#FEF3C7')+';color:'+(isEmp?'#3730A3':'#92400E')+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(isEmp?'Employee':'Role')+'</span></td>';
+      html += '<td><strong>'+displayRole+'</strong></td>';
+      html += '<td>'+(s.employee_name || '-')+'</td>';
+      html += '<td>'+(s.branch_id || '-')+'</td>';
+      html += '<td><span style="background:'+levelColor+'20;color:'+levelColor+';padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600">'+(levelLabels[s.visibility_level]||s.visibility_level)+'</span></td>';
+      html += '<td><select style="font-size:12px;padding:4px 6px;border:1px solid #ddd;border-radius:4px;margin-right:6px" onchange="editVisibilitySetting(\''+(s.employee_id||'')+'\',\''+(s.role||'')+'\',this.value)"><option value="all"'+(s.visibility_level==='all'?' selected':'')+'>All Tickets</option><option value="branch"'+(s.visibility_level==='branch'?' selected':'')+'>Branch Only</option><option value="own"'+(s.visibility_level==='own'?' selected':'')+'>Own Only</option></select>';
+      html += '<button class="btn btn-outline btn-sm" style="color:#EF4444;border-color:#EF4444" onclick="deleteVisibilitySetting(\''+(s.employee_id||s.role)+'\')">Remove</button></td>';
+      html += '</tr>';
+    });
+    html += '</table>';
+  }
+  html += '</div>';
+
+  c.innerHTML = html;
+}
+
+async function saveVisibilitySetting() {
+  const type = document.getElementById('vis-type').value;
+  const level = document.getElementById('vis-level').value;
+  const body = {visibility_level: level};
+
+  if(type === 'employee') {
+    const empId = document.getElementById('vis-emp-id').value.trim();
+    if(!empId) { alert('Please enter Employee ID'); return; }
+    body.employee_id = empId;
+  } else {
+    body.role = document.getElementById('vis-role').value;
+  }
+
+  try {
+    const r = await fetch(API+'/ticket-visibility-settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d = await r.json();
+    if(d.success) {
+      alert('Visibility setting saved!');
+      renderTicketVisibilitySettings(document.getElementById('content'));
+    } else {
+      alert('Error: '+(d.detail||'Unknown error'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function editVisibilitySetting(empId, role, newLevel) {
+  const body = {visibility_level: newLevel};
+  if(empId) body.employee_id = empId;
+  else body.role = role;
+
+  try {
+    const r = await fetch(API+'/ticket-visibility-settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d = await r.json();
+    if(!d.success) alert('Error: '+(d.detail||'Unknown error'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function deleteVisibilitySetting(identifier) {
+  if(!confirm('Remove visibility rule for "'+identifier+'"?')) return;
+  try {
+    const r = await fetch(API+'/ticket-visibility-settings/'+identifier, {method:'DELETE'});
+    const d = await r.json();
+    if(d.success) {
+      alert('Rule removed!');
+      renderTicketVisibilitySettings(document.getElementById('content'));
+    } else {
+      alert('Error: '+(d.detail||'Not found'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
