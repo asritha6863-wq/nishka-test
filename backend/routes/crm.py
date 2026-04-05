@@ -1,7 +1,8 @@
 """CRM (Customer Relationship Management) Module for Nishka One"""
-from fastapi import APIRouter, HTTPException, Query
-from datetime import datetime, timezone
+from fastapi import APIRouter, HTTPException, Query, UploadFile, File
+from datetime import datetime, timezone, timedelta
 from database import db
+import io
 
 router = APIRouter(prefix="/api/crm", tags=["CRM"])
 
@@ -10,6 +11,7 @@ CONTACTS_COL = "crm_contacts"
 LEADS_COL = "crm_leads"
 ACTIVITIES_COL = "crm_activities"
 PIPELINES_COL = "crm_pipelines"
+SALES_COL = "sales_data"
 
 LEAD_STAGES = ["new", "contacted", "qualified", "proposal", "negotiation", "won", "lost"]
 LEAD_SOURCES = ["Walk-in", "Referral", "WhatsApp", "Phone", "Social Media", "Website", "Event", "Repeat Customer", "Other"]
@@ -318,3 +320,333 @@ async def crm_config():
         "lead_priorities": LEAD_PRIORITIES,
         "activity_types": ACTIVITY_TYPES,
     }
+
+
+# ========== FOLLOW-UP REMINDERS ==========
+
+@router.get("/follow-ups")
+async def get_follow_ups(
+    assigned_to: str = Query(None),
+    branch: str = Query(None)
+):
+    """Get leads with upcoming/overdue follow-ups, sorted by urgency."""
+    now = datetime.now(timezone.utc).isoformat()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    week_ahead = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%d")
+
+    match = {
+        "next_follow_up": {"$ne": None, "$exists": True},
+        "stage": {"$nin": ["won", "lost"]}
+    }
+    if assigned_to:
+        match["assigned_to"] = assigned_to
+    if branch:
+        match["branch"] = branch.upper()
+
+    leads = await db[LEADS_COL].find(match, {"_id": 0}).sort("next_follow_up", 1).to_list(200)
+
+    overdue = []
+    today_list = []
+    upcoming = []
+    for lead in leads:
+        fu = lead.get("next_follow_up", "")
+        if not fu:
+            continue
+        fu_date = fu[:10] if len(fu) >= 10 else fu
+        if fu_date < today:
+            lead["follow_up_status"] = "overdue"
+            overdue.append(lead)
+        elif fu_date == today:
+            lead["follow_up_status"] = "today"
+            today_list.append(lead)
+        elif fu_date <= week_ahead:
+            lead["follow_up_status"] = "upcoming"
+            upcoming.append(lead)
+
+    return {
+        "overdue": overdue,
+        "today": today_list,
+        "upcoming": upcoming,
+        "total_overdue": len(overdue),
+        "total_today": len(today_list),
+        "total_upcoming": len(upcoming),
+    }
+
+
+@router.put("/leads/{lead_id}/follow-up")
+async def set_follow_up(lead_id: str, data: dict):
+    """Set or update the next follow-up date for a lead."""
+    now = datetime.now(timezone.utc).isoformat()
+    follow_up_date = data.get("next_follow_up")
+    follow_up_note = data.get("note", "")
+
+    update = {"updated_at": now}
+    if follow_up_date:
+        update["next_follow_up"] = follow_up_date
+    else:
+        update["next_follow_up"] = None
+
+    result = await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$set": update})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Log follow-up activity
+    activity = {
+        "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
+        "lead_id": lead_id,
+        "type": "follow_up",
+        "title": f"Follow-up {'set for ' + follow_up_date if follow_up_date else 'cleared'}",
+        "notes": follow_up_note,
+        "done_by": data.get("done_by", ""),
+        "done_by_name": data.get("done_by_name", ""),
+        "created_at": now,
+    }
+    await db[ACTIVITIES_COL].insert_one(activity)
+
+    updated = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
+    return updated
+
+
+# ========== CUSTOMER PURCHASE HISTORY ==========
+
+@router.get("/contacts/{contact_id}/detail")
+async def contact_detail(contact_id: str):
+    """Get contact with purchase history summary."""
+    contact = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    # Find leads linked to this contact
+    linked_leads = await db[LEADS_COL].find(
+        {"$or": [{"contact_id": contact_id}, {"contact_name": contact["name"]}]},
+        {"_id": 0}
+    ).sort("updated_at", -1).to_list(50)
+
+    # Find activities for this contact
+    activities = await db[ACTIVITIES_COL].find(
+        {"$or": [{"contact_id": contact_id}] + [{"lead_id": l["lead_id"]} for l in linked_leads] if linked_leads else [{"contact_id": contact_id}]},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+
+    # Search sales data by customer name (fuzzy match)
+    purchase_history = []
+    purchase_summary = {"total_purchases": 0, "total_value": 0, "branches": set(), "categories": {}}
+    name = contact.get("name", "").upper().strip()
+    if name:
+        # Search sales_data by customer/sales_person name match
+        sales_pipeline = [
+            {"$match": {"$or": [
+                {"customer_name": {"$regex": name, "$options": "i"}},
+                {"bill_to_name": {"$regex": name, "$options": "i"}},
+            ]}},
+            {"$group": {
+                "_id": {"date": "$date", "invoice": "$invoice_no", "branch": "$branch"},
+                "items": {"$sum": 1},
+                "total_amount": {"$sum": "$sales_amount"},
+                "net_amount": {"$sum": "$net_amount"},
+                "categories": {"$addToSet": "$article_type"},
+                "gross_wt": {"$sum": "$gross_wt"},
+            }},
+            {"$sort": {"_id.date": -1}},
+            {"$limit": 50}
+        ]
+        try:
+            purchases = await db[SALES_COL].aggregate(sales_pipeline).to_list(50)
+            for p in purchases:
+                purchase_history.append({
+                    "date": p["_id"]["date"],
+                    "invoice_no": p["_id"]["invoice"],
+                    "branch": p["_id"]["branch"],
+                    "items": p["items"],
+                    "total_amount": round(p["total_amount"], 2),
+                    "net_amount": round(p["net_amount"], 2),
+                    "categories": p["categories"],
+                    "gross_wt": round(p["gross_wt"], 3),
+                })
+                purchase_summary["total_purchases"] += 1
+                purchase_summary["total_value"] += p["total_amount"]
+                purchase_summary["branches"].add(p["_id"]["branch"])
+                for cat in p["categories"]:
+                    purchase_summary["categories"][cat] = purchase_summary["categories"].get(cat, 0) + 1
+        except Exception:
+            pass
+
+    purchase_summary["total_value"] = round(purchase_summary.get("total_value", 0), 2)
+    purchase_summary["branches"] = list(purchase_summary.get("branches", set()))
+
+    return {
+        "contact": contact,
+        "leads": linked_leads,
+        "activities": activities,
+        "purchase_history": purchase_history,
+        "purchase_summary": purchase_summary,
+    }
+
+
+# ========== BULK IMPORT ==========
+
+@router.post("/import/contacts")
+async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query("")):
+    """Import contacts from Excel/CSV. Columns: Name, Phone, Email, Category, Branch, Notes"""
+    import openpyxl
+    import csv
+
+    content = await file.read()
+    now = datetime.now(timezone.utc).isoformat()
+    rows = []
+
+    filename = (file.filename or "").lower()
+    if filename.endswith(".xlsx") or filename.endswith(".xls"):
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        ws = wb.active
+        headers = []
+        for i, row in enumerate(ws.iter_rows(values_only=True)):
+            if i == 0:
+                headers = [str(c or "").strip().lower() for c in row]
+                continue
+            if not any(row):
+                continue
+            d = {}
+            for j, val in enumerate(row):
+                if j < len(headers):
+                    d[headers[j]] = str(val or "").strip()
+            rows.append(d)
+        wb.close()
+    elif filename.endswith(".csv"):
+        text = content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        for row in reader:
+            rows.append({k.strip().lower(): v.strip() for k, v in row.items()})
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported file format. Use .xlsx or .csv")
+
+    created = 0
+    skipped = 0
+    errors = []
+    for i, row in enumerate(rows):
+        name = (row.get("name") or "").upper().strip()
+        if not name:
+            skipped += 1
+            continue
+        # Check duplicate
+        existing = await db[CONTACTS_COL].find_one({"name": name})
+        if existing:
+            skipped += 1
+            continue
+        contact = {
+            "contact_id": f"C-{int(datetime.now(timezone.utc).timestamp()*1000)}-{i}",
+            "name": name,
+            "phone": row.get("phone", ""),
+            "email": row.get("email", ""),
+            "category": row.get("category", "Individual"),
+            "branch": (row.get("branch") or "").upper(),
+            "address": row.get("address", ""),
+            "notes": row.get("notes", ""),
+            "tags": [],
+            "total_purchases": 0,
+            "total_value": 0,
+            "last_purchase_date": None,
+            "created_by": created_by,
+            "created_at": now,
+            "updated_at": now,
+        }
+        try:
+            await db[CONTACTS_COL].insert_one(contact)
+            created += 1
+        except Exception as e:
+            errors.append(f"Row {i+2}: {str(e)}")
+
+    return {"created": created, "skipped": skipped, "errors": errors, "total_rows": len(rows)}
+
+
+@router.post("/import/leads")
+async def bulk_import_leads(file: UploadFile = File(...), created_by: str = Query(""), created_by_name: str = Query("")):
+    """Import leads from Excel/CSV. Columns: Title, Contact Name, Contact Phone, Source, Priority, Product Interest, Estimated Value, Branch, Notes"""
+    import openpyxl
+    import csv
+
+    content = await file.read()
+    now = datetime.now(timezone.utc).isoformat()
+    rows = []
+
+    filename = (file.filename or "").lower()
+    if filename.endswith(".xlsx") or filename.endswith(".xls"):
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        ws = wb.active
+        headers = []
+        for i, row in enumerate(ws.iter_rows(values_only=True)):
+            if i == 0:
+                headers = [str(c or "").strip().lower().replace(" ", "_") for c in row]
+                continue
+            if not any(row):
+                continue
+            d = {}
+            for j, val in enumerate(row):
+                if j < len(headers):
+                    d[headers[j]] = str(val or "").strip()
+            rows.append(d)
+        wb.close()
+    elif filename.endswith(".csv"):
+        text = content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        for row in reader:
+            rows.append({k.strip().lower().replace(" ", "_"): v.strip() for k, v in row.items()})
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported file format. Use .xlsx or .csv")
+
+    created = 0
+    skipped = 0
+    errors = []
+    for i, row in enumerate(rows):
+        title = row.get("title", "").strip()
+        contact_name = (row.get("contact_name") or row.get("name") or "").upper().strip()
+        if not title and not contact_name:
+            skipped += 1
+            continue
+        if not title:
+            title = f"Lead from {contact_name}"
+
+        try:
+            est_val = float(row.get("estimated_value") or row.get("value") or 0)
+        except (ValueError, TypeError):
+            est_val = 0
+
+        source = row.get("source", "Other")
+        if source not in LEAD_SOURCES:
+            source = "Other"
+        priority = row.get("priority", "warm").lower()
+        if priority not in LEAD_PRIORITIES:
+            priority = "warm"
+
+        lead = {
+            "lead_id": f"L-{int(datetime.now(timezone.utc).timestamp()*1000)}-{i}",
+            "title": title,
+            "contact_name": contact_name,
+            "contact_phone": row.get("contact_phone") or row.get("phone") or "",
+            "contact_email": row.get("contact_email") or row.get("email") or "",
+            "contact_id": None,
+            "source": source,
+            "stage": "new",
+            "priority": priority,
+            "branch": (row.get("branch") or "").upper(),
+            "assigned_to": created_by,
+            "assigned_to_name": created_by_name,
+            "estimated_value": est_val,
+            "product_interest": row.get("product_interest") or row.get("interest") or "",
+            "notes": row.get("notes", ""),
+            "tags": [],
+            "next_follow_up": None,
+            "won_date": None,
+            "lost_reason": None,
+            "created_by": created_by,
+            "created_by_name": created_by_name,
+            "created_at": now,
+            "updated_at": now,
+        }
+        try:
+            await db[LEADS_COL].insert_one(lead)
+            created += 1
+        except Exception as e:
+            errors.append(f"Row {i+2}: {str(e)}")
+
+    return {"created": created, "skipped": skipped, "errors": errors, "total_rows": len(rows)}

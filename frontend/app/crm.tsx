@@ -7,11 +7,12 @@ import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
-type TabKey = 'dashboard' | 'leads' | 'contacts';
+type TabKey = 'dashboard' | 'leads' | 'contacts' | 'follow-ups';
 const TABS: { key: TabKey; label: string; icon: string }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: 'pulse-outline' },
   { key: 'leads', label: 'Leads', icon: 'funnel-outline' },
   { key: 'contacts', label: 'Contacts', icon: 'people-outline' },
+  { key: 'follow-ups', label: 'Follow-ups', icon: 'alarm-outline' },
 ];
 
 const STAGE_COLORS: Record<string, string> = {
@@ -30,24 +31,31 @@ export default function CRMPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
   const [config, setConfig] = useState<any>(null);
+  const [followUps, setFollowUps] = useState<any>(null);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
-  const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '' });
+  const [showImportModal, setShowImportModal] = useState<'leads' | 'contacts' | null>(null);
+  const [contactDetail, setContactDetail] = useState<any>(null);
+  const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '' });
   const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
   const [stageFilter, setStageFilter] = useState('all');
+  const [followUpForm, setFollowUpForm] = useState({ lead_id: '', date: '', note: '' });
+  const [showFollowUpModal, setShowFollowUpModal] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [dashRes, configRes] = await Promise.all([
+      const [dashRes, configRes, fuRes] = await Promise.all([
         api.get('/crm/dashboard'),
         api.get('/crm/config'),
+        api.get('/crm/follow-ups'),
       ]);
       setDashboard(dashRes.data);
       setConfig(configRes.data);
+      setFollowUps(fuRes.data);
 
       const [leadsRes, contactsRes] = await Promise.all([
-        api.get('/crm/leads?limit=100'),
-        api.get('/crm/contacts?limit=100'),
+        api.get('/crm/leads?limit=200'),
+        api.get('/crm/contacts?limit=200'),
       ]);
       setLeads(leadsRes.data.leads || []);
       setContacts(contactsRes.data.contacts || []);
@@ -60,37 +68,24 @@ export default function CRMPage() {
   const onRefresh = () => { setRefreshing(true); load(); };
 
   const createLead = async () => {
-    if (!leadForm.title || !leadForm.contact_name) {
-      Alert.alert('Error', 'Title and Contact Name are required');
-      return;
-    }
+    if (!leadForm.title || !leadForm.contact_name) { Alert.alert('Error', 'Title and Contact Name required'); return; }
     try {
       await api.post('/crm/leads', {
-        ...leadForm,
-        estimated_value: parseFloat(leadForm.estimated_value) || 0,
-        branch: user?.branch_id || '',
-        created_by: user?.employee_id,
-        created_by_name: user?.name,
-        assigned_to: user?.employee_id,
-        assigned_to_name: user?.name,
+        ...leadForm, estimated_value: parseFloat(leadForm.estimated_value) || 0,
+        next_follow_up: leadForm.next_follow_up || null,
+        branch: user?.branch_id || '', created_by: user?.employee_id,
+        created_by_name: user?.name, assigned_to: user?.employee_id, assigned_to_name: user?.name,
       });
       setShowLeadModal(false);
-      setLeadForm({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '' });
+      setLeadForm({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '' });
       load();
     } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
   };
 
   const createContact = async () => {
-    if (!contactForm.name) {
-      Alert.alert('Error', 'Name is required');
-      return;
-    }
+    if (!contactForm.name) { Alert.alert('Error', 'Name required'); return; }
     try {
-      await api.post('/crm/contacts', {
-        ...contactForm,
-        branch: user?.branch_id || '',
-        created_by: user?.employee_id,
-      });
+      await api.post('/crm/contacts', { ...contactForm, branch: user?.branch_id || '', created_by: user?.employee_id });
       setShowContactModal(false);
       setContactForm({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
       load();
@@ -104,46 +99,100 @@ export default function CRMPage() {
     } catch { /* silent */ }
   };
 
+  const setFollowUp = async () => {
+    if (!followUpForm.lead_id || !followUpForm.date) return;
+    try {
+      await api.put(`/crm/leads/${followUpForm.lead_id}/follow-up`, {
+        next_follow_up: followUpForm.date, note: followUpForm.note,
+        done_by: user?.employee_id, done_by_name: user?.name,
+      });
+      setShowFollowUpModal(false);
+      setFollowUpForm({ lead_id: '', date: '', note: '' });
+      load();
+    } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
+  };
+
+  const openContactDetail = async (contactId: string) => {
+    try {
+      const res = await api.get(`/crm/contacts/${contactId}/detail`);
+      setContactDetail(res.data);
+    } catch { /* silent */ }
+  };
+
+  const handleImport = async (type: 'leads' | 'contacts') => {
+    if (Platform.OS !== 'web') { Alert.alert('Info', 'Import is available on web only'); return; }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xlsx,.csv';
+    input.onchange = async (e: any) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append('file', file);
+      try {
+        const url = type === 'leads'
+          ? `/crm/import/leads?created_by=${user?.employee_id}&created_by_name=${encodeURIComponent(user?.name || '')}`
+          : `/crm/import/contacts?created_by=${user?.employee_id}`;
+        const res = await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+        Alert.alert('Import Complete', `Created: ${res.data.created}, Skipped: ${res.data.skipped}${res.data.errors?.length ? ', Errors: ' + res.data.errors.length : ''}`);
+        load();
+      } catch (e: any) { Alert.alert('Error', e?.message || 'Import failed'); }
+    };
+    input.click();
+  };
+
   if (loading) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
-      </SafeAreaView>
-    );
+    return (<SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>);
   }
 
   const filteredLeads = stageFilter === 'all' ? leads : leads.filter(l => l.stage === stageFilter);
+  const overdueCount = followUps?.total_overdue || 0;
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
             <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
           </TouchableOpacity>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>CRM</Text>
             <Text style={styles.headerSub}>Customer Relationship Manager</Text>
           </View>
+          {/* Import buttons */}
+          <TouchableOpacity style={styles.importBtn} onPress={() => handleImport('contacts')} data-testid="import-contacts-btn">
+            <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
+            <Text style={styles.importBtnText}>Import</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
-      {/* Tab Bar */}
       <View style={styles.tabBar}>
         {TABS.map(t => (
           <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, tab === t.key && styles.tabItemActive]} data-testid={`crm-tab-${t.key}`}>
-            <Ionicons name={t.icon as any} size={18} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
+            <View style={{ position: 'relative' }}>
+              <Ionicons name={t.icon as any} size={18} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
+              {t.key === 'follow-ups' && overdueCount > 0 && (
+                <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{overdueCount}</Text></View>
+              )}
+            </View>
             <Text style={[styles.tabLabel, tab === t.key && styles.tabLabelActive]}>{t.label}</Text>
           </TouchableOpacity>
         ))}
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} onGoFollowUps={() => setTab('follow-ups')} />}
+
         {tab === 'leads' && (
           <View style={styles.section}>
-            {/* Stage filter pills */}
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Leads Pipeline</Text>
+              <TouchableOpacity style={styles.importSmallBtn} onPress={() => handleImport('leads')} data-testid="import-leads-btn">
+                <Ionicons name="cloud-upload-outline" size={14} color={Colors.primary} />
+                <Text style={[styles.importBtnText, { fontSize: 11 }]}>Import</Text>
+              </TouchableOpacity>
+            </View>
             <ScrollView horizontal showsScrollIndicator={false} style={{ marginBottom: 12 }}>
               <TouchableOpacity onPress={() => setStageFilter('all')} style={[styles.pill, stageFilter === 'all' && styles.pillActive]}>
                 <Text style={[styles.pillText, stageFilter === 'all' && styles.pillTextActive]}>All ({leads.length})</Text>
@@ -157,42 +206,45 @@ export default function CRMPage() {
                 );
               })}
             </ScrollView>
-
-            {/* Lead cards */}
             {filteredLeads.map(lead => (
-              <LeadCard key={lead.lead_id} lead={lead} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />
+              <LeadCard key={lead.lead_id} lead={lead} onStageChange={updateLeadStage} stages={config?.lead_stages || []}
+                onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} />
             ))}
             {filteredLeads.length === 0 && <Text style={styles.emptyText}>No leads found</Text>}
-
             <TouchableOpacity style={styles.fab} onPress={() => setShowLeadModal(true)} data-testid="crm-add-lead">
               <Ionicons name="add" size={28} color="#fff" />
             </TouchableOpacity>
           </View>
         )}
+
         {tab === 'contacts' && (
           <View style={styles.section}>
             {contacts.map(c => (
-              <View key={c.contact_id} style={styles.contactCard} data-testid={`contact-${c.contact_id}`}>
-                <View style={styles.contactAvatar}>
-                  <Ionicons name="person" size={20} color={Colors.primary} />
-                </View>
+              <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} data-testid={`contact-${c.contact_id}`}>
+                <View style={styles.contactAvatar}><Ionicons name="person" size={20} color={Colors.primary} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.contactName}>{c.name}</Text>
                   {c.phone ? <Text style={styles.contactMeta}>{c.phone}</Text> : null}
                   {c.email ? <Text style={styles.contactMeta}>{c.email}</Text> : null}
                   {c.branch ? <Text style={styles.contactBranch}>{c.branch} | {c.category}</Text> : null}
                 </View>
-              </View>
+                <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+              </TouchableOpacity>
             ))}
             {contacts.length === 0 && <Text style={styles.emptyText}>No contacts yet</Text>}
-
             <TouchableOpacity style={styles.fab} onPress={() => setShowContactModal(true)} data-testid="crm-add-contact">
               <Ionicons name="add" size={28} color="#fff" />
             </TouchableOpacity>
           </View>
         )}
+
+        {tab === 'follow-ups' && <FollowUpsView data={followUps} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
+
         <View style={{ height: 80 }} />
       </ScrollView>
+
+      {/* Contact Detail Modal */}
+      <ContactDetailModal detail={contactDetail} onClose={() => setContactDetail(null)} />
 
       {/* Add Lead Modal */}
       <Modal visible={showLeadModal} transparent animationType="slide">
@@ -208,7 +260,7 @@ export default function CRMPage() {
               <Text style={styles.formLabel}>Contact Name *</Text>
               <TextInput style={styles.formInput} value={leadForm.contact_name} onChangeText={v => setLeadForm({ ...leadForm, contact_name: v })} autoCapitalize="characters" data-testid="lead-contact-name" />
               <Text style={styles.formLabel}>Contact Phone</Text>
-              <TextInput style={styles.formInput} value={leadForm.contact_phone} onChangeText={v => setLeadForm({ ...leadForm, contact_phone: v })} keyboardType="phone-pad" data-testid="lead-phone" />
+              <TextInput style={styles.formInput} value={leadForm.contact_phone} onChangeText={v => setLeadForm({ ...leadForm, contact_phone: v })} keyboardType="phone-pad" />
               <Text style={styles.formLabel}>Source</Text>
               <View style={styles.chipRow}>
                 {(config?.lead_sources || []).map((s: string) => (
@@ -229,6 +281,8 @@ export default function CRMPage() {
               <TextInput style={styles.formInput} value={leadForm.product_interest} onChangeText={v => setLeadForm({ ...leadForm, product_interest: v })} placeholder="e.g. 22K Gold, Diamond" />
               <Text style={styles.formLabel}>Estimated Value (AED)</Text>
               <TextInput style={styles.formInput} value={leadForm.estimated_value} onChangeText={v => setLeadForm({ ...leadForm, estimated_value: v })} keyboardType="numeric" />
+              <Text style={styles.formLabel}>Next Follow-up Date (YYYY-MM-DD)</Text>
+              <TextInput style={styles.formInput} value={leadForm.next_follow_up} onChangeText={v => setLeadForm({ ...leadForm, next_follow_up: v })} placeholder="2026-04-10" data-testid="lead-follow-up" />
               <Text style={styles.formLabel}>Notes</Text>
               <TextInput style={[styles.formInput, { height: 60 }]} value={leadForm.notes} onChangeText={v => setLeadForm({ ...leadForm, notes: v })} multiline />
             </ScrollView>
@@ -269,45 +323,64 @@ export default function CRMPage() {
           </View>
         </View>
       </Modal>
+
+      {/* Set Follow-up Modal */}
+      <Modal visible={showFollowUpModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: 300 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Set Follow-up</Text>
+              <TouchableOpacity onPress={() => setShowFollowUpModal(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={styles.formLabel}>Date (YYYY-MM-DD) *</Text>
+            <TextInput style={styles.formInput} value={followUpForm.date} onChangeText={v => setFollowUpForm({ ...followUpForm, date: v })} placeholder="2026-04-10" data-testid="followup-date" />
+            <Text style={styles.formLabel}>Note</Text>
+            <TextInput style={[styles.formInput, { height: 50 }]} value={followUpForm.note} onChangeText={v => setFollowUpForm({ ...followUpForm, note: v })} placeholder="Reminder note..." multiline />
+            <TouchableOpacity style={styles.submitBtn} onPress={setFollowUp} data-testid="submit-followup">
+              <Text style={styles.submitBtnText}>Set Reminder</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-function DashboardView({ data }: { data: any }) {
+// ===== DASHBOARD =====
+function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUps: any; onGoFollowUps: () => void }) {
   if (!data) return null;
+  const overdueCount = followUps?.total_overdue || 0;
+  const todayCount = followUps?.total_today || 0;
   return (
     <View style={styles.section}>
-      {/* Summary Stats */}
       <View style={styles.statsRow} data-testid="crm-dashboard-stats">
-        <View style={[styles.statCard, { borderLeftColor: '#3B82F6' }]}>
-          <Text style={styles.statVal}>{data.total_leads}</Text>
-          <Text style={styles.statLabel}>Total Leads</Text>
-        </View>
-        <View style={[styles.statCard, { borderLeftColor: '#F59E0B' }]}>
-          <Text style={styles.statVal}>{data.open_leads}</Text>
-          <Text style={styles.statLabel}>Open</Text>
-        </View>
-        <View style={[styles.statCard, { borderLeftColor: '#10B981' }]}>
-          <Text style={styles.statVal}>{data.won_leads}</Text>
-          <Text style={styles.statLabel}>Won</Text>
-        </View>
-        <View style={[styles.statCard, { borderLeftColor: '#8B5CF6' }]}>
-          <Text style={styles.statVal}>{data.total_contacts}</Text>
-          <Text style={styles.statLabel}>Contacts</Text>
-        </View>
+        <View style={[styles.statCard, { borderLeftColor: '#3B82F6' }]}><Text style={styles.statVal}>{data.total_leads}</Text><Text style={styles.statLabel}>Total Leads</Text></View>
+        <View style={[styles.statCard, { borderLeftColor: '#F59E0B' }]}><Text style={styles.statVal}>{data.open_leads}</Text><Text style={styles.statLabel}>Open</Text></View>
+        <View style={[styles.statCard, { borderLeftColor: '#10B981' }]}><Text style={styles.statVal}>{data.won_leads}</Text><Text style={styles.statLabel}>Won</Text></View>
+        <View style={[styles.statCard, { borderLeftColor: '#8B5CF6' }]}><Text style={styles.statVal}>{data.total_contacts}</Text><Text style={styles.statLabel}>Contacts</Text></View>
       </View>
+
+      {/* Follow-up Alert */}
+      {(overdueCount > 0 || todayCount > 0) && (
+        <TouchableOpacity style={styles.followUpAlert} onPress={onGoFollowUps} data-testid="followup-alert">
+          <Ionicons name="alarm" size={22} color={overdueCount > 0 ? '#EF4444' : '#F59E0B'} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.followUpAlertTitle}>
+              {overdueCount > 0 ? `${overdueCount} Overdue Follow-up${overdueCount > 1 ? 's' : ''}` : `${todayCount} Follow-up${todayCount > 1 ? 's' : ''} Today`}
+            </Text>
+            <Text style={styles.followUpAlertSub}>Tap to view reminders</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+        </TouchableOpacity>
+      )}
 
       {data.won_value > 0 && (
         <View style={styles.wonValueCard}>
           <Ionicons name="trophy" size={24} color="#D4AF37" />
-          <View>
-            <Text style={styles.wonValueLabel}>Won Pipeline Value</Text>
-            <Text style={styles.wonValueNum}>AED {data.won_value.toLocaleString()}</Text>
-          </View>
+          <View><Text style={styles.wonValueLabel}>Won Pipeline Value</Text><Text style={styles.wonValueNum}>AED {data.won_value.toLocaleString()}</Text></View>
         </View>
       )}
 
-      {/* Pipeline stages */}
       <Text style={styles.sectionTitle}>Pipeline</Text>
       {Object.entries(data.stages || {}).map(([stage, info]: [string, any]) => (
         <View key={stage} style={styles.pipelineRow}>
@@ -319,27 +392,132 @@ function DashboardView({ data }: { data: any }) {
       ))}
       {Object.keys(data.stages || {}).length === 0 && <Text style={styles.emptyText}>No leads yet. Create your first lead!</Text>}
 
-      {/* Sources */}
       {Object.keys(data.sources || {}).length > 0 && (
-        <>
-          <Text style={[styles.sectionTitle, { marginTop: 16 }]}>Lead Sources</Text>
-          {Object.entries(data.sources || {}).map(([source, count]: [string, any]) => (
-            <View key={source} style={styles.sourceRow}>
-              <Text style={styles.sourceName}>{source}</Text>
-              <Text style={styles.sourceCount}>{count}</Text>
-            </View>
-          ))}
-        </>
+        <><Text style={[styles.sectionTitle, { marginTop: 16 }]}>Lead Sources</Text>
+        {Object.entries(data.sources || {}).map(([source, count]: [string, any]) => (
+          <View key={source} style={styles.sourceRow}><Text style={styles.sourceName}>{source}</Text><Text style={styles.sourceCount}>{count}</Text></View>
+        ))}</>
       )}
     </View>
   );
 }
 
-function LeadCard({ lead, onStageChange, stages }: { lead: any; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
+// ===== FOLLOW-UPS VIEW =====
+function FollowUpsView({ data, onSetFollowUp, onStageChange, stages }: { data: any; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
+  if (!data) return <View style={styles.section}><Text style={styles.emptyText}>Loading...</Text></View>;
+  const sections = [
+    { key: 'overdue', title: 'Overdue', color: '#EF4444', icon: 'alert-circle', items: data.overdue || [] },
+    { key: 'today', title: 'Today', color: '#F59E0B', icon: 'today', items: data.today || [] },
+    { key: 'upcoming', title: 'This Week', color: '#3B82F6', icon: 'time', items: data.upcoming || [] },
+  ];
+
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Follow-up Reminders</Text>
+      {sections.map(sec => (
+        <View key={sec.key}>
+          {sec.items.length > 0 && (
+            <>
+              <View style={styles.followUpSectionHeader}>
+                <Ionicons name={sec.icon as any} size={16} color={sec.color} />
+                <Text style={[styles.followUpSectionTitle, { color: sec.color }]}>{sec.title} ({sec.items.length})</Text>
+              </View>
+              {sec.items.map((lead: any) => (
+                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} showFollowUpDate />
+              ))}
+            </>
+          )}
+        </View>
+      ))}
+      {data.total_overdue === 0 && data.total_today === 0 && data.total_upcoming === 0 && (
+        <Text style={styles.emptyText}>No pending follow-ups. Set reminders on leads to track them here.</Text>
+      )}
+    </View>
+  );
+}
+
+// ===== CONTACT DETAIL MODAL =====
+function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => void }) {
+  if (!detail) return null;
+  const c = detail.contact || {};
+  const ps = detail.purchase_summary || {};
+  return (
+    <Modal visible={!!detail} transparent animationType="slide">
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalContent, { maxHeight: '85%' }]}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>{c.name}</Text>
+            <TouchableOpacity onPress={onClose}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+          </View>
+          <ScrollView>
+            {/* Contact Info */}
+            <View style={styles.detailSection}>
+              {c.phone ? <Text style={styles.detailRow}><Ionicons name="call-outline" size={14} /> {c.phone}</Text> : null}
+              {c.email ? <Text style={styles.detailRow}><Ionicons name="mail-outline" size={14} /> {c.email}</Text> : null}
+              <Text style={styles.detailRow}>{c.category} | {c.branch || '-'}</Text>
+            </View>
+
+            {/* Purchase Summary */}
+            <Text style={[styles.sectionTitle, { marginTop: 12 }]}>Purchase History</Text>
+            {ps.total_purchases > 0 ? (
+              <>
+                <View style={styles.purchaseSummary} data-testid="purchase-summary">
+                  <View style={styles.purchaseStat}><Text style={styles.purchaseStatVal}>{ps.total_purchases}</Text><Text style={styles.purchaseStatLabel}>Purchases</Text></View>
+                  <View style={styles.purchaseStat}><Text style={[styles.purchaseStatVal, { color: '#10B981' }]}>AED {ps.total_value?.toLocaleString()}</Text><Text style={styles.purchaseStatLabel}>Total Value</Text></View>
+                </View>
+                {ps.branches?.length > 0 && <Text style={styles.purchaseMeta}>Branches: {ps.branches.join(', ')}</Text>}
+                {Object.keys(ps.categories || {}).length > 0 && <Text style={styles.purchaseMeta}>Categories: {Object.entries(ps.categories).map(([k, v]) => `${k} (${v})`).join(', ')}</Text>}
+
+                {/* Purchase list */}
+                {(detail.purchase_history || []).slice(0, 15).map((p: any, i: number) => (
+                  <View key={i} style={styles.purchaseRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.purchaseDate}>{p.date} | {p.branch}</Text>
+                      <Text style={styles.purchaseInv}>Invoice: {p.invoice_no} | {p.items} item(s) | {p.gross_wt}gm</Text>
+                    </View>
+                    <Text style={styles.purchaseAmount}>AED {p.total_amount?.toLocaleString()}</Text>
+                  </View>
+                ))}
+              </>
+            ) : (
+              <Text style={styles.emptyText}>No purchase history found</Text>
+            )}
+
+            {/* Linked Leads */}
+            {detail.leads?.length > 0 && (
+              <><Text style={[styles.sectionTitle, { marginTop: 12 }]}>Linked Leads ({detail.leads.length})</Text>
+              {detail.leads.map((l: any) => (
+                <View key={l.lead_id} style={styles.miniLead}>
+                  <View style={[styles.stageDot, { backgroundColor: STAGE_COLORS[l.stage] || '#888' }]} />
+                  <View style={{ flex: 1 }}><Text style={styles.miniLeadTitle}>{l.title}</Text><Text style={styles.miniLeadMeta}>{l.stage} | {l.source}</Text></View>
+                  {l.estimated_value > 0 && <Text style={{ fontSize: 12, fontWeight: '700', color: '#10B981' }}>AED {l.estimated_value.toLocaleString()}</Text>}
+                </View>
+              ))}</>
+            )}
+
+            {/* Activities */}
+            {detail.activities?.length > 0 && (
+              <><Text style={[styles.sectionTitle, { marginTop: 12 }]}>Activities ({detail.activities.length})</Text>
+              {detail.activities.slice(0, 10).map((a: any) => (
+                <View key={a.activity_id} style={styles.activityRow}>
+                  <Ionicons name={a.type === 'call' ? 'call' : a.type === 'meeting' ? 'people' : a.type === 'email' ? 'mail' : a.type === 'whatsapp' ? 'logo-whatsapp' : 'ellipse'} size={14} color={Colors.primary} />
+                  <View style={{ flex: 1 }}><Text style={styles.activityTitle}>{a.title}</Text>{a.notes ? <Text style={styles.activityNote}>{a.notes}</Text> : null}</View>
+                  <Text style={styles.activityDate}>{a.created_at?.split('T')[0]}</Text>
+                </View>
+              ))}</>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ===== LEAD CARD =====
+function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate }: { lead: any; onStageChange: (id: string, stage: string) => void; stages: string[]; onSetFollowUp?: (id: string) => void; showFollowUpDate?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const stageColor = STAGE_COLORS[lead.stage] || '#888';
   const priorityColor = PRIORITY_COLORS[lead.priority] || '#888';
-  const currentIdx = stages.indexOf(lead.stage);
 
   return (
     <View style={[styles.leadCard, { borderLeftColor: stageColor }]} data-testid={`lead-${lead.lead_id}`}>
@@ -348,26 +526,36 @@ function LeadCard({ lead, onStageChange, stages }: { lead: any; onStageChange: (
           <View style={{ flex: 1 }}>
             <Text style={styles.leadTitle}>{lead.title}</Text>
             <Text style={styles.leadContact}>{lead.contact_name} {lead.contact_phone ? `| ${lead.contact_phone}` : ''}</Text>
+            {showFollowUpDate && lead.next_follow_up && (
+              <Text style={[styles.leadFollowUp, lead.follow_up_status === 'overdue' && { color: '#EF4444' }]}>
+                <Ionicons name="alarm-outline" size={12} /> {lead.next_follow_up?.split('T')[0]}
+              </Text>
+            )}
           </View>
           <View style={{ alignItems: 'flex-end' }}>
-            <View style={[styles.stageBadge, { backgroundColor: stageColor }]}>
-              <Text style={styles.stageBadgeText}>{lead.stage?.toUpperCase()}</Text>
-            </View>
-            <View style={[styles.priorityBadge, { backgroundColor: priorityColor + '20', borderColor: priorityColor }]}>
-              <Text style={[styles.priorityBadgeText, { color: priorityColor }]}>{lead.priority?.toUpperCase()}</Text>
-            </View>
+            <View style={[styles.stageBadge, { backgroundColor: stageColor }]}><Text style={styles.stageBadgeText}>{lead.stage?.toUpperCase()}</Text></View>
+            <View style={[styles.priorityBadge, { backgroundColor: priorityColor + '20', borderColor: priorityColor }]}><Text style={[styles.priorityBadgeText, { color: priorityColor }]}>{lead.priority?.toUpperCase()}</Text></View>
           </View>
         </View>
-        {lead.estimated_value > 0 && (
-          <Text style={styles.leadValue}>AED {lead.estimated_value.toLocaleString()}</Text>
-        )}
+        {lead.estimated_value > 0 && <Text style={styles.leadValue}>AED {lead.estimated_value.toLocaleString()}</Text>}
         {lead.product_interest ? <Text style={styles.leadInterest}>{lead.product_interest}</Text> : null}
       </TouchableOpacity>
 
       {expanded && (
         <View style={styles.leadExpanded}>
           <Text style={styles.leadExpandedLabel}>Source: {lead.source} | Branch: {lead.branch || '-'}</Text>
+          {lead.next_follow_up && <Text style={styles.leadExpandedLabel}>Follow-up: {lead.next_follow_up?.split('T')[0]}</Text>}
           {lead.notes ? <Text style={styles.leadExpandedLabel}>Notes: {lead.notes}</Text> : null}
+
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            {onSetFollowUp && (
+              <TouchableOpacity style={styles.actionChip} onPress={() => onSetFollowUp(lead.lead_id)} data-testid={`followup-btn-${lead.lead_id}`}>
+                <Ionicons name="alarm-outline" size={14} color={Colors.primary} />
+                <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '600' }}>Follow-up</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
           <Text style={[styles.leadExpandedLabel, { marginTop: 8, fontWeight: '600' }]}>Move to:</Text>
           <View style={styles.chipRow}>
             {stages.filter(s => s !== lead.stage).map(s => (
@@ -382,6 +570,7 @@ function LeadCard({ lead, onStageChange, stages }: { lead: any; onStageChange: (
   );
 }
 
+// ===== STYLES =====
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
@@ -390,34 +579,40 @@ const styles = StyleSheet.create({
   backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: Colors.background, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontSize: 20, fontWeight: '700', color: Colors.textPrimary },
   headerSub: { fontSize: 12, color: Colors.textSecondary },
+  importBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: Colors.primary },
+  importSmallBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: Colors.primary },
+  importBtnText: { fontSize: 12, color: Colors.primary, fontWeight: '600' },
   tabBar: { flexDirection: 'row', backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border },
   tabItem: { flex: 1, alignItems: 'center', paddingVertical: 10, gap: 2, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   tabItemActive: { borderBottomColor: Colors.primary },
-  tabLabel: { fontSize: 11, color: Colors.textSecondary },
+  tabLabel: { fontSize: 10, color: Colors.textSecondary },
   tabLabelActive: { color: Colors.primary, fontWeight: '700' },
+  tabBadge: { position: 'absolute', top: -4, right: -8, backgroundColor: '#EF4444', borderRadius: 8, minWidth: 16, height: 16, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+  tabBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
   section: { padding: 16 },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, marginBottom: 10 },
   emptyText: { textAlign: 'center', color: Colors.textSecondary, fontSize: 13, paddingVertical: 20 },
-
-  // Stats
   statsRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   statCard: { flex: 1, backgroundColor: Colors.cardBackground, borderRadius: 10, padding: 12, borderLeftWidth: 3, alignItems: 'center', borderWidth: 1, borderColor: Colors.border },
   statVal: { fontSize: 20, fontWeight: '700', color: Colors.textPrimary },
   statLabel: { fontSize: 10, color: Colors.textSecondary, marginTop: 2 },
 
-  // Won value
+  // Follow-up alert
+  followUpAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FEF3C7', borderRadius: 12, padding: 14, marginBottom: 16, borderWidth: 1, borderColor: '#FDE68A' },
+  followUpAlertTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  followUpAlertSub: { fontSize: 11, color: Colors.textSecondary },
+  followUpSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8, marginTop: 12 },
+  followUpSectionTitle: { fontSize: 14, fontWeight: '700' },
+
   wonValueCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FDF2F4', borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#F0D4DB' },
   wonValueLabel: { fontSize: 12, color: Colors.textSecondary },
   wonValueNum: { fontSize: 20, fontWeight: '800', color: '#10B981' },
-
-  // Pipeline
   pipelineRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: Colors.border, gap: 8 },
   stageDot: { width: 10, height: 10, borderRadius: 5 },
   pipelineStage: { flex: 1, fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
   pipelineCount: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, minWidth: 30, textAlign: 'center' },
   pipelineValue: { fontSize: 12, color: Colors.textSecondary, minWidth: 80, textAlign: 'right' },
-
-  // Source
   sourceRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: Colors.border },
   sourceName: { fontSize: 13, color: Colors.textPrimary },
   sourceCount: { fontSize: 14, fontWeight: '700', color: Colors.primary },
@@ -427,6 +622,7 @@ const styles = StyleSheet.create({
   leadHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   leadTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary, marginBottom: 2 },
   leadContact: { fontSize: 12, color: Colors.textSecondary },
+  leadFollowUp: { fontSize: 11, color: '#F59E0B', fontWeight: '600', marginTop: 3 },
   leadValue: { fontSize: 13, fontWeight: '700', color: '#10B981', marginTop: 4 },
   leadInterest: { fontSize: 11, color: Colors.textSecondary, marginTop: 2, fontStyle: 'italic' },
   leadExpanded: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border },
@@ -435,6 +631,7 @@ const styles = StyleSheet.create({
   stageBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
   priorityBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, borderWidth: 1 },
   priorityBadgeText: { fontSize: 9, fontWeight: '700' },
+  actionChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: Colors.primary },
 
   // Contact Card
   contactCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: Colors.cardBackground, borderRadius: 12, padding: 14, marginBottom: 8, borderWidth: 1, borderColor: Colors.border },
@@ -442,6 +639,26 @@ const styles = StyleSheet.create({
   contactName: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
   contactMeta: { fontSize: 12, color: Colors.textSecondary },
   contactBranch: { fontSize: 11, color: Colors.primary, marginTop: 2 },
+
+  // Detail modal
+  detailSection: { backgroundColor: Colors.background, borderRadius: 10, padding: 12, marginBottom: 12 },
+  detailRow: { fontSize: 13, color: Colors.textSecondary, marginBottom: 4 },
+  purchaseSummary: { flexDirection: 'row', gap: 12, marginBottom: 10 },
+  purchaseStat: { flex: 1, backgroundColor: Colors.background, borderRadius: 10, padding: 12, alignItems: 'center', borderWidth: 1, borderColor: Colors.border },
+  purchaseStatVal: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
+  purchaseStatLabel: { fontSize: 10, color: Colors.textSecondary },
+  purchaseMeta: { fontSize: 11, color: Colors.textSecondary, marginBottom: 4 },
+  purchaseRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  purchaseDate: { fontSize: 12, fontWeight: '600', color: Colors.textPrimary },
+  purchaseInv: { fontSize: 11, color: Colors.textSecondary },
+  purchaseAmount: { fontSize: 13, fontWeight: '700', color: '#10B981' },
+  miniLead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  miniLeadTitle: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
+  miniLeadMeta: { fontSize: 11, color: Colors.textSecondary },
+  activityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  activityTitle: { fontSize: 12, fontWeight: '600', color: Colors.textPrimary },
+  activityNote: { fontSize: 11, color: Colors.textSecondary },
+  activityDate: { fontSize: 10, color: Colors.textSecondary },
 
   // Chips/Pills
   pill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground, marginRight: 6 },
