@@ -55,11 +55,15 @@ async function renderSalesAnalysis(c) {
   // Date range info
   const hasData = _dateRange && _dateRange.total_records > 0;
   if (hasData) {
+    // Format the max_date for display (e.g., "31/03/2026")
+    const maxDateParts = (_dateRange.max_date || '').split('-');
+    const lastDateFormatted = maxDateParts.length === 3 ? `${maxDateParts[2]}/${maxDateParts[1]}/${maxDateParts[0]}` : _dateRange.max_date;
     html += `<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:#0369a1">`;
     html += `<i class="fa fa-database" style="margin-right:6px"></i>`;
     html += `<strong>${_dateRange.total_records.toLocaleString()}</strong> records in database`;
     html += ` &bull; Date range: <strong>${_dateRange.min_date}</strong> to <strong>${_dateRange.max_date}</strong>`;
     html += ` &bull; <strong>${_dateRange.branches.length}</strong> branches`;
+    html += ` &bull; <span style="color:#C04365;font-weight:700"><i class="fa fa-calendar-check-o" style="margin-right:3px"></i>Data till ${lastDateFormatted}</span>`;
     html += `</div>`;
   }
 
@@ -325,7 +329,7 @@ function renderSummaryCards(s) {
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gold Gross Wt</div>
         <div style="font-size:18px;font-weight:800;color:#e9c46a;margin-top:4px">${(s.gold_gross_wt||0).toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
-        <div style="font-size:9px;color:#888;margin-top:2px">GJW + GCGB + PRJW + UDJW</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">GJW + GCGB</div>
       </div>
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Diamond/Silver Value</div>

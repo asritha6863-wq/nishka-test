@@ -409,6 +409,239 @@ async def get_performance_dashboard(
         "branch_filter": branch,
         "salespeople": results,
         "branch_summary": list(branch_summary.values()),
+        "slabs_used": slabs,
+        "last_data_date": to_date
+    }
+
+
+# ============ ROLE-BASED DASHBOARD FOR MOBILE ============
+
+# Roles that see all data
+MANAGEMENT_ROLES = {"superadmin", "coo", "chairman", "md", "hr", "hod"}
+# Roles that see their assigned branches
+DIRECTOR_ROLES = {"director", "cluster_director", "zonal_director"}
+# HO branch identifier
+HO_BRANCH = "HEAD OFFICE"
+
+@router.get("/my-dashboard")
+async def get_my_dashboard(
+    employee_id: str = Query(...),
+    month: int = Query(...),
+    year: int = Query(...)
+):
+    """
+    Role-based sales dashboard.
+    - Management: all branches
+    - Directors/Zonal/Cluster: their assigned_branches
+    - Employees: own sales + ranking in their branch
+    - HO employees: returns empty (no sales dashboard)
+    """
+    import calendar
+
+    # Lookup user
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    user_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    # HO employees (non-management, non-director) get no sales dashboard
+    if role not in MANAGEMENT_ROLES and role not in DIRECTOR_ROLES and role != "manager":
+        if branch_id == HO_BRANCH or branch_id == "HO":
+            return {
+                "access": "none",
+                "reason": "HO employees do not have a sales dashboard",
+                "month": month, "year": year
+            }
+
+    # Build date range
+    last_day = calendar.monthrange(year, month)[1]
+    from_date = f"{year}-{month:02d}-01"
+    to_date = f"{year}-{month:02d}-{last_day}"
+
+    # Determine which branches to query
+    branch_filter = None
+    if role in MANAGEMENT_ROLES:
+        branch_filter = None  # all branches
+    elif role in DIRECTOR_ROLES:
+        if assigned_branches:
+            branch_filter = [b.upper() for b in assigned_branches]
+        elif branch_id:
+            branch_filter = [branch_id]
+        else:
+            branch_filter = None
+    elif role == "manager":
+        branch_filter = [branch_id] if branch_id else None
+    else:
+        # Regular employee: their own branch
+        branch_filter = [branch_id] if branch_id else None
+
+    # Build match filter
+    match_filter = {
+        "date": {"$gte": from_date, "$lte": to_date},
+        "is_return": False
+    }
+    if branch_filter:
+        if len(branch_filter) == 1:
+            match_filter["branch"] = branch_filter[0]
+        else:
+            match_filter["branch"] = {"$in": branch_filter}
+
+    # Aggregate sales by salesperson
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
+            "invoices": {"$addToSet": "$invoice_no"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_wt": {"$sum": "$net_wt"},
+            "sales_amount": {"$sum": "$sales_amount"},
+            "net_amount": {"$sum": "$net_amount"},
+            "collected_making": {"$sum": "$collected_making"},
+            "profit": {"$sum": "$profit"}
+        }}
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    # Build per-salesperson data
+    sp_map = {}
+    for r in rows:
+        sp = r["_id"]["sp"]
+        br = r["_id"]["branch"]
+        cat = r["_id"]["cat"]
+        bills = len(r["invoices"])
+        if sp not in sp_map:
+            sp_map[sp] = {
+                "sales_person": sp, "branch": br,
+                "total_sales": 0, "total_net": 0, "total_profit": 0,
+                "total_gross_wt": 0, "total_bills": 0,
+                "gold_gjw_wt": 0, "diamond_making": 0,
+                "precious_making": 0, "uncut_making": 0,
+                "categories": {}
+            }
+        s = sp_map[sp]
+        s["total_sales"] += r["sales_amount"]
+        s["total_net"] += r["net_amount"]
+        s["total_profit"] += r["profit"]
+        s["total_gross_wt"] += r["gross_wt"]
+        s["total_bills"] += bills
+        s["categories"][cat] = {
+            "bills": bills, "gross_wt": round(r["gross_wt"], 3),
+            "sales_amount": round(r["sales_amount"], 2),
+            "collected_making": round(r["collected_making"], 2),
+            "profit": round(r["profit"], 2)
+        }
+        if cat == "GJW":
+            s["gold_gjw_wt"] += r["gross_wt"]
+        elif cat == "DJW":
+            s["diamond_making"] += r["collected_making"]
+        elif cat == "PRJW":
+            s["precious_making"] += r["collected_making"]
+        elif cat == "UDJW":
+            s["uncut_making"] += r["collected_making"]
+
+    # Get targets
+    emp_targets = {}
+    async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
+        emp_targets[t["employee_name"]] = t.get("target_amount", 0)
+    branch_targets = {}
+    async for t in db[TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
+        branch_targets[t["branch"]] = t.get("target_amount", 0)
+
+    slabs = await get_incentive_slabs()
+
+    results = []
+    for sp_name, s in sp_map.items():
+        target = emp_targets.get(sp_name, 0)
+        achievement_pct = (s["total_sales"] / target * 100) if target > 0 else 0
+        incentive = calc_incentive(achievement_pct, s, slabs)
+        results.append({
+            "sales_person": sp_name, "branch": s["branch"],
+            "total_sales": round(s["total_sales"], 2),
+            "total_net": round(s["total_net"], 2),
+            "total_profit": round(s["total_profit"], 2),
+            "total_gross_wt": round(s["total_gross_wt"], 3),
+            "total_bills": s["total_bills"],
+            "target_amount": target,
+            "achievement_pct": round(achievement_pct, 1),
+            "incentive": incentive, "categories": s["categories"]
+        })
+    results.sort(key=lambda x: x["total_sales"], reverse=True)
+    for i, r in enumerate(results):
+        r["rank"] = i + 1
+
+    # Branch summary
+    branch_summary = {}
+    for r in results:
+        br = r["branch"]
+        if br not in branch_summary:
+            branch_summary[br] = {
+                "branch": br, "total_sales": 0, "total_profit": 0,
+                "total_bills": 0, "total_gross_wt": 0, "salespeople_count": 0,
+                "target_amount": branch_targets.get(br, 0), "total_incentive": 0,
+                "salespeople": []
+            }
+        bs = branch_summary[br]
+        bs["total_sales"] += r["total_sales"]
+        bs["total_profit"] += r["total_profit"]
+        bs["total_bills"] += r["total_bills"]
+        bs["total_gross_wt"] += r["total_gross_wt"]
+        bs["salespeople_count"] += 1
+        bs["total_incentive"] += r["incentive"]["total_incentive"]
+        bs["salespeople"].append(r)
+    for br, bs in branch_summary.items():
+        bs["total_sales"] = round(bs["total_sales"], 2)
+        bs["total_profit"] = round(bs["total_profit"], 2)
+        bs["total_gross_wt"] = round(bs["total_gross_wt"], 3)
+        bs["total_incentive"] = round(bs["total_incentive"], 2)
+        bs["achievement_pct"] = round((bs["total_sales"] / bs["target_amount"] * 100) if bs["target_amount"] > 0 else 0, 1)
+
+    # Find user's own data
+    my_data = None
+    my_rank = None
+    for r in results:
+        if r["sales_person"] == user_name or user_name in r["sales_person"] or r["sales_person"] in user_name:
+            my_data = r
+            my_rank = r["rank"]
+            break
+
+    # Get last data date
+    last_date_doc = await db[SALES_COL].find_one(
+        {"date": {"$ne": None}},
+        {"_id": 0, "date": 1},
+        sort=[("date", -1)]
+    )
+    last_data_date = last_date_doc["date"] if last_date_doc else None
+
+    # Determine access level
+    if role in MANAGEMENT_ROLES:
+        access = "full"
+    elif role in DIRECTOR_ROLES:
+        access = "director"
+    elif role == "manager":
+        access = "manager"
+    else:
+        access = "employee"
+
+    return {
+        "access": access,
+        "role": role,
+        "user_name": user_name,
+        "assigned_branches": assigned_branches,
+        "month": month,
+        "year": year,
+        "last_data_date": last_data_date,
+        "my_data": my_data,
+        "my_rank": my_rank,
+        "total_salespeople": len(results),
+        "salespeople": results if access != "employee" else [],
+        "branch_summary": sorted(branch_summary.values(), key=lambda x: x["total_sales"], reverse=True),
         "slabs_used": slabs
     }
 

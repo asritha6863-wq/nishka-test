@@ -8,48 +8,28 @@ import { api } from '../../services/api';
 const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_SHORT = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Roles that see all branches
-const ALL_BRANCHES_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'hod', 'hr'];
-// Roles that see team data
-const TEAM_ROLES = ['manager', 'director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'hod', 'superadmin', 'hr'];
-
 export default function SalesTab() {
   const user = useAuthStore((s) => s.user);
-  const role = user?.role || 'employee';
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<any>(null);
-  const [myData, setMyData] = useState<any>(null);
   const [error, setError] = useState('');
-
-  const canSeeAll = ALL_BRANCHES_ROLES.includes(role);
-  const canSeeTeam = TEAM_ROLES.includes(role);
+  const [expandedBranch, setExpandedBranch] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
       setError('');
-      // Fetch performance data
-      const branch = (!canSeeAll && user?.branch_id) ? `&branch=${user.branch_id}` : '';
-      const res = await api.get(`/sales-dashboard/performance?month=${month}&year=${year}${branch}`);
+      const res = await api.get(`/sales-dashboard/my-dashboard?employee_id=${user?.employee_id}&month=${month}&year=${year}`);
       setData(res.data);
-
-      // Find my data from the list (match by name)
-      if (user?.name) {
-        const myName = user.name.toUpperCase();
-        const found = (res.data.salespeople || []).find(
-          (sp: any) => sp.sales_person === myName || sp.sales_person.includes(myName) || myName.includes(sp.sales_person)
-        );
-        setMyData(found || null);
-      }
     } catch (e: any) {
       setError(e?.message || 'Failed to load data');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [month, year, user, canSeeAll]);
+  }, [month, year, user]);
 
   useEffect(() => { setLoading(true); loadData(); }, [loadData]);
 
@@ -65,6 +45,27 @@ export default function SalesTab() {
     );
   }
 
+  // HO employees: no dashboard
+  if (data?.access === 'none') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.center}>
+          <Text style={styles.emptyTitle}>Sales Dashboard</Text>
+          <Text style={styles.emptyText}>{data.reason || 'Not available for your role.'}</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const access = data?.access || 'employee';
+  const myData = data?.my_data;
+  const totalPeople = data?.total_salespeople || 0;
+  const canDrillDown = access !== 'employee';
+
+  // Format last data date
+  const lastDate = data?.last_data_date;
+  const lastDateFormatted = lastDate ? lastDate.split('-').reverse().join('/') : null;
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
@@ -72,6 +73,9 @@ export default function SalesTab() {
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Sales Dashboard</Text>
           <Text style={styles.headerSub}>{user?.name || 'Sales Performance'}</Text>
+          {lastDateFormatted && (
+            <Text style={styles.lastDateBadge}>Data till {lastDateFormatted}</Text>
+          )}
         </View>
 
         {/* Month Selector */}
@@ -87,41 +91,63 @@ export default function SalesTab() {
 
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-        {/* My Performance Card (shown for all roles) */}
-        {myData ? <MyPerformanceCard data={myData} totalPeople={(data?.salespeople || []).length} /> : null}
-
-        {/* Branch Summary (for team roles) */}
-        {canSeeTeam && data?.branch_summary?.length > 0 ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Branch Performance</Text>
-            {data.branch_summary.map((bs: any) => (
-              <BranchCard key={bs.branch} data={bs} />
-            ))}
+        {/* Access level badge */}
+        {access !== 'employee' && (
+          <View style={styles.accessBadge}>
+            <Text style={styles.accessText}>
+              {access === 'full' ? 'All Branches' : access === 'director' ? 'Your Stores' : 'Your Branch'}
+            </Text>
           </View>
-        ) : null}
+        )}
 
-        {/* Team Rankings */}
-        {canSeeTeam && data?.salespeople?.length > 0 ? (
+        {/* My Performance Card */}
+        {myData ? <MyPerformanceCard data={myData} totalPeople={totalPeople} /> : null}
+
+        {/* Branch Summary with Drill-Down */}
+        {canDrillDown && data?.branch_summary?.length > 0 ? (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>
-              {canSeeAll ? 'All Salespeople Rankings' : 'Team Rankings'}
+              {access === 'full' ? 'All Branches' : 'Your Stores'}
             </Text>
-            {data.salespeople.map((sp: any) => (
-              <RankingRow key={sp.sales_person} data={sp} isMe={sp.sales_person === myData?.sales_person} />
+            {data.branch_summary.map((bs: any) => (
+              <BranchDrillDown
+                key={bs.branch}
+                data={bs}
+                expanded={expandedBranch === bs.branch}
+                onToggle={() => setExpandedBranch(expandedBranch === bs.branch ? null : bs.branch)}
+                myName={myData?.sales_person}
+              />
             ))}
           </View>
         ) : null}
 
-        {/* Employee-only: Incentive Breakdown */}
-        {!canSeeTeam && myData ? (
+        {/* Rankings (for roles with team view, show outside drill-down too) */}
+        {canDrillDown && data?.salespeople?.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Incentive Breakdown</Text>
-            <IncentiveBreakdown data={myData} />
+            <Text style={styles.sectionTitle}>Overall Rankings</Text>
+            {data.salespeople.slice(0, 20).map((sp: any) => (
+              <RankingRow key={sp.sales_person} data={sp} isMe={sp.sales_person === myData?.sales_person} />
+            ))}
+            {data.salespeople.length > 20 && (
+              <Text style={styles.moreText}>+ {data.salespeople.length - 20} more salespeople</Text>
+            )}
+          </View>
+        ) : null}
+
+        {/* Employee-only: own ranking among peers */}
+        {access === 'employee' && myData ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Your Ranking</Text>
+            <View style={styles.rankHighlight}>
+              <Text style={styles.rankHighlightNum}>#{myData.rank}</Text>
+              <Text style={styles.rankHighlightLabel}>out of {totalPeople} salespeople</Text>
+            </View>
+            {myData.incentive ? <IncentiveBreakdown data={myData} /> : null}
           </View>
         ) : null}
 
         {/* No data */}
-        {!data?.salespeople?.length && !error ? (
+        {!data?.branch_summary?.length && !myData && !error ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>No Sales Data</Text>
             <Text style={styles.emptyText}>No sales data available for {MONTH_SHORT[month]} {year}. Data is uploaded via the Admin Portal.</Text>
@@ -188,27 +214,43 @@ function MetricBox({ label, value, color }: { label: string; value: string; colo
   );
 }
 
-function BranchCard({ data }: { data: any }) {
+function BranchDrillDown({ data, expanded, onToggle, myName }: { data: any; expanded: boolean; onToggle: () => void; myName?: string }) {
   const achColor = data.achievement_pct >= 100 ? '#2d6a4f' : data.achievement_pct >= 80 ? '#e9c46a' : '#e76f51';
+  const spList = data.salespeople || [];
+
   return (
     <View style={styles.branchCard}>
-      <View style={styles.branchHeader}>
-        <Text style={styles.branchName}>{data.branch}</Text>
+      <TouchableOpacity onPress={onToggle} activeOpacity={0.7}>
+        <View style={styles.branchHeader}>
+          <Text style={styles.branchName}>{data.branch}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {data.target_amount > 0 ? (
+              <Text style={[styles.branchAch, { color: achColor }]}>{data.achievement_pct}%</Text>
+            ) : null}
+            <Text style={{ color: '#888', fontSize: 12 }}>{expanded ? '\u25B2' : '\u25BC'}</Text>
+          </View>
+        </View>
         {data.target_amount > 0 ? (
-          <Text style={[styles.branchAch, { color: achColor }]}>{data.achievement_pct}%</Text>
+          <View style={styles.progressBarSmall}>
+            <View style={[styles.progressFillSmall, { width: `${Math.min(data.achievement_pct, 100)}%`, backgroundColor: achColor }]} />
+          </View>
         ) : null}
-      </View>
-      {data.target_amount > 0 ? (
-        <View style={styles.progressBarSmall}>
-          <View style={[styles.progressFillSmall, { width: `${Math.min(data.achievement_pct, 100)}%`, backgroundColor: achColor }]} />
+        <View style={styles.branchMetrics}>
+          <Text style={styles.branchMetric}>Sales: AED {data.total_sales.toLocaleString(undefined, { minimumFractionDigits: 0 })}</Text>
+          <Text style={styles.branchMetric}>Profit: AED {data.total_profit.toLocaleString(undefined, { minimumFractionDigits: 0 })} | Bills: {data.total_bills} | Team: {data.salespeople_count}</Text>
+          <Text style={[styles.branchMetric, { color: '#4361ee' }]}>Incentive: AED {data.total_incentive.toLocaleString(undefined, { minimumFractionDigits: 0 })}</Text>
+        </View>
+      </TouchableOpacity>
+
+      {/* Drill-down: show salespeople */}
+      {expanded && spList.length > 0 ? (
+        <View style={styles.drillDown}>
+          <Text style={styles.drillDownTitle}>Team ({spList.length})</Text>
+          {spList.map((sp: any) => (
+            <RankingRow key={sp.sales_person} data={sp} isMe={sp.sales_person === myName} />
+          ))}
         </View>
       ) : null}
-      <View style={styles.branchMetrics}>
-        <Text style={styles.branchMetric}>Sales: AED {data.total_sales.toLocaleString(undefined, { minimumFractionDigits: 0 })}</Text>
-        <Text style={styles.branchMetric}>Profit: AED {data.total_profit.toLocaleString(undefined, { minimumFractionDigits: 0 })}</Text>
-        <Text style={styles.branchMetric}>Bills: {data.total_bills} | Team: {data.salespeople_count}</Text>
-        <Text style={[styles.branchMetric, { color: '#4361ee' }]}>Incentive: AED {data.total_incentive.toLocaleString(undefined, { minimumFractionDigits: 0 })}</Text>
-      </View>
     </View>
   );
 }
@@ -221,9 +263,9 @@ function RankingRow({ data, isMe }: { data: any; isMe: boolean }) {
     <View style={[styles.rankRow, isMe && styles.rankRowMe]}>
       <View style={styles.rankLeft}>
         <Text style={[styles.rankPos, data.rank <= 3 && { color: '#D4A017', fontWeight: '800' }]}>{trophy}</Text>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={[styles.rankName, isMe && { color: Colors.primary }]}>{data.sales_person}</Text>
-          <Text style={styles.rankBranch}>{data.branch}</Text>
+          <Text style={styles.rankBranch}>{data.branch} | {data.total_bills} bills | {data.total_gross_wt.toFixed(1)}gm</Text>
         </View>
       </View>
       <View style={styles.rankRight}>
@@ -231,6 +273,7 @@ function RankingRow({ data, isMe }: { data: any; isMe: boolean }) {
         {data.target_amount > 0 ? (
           <Text style={[styles.rankAch, { color: achColor }]}>{data.achievement_pct}%</Text>
         ) : null}
+        <Text style={{ fontSize: 10, color: '#4361ee', fontWeight: '600' }}>Inc: {data.incentive?.total_incentive?.toLocaleString(undefined, { minimumFractionDigits: 0 }) || '0'}</Text>
       </View>
     </View>
   );
@@ -238,6 +281,7 @@ function RankingRow({ data, isMe }: { data: any; isMe: boolean }) {
 
 function IncentiveBreakdown({ data }: { data: any }) {
   const inc = data.incentive;
+  if (!inc) return null;
   const items = [
     { label: 'Gold (per gm)', value: inc.gold_incentive },
     { label: 'Diamond (% making)', value: inc.diamond_incentive },
@@ -270,11 +314,15 @@ function IncentiveBreakdown({ data }: { data: any }) {
 // ===== STYLES =====
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 30 },
   header: { padding: 20, paddingBottom: 8 },
   headerTitle: { fontSize: 24, fontWeight: '700', color: Colors.textPrimary },
   headerSub: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
+  lastDateBadge: { fontSize: 11, color: '#C04365', fontWeight: '700', marginTop: 6, backgroundColor: '#FDF2F4', alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
   errorText: { color: Colors.error, fontSize: 13, textAlign: 'center', marginVertical: 10 },
+
+  accessBadge: { marginHorizontal: 20, marginBottom: 4, alignSelf: 'flex-start' },
+  accessText: { fontSize: 11, color: '#4361ee', fontWeight: '600', backgroundColor: '#EBF0FF', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
 
   // Month Selector
   monthSelector: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, marginHorizontal: 20, backgroundColor: Colors.cardBackground, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
@@ -309,26 +357,34 @@ const styles = StyleSheet.create({
   section: { marginHorizontal: 16, marginTop: 16 },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, marginBottom: 10 },
 
-  // Branch Card
-  branchCard: { backgroundColor: Colors.cardBackground, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border, borderLeftWidth: 4, borderLeftColor: Colors.primary },
-  branchHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  // Branch Card with Drill-Down
+  branchCard: { backgroundColor: Colors.cardBackground, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: Colors.border, borderLeftWidth: 4, borderLeftColor: Colors.primary, overflow: 'hidden' },
+  branchHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingTop: 14, paddingBottom: 6 },
   branchName: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary },
   branchAch: { fontSize: 20, fontWeight: '800' },
-  progressBarSmall: { height: 6, backgroundColor: '#f0f0f0', borderRadius: 3, overflow: 'hidden', marginBottom: 8 },
+  progressBarSmall: { height: 6, backgroundColor: '#f0f0f0', borderRadius: 3, overflow: 'hidden', marginHorizontal: 14, marginBottom: 8 },
   progressFillSmall: { height: '100%', borderRadius: 3 },
-  branchMetrics: { gap: 2 },
+  branchMetrics: { gap: 2, paddingHorizontal: 14, paddingBottom: 14 },
   branchMetric: { fontSize: 12, color: Colors.textSecondary },
+  drillDown: { borderTopWidth: 1, borderTopColor: Colors.border, padding: 12, backgroundColor: '#FAFBFC' },
+  drillDownTitle: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
 
   // Ranking Row
   rankRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: Colors.cardBackground, borderRadius: 10, padding: 12, marginBottom: 6, borderWidth: 1, borderColor: Colors.border },
   rankRowMe: { borderColor: Colors.primary, borderWidth: 2, backgroundColor: '#FDF2F5' },
-  rankLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rankLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   rankPos: { fontSize: 14, fontWeight: '700', color: Colors.textSecondary, minWidth: 32 },
   rankName: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
   rankBranch: { fontSize: 11, color: Colors.textSecondary },
   rankRight: { alignItems: 'flex-end' },
   rankSales: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   rankAch: { fontSize: 12, fontWeight: '700', marginTop: 2 },
+
+  // Rank highlight for employees
+  rankHighlight: { alignItems: 'center', paddingVertical: 16, backgroundColor: Colors.primaryLighter, borderRadius: 12, marginBottom: 12 },
+  rankHighlightNum: { fontSize: 36, fontWeight: '800', color: Colors.primary },
+  rankHighlightLabel: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
+  moreText: { textAlign: 'center', color: Colors.textSecondary, fontSize: 12, paddingVertical: 8 },
 
   // Incentive
   incentiveCard: { backgroundColor: Colors.cardBackground, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: Colors.border },

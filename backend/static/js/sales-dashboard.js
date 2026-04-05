@@ -108,33 +108,76 @@ function renderDashboardContent(data, month, year) {
   const monthNames = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   let html = '';
 
-  // Branch summary cards
+  // Last data date info
+  if (data.last_data_date) {
+    const parts = data.last_data_date.split('-');
+    const formatted = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : data.last_data_date;
+    html += `<div style="background:#FDF2F4;border:1px solid #F0D4DB;border-radius:8px;padding:8px 14px;margin-bottom:14px;font-size:12px;color:#C04365;font-weight:600" data-testid="dash-last-date">`;
+    html += `<i class="fa fa-calendar-check-o" style="margin-right:5px"></i>Data available till ${formatted}`;
+    html += `</div>`;
+  }
+
+  // Group salespeople by branch for drill-down
+  const branchSPMap = {};
+  data.salespeople.forEach(sp => {
+    if (!branchSPMap[sp.branch]) branchSPMap[sp.branch] = [];
+    branchSPMap[sp.branch].push(sp);
+  });
+
+  // Branch summary cards WITH drill-down
   if (data.branch_summary && data.branch_summary.length > 0) {
-    html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-bottom:20px" data-testid="dash-branch-cards">';
-    data.branch_summary.forEach(bs => {
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-bottom:20px" data-testid="dash-branch-cards">';
+    data.branch_summary.forEach((bs, idx) => {
       const achColor = bs.achievement_pct >= 100 ? '#2d6a4f' : bs.achievement_pct >= 80 ? '#e9c46a' : '#e76f51';
       const barWidth = Math.min(bs.achievement_pct, 150);
-      html += `<div style="background:#fff;border:1px solid #e0e0e0;border-radius:10px;padding:16px;border-left:4px solid ${achColor}">`;
+      const spList = branchSPMap[bs.branch] || [];
+      html += `<div style="background:#fff;border:1px solid #e0e0e0;border-radius:10px;overflow:hidden;border-left:4px solid ${achColor}">`;
+      html += `<div style="padding:16px;cursor:pointer" onclick="toggleBranchDrill(${idx})" data-testid="dash-branch-card-${bs.branch}">`;
       html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">`;
       html += `<span style="font-weight:700;color:#1a1a2e;font-size:15px">${bs.branch}</span>`;
+      html += `<div style="display:flex;align-items:center;gap:8px">`;
       html += `<span style="font-size:20px;font-weight:800;color:${achColor}">${bs.achievement_pct}%</span>`;
-      html += `</div>`;
+      html += `<i class="fa fa-chevron-down branch-drill-icon" id="drill-icon-${idx}" style="color:#888;transition:transform 0.2s;font-size:12px"></i>`;
+      html += `</div></div>`;
       // Progress bar
       html += `<div style="background:#f0f0f0;border-radius:4px;height:8px;margin-bottom:10px;overflow:hidden">`;
       html += `<div style="width:${Math.min(barWidth, 100)}%;height:100%;background:${achColor};border-radius:4px;transition:width 0.5s"></div>`;
       html += `</div>`;
       html += `<div style="font-size:12px;color:#555;line-height:1.8">`;
-      html += `Sales: <strong>AED ${bs.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
+      html += `Sales: <strong>AED ${bs.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
       html += `Target: <strong>AED ${bs.target_amount.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
-      html += `Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
+      html += `Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
       html += `Bills: <strong>${bs.total_bills}</strong> &bull; Team: <strong>${bs.salespeople_count}</strong><br>`;
-      html += `Total Incentive: <strong style="color:#4361ee">AED ${bs.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</strong>`;
+      html += `Incentive: <strong style="color:#4361ee">AED ${bs.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</strong>`;
+      html += `</div></div>`;
+      // Drill-down: salespeople list (hidden by default)
+      html += `<div id="drill-content-${idx}" style="display:none;border-top:1px solid #e0e0e0;padding:12px 16px;background:#f8f9fa" data-testid="drill-content-${bs.branch}">`;
+      if (spList.length > 0) {
+        html += `<div style="font-size:11px;font-weight:600;color:#888;margin-bottom:6px;text-transform:uppercase">Team Members (${spList.length})</div>`;
+        spList.forEach((sp, si) => {
+          const spAchColor = sp.achievement_pct >= 100 ? '#2d6a4f' : sp.achievement_pct >= 80 ? '#e9c46a' : '#e76f51';
+          const spBg = si % 2 === 0 ? '#fff' : '#f0f2f5';
+          html += `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:6px;margin-bottom:4px;background:${spBg};border:1px solid #e9ecef">`;
+          html += `<div style="display:flex;align-items:center;gap:8px">`;
+          const badge = sp.rank <= 3 ? `<span style="background:#D4A017;color:#fff;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:800">${sp.rank}</span>` : `<span style="background:#e0e0e0;color:#555;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700">${sp.rank}</span>`;
+          html += badge;
+          html += `<div><div style="font-weight:600;font-size:12px;color:#1a1a2e">${sp.sales_person}</div>`;
+          html += `<div style="font-size:11px;color:#888">AED ${sp.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})} &bull; ${sp.total_bills} bills &bull; ${sp.total_gross_wt.toFixed(1)}gm</div>`;
+          html += `</div></div>`;
+          html += `<div style="text-align:right">`;
+          if (sp.target_amount > 0) {
+            html += `<div style="font-size:14px;font-weight:800;color:${spAchColor}">${sp.achievement_pct}%</div>`;
+          }
+          html += `<div style="font-size:11px;color:#4361ee;font-weight:600">AED ${sp.incentive.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</div>`;
+          html += `</div></div>`;
+        });
+      }
       html += `</div></div>`;
     });
     html += '</div>';
   }
 
-  // Salesperson performance table
+  // Full salesperson performance table
   html += `<h4 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#1a1a2e"><i class="fa fa-trophy" style="color:#D4A017;margin-right:6px"></i>Salesperson Performance — ${monthNames[month]} ${year}</h4>`;
   html += '<div style="overflow-x:auto">';
   html += '<table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="dash-performance-table">';
@@ -191,6 +234,20 @@ function renderDashboardContent(data, month, year) {
   html += '</div>';
 
   content.innerHTML = html;
+}
+
+// Toggle branch drill-down expand/collapse
+function toggleBranchDrill(idx) {
+  const content = document.getElementById('drill-content-' + idx);
+  const icon = document.getElementById('drill-icon-' + idx);
+  if (!content) return;
+  if (content.style.display === 'none') {
+    content.style.display = 'block';
+    if (icon) icon.style.transform = 'rotate(180deg)';
+  } else {
+    content.style.display = 'none';
+    if (icon) icon.style.transform = 'rotate(0deg)';
+  }
 }
 
 

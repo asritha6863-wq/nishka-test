@@ -414,6 +414,16 @@ function showCreateEmployeeForm() {
   html += '<div class="form-row"><div class="form-group"><label>Country Code</label><select id="emp-emergency_country_code" onchange="validateCreateEmergencyPhone()">'+_createCountryCodes.map(c=>'<option value="'+c.code+'"'+(c.code==='+971'?' selected':'')+'>'+c.code+' ('+c.c+')</option>').join('')+'</select></div><div class="form-group"><label>Phone Number</label><input id="emp-emergency_contact_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\');validateCreateEmergencyPhone()" placeholder="Digits only"></div></div>';
   html += '<div id="create-emergency-phone-hint" style="font-size:11px;color:#888;margin:-8px 0 8px 0">+971 requires 9 digits</div>';
   
+  // Assigned Branches (for director, cluster_director, zonal_director)
+  const allCreateBranches = (window._portalBranches || []).map(b => b.branch_id || b.name);
+  html += '<h4 style="color:#C04365;margin:16px 0 8px">Assigned Branches (Directors)</h4>';
+  html += '<p style="font-size:12px;color:#888;margin-bottom:8px">Select branches this employee manages. Applies to Director, Cluster Director, Zonal Director roles.</p>';
+  html += '<div id="create-assigned-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">';
+  allCreateBranches.forEach(b => {
+    html += '<label style="display:flex;align-items:center;gap:4px;background:#FDF2F4;border:1px solid #F0D4DB;border-radius:6px;padding:4px 10px;font-size:13px;cursor:pointer"><input type="checkbox" class="create-assigned-branch-cb" value="'+b+'"> '+b+'</label>';
+  });
+  html += '</div>';
+
   // Document Uploads
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Document Uploads</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Passport Copy</label><input type="file" id="emp-file-passport" accept="image/*,.pdf" onchange="handleDocUpload(this,\'passport_copy\')"></div>';
@@ -480,6 +490,11 @@ async function submitCreateEmployee() {
   body.name = [body.first_name||'', body.middle_name||'', body.last_name||''].filter(Boolean).join(' ');
   // Add uploaded documents
   Object.keys(window._docUploads).forEach(k => { body[k] = window._docUploads[k]; });
+  // Collect assigned branches from checkboxes
+  const createAssignedBranchCbs = document.querySelectorAll('.create-assigned-branch-cb');
+  const createAssignedBranches = [];
+  createAssignedBranchCbs.forEach(cb => { if(cb.checked) createAssignedBranches.push(cb.value); });
+  body.assigned_branches = createAssignedBranches;
   
   if(!body.employee_id || !body.first_name || !body.last_name || !body.work_email || !body.mobile_number) {
     alert('Please fill required fields: Employee ID, First Name, Last Name, Work Email, Mobile'); return;

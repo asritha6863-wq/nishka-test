@@ -419,8 +419,8 @@ async def get_sales_data(
         if types_list:
             return_filter["article_type"] = {"$in": types_list}
 
-    # Categories whose gross weight counts as "gold weight"
-    GOLD_WEIGHT_TYPES = {"GJW", "GCGB", "PRJW", "UDJW"}
+    # Categories whose gross weight counts as "gold weight" — only pure gold articles
+    GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
     # Categories treated as "value sales" (no weight tracking)
     VALUE_SALES_TYPES = {"DJW"}
 
