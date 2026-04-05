@@ -180,15 +180,12 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/crm.py` (new), `backend/server.py`, `backend/static/js/employees.js`, `frontend/app/(tabs)/index.tsx`, `frontend/app/crm.tsx` (new), `frontend/app/hr/create-employee.tsx`, `frontend/app/hr/user-detail.tsx`
 - Testing: 100% backend (13/13), 100% frontend verified (iteration_114.json)
 
-### Completed: Refactor admin-masters.js (Apr 5, 2026)
-- Split 3237-line `admin-masters.js` into 5 modular files:
-  - `admin-masters.js` (1519 lines) — Login Audit, Admin Mgmt, Helpdesk/SLA, Audit Log, User Perms, Password Mgmt, DB Backup, Feedback, Notifications, Profile Approvals, Master Settings, Team Assignment
-  - `admin-sop.js` (422 lines) — SOP Management, AI SOP Generator, Time Windows
-  - `admin-rbac.js` (386 lines) — RBAC Roles & Permissions, Module Permissions, Employee Overrides
-  - `admin-tickets.js` (496 lines) — Ticket Categories, Routing, Dashboard, Visibility Settings
-  - `admin-incentives.js` (416 lines) — Incentive Settings with slab management
-- Updated `portal.html` with new `<script>` tags for all 4 new files
-- All pages verified working with zero JS console errors
+### Completed: Quick Search & Admin Portal Enhancements (Apr 5, 2026)
+- **Ctrl+K Command Palette**: 52 modules with category badges, keyboard nav (Arrow/Enter/Escape), topbar button, overlay with backdrop blur
+- **Team Assignment Search**: Filters employees by name, ID, department, role, or branch in real-time
+- **SOP Management Search**: Filters SOPs by code, title, or department
+- **admin-masters.js Refactoring**: Split 3237-line file into 5 modules (admin-masters 1519, admin-sop 422, admin-rbac 386, admin-tickets 496, admin-incentives 416)
+- Testing: 21/21 frontend tests passed (iteration_116)
 
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
