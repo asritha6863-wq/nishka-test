@@ -180,6 +180,11 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/crm.py` (new), `backend/server.py`, `backend/static/js/employees.js`, `frontend/app/(tabs)/index.tsx`, `frontend/app/crm.tsx` (new), `frontend/app/hr/create-employee.tsx`, `frontend/app/hr/user-detail.tsx`
 - Testing: 100% backend (13/13), 100% frontend verified (iteration_114.json)
 
+### Completed: Kanban Drag-and-Drop + Task Templates (Apr 5, 2026)
+- **Kanban Drag-and-Drop**: HTML5 drag API on task cards, visual feedback (green=allowed, red=blocked), workflow transition enforcement on drop, rejection reason prompt
+- **Task Templates**: 4 pre-loaded system templates (Employee Onboarding 8 subtasks, Store Audit 9, Inventory Check 8, Daily Ops 9), full CRUD for custom templates, "Create from Template" flow with preview, category/priority/recurring config
+- Testing: 16/16 backend + 21/21 frontend tests passed (iteration_118)
+
 ### Completed: Advanced Task Management System (Apr 5, 2026)
 - **Backend API** (`/api/tasks`): Full CRUD, status workflow (created->accepted->in_progress->under_review->approved/rejected), subtasks/checklists, comments, activity log, analytics, recurring task generation, dependency enforcement, backward-compatible endpoints for mobile
 - **Admin Portal** (Kanban + List + Analytics): 6-column Kanban board, task creation modal with subtasks/dependencies/recurring config, detail panel with full workflow controls, filters (search/priority/category/assignee), analytics dashboard with completion rates and team performance
