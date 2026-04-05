@@ -162,6 +162,14 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/excel_upload.py`, `backend/routes/sales_dashboard.py`, `backend/static/js/sales-analysis.js`, `backend/static/js/sales-dashboard.js`, `backend/static/js/employees.js`, `frontend/app/(tabs)/sales.tsx`
 - Testing: 100% backend (11/11), 100% frontend verified (iteration_112.json)
 
+**FEATURE: Home Tab Cleanup + UI Restructuring (Apr 5, 2026)**
+- **Home Tab (index.tsx)**: Stripped to show ONLY greeting, Nishka One brand card, quick stats (HR/SuperAdmin), and Platform Modules grid. Removed all team, SLA, sales content — went from 3188 lines to ~280 lines.
+- **Team Tab (team.tsx)**: Enhanced with My Team stats (Members, Open Tickets, Escalated, SLA Breach), SLA Breached Tickets section, Escalated Tickets section, Team Members list with ticket badges (open/SLA/escalated). Moved from Home tab.
+- **Sales Tab (sales.tsx)**: Already had role-based dashboard from previous feature. No changes needed.
+- **Result**: Clean separation of concerns — Home=navigation hub, Team=ticket/team management, Sales=performance data
+- Files: `frontend/app/(tabs)/index.tsx`, `frontend/app/(tabs)/team.tsx`
+- Testing: 100% backend (14/14), 100% frontend verified (iteration_113.json)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
