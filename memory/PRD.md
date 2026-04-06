@@ -32,6 +32,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Renamed "Diamond/Silver" KPI to "Studded"** (frontend only) on both Mobile + Admin Portal
 - **Studded KPI now sums ALL 4 non-gold article types** (DJW + PRJW + UDJW + PTJW net_amount), not just DJW
 - **Studded Breakdown tooltip/popup** — tap the Studded card on Mobile or click it on Admin Portal to see per-type values with percentages
+- **Removed single-letter icon badges** (S, T, G, D, P, A, B, %) from KPI cards; labels now highlighted with matching accent colors and colored left borders
+- **Fixed Total Bills KPI visibility** — color changed from #fff (invisible on white) to #374151
+- **Fixed Calendar scrolling** — set fixed minHeight on calendar grid (6 rows) to prevent layout jumps when navigating months
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications

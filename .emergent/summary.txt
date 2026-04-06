@@ -3,17 +3,17 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The Sales Dashboard (V2) accurately processes multi-format Gold and Diamond Excel uploads, parses unique dates/invoice formats, deduplicates records reliably, correctly handles negative returns by netting them, and displays perfectly aligned 8-KPI summary reports on both the Mobile Frontend and the Admin Portal backend.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The Sales Dashboard (V2) accurately processes multi-format Gold and Diamond Excel uploads. It now correctly aggregates all 4 studded article types (DJW, PRJW, UDJW, PTJW) under a unified Studded KPI across the platform, completely replacing the legacy Diamond/Silver terminology. Both mobile and admin frontends feature an interactive tooltip/modal providing a detailed breakdown of these studded category contributions. The project has also been sanitized for deployment readiness (bloated  cleaned, hardcoded secrets moved to ).
 
 **Last working item**: 
-    - Last item agent was working: The user requested that both the Mobile App and the Admin Portal Sales Dashboards open by default to the Custom date view, with both the From Date and To Date pre-selected to the *latest available data date* (e.g., 31/03/2026). The agent successfully implemented this and verified that shared invoice numbers across Gold & Diamond are accurately counted as a single bill.
+    - Last item agent was working: The user requested to call the Deployer Agent and run a health check to verify readiness for deployment. The agent successfully ran the scan, identified deployment blockers (duplicate  patterns in  and a hardcoded secret in ), and resolved them.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? Screenshot tool and backend Bash validation.
+    - Which testing method agent to use? Deployment Agent and Backend Bash validation.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  None actively pending implementation. Awaiting user response to confirm the latest UI changes.
+  None actively pending implementation. Awaiting user to provide the next instruction.
 
 **In progress Task List**: 
   None actively in progress.
@@ -25,18 +25,17 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Fixed  to correctly classify  (Platinum) articles instead of marking them as  (DONE)
-- Modified MongoDB aggregations to *include* returns (negative  /  rows) in turnover totals instead of filtering them out with  (DONE)
-- Enhanced Excel Parser to handle Gold data formats with missing Invoice No (creates synthetic ID), AM/PM date string parsing, and defaults missing salespeople to UNASSIGNED (DONE)
-- Aligned Admin Portal and V2 Mobile Dashboard to show the exact same 8 KPI metrics (Total Sales, Turnover Net, Gold Gross Wt, Diamond/Silver Value, Gross Profit, Avg Sale/Day, Total Bills, Profit Margin) (DONE)
-- Fixed a critical DB duplicate detection bug where diamond invoices overlapping with gold invoice numbers were getting skipped. Deduplication is now checked against  AND  (DONE)
-- Pre-selected the Custom date filter and defaulted From and To dates to the maximum available data date across all UI platforms (DONE)
+- Renamed Diamond/Silver to Studded across Mobile App () and Admin Portal UIs () (DONE)
+- Updated Sales KPI calculations in  and  to aggregate all 4 diamond/stone article types (DJW, PRJW, UDJW, PTJW) instead of only DJW (DONE)
+- Added an interactive Studded Breakdown tooltip/modal on both Mobile and Admin Portal frontends to show individual article monetary contributions (DONE)
+- Cleaned up  by removing ~50 duplicate  entries to pass deployment health checks (DONE)
+- Removed hardcoded emergency reset secret in , replacing it with  loaded from the backend  file (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: 
+  - Issue recurrence in previous fork (Check 1st <LLM message history> array entry)
     1. Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
   - Recurrence count: ~7 times
   - Status: RESOLVED (but keep in mind)
@@ -110,9 +109,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[20:14:20]   Run a command with --help for more info 💡
-[20:14:20]     $ expo start --help
-[20:14:20] and  using supervisor.
+[20:58:57]   Run a command with --help for more info 💡
+[20:58:57]     $ expo start --help
+[20:58:57] and  using supervisor.
 
 **Code Architecture**
 
@@ -129,10 +128,13 @@ None.
 None.
 
 **All files of reference** 
--  (Updated aggregations, aligned mobile V2 APIs to Admin Portal)
--  (Fixed PTJW detection, AM/PM date parsing, dedup logic)
--  (Updated 8-KPI UI grid, Custom date defaults)
--  (Updated 8-KPI UI grid, Custom date defaults)
+-  (Updated aggregations for Studded, added breakdown response)
+-  (Updated VALUE_SALES_TYPES, added breakdown facet)
+-  (Renamed labels, added breakdown modal UI)
+-  (Renamed labels, added toggle breakdown logic)
+-  (Replaced hardcoded secret with env var)
+-  (Removed duplicate *.env lines)
+-  (Added EMERGENCY_RESET_SECRET)
 - === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- (Required to bundle frontend)
 -  (Updated)
@@ -141,12 +143,11 @@ None.
 None currently.
 
 **key api endpoints**
--  (Calculates all aligned metrics)
--  (Data parsing)
+-  (Calculates aligned metrics + breakdown)
+-  (Admin portal specific data + breakdown)
+-  (Emergency password reset logic)
 
 **Critical Info for New Agent** 
-- **Business Logic Verified**: The system now perfectly matches exact values from the client's Excel uploads. Do not modify the gross profit or turnover calculations (Returns are meant to be netted/included, not ignored).
-- **Deduplication**:  overlapping happens naturally between Gold and Diamond files. The deduplication logic successfully uses  to differentiate.
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- to compile the web bundle, and restart the 
   Usage: expo [command] [options]
@@ -217,22 +218,23 @@ None currently.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[20:14:20]   Run a command with --help for more info 💡
-[20:14:20]     $ expo start --help
-[20:14:20] and  servers.
-- **Next Steps:** Awaiting user feedback. If they approve the dashboard state, prompt them to proceed with the  feature.
+[20:58:57]   Run a command with --help for more info 💡
+[20:58:57]     $ expo start --help
+[20:58:57] and  servers.
+- **Next Steps:** Awaiting user feedback. If they approve the current deployment-ready state, they will likely prompt you to proceed with the  feature.
 - **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
 
 **documents and test reports created in this job** 
--  (Already existed)
 -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Uploaded Diamond/Gold Excel files to verify correct turnover mappings and gross profit formulas. Requested shared invoice numbers count as one bill.
-- Agent: Verified equations perfectly match the dashboard. Fixed a dedup bug that incorrectly skipped valid Diamond rows. 
-- User: Uploaded screenshot requesting the UI's Custom tab default to the latest available data date for both From/To fields. 
-- Agent: Validated bill counting behavior (already functional via Mongo ). Updated  and  to handle the requested date defaults. Rebuilt Expo web view. Showed the user the final synced screens.
-- **PENDING HUMAN MESSAGE**: The job ended after the agent completed the default date filters. Wait for the user to confirm the update is good before moving to new tasks.
+- User: Uploaded screenshots showing the Diamond / Silver KPI was only calculating DJW totals. Requested renaming it to Studded and calculating the sum of all 4 non-gold articles.
+- Agent: Analyzed the code, fixed aggregations on backend, updated mobile and admin frontends, tested, and took screenshots. Proposed an enhancement to add a click-to-view breakdown of the Studded stats.
+- User: Approved the enhancement (yeah).
+- Agent: Implemented the breakdown modals on both the Mobile and Admin portal. Verified with screenshots. Finished the task.
+- User: Call Deployer Agent and Run Health Check to Check for Readiness for Deployment
+- Agent: Invoked Deployer agent. Found blockers ( bloat and a hardcoded auth secret). Fixed the issues, re-ran checks, confirmed deployment readiness, and finished.
+- **PENDING HUMAN MESSAGE**: The session ended after completing the deployment health check. Await user confirmation to proceed to the next feature (likely Notifications).
 
 **Project Health Check:**
 - Broken: None
@@ -244,7 +246,7 @@ None currently.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Self-tested heavily with bash queries, MongoDB scripts, and screenshot validation for UI matching).
+  - Testing agent used after significant changes: NO (Used Deployer Agent to test deployment readiness; self-tested UI changes with bash queries and screenshot validations).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -257,4 +259,4 @@ None currently.
 - Employee:  / 
 
 **What agent forgot to execute**
-No missed executions. The agent completed all metric alignment, bug fixes, and default view requests.</analysis>
+No missed executions. All tasks and deployment blockers were fully resolved.</analysis>

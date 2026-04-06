@@ -175,20 +175,20 @@ export default function SalesTab() {
 
         {/* KPI Cards - Row 1 */}
         <View style={s.kpiGrid} data-testid="kpi-grid">
-          <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7" icon="S"/>
-          <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" icon="T"/>
-          <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" icon="G" sub="GJW + GCGB"/>
+          <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7"/>
+          <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71"/>
+          <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" sub="GJW + GCGB"/>
           <TouchableOpacity onPress={() => setShowStuddedBreakdown(true)} activeOpacity={0.7} style={{width:'48%' as any}}>
-            <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" icon="D" sub="Tap for breakdown" fullWidth/>
+            <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
 
         {/* KPI Cards - Row 2 */}
         <View style={s.kpiGrid} data-testid="kpi-grid-row2">
-          <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} icon="P" sub={`G: ${formatNum(kpi.gold_making_profit||0)} + D: ${formatNum(kpi.diamond_profit||0)}`}/>
-          <KpiCard label="Avg Sale/Day" value={`AED ${formatNum(kpi.average_sale)}`} color="#f4a261" icon="A"/>
-          <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#fff" icon="B" sub={`${kpi.total_salespeople||data?.total_salespeople||0} salespeople`}/>
-          <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe" icon="%"/>
+          <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub={`G: ${formatNum(kpi.gold_making_profit||0)} + D: ${formatNum(kpi.diamond_profit||0)}`}/>
+          <KpiCard label="Avg Sale/Day" value={`AED ${formatNum(kpi.average_sale)}`} color="#f4a261"/>
+          <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub={`${kpi.total_salespeople||data?.total_salespeople||0} salespeople`}/>
+          <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe"/>
         </View>
 
         {/* Daily Trend Chart */}
@@ -373,11 +373,10 @@ function formatNum(n: number) {
 }
 
 // ===== SUB COMPONENTS =====
-function KpiCard({label,value,color,icon,sub,fullWidth}:{label:string;value:string;color:string;icon:string;sub?:string;fullWidth?:boolean}) {
+function KpiCard({label,value,color,sub,fullWidth}:{label:string;value:string;color:string;sub?:string;fullWidth?:boolean}) {
   return (
-    <View style={[s.kpiCard, fullWidth && {width:'100%'}]}>
-      <View style={[s.kpiIcon,{backgroundColor:color+'15'}]}><Text style={[s.kpiIconText,{color}]}>{icon}</Text></View>
-      <Text style={s.kpiLabel}>{label}</Text>
+    <View style={[s.kpiCard, fullWidth && {width:'100%'}, {borderLeftWidth:3, borderLeftColor:color}]}>
+      <Text style={[s.kpiLabel,{color,fontWeight:'700'}]}>{label.toUpperCase()}</Text>
       <Text style={[s.kpiValue,{color}]} numberOfLines={1}>{value}</Text>
       {sub ? <Text style={s.kpiSub}>{sub}</Text> : null}
     </View>
@@ -547,7 +546,7 @@ function CalendarPicker({visible, onClose, title, selectedDate, onSelect}:{visib
           <View style={s.calWeekRow}>
             {weekDays.map(w => <Text key={w} style={s.calWeekDay}>{w}</Text>)}
           </View>
-          <View style={s.calGrid}>
+          <View style={[s.calGrid,{minHeight:6*36}]}>
             {days.map((d, i) => d ? (
               <TouchableOpacity key={i} style={[s.calCell, isSelected(d) && s.calCellSelected]} onPress={() => handleSelect(d)}>
                 <Text style={[s.calCellText, isSelected(d) && s.calCellTextSelected]}>{d}</Text>
@@ -595,9 +594,7 @@ const s = StyleSheet.create({
   clearBtnText:{fontSize:12,color:'#DC2626',fontWeight:'600'},
   kpiGrid:{flexDirection:'row',flexWrap:'wrap',gap:8,marginHorizontal:20,marginTop:10},
   kpiCard:{width:'48%' as any,backgroundColor:Colors.cardBackground,borderRadius:12,padding:14,borderWidth:1,borderColor:Colors.border},
-  kpiIcon:{width:28,height:28,borderRadius:8,alignItems:'center',justifyContent:'center',marginBottom:6},
-  kpiIconText:{fontSize:14,fontWeight:'800'},
-  kpiLabel:{fontSize:10,fontWeight:'600',color:Colors.textSecondary,textTransform:'uppercase',letterSpacing:0.3},
+  kpiLabel:{fontSize:11,fontWeight:'600',color:Colors.textSecondary,textTransform:'uppercase',letterSpacing:0.3},
   kpiValue:{fontSize:14,fontWeight:'800',marginTop:2},
   kpiSub:{fontSize:8,color:'#888',marginTop:1},
   quickStats:{flexDirection:'row',marginHorizontal:20,marginTop:8,backgroundColor:Colors.cardBackground,borderRadius:10,paddingVertical:10,borderWidth:1,borderColor:Colors.border},
