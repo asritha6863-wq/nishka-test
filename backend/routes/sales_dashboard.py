@@ -800,6 +800,7 @@ async def get_dashboard_v2(
                     "invoices": {"$addToSet": "$invoice_no"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": "$profit"},
                 }},
                 {"$sort": {"sales_amount": -1}}
@@ -842,6 +843,7 @@ async def get_dashboard_v2(
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": "$profit"},
                 }}
             ]
@@ -879,13 +881,25 @@ async def get_dashboard_v2(
 
     # KPI Summary
     kpi = {
+        "total_sales": total_sales,
         "total_turnover": total_sales,
+        "turnover_net": round(overall.get("net_amount", 0), 2),
         "average_sale": avg_sale,
         "total_gold_weight": total_gold_weight,
         "gross_profit": total_profit,
+        "gold_making_profit": gold_making_profit,
+        "diamond_profit": diamond_profit,
+        "diamond_silver_value": round(sum(
+            a.get("net_amount", 0) for a in facets.get("by_article", [])
+            if a["_id"] == "DJW"
+        ), 2),
+        "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_bills": total_invoices,
         "total_weight": total_gross_wt,
         "branches_count": len(overall.get("branches", [])),
+        "total_salespeople": len(set(
+            s["_id"]["sp"] for s in facets.get("by_sp", [])
+        )),
     }
 
     # Hidden article types to exclude from display

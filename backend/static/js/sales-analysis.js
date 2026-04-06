@@ -322,10 +322,14 @@ function renderSummaryCards(s) {
   const cardStyle = 'background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center';
 
   div.innerHTML = `
-    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:10px" data-testid="sa-summary-cards">
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px" data-testid="sa-summary-cards">
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Total Sales</div>
         <div style="font-size:18px;font-weight:800;color:#4FC3F7;margin-top:4px">AED ${s.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+      </div>
+      <div style="${cardStyle}">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Turnover (Net)</div>
+        <div style="font-size:18px;font-weight:800;color:#2ecc71;margin-top:4px">AED ${s.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
       </div>
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gold Gross Wt</div>
@@ -337,19 +341,26 @@ function renderSummaryCards(s) {
         <div style="font-size:18px;font-weight:800;color:#90CAF9;margin-top:4px">AED ${(s.diamond_silver_value||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
         <div style="font-size:9px;color:#888;margin-top:2px">Net value (DJW)</div>
       </div>
-      <div style="${cardStyle}">
-        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Turnover (Net)</div>
-        <div style="font-size:18px;font-weight:800;color:#2ecc71;margin-top:4px">AED ${s.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
-      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px" data-testid="sa-summary-cards-row2">
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gross Profit</div>
         <div style="font-size:18px;font-weight:800;color:${s.total_profit>=0?'#2ecc71':'#e76f51'};margin-top:4px">AED ${s.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
         <div style="font-size:10px;color:#aaa;margin-top:2px">Gold: ${(s.gold_making_profit||0).toLocaleString(undefined,{minimumFractionDigits:2})} + Dia: ${(s.diamond_profit||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
       </div>
       <div style="${cardStyle}">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Avg Sale / Day</div>
+        <div style="font-size:18px;font-weight:800;color:#f4a261;margin-top:4px">AED ${(s.average_sale_per_day||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">${s.num_days||0} days</div>
+      </div>
+      <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Total Bills</div>
         <div style="font-size:18px;font-weight:800;color:#fff;margin-top:4px">${s.total_bills.toLocaleString()}</div>
         <div style="font-size:10px;color:#aaa;margin-top:2px">${s.total_salespeople} salespeople</div>
+      </div>
+      <div style="${cardStyle}">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Profit Margin</div>
+        <div style="font-size:18px;font-weight:800;color:#a29bfe;margin-top:4px">${profitMargin}%</div>
       </div>
     </div>`;
 }

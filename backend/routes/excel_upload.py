@@ -504,8 +504,19 @@ async def get_sales_data(
     diamond_profit_val = round(diamond_profit_data.get("profit", 0), 2)
     combined_profit = round(gold_making_profit + diamond_profit_val, 2)
 
+    # Average Sale per Day
+    from datetime import date as date_type
+    try:
+        d_from = date_type.fromisoformat(from_date)
+        d_to = date_type.fromisoformat(to_date)
+        num_days = max((d_to - d_from).days + 1, 1)
+    except Exception:
+        num_days = 1
+    total_sales_val = round(overall.get("sales_amount", 0), 2)
+    avg_sale_per_day = round(total_sales_val / num_days, 2) if total_sales_val > 0 else 0
+
     summary = {
-        "total_sales": round(overall.get("sales_amount", 0), 2),
+        "total_sales": total_sales_val,
         "total_gross_wt": round(overall.get("gross_wt", 0), 3),
         "gold_gross_wt": round(gold_wt_data.get("gross_wt", 0), 3),
         "diamond_silver_value": round(value_sales_data.get("net_amount", 0), 2),
@@ -517,7 +528,9 @@ async def get_sales_data(
         "total_bills": len(overall.get("invoices", [])),
         "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_salespeople": len(overall.get("salespeople", [])),
-        "total_branches": len(overall.get("branches", []))
+        "total_branches": len(overall.get("branches", [])),
+        "average_sale_per_day": avg_sale_per_day,
+        "num_days": num_days
     }
 
     # Build branch totals

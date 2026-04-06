@@ -11,8 +11,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 
 ## What's Been Implemented
 - Full RBAC system with role-based + per-user permission overrides
-- **Unified Permission Center** (4 tabs)
-- **Revamped Sales Dashboard V2** (Mobile + Admin Portal)
+- Unified Permission Center (4 tabs)
+- Revamped Sales Dashboard V2 (Mobile + Admin Portal) - ALIGNED
 - Admin Portal (static HTML/JS) with modular pages
 - Task Management, CRM, Attendance, Payroll, SOP, Helpdesk, Forms, Appraisals
 - Analytics Dashboard with PDF Export
@@ -20,12 +20,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Alert Scheduler for SLA breaches
 
 ## Recent Changes (Apr 2026)
-- **Fixed PTJW article detection** — Added PTJW + prefix-based detection (DMD→DJW, PR→PRJW, UD→UDJW, PT→PTJW)
-- **Fixed return handling** — Returns included in sums (negative values offset totals) instead of being filtered out
-- **Fixed Gold Excel parsing** — Added DD-MM-YYYY HH:MM:SS AM/PM date format support; synthetic invoice numbers for Excel files without Invoice No column; "UNASSIGNED" salesperson for rows without Sales Person
-- **Added "SLRT" to return detection pattern** (Sales Return invoices)
-- **Added "Fix Article Types" button** in Sales Analysis (`/api/excel-upload/reclassify-articles`)
-- **Added PTJW category styling** in salesperson breakdown table
+- Fixed PTJW article detection (Platinum Jewellery was classified as OTHER)
+- Fixed return handling — returns included in sums (negative values offset totals)
+- Fixed Gold Excel parsing — DD-MM-YYYY HH:MM:SS AM/PM date format, synthetic invoice IDs, UNASSIGNED salesperson
+- Added "SLRT" to return detection pattern
+- Added "Fix Article Types" button in Sales Analysis
+- **ALIGNED Admin Portal and Mobile Dashboard KPIs** — both now show identical 8 metrics:
+  1. Total Sales, 2. Turnover (Net), 3. Gold Gross Wt (GJW+GCGB), 4. Diamond/Silver Value (DJW net)
+  5. Gross Profit (Gold Making + Diamond), 6. Avg Sale/Day, 7. Total Bills, 8. Profit Margin
+- Added `turnover_net`, `diamond_silver_value`, `total_collected_making`, `gold_making_profit`, `diamond_profit`, `total_salespeople` to V2 mobile API
+- Added `average_sale_per_day` to admin portal API
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications (real integration)
@@ -38,5 +42,6 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Expo build required: Run `bash /app/build.sh` after modifying React Native files
 - Sales returns are INCLUDED in totals (negative values net out) — NOT filtered out
 - Article type detection supports: GJW, GCGB, DJW, PRJW, UDJW, PTJW + prefix patterns
-- Gold Excel has header on row 5 (not row 1), no Invoice No column, dates in DD-MM-YYYY HH:MM:SS AM/PM format
+- Gold Excel may have header on row 5 (not row 1), may lack Invoice No column
 - Rows without Sales Person are assigned "UNASSIGNED" (not skipped)
+- Admin Portal uses `/api/excel-upload/sales-data`, Mobile uses `/api/sales-dashboard/v2/dashboard` — both return identical metrics
