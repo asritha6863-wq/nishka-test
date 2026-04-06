@@ -1,8 +1,8 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 import uuid
 import logging
@@ -12,6 +12,59 @@ from helpers.serialize import serialize_doc
 from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, verify_permission, get_user_permissions
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
+logger = logging.getLogger(__name__)
+
+
+# ============ Permission Audit Log Helper ============
+async def log_permission_change(action_type: str, target_type: str, target_id: str, 
+                                 changed_by: str, details: dict, before: dict = None, after: dict = None):
+    """Log a permission change to the audit log collection."""
+    entry = {
+        "action_type": action_type,
+        "target_type": target_type,
+        "target_id": target_id,
+        "changed_by": changed_by,
+        "details": details,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if before is not None:
+        entry["before"] = before
+    if after is not None:
+        entry["after"] = after
+    
+    # Lookup changed_by name
+    if changed_by and changed_by != "system":
+        user = await db.users.find_one({"employee_id": changed_by}, {"_id": 0, "name": 1})
+        if user:
+            entry["changed_by_name"] = user.get("name", changed_by)
+    
+    await db.permission_audit_log.insert_one(entry)
+
+
+@router.get("/permission-audit-log")
+async def get_permission_audit_log(
+    limit: int = Query(50, ge=1, le=200),
+    skip: int = Query(0, ge=0),
+    target_type: Optional[str] = None,
+    target_id: Optional[str] = None,
+    changed_by: Optional[str] = None,
+    action_type: Optional[str] = None,
+):
+    """Get permission audit log with optional filters."""
+    query = {}
+    if target_type:
+        query["target_type"] = target_type
+    if target_id:
+        query["target_id"] = target_id
+    if changed_by:
+        query["changed_by"] = changed_by
+    if action_type:
+        query["action_type"] = action_type
+    
+    total = await db.permission_audit_log.count_documents(query)
+    entries = await db.permission_audit_log.find(query, {"_id": 0}).sort("timestamp", -1).skip(skip).limit(limit).to_list(limit)
+    
+    return {"total": total, "entries": entries}
 
 
 class ModulePermissionUpdate(BaseModel):
@@ -64,12 +117,16 @@ async def update_employee_permissions(employee_id: str, update: EmployeeModuleOv
         }},
         upsert=True
     )
+    await log_permission_change("module_override_set", "employee", employee_id, updated_by,
+        {"modules_changed": update.modules}, after=update.modules)
     return {"message": f"Permissions overridden for {employee_id}", "employee_id": employee_id, "modules": update.modules}
 
 @router.delete("/employee-permissions/{employee_id}")
 async def delete_employee_permissions(employee_id: str):
     """Remove employee-specific overrides, revert to role defaults"""
     await db.employee_module_overrides.delete_one({"employee_id": employee_id})
+    await log_permission_change("module_override_reset", "employee", employee_id, "system",
+        {"action": "Reverted to role defaults"})
     return {"message": f"Overrides removed for {employee_id}, reverted to role defaults"}
 
 class UserRbacOverride(BaseModel):
@@ -172,6 +229,8 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         "target_employee": employee_id,
         "timestamp": datetime.utcnow().isoformat()
     })
+    await log_permission_change("rbac_override_set", "employee", employee_id, updated_by,
+        {"action": "Set per-user RBAC overrides"}, after=update.permissions)
     
     return {"message": f"RBAC overrides saved for {employee_id}", "employee_id": employee_id}
 
@@ -179,6 +238,8 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
 async def delete_user_rbac(employee_id: str):
     """Remove per-user RBAC overrides, revert to role defaults"""
     await db.user_rbac_overrides.delete_one({"employee_id": employee_id})
+    await log_permission_change("rbac_override_reset", "employee", employee_id, "system",
+        {"action": "Reverted RBAC to role defaults"})
     return {"message": f"RBAC overrides removed for {employee_id}, reverted to role defaults"}
 
 @router.get("/user-rbac-list")
@@ -625,11 +686,15 @@ async def save_all_permissions(data: PermissionsUpdate):
     return {"message": f"Permissions saved for {saved_count} roles", "saved_count": saved_count}
 
 @router.put("/permissions/{role}")
-async def update_role_permissions(role: str, permissions: Dict[str, List[str]]):
+async def update_role_permissions(role: str, permissions: Dict[str, List[str]], changed_by: str = "system"):
     """Update RBAC permissions for a specific role"""
     # SuperAdmin permissions cannot be modified (they always have full access)
     if role == "superadmin":
         raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be modified")
+    
+    # Capture before state for audit
+    before_doc = await db.rbac_permissions.find_one({"role": role}, {"_id": 0, "permissions": 1})
+    before_perms = before_doc.get("permissions", {}) if before_doc else {}
     
     await db.rbac_permissions.update_one(
         {"role": role},
@@ -665,10 +730,26 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]]):
             upsert=True
         )
     
+    # Compute what changed for audit
+    changed_modules = {}
+    all_mods = set(list(before_perms.keys()) + list(permissions.keys()))
+    for mod in all_mods:
+        old_acts = set(before_perms.get(mod, []) if isinstance(before_perms.get(mod), list) else [])
+        new_acts = set(permissions.get(mod, []) if isinstance(permissions.get(mod), list) else [])
+        if old_acts != new_acts:
+            added = list(new_acts - old_acts)
+            removed = list(old_acts - new_acts)
+            if added or removed:
+                changed_modules[mod] = {"added": added, "removed": removed}
+    
+    if changed_modules:
+        await log_permission_change("role_rbac_update", "role", role, changed_by,
+            {"modules_changed": changed_modules}, before=before_perms, after=permissions)
+    
     return {"message": f"Permissions updated for role: {role}", "role": role, "permissions": permissions}
 
 @router.post("/permissions/reset/{role}")
-async def reset_role_permissions(role: str):
+async def reset_role_permissions(role: str, reset_by: str = "system"):
     """Reset a role's RBAC permissions to defaults"""
     if role == "superadmin":
         raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be reset")
@@ -677,6 +758,8 @@ async def reset_role_permissions(role: str):
     await db.rbac_permissions.delete_one({"role": role})
     
     default_perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    await log_permission_change("role_rbac_reset", "role", role, reset_by,
+        {"action": f"Reset {role} RBAC to defaults"}, after=default_perms)
     
     return {
         "message": f"Permissions reset to defaults for role: {role}",

@@ -69,12 +69,15 @@ function _renderPermCenter(c) {
   html += '<div data-testid="perm-center-tabs" style="display:flex;gap:2px;margin-bottom:16px;background:#F3F4F6;border-radius:10px;padding:3px;width:fit-content">';
   html += _upcTab('matrix', 'Role Permissions', 'fa-th');
   html += _upcTab('employee', 'Employee Overrides', 'fa-user-edit');
+  html += _upcTab('audit', 'Audit Log', 'fa-history');
   html += '</div>';
 
   if (_upcActiveTab === 'matrix') {
     html += _renderRoleMatrix();
-  } else {
+  } else if (_upcActiveTab === 'employee') {
     html += _renderEmployeeOverrides();
+  } else if (_upcActiveTab === 'audit') {
+    html += _renderAuditLogTab();
   }
 
   c.innerHTML = html;
@@ -234,7 +237,7 @@ async function _upcToggleAll(role, modKey, rbacKey) {
     const permData = await permRes.json();
     const perms = permData.permissions || {};
     perms[rbacKey] = allOn ? [] : [...mod.actions];
-    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+    await fetch(API+'/permissions/'+role+'?changed_by='+(currentUser?.employee_id||'system'), {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
 
     // Sync module visibility
     const modRes = await fetch(API+'/module-permissions/'+role);
@@ -263,7 +266,7 @@ async function _upcToggleSub(role, modKey, rbacKey, action) {
     } else {
       perms[rbacKey] = [...current, action];
     }
-    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+    await fetch(API+'/permissions/'+role+'?changed_by='+(currentUser?.employee_id||'system'), {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
 
     // Sync module visibility
     if (perms[rbacKey].length > 0) {
@@ -295,7 +298,7 @@ async function _upcGrantAll(role) {
   try {
     const perms = {};
     UPC_MODULES.forEach(mod => { perms[mod.rbac] = [...mod.actions]; });
-    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+    await fetch(API+'/permissions/'+role+'?changed_by='+(currentUser?.employee_id||'system'), {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
     const modRes = await fetch(API+'/module-permissions/'+role);
     const modData = await modRes.json();
     const modules = modData.modules || {};
@@ -313,7 +316,7 @@ async function _upcViewOnly(role) {
   try {
     const perms = {};
     UPC_MODULES.forEach(mod => { perms[mod.rbac] = ['view']; });
-    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+    await fetch(API+'/permissions/'+role+'?changed_by='+(currentUser?.employee_id||'system'), {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
     const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
     _upcModMap = await mr.json();
     _upcRbacMap = await rr.json();
@@ -324,7 +327,7 @@ async function _upcViewOnly(role) {
 async function _upcResetRole(role) {
   if (!confirm('Reset ' + role.toUpperCase() + ' to default permissions? This cannot be undone.')) return;
   try {
-    await fetch(API+'/permissions/reset/'+role, {method:'POST'});
+    await fetch(API+'/permissions/reset/'+role+'?reset_by='+(currentUser?.employee_id||'system'), {method:'POST'});
     const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
     _upcModMap = await mr.json();
     _upcRbacMap = await rr.json();
@@ -522,4 +525,195 @@ function _upcEmpViewOnly() {
     window._upcEmpPermState[mod] = ['view'];
     allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
   });
+}
+
+
+// ==================== AUDIT LOG TAB ====================
+let _auditData = null;
+let _auditFilters = {target_type:'',target_id:'',action_type:''};
+let _auditPage = 0;
+const AUDIT_PAGE_SIZE = 30;
+
+function _renderAuditLogTab() {
+  let html = '<div class="card" data-testid="audit-log-card" style="padding:20px">';
+  
+  // Header
+  html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">';
+  html += '<div>';
+  html += '<h3 style="margin:0;color:#1E293B;font-size:16px;font-weight:700">Permission Change History</h3>';
+  html += '<p style="color:#6B7280;font-size:12px;margin:2px 0 0">Track who changed what permission and when</p>';
+  html += '</div>';
+  html += '<button data-testid="refresh-audit" onclick="_upcLoadAudit()" style="padding:6px 14px;border:1px solid #D1D5DB;border-radius:6px;background:#fff;color:#374151;font-size:12px;cursor:pointer;font-weight:500"><i class="fas fa-sync-alt" style="margin-right:4px"></i>Refresh</button>';
+  html += '</div>';
+
+  // Filters
+  html += '<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">';
+  html += '<select data-testid="audit-filter-type" onchange="_auditFilters.target_type=this.value;_auditPage=0;_upcLoadAudit()" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;background:#fff;min-width:130px">';
+  html += '<option value="">All Targets</option><option value="role"'+ (_auditFilters.target_type==='role'?' selected':'') +'>Role Changes</option><option value="employee"'+(_auditFilters.target_type==='employee'?' selected':'')+'>Employee Overrides</option>';
+  html += '</select>';
+  html += '<select data-testid="audit-filter-action" onchange="_auditFilters.action_type=this.value;_auditPage=0;_upcLoadAudit()" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;background:#fff;min-width:140px">';
+  html += '<option value="">All Actions</option>';
+  html += '<option value="role_rbac_update"'+(_auditFilters.action_type==='role_rbac_update'?' selected':'')+'>Role Permission Update</option>';
+  html += '<option value="role_rbac_reset"'+(_auditFilters.action_type==='role_rbac_reset'?' selected':'')+'>Role Reset</option>';
+  html += '<option value="rbac_override_set"'+(_auditFilters.action_type==='rbac_override_set'?' selected':'')+'>Employee Override Set</option>';
+  html += '<option value="rbac_override_reset"'+(_auditFilters.action_type==='rbac_override_reset'?' selected':'')+'>Employee Override Reset</option>';
+  html += '<option value="module_override_set"'+(_auditFilters.action_type==='module_override_set'?' selected':'')+'>Module Override</option>';
+  html += '</select>';
+  html += '<input type="text" data-testid="audit-filter-target" placeholder="Filter by role/employee ID..." value="'+(_auditFilters.target_id||'')+'" onchange="_auditFilters.target_id=this.value;_auditPage=0;_upcLoadAudit()" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;width:200px">';
+  html += '</div>';
+
+  // Timeline
+  html += '<div id="audit-timeline" data-testid="audit-timeline">';
+  if (!_auditData) {
+    html += '<div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div><p style="margin-top:8px;font-size:12px">Loading audit log...</p></div>';
+  } else if (_auditData.entries.length === 0) {
+    html += '<div style="text-align:center;padding:40px;color:#9CA3AF"><i class="fas fa-clipboard-check" style="font-size:32px;display:block;margin-bottom:8px"></i><p style="font-size:13px">No permission changes recorded yet</p><p style="font-size:11px">Changes will appear here when permissions are modified</p></div>';
+  } else {
+    html += _renderAuditEntries(_auditData.entries);
+    // Pagination
+    const totalPages = Math.ceil(_auditData.total / AUDIT_PAGE_SIZE);
+    if (totalPages > 1) {
+      html += '<div style="display:flex;justify-content:center;gap:4px;margin-top:14px">';
+      for (let p = 0; p < totalPages && p < 10; p++) {
+        const active = p === _auditPage;
+        html += '<button data-testid="audit-page-'+p+'" onclick="_auditPage='+p+';_upcLoadAudit()" style="padding:4px 10px;border:1px solid '+(active?'#C04365':'#D1D5DB')+';border-radius:4px;background:'+(active?'#C04365':'#fff')+';color:'+(active?'#fff':'#374151')+';font-size:11px;cursor:pointer;font-weight:'+(active?'600':'400')+'">'+(p+1)+'</button>';
+      }
+      if (totalPages > 10) html += '<span style="padding:4px;color:#9CA3AF;font-size:11px">...</span>';
+      html += '</div>';
+    }
+  }
+  html += '</div>';
+
+  html += '</div>';
+  
+  // Auto-load on first render
+  if (!_auditData) setTimeout(_upcLoadAudit, 100);
+  
+  return html;
+}
+
+function _renderAuditEntries(entries) {
+  const actionLabels = {
+    role_rbac_update: 'Updated Role Permissions',
+    role_rbac_reset: 'Reset Role to Defaults',
+    rbac_override_set: 'Set Employee Override',
+    rbac_override_reset: 'Reset Employee Override',
+    module_override_set: 'Set Module Override',
+    module_override_reset: 'Reset Module Override',
+  };
+  const actionColors = {
+    role_rbac_update: '#2563EB',
+    role_rbac_reset: '#DC2626',
+    rbac_override_set: '#7C3AED',
+    rbac_override_reset: '#DC2626',
+    module_override_set: '#059669',
+    module_override_reset: '#DC2626',
+  };
+  const actionIcons = {
+    role_rbac_update: 'fa-edit',
+    role_rbac_reset: 'fa-undo',
+    rbac_override_set: 'fa-user-shield',
+    rbac_override_reset: 'fa-user-times',
+    module_override_set: 'fa-toggle-on',
+    module_override_reset: 'fa-toggle-off',
+  };
+
+  let html = '<div style="position:relative;padding-left:24px">';
+  // Timeline line
+  html += '<div style="position:absolute;left:9px;top:0;bottom:0;width:2px;background:#E5E7EB"></div>';
+
+  entries.forEach((entry, i) => {
+    const color = actionColors[entry.action_type] || '#6B7280';
+    const icon = actionIcons[entry.action_type] || 'fa-circle';
+    const label = actionLabels[entry.action_type] || entry.action_type;
+    const ts = entry.timestamp ? _formatAuditDate(entry.timestamp) : 'Unknown';
+    const changedBy = entry.changed_by_name ? entry.changed_by_name + ' (' + entry.changed_by + ')' : entry.changed_by || 'system';
+
+    html += '<div data-testid="audit-entry-'+i+'" style="position:relative;margin-bottom:16px;padding:12px 14px;background:#FAFBFC;border:1px solid #F0F0F0;border-radius:8px;border-left:3px solid '+color+';transition:box-shadow 0.2s" onmouseenter="this.style.boxShadow=\'0 2px 8px rgba(0,0,0,0.06)\'" onmouseleave="this.style.boxShadow=\'none\'">';
+    
+    // Timeline dot
+    html += '<div style="position:absolute;left:-21px;top:14px;width:12px;height:12px;border-radius:50%;background:'+color+';border:2px solid #fff;box-shadow:0 0 0 2px '+color+'33"></div>';
+    
+    // Header line
+    html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:4px">';
+    html += '<div style="display:flex;align-items:center;gap:6px">';
+    html += '<i class="fas '+icon+'" style="color:'+color+';font-size:12px"></i>';
+    html += '<span style="font-weight:600;color:#1E293B;font-size:13px">'+label+'</span>';
+    html += '<span style="font-size:10px;padding:1px 8px;border-radius:4px;background:'+color+'12;color:'+color+';font-weight:600;text-transform:uppercase">'+entry.target_type+'</span>';
+    html += '</div>';
+    html += '<span style="font-size:11px;color:#9CA3AF;white-space:nowrap">'+ts+'</span>';
+    html += '</div>';
+
+    // Details
+    html += '<div style="margin-top:6px;font-size:12px;color:#4B5563">';
+    html += '<span style="color:#6B7280">Target:</span> <span style="font-weight:600;color:#C04365">'+entry.target_id+'</span>';
+    html += ' &middot; <span style="color:#6B7280">By:</span> <span style="font-weight:500">'+changedBy+'</span>';
+    html += '</div>';
+
+    // Changes detail (expandable)
+    if (entry.details?.modules_changed && Object.keys(entry.details.modules_changed).length > 0) {
+      const changes = entry.details.modules_changed;
+      html += '<div style="margin-top:8px;padding:8px;background:#fff;border:1px solid #E5E7EB;border-radius:6px;font-size:11px">';
+      html += '<div style="font-weight:600;color:#374151;margin-bottom:4px">Changes:</div>';
+      Object.entries(changes).forEach(([mod, diff]) => {
+        html += '<div style="display:flex;gap:6px;padding:2px 0;border-bottom:1px solid #F3F4F6">';
+        html += '<span style="min-width:140px;color:#6B7280;font-weight:500">'+mod+'</span>';
+        if (diff.added && diff.added.length) html += '<span style="color:#22c55e;font-weight:600">+'+diff.added.join(', ')+'</span>';
+        if (diff.removed && diff.removed.length) html += '<span style="color:#EF4444;font-weight:600;margin-left:4px">-'+diff.removed.join(', ')+'</span>';
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+
+    html += '</div>';
+  });
+
+  html += '</div>';
+  return html;
+}
+
+function _formatAuditDate(isoStr) {
+  try {
+    const d = new Date(isoStr);
+    const day = String(d.getDate()).padStart(2, '0');
+    const mon = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    const hr = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return day + '/' + mon + '/' + year + ' ' + hr + ':' + min;
+  } catch { return isoStr; }
+}
+
+async function _upcLoadAudit() {
+  try {
+    let url = API + '/permission-audit-log?limit=' + AUDIT_PAGE_SIZE + '&skip=' + (_auditPage * AUDIT_PAGE_SIZE);
+    if (_auditFilters.target_type) url += '&target_type=' + _auditFilters.target_type;
+    if (_auditFilters.target_id) url += '&target_id=' + encodeURIComponent(_auditFilters.target_id);
+    if (_auditFilters.action_type) url += '&action_type=' + _auditFilters.action_type;
+    
+    const res = await fetch(url);
+    _auditData = await res.json();
+    
+    const container = document.getElementById('audit-timeline');
+    if (container) {
+      if (_auditData.entries.length === 0) {
+        container.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF"><i class="fas fa-clipboard-check" style="font-size:32px;display:block;margin-bottom:8px"></i><p style="font-size:13px">No permission changes recorded yet</p><p style="font-size:11px">Changes will appear here when permissions are modified</p></div>';
+      } else {
+        let html = _renderAuditEntries(_auditData.entries);
+        const totalPages = Math.ceil(_auditData.total / AUDIT_PAGE_SIZE);
+        if (totalPages > 1) {
+          html += '<div style="display:flex;justify-content:center;gap:4px;margin-top:14px">';
+          for (let p = 0; p < totalPages && p < 10; p++) {
+            const active = p === _auditPage;
+            html += '<button onclick="_auditPage='+p+';_upcLoadAudit()" style="padding:4px 10px;border:1px solid '+(active?'#C04365':'#D1D5DB')+';border-radius:4px;background:'+(active?'#C04365':'#fff')+';color:'+(active?'#fff':'#374151')+';font-size:11px;cursor:pointer;font-weight:'+(active?'600':'400')+'">'+(p+1)+'</button>';
+          }
+          html += '</div>';
+        }
+        container.innerHTML = html;
+      }
+    }
+  } catch(e) {
+    const container = document.getElementById('audit-timeline');
+    if (container) container.innerHTML = '<p style="color:#EF4444;padding:16px">Error loading audit log: '+e.message+'</p>';
+  }
 }
