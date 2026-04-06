@@ -505,6 +505,89 @@ async def create_task_from_template(template_id: str, assigned_to: str = Query(.
     doc.pop("_id", None)
     return doc
 
+
+class BulkAssign(BaseModel):
+    employee_ids: List[str]
+    assigned_by: str
+    title: Optional[str] = None
+    description: Optional[str] = None
+    due_date: Optional[str] = None
+    priority: str = "medium"
+    category: str = "general"
+    template_id: Optional[str] = None
+    subtasks: Optional[List[SubtaskModel]] = None
+    tags: Optional[List[str]] = None
+
+@router.post("/bulk-assign")
+async def bulk_assign_tasks(payload: BulkAssign):
+    """Create individual task copies for multiple employees at once."""
+    if not payload.employee_ids:
+        raise HTTPException(status_code=400, detail="No employees selected")
+
+    # Resolve template if provided
+    tpl = None
+    if payload.template_id:
+        tpl = await db.task_templates.find_one({"template_id": payload.template_id}, {"_id": 0})
+        if not tpl:
+            raise HTTPException(status_code=404, detail="Template not found")
+
+    title = tpl["name"] if tpl else payload.title
+    if not title:
+        raise HTTPException(status_code=400, detail="Title is required when not using a template")
+
+    description = tpl.get("description") if tpl else payload.description
+    priority = tpl.get("priority", "medium") if tpl else payload.priority
+    category = tpl.get("category", "general") if tpl else payload.category
+    raw_subtasks = tpl.get("subtasks", []) if tpl else [{"title": s.title} for s in (payload.subtasks or [])]
+    tags = tpl.get("tags", []) if tpl else (payload.tags or [])
+    is_recurring = tpl.get("is_recurring", False) if tpl else False
+    recurrence_pattern = tpl.get("recurrence_pattern") if tpl else None
+
+    now = _now()
+    assigner = await db.users.find_one({"employee_id": payload.assigned_by}, {"_id": 0, "name": 1})
+    assigner_name = assigner["name"] if assigner else payload.assigned_by
+
+    created = []
+    for emp_id in payload.employee_ids:
+        task_id = f"TASK-{uuid.uuid4().hex[:8].upper()}"
+        subtasks = [{"idx": i, "title": st.get("title", st) if isinstance(st, dict) else st, "completed": False, "completed_at": None, "completed_by": None} for i, st in enumerate(raw_subtasks)]
+        doc = {
+            "task_id": task_id,
+            "title": title,
+            "description": description,
+            "assigned_to": emp_id,
+            "assigned_by": payload.assigned_by,
+            "due_date": payload.due_date,
+            "priority": priority,
+            "category": category,
+            "status": "created",
+            "is_recurring": is_recurring,
+            "recurrence_pattern": recurrence_pattern,
+            "subtasks": subtasks,
+            "dependencies": [],
+            "tags": tags,
+            "comments": [],
+            "activity_log": [_log_entry("created", payload.assigned_by, f"Bulk assigned to {emp_id} ({len(payload.employee_ids)} employees)")],
+            "bulk_assign_group": now,
+            "template_id": payload.template_id,
+            "created_at": now,
+            "updated_at": now,
+            "accepted_at": None,
+            "submitted_at": None,
+            "completed_at": None,
+        }
+        await db.tasks.insert_one(doc)
+        doc.pop("_id", None)
+        created.append(task_id)
+
+        try:
+            await create_notification(db, emp_id, f"New task: {title}", f"Assigned by {assigner_name}. Priority: {priority.upper()}", "task")
+        except Exception:
+            pass
+
+    return {"message": f"Bulk assigned {len(created)} tasks", "task_ids": created, "employee_count": len(payload.employee_ids)}
+
+
 @router.get("/{task_id}")
 async def get_task(task_id: str):
     task = await db.tasks.find_one({"task_id": task_id}, {"_id": 0})

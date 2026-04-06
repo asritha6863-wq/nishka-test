@@ -49,6 +49,7 @@ function tmRenderPage(c) {
     html += '<button class="btn btn-outline" data-testid="tm-from-template-btn" onclick="tmShowFromTemplateModal()" style="padding:8px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6">From Template</button>';
   }
   html += '<button class="btn btn-primary" data-testid="tm-create-btn" onclick="tmShowCreateModal()" style="padding:8px 18px;font-size:13px">+ New Task</button>';
+  html += '<button class="btn btn-outline" data-testid="tm-bulk-assign-btn" onclick="tmShowBulkAssignModal()" style="padding:8px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Assign tasks to multiple employees at once">Bulk Assign</button>';
   html += '<button class="btn btn-outline" data-testid="tm-export-csv" onclick="tmExportCSV()" style="padding:8px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export filtered tasks as CSV">Export CSV</button>';
   html += '</div>';
 
@@ -915,4 +916,194 @@ function tmExportCSV() {
   a.download = 'tasks_export_'+new Date().toISOString().slice(0,10)+'.csv';
   a.click();
   URL.revokeObjectURL(url);
+}
+
+// ==================== BULK ASSIGN ====================
+let _baSel = new Set(); // selected employee IDs
+
+function tmShowBulkAssignModal() {
+  _baSel = new Set();
+  const branches = [...new Set(_tmUsers.map(u => u.branch_name || u.branch_id).filter(Boolean))];
+  const departments = [...new Set(_tmUsers.map(u => u.department).filter(Boolean))];
+
+  let h = '<div id="ba-overlay" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">';
+  h += '<div style="background:#fff;border-radius:14px;width:680px;max-height:85vh;display:flex;flex-direction:column;overflow:hidden" onclick="event.stopPropagation()">';
+
+  // Header
+  h += '<div style="padding:18px 22px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center">';
+  h += '<h3 style="margin:0;font-size:17px;font-weight:700;color:#1F2937">Bulk Task Assignment</h3>';
+  h += '<button onclick="document.getElementById(\'ba-overlay\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer;color:#6B7280">&times;</button>';
+  h += '</div>';
+
+  h += '<div style="padding:20px 22px;overflow-y:auto;flex:1">';
+
+  // Template selector
+  h += '<div style="margin-bottom:16px"><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Template (optional)</label>';
+  h += '<select id="ba-template" data-testid="ba-template" onchange="baTemplateChanged()" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  h += '<option value="">— No template (manual entry) —</option>';
+  _tmTemplates.forEach(t => h += '<option value="'+t.template_id+'">'+t.name+'</option>');
+  h += '</select></div>';
+
+  // Task details
+  h += '<div id="ba-manual-fields">';
+  h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">';
+  h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Title *</label><input id="ba-title" data-testid="ba-title" placeholder="Task title" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Due Date</label><input id="ba-due" data-testid="ba-due" type="date" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  h += '</div>';
+  h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">';
+  h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Priority</label><select id="ba-priority" data-testid="ba-priority" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="critical">Critical</option></select></div>';
+  h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Category</label><select id="ba-category" data-testid="ba-category" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  TM_CATEGORIES.forEach(c => h += '<option value="'+c+'">'+c.charAt(0).toUpperCase()+c.slice(1)+'</option>');
+  h += '</select></div></div>';
+  h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Description</label><textarea id="ba-desc" data-testid="ba-desc" rows="2" placeholder="Optional description" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px;resize:vertical;box-sizing:border-box"></textarea></div>';
+  h += '</div>';
+
+  // Employee selection
+  h += '<div style="border-top:1px solid #e5e7eb;padding-top:16px">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">';
+  h += '<label style="font-size:13px;font-weight:700;color:#1F2937">Select Employees *</label>';
+  h += '<span id="ba-count" data-testid="ba-count" style="font-size:12px;color:#6B7280;font-weight:600">0 selected</span>';
+  h += '</div>';
+
+  // Filters
+  h += '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">';
+  h += '<input id="ba-search" data-testid="ba-search" placeholder="Search by name or ID" oninput="baFilterEmployees()" style="flex:1;min-width:160px;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:12px">';
+  h += '<select id="ba-f-branch" onchange="baFilterEmployees()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:12px"><option value="">All Branches</option>';
+  branches.forEach(b => h += '<option value="'+b+'">'+b+'</option>');
+  h += '</select>';
+  h += '<select id="ba-f-dept" onchange="baFilterEmployees()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:12px"><option value="">All Departments</option>';
+  departments.forEach(d => h += '<option value="'+d+'">'+d+'</option>');
+  h += '</select>';
+  h += '<button onclick="baSelectAll()" data-testid="ba-select-all" style="padding:7px 12px;border:1px solid #8B5CF6;border-radius:6px;font-size:12px;background:#fff;color:#8B5CF6;cursor:pointer;font-weight:600">Select All</button>';
+  h += '<button onclick="baClearAll()" data-testid="ba-clear-all" style="padding:7px 12px;border:1px solid #EF4444;border-radius:6px;font-size:12px;background:#fff;color:#EF4444;cursor:pointer;font-weight:600">Clear</button>';
+  h += '</div>';
+
+  // Employee list
+  h += '<div id="ba-emp-list" data-testid="ba-emp-list" style="max-height:200px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px">';
+  h += baRenderEmployeeRows(_tmUsers);
+  h += '</div>';
+  h += '</div>';
+
+  h += '</div>';
+
+  // Footer
+  h += '<div style="padding:14px 22px;border-top:1px solid #e5e7eb;display:flex;justify-content:flex-end;gap:10px">';
+  h += '<button onclick="document.getElementById(\'ba-overlay\').remove()" style="padding:9px 18px;border:1px solid #ddd;border-radius:8px;font-size:13px;background:#fff;cursor:pointer">Cancel</button>';
+  h += '<button id="ba-submit-btn" data-testid="ba-submit" onclick="baSubmit()" style="padding:9px 22px;border:none;border-radius:8px;font-size:13px;background:#8B5CF6;color:#fff;cursor:pointer;font-weight:600">Assign to 0 Employees</button>';
+  h += '</div>';
+
+  h += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
+}
+
+function baRenderEmployeeRows(list) {
+  if (!list.length) return '<div style="padding:14px;text-align:center;color:#9CA3AF;font-size:13px">No employees found</div>';
+  let h = '';
+  list.forEach(u => {
+    const checked = _baSel.has(u.employee_id) ? 'checked' : '';
+    const dept = u.department || '';
+    const branch = u.branch_name || u.branch_id || '';
+    h += '<label style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #f3f4f6;cursor:pointer;font-size:13px" data-emp="'+u.employee_id+'">';
+    h += '<input type="checkbox" '+checked+' onchange="baToggle(\''+u.employee_id+'\',this.checked)" style="accent-color:#8B5CF6">';
+    h += '<span style="font-weight:600;min-width:55px;color:#374151">'+u.employee_id+'</span>';
+    h += '<span style="flex:1;color:#1F2937">'+u.name+'</span>';
+    h += '<span style="color:#6B7280;font-size:11px">'+[dept,branch].filter(Boolean).join(' · ')+'</span>';
+    h += '</label>';
+  });
+  return h;
+}
+
+function baToggle(empId, checked) {
+  if (checked) _baSel.add(empId); else _baSel.delete(empId);
+  baUpdateCount();
+}
+
+function baUpdateCount() {
+  const ct = _baSel.size;
+  const el = document.getElementById('ba-count');
+  if (el) el.textContent = ct + ' selected';
+  const btn = document.getElementById('ba-submit-btn');
+  if (btn) btn.textContent = 'Assign to ' + ct + ' Employee' + (ct!==1?'s':'');
+}
+
+function baFilterEmployees() {
+  const search = (document.getElementById('ba-search')?.value || '').toLowerCase();
+  const branch = document.getElementById('ba-f-branch')?.value || '';
+  const dept = document.getElementById('ba-f-dept')?.value || '';
+  const filtered = _tmUsers.filter(u => {
+    if (search && !u.name.toLowerCase().includes(search) && !u.employee_id.toLowerCase().includes(search)) return false;
+    if (branch && (u.branch_name || u.branch_id) !== branch) return false;
+    if (dept && u.department !== dept) return false;
+    return true;
+  });
+  const el = document.getElementById('ba-emp-list');
+  if (el) el.innerHTML = baRenderEmployeeRows(filtered);
+}
+
+function baSelectAll() {
+  const search = (document.getElementById('ba-search')?.value || '').toLowerCase();
+  const branch = document.getElementById('ba-f-branch')?.value || '';
+  const dept = document.getElementById('ba-f-dept')?.value || '';
+  _tmUsers.forEach(u => {
+    if (search && !u.name.toLowerCase().includes(search) && !u.employee_id.toLowerCase().includes(search)) return;
+    if (branch && (u.branch_name || u.branch_id) !== branch) return;
+    if (dept && u.department !== dept) return;
+    _baSel.add(u.employee_id);
+  });
+  baFilterEmployees();
+  baUpdateCount();
+}
+
+function baClearAll() {
+  _baSel.clear();
+  baFilterEmployees();
+  baUpdateCount();
+}
+
+function baTemplateChanged() {
+  const tplId = document.getElementById('ba-template')?.value;
+  const manualFields = document.getElementById('ba-manual-fields');
+  if (tplId && manualFields) {
+    const tpl = _tmTemplates.find(t => t.template_id === tplId);
+    if (tpl) {
+      const titleEl = document.getElementById('ba-title');
+      const descEl = document.getElementById('ba-desc');
+      if (titleEl) titleEl.value = tpl.name;
+      if (descEl) descEl.value = tpl.description || '';
+    }
+  }
+}
+
+async function baSubmit() {
+  if (_baSel.size === 0) return alert('Please select at least one employee');
+  const tplId = document.getElementById('ba-template')?.value;
+  const title = document.getElementById('ba-title')?.value?.trim();
+  if (!tplId && !title) return alert('Please enter a title or select a template');
+
+  const btn = document.getElementById('ba-submit-btn');
+  const origText = btn?.textContent;
+  if (btn) { btn.textContent = 'Assigning...'; btn.disabled = true; }
+
+  try {
+    const body = {
+      employee_ids: [..._baSel],
+      assigned_by: currentUser.employee_id,
+      title: title || undefined,
+      description: document.getElementById('ba-desc')?.value || undefined,
+      due_date: document.getElementById('ba-due')?.value || undefined,
+      priority: document.getElementById('ba-priority')?.value || 'medium',
+      category: document.getElementById('ba-category')?.value || 'general',
+      template_id: tplId || undefined,
+    };
+
+    const res = await fetch(API+'/tasks/bulk-assign', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Failed'); }
+    const data = await res.json();
+    alert('Successfully assigned ' + data.employee_count + ' tasks!');
+    document.getElementById('ba-overlay')?.remove();
+    await renderTaskManagement(document.getElementById('content'));
+  } catch(e) {
+    alert('Error: '+e.message);
+    if (btn) { btn.textContent = origText; btn.disabled = false; }
+  }
 }
