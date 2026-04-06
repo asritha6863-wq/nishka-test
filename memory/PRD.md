@@ -1,47 +1,44 @@
 # Nishka One - Performance Management System
 
 ## Original Problem Statement
-Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module, CRM module, and an automated Notification Center (Email/WhatsApp/SMS) with customizable templates and event triggers.
+Multi-level employee performance management system named "Nishka One" for Nishka Jewellery (UAE).
 
 ## Architecture
 - **Backend**: FastAPI (Python) serving REST APIs + Static HTML/JS admin portal
 - **Frontend**: React Native Expo (Mobile + Web)
 - **Database**: MongoDB
-- **Auth**: JWT-based with role-based access control (RBAC)
+- **Auth**: JWT-based with RBAC
 
-## What's Been Implemented
-- Full RBAC system with role-based + per-user permission overrides
-- Unified Permission Center (4 tabs)
-- Revamped Sales Dashboard V2 (Mobile + Admin Portal) - ALIGNED
-- Admin Portal (static HTML/JS) with modular pages
-- Task Management, CRM, Attendance, Payroll, SOP, Helpdesk, Forms, Appraisals
-- Analytics Dashboard with PDF Export
-- Notification Center (Email active, WhatsApp/SMS placeholder)
-- Alert Scheduler for SLA breaches
+## Key Formulas
+- **Turnover (Net)** = Sum of `net_amount` for all article types (Gold + Diamond)
+  - Gold turnover = net_amount of GJW + GCGB
+  - Diamond turnover = net_amount of DJW + PRJW + UDJW + PTJW
+- **Gross Profit** = Gold GP + Diamond GP
+  - Gold GP = `collected_making` - `making_cost` (for GJW + GCGB records)
+  - Diamond GP = sum of `profit` field (from Excel Profit column for DJW+PRJW+UDJW+PTJW)
+- **Gold Gross Weight** = gross_wt of GJW + GCGB only
+- Returns (negative sales_amount) are INCLUDED in totals — they naturally offset positive amounts
+- Bills = unique invoice count (no duplicates)
 
 ## Recent Changes (Apr 2026)
-- Fixed PTJW article detection (Platinum Jewellery was classified as OTHER)
-- Fixed return handling — returns included in sums (negative values offset totals)
+- Fixed PTJW article detection (Platinum was classified as OTHER)
+- Fixed return handling — returns included in sums (not excluded)
 - Fixed Gold Excel parsing — DD-MM-YYYY HH:MM:SS AM/PM date format, synthetic invoice IDs, UNASSIGNED salesperson
-- Added "SLRT" to return detection pattern
-- Added "Fix Article Types" button in Sales Analysis
-- **ALIGNED Admin Portal and Mobile Dashboard KPIs** — both now show identical 8 metrics:
-  1. Total Sales, 2. Turnover (Net), 3. Gold Gross Wt (GJW+GCGB), 4. Diamond/Silver Value (DJW net)
-  5. Gross Profit (Gold Making + Diamond), 6. Avg Sale/Day, 7. Total Bills, 8. Profit Margin
-- Added `turnover_net`, `diamond_silver_value`, `total_collected_making`, `gold_making_profit`, `diamond_profit`, `total_salespeople` to V2 mobile API
-- Added `average_sale_per_day` to admin portal API
+- **Fixed critical dedup bug** — dedup now filters by file_type (gold vs diamond_stone separately)
+- **Aligned Admin Portal + Mobile Dashboard** — both show identical 8 KPI metrics
+- Added "Fix Article Types" reclassify button
+- Added Avg Sale/Day and Profit Margin to dashboard cards
 
 ## Upcoming Tasks
-- P1: WhatsApp/SMS Notifications (real integration)
+- P1: WhatsApp/SMS Notifications
 - P2: Scheme Management Module
 - P3: Custom Workflow Builder
 - P3: Production Password Policy (DOB DDMMYYYY)
 
 ## Key Technical Notes
 - DB Name: `nishka_one` (production), `test_database` (local dev)
-- Expo build required: Run `bash /app/build.sh` after modifying React Native files
-- Sales returns are INCLUDED in totals (negative values net out) — NOT filtered out
-- Article type detection supports: GJW, GCGB, DJW, PRJW, UDJW, PTJW + prefix patterns
-- Gold Excel may have header on row 5 (not row 1), may lack Invoice No column
-- Rows without Sales Person are assigned "UNASSIGNED" (not skipped)
-- Admin Portal uses `/api/excel-upload/sales-data`, Mobile uses `/api/sales-dashboard/v2/dashboard` — both return identical metrics
+- Expo build: Run `bash /app/build.sh` after modifying React Native files
+- Dedup is per file_type — gold and diamond invoices can share same invoice numbers
+- Gold Excel may have header on row 5, may lack Invoice No column
+- Rows without Sales Person assigned "UNASSIGNED"
+- Admin Portal uses `/api/excel-upload/sales-data`, Mobile uses `/api/sales-dashboard/v2/dashboard`

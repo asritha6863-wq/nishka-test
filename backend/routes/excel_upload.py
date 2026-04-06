@@ -323,11 +323,11 @@ async def upload_and_save(
 
         wb.close()
 
-        # Deduplication: find which invoice_nos already exist
+        # Deduplication: find which invoice_nos already exist for this file_type
         existing_invoices = set()
         if all_invoice_nos:
             cursor = db[SALES_COLLECTION].find(
-                {"invoice_no": {"$in": list(all_invoice_nos)}},
+                {"invoice_no": {"$in": list(all_invoice_nos)}, "file_type": file_type},
                 {"_id": 0, "invoice_no": 1}
             )
             async for doc in cursor:
