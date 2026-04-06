@@ -231,11 +231,19 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **UX**: Animated slide-in panel from right, close via X or click outside, smooth transitions.
 - Testing: 14/14 backend + 30/30 frontend verified (iteration_123)
 
+### Completed: Mobile Analytics Dashboard (Apr 6, 2026)
+- **Mobile Analytics Screen** (`analytics.tsx`): Full rewrite replacing "Coming Soon" placeholder with a working analytics dashboard. Shows 6 overview stat cards (Employees, Branches, Tasks, Tickets, CRM Leads, Forms), Task Analytics (status/priority bars, completion rate, overdue count), CRM Pipeline (stage funnel, conversion rate, pipeline value), Branch Rankings (composite score, clickable rows for drill-down), Top Performers (clickable cards for drill-down), and Helpdesk summary (total/open/resolved with resolution rate bar).
+- **Branch Drill-Down Modal**: Opens on branch row click showing task status distribution, CRM leads by stage, recent tasks, and team performance table with per-employee task stats. Employees are clickable for nested drill-down.
+- **Employee Drill-Down Modal**: Opens on performer/employee click showing 4 stat cards (total, completion %, acceptance %, overdue), avg completion time, status/priority breakdown, and recent task timeline.
+- **Home Screen Update**: Removed `comingSoon: true` and `route: null` from Reports & Analytics module card. Now routes to `/(tabs)/analytics` and is visible to HR, SuperAdmin, COO, Chairman, MD, HOD, Director, Cluster Director, Zonal Director roles.
+- **API Service**: Added `analyticsAPI` (getDashboard, getBranchDrilldown, getEmployeeDrilldown) to `api.ts`.
+- Files: `frontend/app/(tabs)/analytics.tsx`, `frontend/app/(tabs)/index.tsx`, `frontend/services/api.ts`
+- Testing: 100% backend (17/17), 100% frontend (30/30) verified (iteration_124)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
 - P2: Scheme Management Module
-- P2: Reports & Analytics Dashboard (store ranking, consolidated)
 - P3: Custom Workflow Builder
 - P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
 
