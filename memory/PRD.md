@@ -11,6 +11,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 
 ## What's Been Implemented
 - Full RBAC system with role-based + per-user permission overrides
+- **Unified Permission Center** (replaces 3 old pages: Roles & Permissions, Module Permissions, User Permission Control)
+  - Tab 1: Role Permissions Matrix (16 modules x 8 roles, expandable sub-actions, quick actions)
+  - Tab 2: Employee Overrides (per-user permission customization with search)
 - Admin Portal (static HTML/JS) with modular pages
 - Mobile App (React Native Expo) with task management, SOPs, analytics, CRM
 - Task Management (CRUD, templates, bulk assign, recurring, subtasks, comments)
@@ -28,7 +31,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Reports & Excel import/export
 
 ## Bug Fixes (Latest)
-- **RBAC Permission Resolution Bug (Apr 2026)**: Fixed critical bug where saved RBAC permissions would cause missing modules to get empty permissions instead of falling back to defaults. Affected all roles and all modules. Fix: Changed to merge strategy (defaults + overlay saved). Also updated employee role default to include `add` for task_management.
+- **RBAC Permission Resolution Bug (Apr 2026)**: Fixed critical bug where saved RBAC permissions would cause missing modules to get empty permissions instead of falling back to defaults. Changed to merge strategy (defaults + overlay saved).
+- **Unified Permission Center (Apr 2026)**: Replaced 3 confusing separate permission pages with one unified dashboard.
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications (real integration via integration_playbook_expert_v2)
