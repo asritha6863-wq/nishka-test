@@ -751,14 +751,16 @@ async def get_dashboard_v2(
     else:
         allowed_branches = [branch_id] if branch_id else None
 
-    # Apply branch filter (user-selected)
+    # Apply branch filter (user-selected, supports comma-separated multi-select)
     effective_branches = allowed_branches
     if branch:
-        branch_upper = branch.upper()
-        if allowed_branches is None or branch_upper in allowed_branches:
-            effective_branches = [branch_upper]
+        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        if allowed_branches is None:
+            effective_branches = selected
         else:
-            effective_branches = []  # no access to this branch
+            effective_branches = [b for b in selected if b in allowed_branches]
+            if not effective_branches:
+                effective_branches = []
 
     # Build match filter
     match_filter = {
@@ -957,3 +959,202 @@ async def get_dashboard_v2(
         "available_articles": available_articles,
         "available_branches": available_branches,
     }
+
+
+# ============ TREND DATA (Daily Sales) ============
+
+@router.get("/v2/trend")
+async def get_sales_trend(
+    employee_id: str = Query(...),
+    period: str = Query("custom"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+):
+    """
+    Returns daily aggregated sales data for charting.
+    Response: { daily: [{date, amount}, ...] }
+    """
+    import calendar
+
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from = from_date
+        date_to = to_date
+    elif period == "month" and month and month > 0:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Role-based branch visibility
+    allowed_branches = None
+    if role in MANAGEMENT_ROLES:
+        allowed_branches = None
+    elif role in DIRECTOR_ROLES:
+        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+    elif role == "manager":
+        allowed_branches = [branch_id] if branch_id else None
+    else:
+        allowed_branches = [branch_id] if branch_id else None
+
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "is_return": False
+    }
+    if allowed_branches is not None:
+        if len(allowed_branches) == 1:
+            match_filter["branch"] = allowed_branches[0]
+        else:
+            match_filter["branch"] = {"$in": allowed_branches}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$date",
+            "amount": {"$sum": "$sales_amount"},
+        }},
+        {"$sort": {"_id": 1}}
+    ]
+
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    daily = [{"date": r["_id"], "amount": round(r["amount"], 2)} for r in rows if r["_id"]]
+
+    return {"daily": daily}
+
+
+# ============ TARGETS VS ACTUALS ============
+
+@router.get("/v2/targets")
+async def get_targets_vs_actuals(
+    employee_id: str = Query(...),
+    year: int = Query(...),
+    month: Optional[int] = Query(0),
+):
+    """
+    Returns branch and salesperson targets vs actuals for comparison.
+    Response: { items: [{type, name, target, actual}, ...] }
+    """
+    import calendar
+
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    # Determine date range
+    if month and month > 0:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Role-based branch visibility
+    allowed_branches = None
+    if role in MANAGEMENT_ROLES:
+        allowed_branches = None
+    elif role in DIRECTOR_ROLES:
+        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+    elif role == "manager":
+        allowed_branches = [branch_id] if branch_id else None
+    else:
+        allowed_branches = [branch_id] if branch_id else None
+
+    items = []
+
+    # --- Branch Targets ---
+    branch_target_query = {"year": year}
+    if month and month > 0:
+        branch_target_query["month"] = month
+    if allowed_branches is not None:
+        branch_target_query["branch"] = {"$in": allowed_branches}
+
+    branch_targets = {}
+    async for t in db[TARGETS_COL].find(branch_target_query, {"_id": 0}):
+        br = t["branch"]
+        branch_targets[br] = branch_targets.get(br, 0) + t.get("target_amount", 0)
+
+    # Get actuals per branch
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "is_return": False
+    }
+    if allowed_branches is not None:
+        match_filter["branch"] = {"$in": allowed_branches}
+
+    branch_actuals_pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$branch",
+            "actual": {"$sum": "$sales_amount"}
+        }}
+    ]
+    branch_actual_rows = await db[SALES_COL].aggregate(branch_actuals_pipeline).to_list(None)
+    branch_actuals = {r["_id"]: round(r["actual"], 2) for r in branch_actual_rows if r["_id"]}
+
+    all_branches = set(list(branch_targets.keys()) + list(branch_actuals.keys()))
+    for br in sorted(all_branches):
+        items.append({
+            "type": "branch",
+            "name": br,
+            "target": round(branch_targets.get(br, 0), 2),
+            "actual": branch_actuals.get(br, 0),
+        })
+
+    # --- Salesperson Targets ---
+    emp_target_query = {"year": year}
+    if month and month > 0:
+        emp_target_query["month"] = month
+    if allowed_branches is not None:
+        emp_target_query["branch"] = {"$in": allowed_branches}
+
+    emp_targets = {}
+    async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
+        sp = t["employee_name"]
+        emp_targets[sp] = emp_targets.get(sp, 0) + t.get("target_amount", 0)
+
+    sp_actuals_pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$sales_person",
+            "actual": {"$sum": "$sales_amount"}
+        }}
+    ]
+    sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
+    sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
+
+    all_sps = set(list(emp_targets.keys()) + list(sp_actuals.keys()))
+    for sp in sorted(all_sps):
+        items.append({
+            "type": "salesperson",
+            "name": sp,
+            "target": round(emp_targets.get(sp, 0), 2),
+            "actual": sp_actuals.get(sp, 0),
+        })
+
+    return {"items": items}
