@@ -11,39 +11,39 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 
 ## What's Been Implemented
 - Full RBAC system with role-based + per-user permission overrides
-- **Unified Permission Center** (replaces 3 old pages)
-  - Tab 1: Role Permissions Matrix (16 modules x 8 roles, expandable sub-actions, quick actions)
-  - Tab 2: Employee Overrides (per-user permission customization with search)
-  - Tab 3: **Permission Audit Log** (tracks who changed what permission when, with before/after state, timeline UI, filters, pagination)
+- **Unified Permission Center** (4 tabs):
+  - Role Permissions Matrix (16 modules x 8 roles)
+  - Store Visibility (role-based access rules + employee branch assignments)
+  - Employee Overrides (per-user permission customization)
+  - Permission Audit Log (full change history with timeline UI)
+- **Revamped Sales Dashboard** (Mobile):
+  - KPI Cards: Turnover, Average Sale, Gold Weight (GJW+GCGB), Gross Profit
+  - Date Filters: Year (default) / Month / Custom Range
+  - Branch & Article Type filters
+  - Role-based drill-down (Management sees all, Director sees assigned, Manager sees own branch)
+  - My Performance card with rank
+  - Article breakdown, Branch breakdown, Top Performers ranking
 - Admin Portal (static HTML/JS) with modular pages
-- Mobile App (React Native Expo) with task management, SOPs, analytics, CRM
-- Task Management (CRUD, templates, bulk assign, recurring, subtasks, comments)
-- CRM (leads, contacts, validations)
-- Attendance & Leave Management
-- Payroll Module
-- SOP Management with daily checklists
-- Helpdesk/Ticketing with SLA
-- Performance Forms & Appraisals
-- Sales Dashboard & Analytics
+- Task Management, CRM, Attendance, Payroll, SOP, Helpdesk, Forms, Appraisals
+- Analytics Dashboard with PDF Export
 - Notification Center (Email active, WhatsApp/SMS placeholder)
-- HR Scheduler (birthday/anniversary emails)
-- Alert Scheduler (overdue tasks & SLA breach notifications)
-- PDF Export for Analytics
-- Reports & Excel import/export
+- Alert Scheduler for SLA breaches
 
 ## Recent Changes (Apr 2026)
-- **RBAC Permission Resolution Bug Fix**: Fixed critical bug where saved permissions caused missing modules to get empty permissions instead of falling back to defaults
-- **Unified Permission Center**: Replaced 3 confusing pages with single Permission Center
-- **Permission Audit Log**: Added full audit trail for all permission changes with timeline UI, filters, and change details
+- RBAC Permission Resolution Bug Fix
+- Unified Permission Center (replaced 3 separate pages)
+- Permission Audit Log
+- Revamped Sales Dashboard (mobile) with filters and drill-down
+- Store Visibility settings in Permission Center
 
 ## Upcoming Tasks
-- P1: WhatsApp/SMS Notifications (real integration via integration_playbook_expert_v2)
+- P1: WhatsApp/SMS Notifications (real integration)
 - P2: Scheme Management Module
 - P3: Custom Workflow Builder
-- P3: Production Password Policy (DOB DDMMYYYY, forced change on first login)
+- P3: Production Password Policy (DOB DDMMYYYY)
 
 ## Key Date Standard
-All dates across the platform: DD/MM/YYYY format
+All dates: DD/MM/YYYY format
 
 ## Credentials
 See /app/memory/test_credentials.md
