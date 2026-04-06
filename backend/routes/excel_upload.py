@@ -484,6 +484,10 @@ async def get_sales_data(
             "value_sales": [
                 {"$match": {"article_type": {"$in": list(VALUE_SALES_TYPES)}}},
                 {"$group": {"_id": None, "net_amount": {"$sum": "$net_amount"}, "sales_amount": {"$sum": "$sales_amount"}}}
+            ],
+            "studded_by_type": [
+                {"$match": {"article_type": {"$in": list(VALUE_SALES_TYPES)}}},
+                {"$group": {"_id": "$article_type", "net_amount": {"$sum": "$net_amount"}}}
             ]
         }}
     ]
@@ -515,11 +519,21 @@ async def get_sales_data(
     total_sales_val = round(overall.get("sales_amount", 0), 2)
     avg_sale_per_day = round(total_sales_val / num_days, 2) if total_sales_val > 0 else 0
 
+    ARTICLE_LABELS = {
+        "DJW": "Diamond Jewellery", "PRJW": "Precious Stone",
+        "UDJW": "Uncut Diamond", "PTJW": "Platinum Jewellery"
+    }
+    studded_breakdown = {
+        ARTICLE_LABELS.get(s["_id"], s["_id"]): round(s.get("net_amount", 0), 2)
+        for s in facets.get("studded_by_type", [])
+    }
+
     summary = {
         "total_sales": total_sales_val,
         "total_gross_wt": round(overall.get("gross_wt", 0), 3),
         "gold_gross_wt": round(gold_wt_data.get("gross_wt", 0), 3),
         "diamond_silver_value": round(value_sales_data.get("net_amount", 0), 2),
+        "studded_breakdown": studded_breakdown,
         "diamond_silver_sales": round(value_sales_data.get("sales_amount", 0), 2),
         "turnover_net": round(overall.get("net_amount", 0), 2),
         "total_profit": combined_profit,

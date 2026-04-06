@@ -307,7 +307,18 @@ document.addEventListener('click', function(e) {
     const dd = document.getElementById('sa-article-dropdown');
     if (dd) dd.style.display = 'none';
   }
+  // Close studded breakdown if clicking outside
+  const studdedCard = document.querySelector('[data-testid="studded-card"]');
+  const popup = document.getElementById('studded-breakdown-popup');
+  if (popup && studdedCard && !studdedCard.contains(e.target)) {
+    popup.style.display = 'none';
+  }
 });
+
+function toggleStuddedBreakdown() {
+  const popup = document.getElementById('studded-breakdown-popup');
+  if (popup) popup.style.display = popup.style.display === 'none' ? 'block' : 'none';
+}
 
 
 function renderSummaryCards(s) {
@@ -336,10 +347,26 @@ function renderSummaryCards(s) {
         <div style="font-size:18px;font-weight:800;color:#e9c46a;margin-top:4px">${(s.gold_gross_wt||0).toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
         <div style="font-size:9px;color:#888;margin-top:2px">GJW + GCGB</div>
       </div>
-      <div style="${cardStyle}">
+      <div style="${cardStyle};cursor:pointer;position:relative" onclick="toggleStuddedBreakdown()" data-testid="studded-card">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Studded Value</div>
         <div style="font-size:18px;font-weight:800;color:#90CAF9;margin-top:4px">AED ${(s.diamond_silver_value||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
-        <div style="font-size:9px;color:#888;margin-top:2px">Net (Studded)</div>
+        <div style="font-size:9px;color:#1565C0;margin-top:2px;font-weight:600">Click for breakdown</div>
+        <div id="studded-breakdown-popup" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:100;background:#fff;border:1px solid #E2E8F0;border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,0.15);padding:12px;margin-top:4px;min-width:220px">
+          ${(function(){
+            const bd = s.studded_breakdown || {};
+            const entries = Object.entries(bd).sort((a,b) => b[1]-a[1]);
+            if(!entries.length) return '<div style="color:#888;font-size:11px">No breakdown data</div>';
+            let h = '<div style="font-size:11px;font-weight:700;color:#374151;margin-bottom:8px;border-bottom:1px solid #E2E8F0;padding-bottom:6px">Studded Breakdown</div>';
+            entries.forEach(([name, val]) => {
+              const pct = s.diamond_silver_value > 0 ? ((val/s.diamond_silver_value)*100).toFixed(1) : '0.0';
+              h += '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:12px">';
+              h += '<span style="color:#374151;font-weight:500">'+name+'</span>';
+              h += '<span style="color:#1565C0;font-weight:700">AED '+val.toLocaleString(undefined,{minimumFractionDigits:2})+' <span style="color:#94A3B8;font-weight:400;font-size:10px">('+pct+'%)</span></span>';
+              h += '</div>';
+            });
+            return h;
+          })()}
+        </div>
       </div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px" data-testid="sa-summary-cards-row2">

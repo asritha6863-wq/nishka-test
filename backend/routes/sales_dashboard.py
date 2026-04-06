@@ -894,6 +894,11 @@ async def get_dashboard_v2(
             a.get("net_amount", 0) for a in facets.get("by_article", [])
             if a["_id"] in STUDDED_TYPES
         ), 2),
+        "studded_breakdown": {
+            ARTICLE_LABELS.get(a["_id"], a["_id"]): round(a.get("net_amount", 0), 2)
+            for a in facets.get("by_article", [])
+            if a["_id"] in STUDDED_TYPES
+        },
         "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_bills": total_invoices,
         "total_weight": total_gross_wt,

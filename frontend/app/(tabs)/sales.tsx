@@ -59,6 +59,8 @@ export default function SalesTab() {
     })();
   }, []);
 
+  const [showStuddedBreakdown, setShowStuddedBreakdown] = useState(false);
+
   const loadData = useCallback(async () => {
     if (!initialized) return;
     try {
@@ -176,7 +178,9 @@ export default function SalesTab() {
           <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7" icon="S"/>
           <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" icon="T"/>
           <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" icon="G" sub="GJW + GCGB"/>
-          <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" icon="D" sub="Net (Studded)"/>
+          <TouchableOpacity onPress={() => setShowStuddedBreakdown(true)} activeOpacity={0.7} style={{width:'48%' as any}}>
+            <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" icon="D" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
         </View>
 
         {/* KPI Cards - Row 2 */}
@@ -291,6 +295,34 @@ export default function SalesTab() {
         <View style={{height:40}}/>
       </ScrollView>
 
+      {/* Studded Breakdown Modal */}
+      <Modal visible={showStuddedBreakdown} transparent animationType="fade" onRequestClose={() => setShowStuddedBreakdown(false)}>
+        <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={() => setShowStuddedBreakdown(false)}>
+          <View style={s.modalContent} onStartShouldSetResponder={() => true}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+              <Text style={s.modalTitle}>Studded Breakdown</Text>
+              <TouchableOpacity onPress={() => setShowStuddedBreakdown(false)}><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Close</Text></TouchableOpacity>
+            </View>
+            <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
+              <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>Total Studded</Text>
+              <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>AED {formatNum(kpi.diamond_silver_value||0)}</Text>
+            </View>
+            {kpi.studded_breakdown && Object.entries(kpi.studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => (
+              <View key={name} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6'}}>
+                <Text style={{fontSize:13,fontWeight:'600',color:'#374151'}}>{name}</Text>
+                <View style={{alignItems:'flex-end'}}>
+                  <Text style={{fontSize:13,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(val)}</Text>
+                  {kpi.diamond_silver_value > 0 && <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{((val/kpi.diamond_silver_value)*100).toFixed(1)}%</Text>}
+                </View>
+              </View>
+            ))}
+            {(!kpi.studded_breakdown || Object.keys(kpi.studded_breakdown).length === 0) && (
+              <Text style={s.tapHint}>No studded data available</Text>
+            )}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
       {/* Multi-Select Branch Picker */}
       <MultiPicker
         visible={showBranchPicker}
@@ -341,9 +373,9 @@ function formatNum(n: number) {
 }
 
 // ===== SUB COMPONENTS =====
-function KpiCard({label,value,color,icon,sub}:{label:string;value:string;color:string;icon:string;sub?:string}) {
+function KpiCard({label,value,color,icon,sub,fullWidth}:{label:string;value:string;color:string;icon:string;sub?:string;fullWidth?:boolean}) {
   return (
-    <View style={s.kpiCard}>
+    <View style={[s.kpiCard, fullWidth && {width:'100%'}]}>
       <View style={[s.kpiIcon,{backgroundColor:color+'15'}]}><Text style={[s.kpiIconText,{color}]}>{icon}</Text></View>
       <Text style={s.kpiLabel}>{label}</Text>
       <Text style={[s.kpiValue,{color}]} numberOfLines={1}>{value}</Text>

@@ -31,6 +31,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Added Avg Sale/Day and Profit Margin to dashboard cards
 - **Renamed "Diamond/Silver" KPI to "Studded"** (frontend only) on both Mobile + Admin Portal
 - **Studded KPI now sums ALL 4 non-gold article types** (DJW + PRJW + UDJW + PTJW net_amount), not just DJW
+- **Studded Breakdown tooltip/popup** — tap the Studded card on Mobile or click it on Admin Portal to see per-type values with percentages
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
