@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from bson import ObjectId
 import uuid
 import logging
+import os
 
 from database import db
 from helpers.serialize import serialize_doc
@@ -320,7 +321,8 @@ class EmergencyResetRequest(BaseModel):
 @router.post("/emergency-reset")
 async def emergency_reset(req: EmergencyResetRequest, request: Request):
     """Emergency endpoint to unlock all admin accounts, reset passwords, and set admin permissions. Requires secret key."""
-    if req.secret_key != "nishka2026reset":
+    reset_secret = os.environ.get("EMERGENCY_RESET_SECRET", "nishka2026reset")
+    if req.secret_key != reset_secret:
         raise HTTPException(status_code=403, detail="Invalid secret key")
     
     hashed = hash_password(req.new_password)
@@ -360,7 +362,8 @@ async def emergency_reset(req: EmergencyResetRequest, request: Request):
 @router.post("/migrate-data")
 async def migrate_data(req: EmergencyResetRequest, request: Request):
     """Migrate all data (users, departments, branches, forms) from bundled export. Requires secret key."""
-    if req.secret_key != "nishka2026reset":
+    reset_secret = os.environ.get("EMERGENCY_RESET_SECRET", "nishka2026reset")
+    if req.secret_key != reset_secret:
         raise HTTPException(status_code=403, detail="Invalid secret key")
     
     import json, os
