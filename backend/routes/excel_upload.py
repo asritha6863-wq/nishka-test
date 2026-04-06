@@ -285,6 +285,9 @@ async def upload_and_save(
                         article_type = "PRJW"
                     elif "DMD" in product or "DIAMOND" in product:
                         article_type = "DJW"
+            elif file_type == "gold" and article_type == "OTHER":
+                # Gold file upload without clear article marker defaults to GJW
+                article_type = "GJW"
 
             rows_to_insert.append({
                 "invoice_no": invoice_no,
@@ -475,7 +478,10 @@ async def get_sales_data(
                 }}
             ],
             "gold_weight": [
-                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$match": {"$or": [
+                    {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
+                    {"file_type": "gold"}
+                ]}},
                 {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}}}
             ],
             "value_sales": [
@@ -865,6 +871,8 @@ async def parse_excel(
                     article_type = "PRJW"
                 elif "DMD" in product or "DIAMOND" in product:
                     article_type = "DJW"
+            elif file_type == "gold" and article_type == "OTHER":
+                article_type = "GJW"
 
             diamond_carat = 0
             gemstone_carat = 0

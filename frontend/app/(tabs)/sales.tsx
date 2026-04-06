@@ -178,7 +178,7 @@ export default function SalesTab() {
         {/* KPI Cards */}
         <View style={s.kpiGrid} data-testid="kpi-grid">
           <KpiCard label="Turnover" value={`AED ${formatNum(kpi.total_turnover)}`} color="#C04365" icon="T"/>
-          <KpiCard label="Avg Sale" value={`AED ${formatNum(kpi.average_sale)}`} color="#4361ee" icon="A"/>
+          <KpiCard label="Avg/Day" value={`AED ${formatNum(kpi.average_sale)}`} color="#4361ee" icon="A"/>
           <KpiCard label="Gold Weight" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" icon="G"/>
           <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} icon="P"/>
         </View>

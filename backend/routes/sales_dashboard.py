@@ -818,7 +818,10 @@ async def get_dashboard_v2(
                 {"$sort": {"sales_amount": -1}}
             ],
             "gold_weight": [
-                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$match": {"$or": [
+                    {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
+                    {"file_type": "gold"}
+                ]}},
                 {"$group": {
                     "_id": None,
                     "total_gold_wt": {"$sum": "$gross_wt"},
@@ -849,7 +852,16 @@ async def get_dashboard_v2(
     total_profit = round(overall.get("profit", 0), 2)
     total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
     total_gross_wt = round(overall.get("gross_wt", 0), 3)
-    avg_sale = round(total_sales / total_invoices, 2) if total_invoices > 0 else 0
+
+    # Average Sale = Total Turnover / Number of days in the selected period
+    from datetime import date as date_type
+    try:
+        d_from = date_type.fromisoformat(date_from)
+        d_to = date_type.fromisoformat(date_to)
+        num_days = max((d_to - d_from).days + 1, 1)
+    except Exception:
+        num_days = 1
+    avg_sale = round(total_sales / num_days, 2) if total_sales > 0 else 0
 
     # KPI Summary
     kpi = {
