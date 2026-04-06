@@ -502,8 +502,11 @@ function CalendarPicker({visible, onClose, title, selectedDate, onSelect}:{visib
   const weekDays = ['Su','Mo','Tu','We','Th','Fr','Sa'];
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={onClose}>
-        <View style={s.calendarContent} onStartShouldSetResponder={() => true}>
+      <View style={s.modalOverlay}>
+        <View style={s.calOverlayBackdrop}>
+          <TouchableOpacity style={{flex:1}} activeOpacity={1} onPress={onClose}/>
+        </View>
+        <View style={s.calendarContent}>
           <Text style={s.modalTitle}>{title}</Text>
           <View style={s.calNavRow}>
             <TouchableOpacity onPress={prevMonth} style={s.calNavBtn}><Text style={s.calNavText}>{'<'}</Text></TouchableOpacity>
@@ -514,15 +517,17 @@ function CalendarPicker({visible, onClose, title, selectedDate, onSelect}:{visib
             {weekDays.map(w => <Text key={w} style={s.calWeekDay}>{w}</Text>)}
           </View>
           <View style={s.calGrid}>
-            {days.map((d, i) => (
-              <TouchableOpacity key={i} style={[s.calCell, d && isSelected(d) && s.calCellSelected]} disabled={!d} onPress={() => d && handleSelect(d)}>
-                <Text style={[s.calCellText, d && isSelected(d) && s.calCellTextSelected]}>{d || ''}</Text>
+            {days.map((d, i) => d ? (
+              <TouchableOpacity key={i} style={[s.calCell, isSelected(d) && s.calCellSelected]} onPress={() => handleSelect(d)}>
+                <Text style={[s.calCellText, isSelected(d) && s.calCellTextSelected]}>{d}</Text>
               </TouchableOpacity>
+            ) : (
+              <View key={i} style={s.calCell}><Text style={s.calCellText}>{''}</Text></View>
             ))}
           </View>
           <TouchableOpacity onPress={onClose} style={s.calCloseBtn}><Text style={s.calCloseText}>Cancel</Text></TouchableOpacity>
         </View>
-      </TouchableOpacity>
+      </View>
     </Modal>
   );
 }
@@ -632,6 +637,7 @@ const s = StyleSheet.create({
   loadMoreBtn:{alignItems:'center',paddingVertical:10,marginTop:4,backgroundColor:Colors.cardBackground,borderRadius:8,borderWidth:1,borderColor:Colors.border},
   loadMoreText:{fontSize:12,fontWeight:'600',color:'#C04365'},
   calendarContent:{backgroundColor:'#fff',borderTopLeftRadius:20,borderTopRightRadius:20,padding:20},
+  calOverlayBackdrop:{flex:1},
   calNavRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:12,marginBottom:12},
   calNavBtn:{paddingHorizontal:16,paddingVertical:8},
   calNavText:{fontSize:20,fontWeight:'700',color:'#C04365'},
