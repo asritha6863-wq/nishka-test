@@ -251,6 +251,17 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `backend/routes/alert_scheduler.py`, `backend/server.py`, `frontend/app/(tabs)/analytics.tsx`, `frontend/services/api.ts`
 - Testing: 100% backend (15/15), 100% frontend (22/22) verified (iteration_125)
 
+### Completed: 7 Bug Fixes & Features (Apr 6, 2026)
+1. **Task Management for User 110** — Already fixed in codebase (roles: ['all'], no comingSoon flag). User's production build was stale.
+2. **Employee Drill-Down → Profile Deep Link** — Added "View Full Profile" button in employee drill-down modal that navigates to `/hr/user-detail?id={employee_id}`.
+3. **CRM Dates DD/MM/YYYY** — All dates across mobile CRM and admin portal CRM now display as DD/MM/YYYY (follow-ups, activity dates, purchase dates, CSV exports).
+4. **CRM Phone with Country Code** — Phone fields default to +971 prefix (UAE), labels show "(+971)", placeholders show "+971501234567", auto-prefix on save.
+5. **CRM Field Validations** — Name fields (leads/contacts): text-only regex (rejects numbers). Estimated value: numbers-only validation. Both backend (400 errors) and frontend.
+6. **Alert Config Admin UI** — New admin portal page with: escalation threshold settings (3 levels), schedule settings (interval, active hours), SLA toggle, role selection, enable/disable scheduler, manual run, and last run info.
+7. **Analytics PDF Export** — New endpoint `/api/analytics/export-pdf` generates a branded Nishka One PDF report with overview, task analytics, CRM pipeline, helpdesk summary, and branch rankings.
+- Files: `crm.py`, `analytics_pdf.py`, `alert_scheduler.py`, `crm.tsx`, `analytics.tsx`, `index.tsx`, `api.ts`, `crm-admin.js`, `alert-config.js`, `portal.html`
+- Testing: 100% backend (18/18), 100% frontend verified (iteration_126)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
