@@ -213,6 +213,11 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **Mobile Task Create — Missing Styles**: Added 11 missing StyleSheet entries (createBtn, formGroup, formLabel, formInput, pickerWrap, chip, chipActive, chipTxt, chipTxtActive, submitBtn, submitBtnTxt) that were injected in previous session but never defined.
 - Testing: 14/14 features verified (iteration_120)
 
+### Completed: Bulk Task Assignment (Apr 6, 2026)
+- **Backend endpoint** `POST /api/tasks/bulk-assign`: Accepts template_id or manual task details + list of employee_ids. Creates individual task copies for each employee with unique task_id, sends notifications, logs "Bulk assigned" in activity. Validates empty employees, missing title/template.
+- **Admin Portal modal**: "Bulk Assign" button on Task Management page opens full-featured modal with template selector (auto-fills title/description), manual fields (title, due date, priority, category, description), employee multi-select (search, branch/department filters, Select All/Clear), dynamic count display, and submit button.
+- Testing: 9/9 backend + 18/18 frontend verified (iteration_121)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
