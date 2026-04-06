@@ -218,6 +218,12 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **Admin Portal modal**: "Bulk Assign" button on Task Management page opens full-featured modal with template selector (auto-fills title/description), manual fields (title, due date, priority, category, description), employee multi-select (search, branch/department filters, Select All/Clear), dynamic count display, and submit button.
 - Testing: 9/9 backend + 18/18 frontend verified (iteration_121)
 
+### Completed: Reports & Analytics Dashboard (Apr 6, 2026)
+- **Backend API** `GET /api/analytics/dashboard`: Aggregates data from 7+ collections (users, branches, forms, tasks, tickets, crm_leads, crm_contacts). Returns overview metrics, task analytics (status/priority/category distribution, overdue, completion rate, top 10 assignees), CRM pipeline (stage funnel, source breakdown, pipeline value, conversion rate), ticket summary, and branch rankings sorted by composite score (60% task rate + 40% CRM win rate). Supports `branch_id` query filter.
+- **Admin Portal page** (`analytics-dashboard.js`): Rich dashboard with 6 overview stat cards, task status/priority bars, CRM pipeline value cards + stage funnel, branch ranking table with medal indicators + progress bars, top performers with avatar initials, task category grid, and helpdesk summary with SVG resolution rate gauge.
+- **Navigation**: Added sidebar entry "Analytics Dashboard" (purple) and registered in portal routing.
+- Testing: 13/13 backend + 19/19 frontend verified (iteration_122)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
