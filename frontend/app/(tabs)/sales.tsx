@@ -35,6 +35,9 @@ export default function SalesTab() {
   const [showArticlePicker, setShowArticlePicker] = useState(false);
   const [targetView, setTargetView] = useState<'branch'|'salesperson'>('branch');
   const [initialized, setInitialized] = useState(false);
+  const [showFromCal, setShowFromCal] = useState(false);
+  const [showToCal, setShowToCal] = useState(false);
+  const [rankingsLimit, setRankingsLimit] = useState(5);
 
   // On mount, fetch the latest data date and set defaults accordingly
   useEffect(() => {
@@ -123,20 +126,14 @@ export default function SalesTab() {
         {/* Date Navigation */}
         {period === 'custom' && (
           <View style={s.customDateRow} data-testid="custom-date">
-            <View style={s.dateInputWrap}>
+            <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowFromCal(true)}>
               <Text style={s.dateInputLabel}>From</Text>
-              <TextInput style={s.dateInput} placeholder="DD/MM/YYYY" placeholderTextColor="#999"
-                value={toDisplay(fromDate)}
-                onChangeText={(t) => { const c=t.replace(/[^0-9/]/g,''); if(c.length===10){const p=c.split('/'); if(p.length===3) setFromDate(`${p[2]}-${p[1]}-${p[0]}`);} }}
-              />
-            </View>
-            <View style={s.dateInputWrap}>
+              <Text style={s.datePickerValue}>{toDisplay(fromDate) || 'Select date'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowToCal(true)}>
               <Text style={s.dateInputLabel}>To</Text>
-              <TextInput style={s.dateInput} placeholder="DD/MM/YYYY" placeholderTextColor="#999"
-                value={toDisplay(toDate)}
-                onChangeText={(t) => { const c=t.replace(/[^0-9/]/g,''); if(c.length===10){const p=c.split('/'); if(p.length===3) setToDate(`${p[2]}-${p[1]}-${p[0]}`);} }}
-              />
-            </View>
+              <Text style={s.datePickerValue}>{toDisplay(toDate) || 'Select date'}</Text>
+            </TouchableOpacity>
           </View>
         )}
         {period === 'month' && (
@@ -196,7 +193,7 @@ export default function SalesTab() {
         {trendData?.daily?.length > 0 && (
           <View style={s.section}>
             <Text style={s.sectionTitle}>Daily Sales Trend</Text>
-            <TrendChart data={trendData.daily} maxBars={14}/>
+            <TrendChart data={trendData.daily}/>
           </View>
         )}
 
@@ -268,13 +265,20 @@ export default function SalesTab() {
         {/* Salesperson Rankings */}
         {canDrillDown && data?.salespeople?.length > 0 && (
           <View style={s.section}>
-            <TouchableOpacity onPress={() => setExpandedSection(expandedSection==='rankings'?null:'rankings')}>
-              <View style={s.sectionHeader}><Text style={s.sectionTitle}>Top Performers</Text><Text style={s.expandArrow}>{expandedSection==='rankings'?'\u25B2':'\u25BC'}</Text></View>
-            </TouchableOpacity>
-            {(expandedSection==='rankings' ? data.salespeople.slice(0,25) : data.salespeople.slice(0,5)).map((sp:any) => (
+            <View style={s.sectionHeader}><Text style={s.sectionTitle}>Top Performers</Text></View>
+            {data.salespeople.slice(0, rankingsLimit).map((sp:any) => (
               <RankRow key={sp.sales_person} data={sp} isMe={sp.sales_person===data?.my_data?.sales_person}/>
             ))}
-            {expandedSection!=='rankings' && data.salespeople.length>5 && <Text style={s.tapHint}>+{data.salespeople.length-5} more - Tap to see all</Text>}
+            {rankingsLimit < data.salespeople.length && (
+              <TouchableOpacity onPress={() => setRankingsLimit(prev => Math.min(prev + 10, data.salespeople.length))} style={s.loadMoreBtn}>
+                <Text style={s.loadMoreText}>+{data.salespeople.length - rankingsLimit} more - Tap to load more</Text>
+              </TouchableOpacity>
+            )}
+            {rankingsLimit > 5 && (
+              <TouchableOpacity onPress={() => setRankingsLimit(5)} style={s.loadMoreBtn}>
+                <Text style={[s.loadMoreText, {color: '#888'}]}>Show less</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -308,6 +312,24 @@ export default function SalesTab() {
         selected={selectedArticles}
         onDone={(v) => { setSelectedArticles(v); setShowArticlePicker(false); }}
       />
+
+      {/* Calendar Picker - From */}
+      <CalendarPicker
+        visible={showFromCal}
+        onClose={() => setShowFromCal(false)}
+        title="Select From Date"
+        selectedDate={fromDate}
+        onSelect={(d) => { setFromDate(d); setShowFromCal(false); }}
+      />
+
+      {/* Calendar Picker - To */}
+      <CalendarPicker
+        visible={showToCal}
+        onClose={() => setShowToCal(false)}
+        title="Select To Date"
+        selectedDate={toDate}
+        onSelect={(d) => { setToDate(d); setShowToCal(false); }}
+      />
     </SafeAreaView>
   );
 }
@@ -340,8 +362,8 @@ function MiniMetric({label,value,color}:{label:string;value:string;color:string}
   );
 }
 
-function TrendChart({data,maxBars=14}:{data:any[];maxBars?:number}) {
-  const items = data.slice(-maxBars);
+function TrendChart({data}:{data:any[]}) {
+  const items = data;
   const maxVal = Math.max(...items.map(d => d.amount||0), 1);
   const barH = 100;
   return (
@@ -452,6 +474,59 @@ function MultiPicker({visible,onClose,title,options,selected,onDone}:any) {
   );
 }
 
+function CalendarPicker({visible, onClose, title, selectedDate, onSelect}:{visible:boolean; onClose:()=>void; title:string; selectedDate:string; onSelect:(d:string)=>void}) {
+  const parsedDate = selectedDate ? new Date(selectedDate) : new Date();
+  const [viewYear, setViewYear] = React.useState(parsedDate.getFullYear());
+  const [viewMonth, setViewMonth] = React.useState(parsedDate.getMonth());
+  React.useEffect(() => {
+    if (visible && selectedDate) {
+      const d = new Date(selectedDate);
+      setViewYear(d.getFullYear());
+      setViewMonth(d.getMonth());
+    }
+  }, [visible, selectedDate]);
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
+  const days: (number|null)[] = [];
+  for (let i = 0; i < firstDayOfWeek; i++) days.push(null);
+  for (let i = 1; i <= daysInMonth; i++) days.push(i);
+  const selDay = selectedDate ? new Date(selectedDate) : null;
+  const isSelected = (d: number) => selDay && selDay.getFullYear() === viewYear && selDay.getMonth() === viewMonth && selDay.getDate() === d;
+  const prevMonth = () => { if (viewMonth === 0) { setViewMonth(11); setViewYear(viewYear - 1); } else setViewMonth(viewMonth - 1); };
+  const nextMonth = () => { if (viewMonth === 11) { setViewMonth(0); setViewYear(viewYear + 1); } else setViewMonth(viewMonth + 1); };
+  const handleSelect = (d: number) => {
+    const iso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    onSelect(iso);
+  };
+  const mNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const weekDays = ['Su','Mo','Tu','We','Th','Fr','Sa'];
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={onClose}>
+        <View style={s.calendarContent} onStartShouldSetResponder={() => true}>
+          <Text style={s.modalTitle}>{title}</Text>
+          <View style={s.calNavRow}>
+            <TouchableOpacity onPress={prevMonth} style={s.calNavBtn}><Text style={s.calNavText}>{'<'}</Text></TouchableOpacity>
+            <Text style={s.calMonthLabel}>{mNames[viewMonth]} {viewYear}</Text>
+            <TouchableOpacity onPress={nextMonth} style={s.calNavBtn}><Text style={s.calNavText}>{'>'}</Text></TouchableOpacity>
+          </View>
+          <View style={s.calWeekRow}>
+            {weekDays.map(w => <Text key={w} style={s.calWeekDay}>{w}</Text>)}
+          </View>
+          <View style={s.calGrid}>
+            {days.map((d, i) => (
+              <TouchableOpacity key={i} style={[s.calCell, d && isSelected(d) && s.calCellSelected]} disabled={!d} onPress={() => d && handleSelect(d)}>
+                <Text style={[s.calCellText, d && isSelected(d) && s.calCellTextSelected]}>{d || ''}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <TouchableOpacity onPress={onClose} style={s.calCloseBtn}><Text style={s.calCloseText}>Cancel</Text></TouchableOpacity>
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
 // ===== STYLES =====
 const s = StyleSheet.create({
   container:{flex:1,backgroundColor:Colors.background},
@@ -552,4 +627,22 @@ const s = StyleSheet.create({
   checkBox:{width:22,height:22,borderRadius:6,borderWidth:2,borderColor:'#D1D5DB',alignItems:'center',justifyContent:'center'},
   checkBoxActive:{backgroundColor:'#C04365',borderColor:'#C04365'},
   checkMark:{color:'#fff',fontSize:13,fontWeight:'700'},
+  datePickerBtn:{flex:1,backgroundColor:Colors.cardBackground,borderWidth:1,borderColor:Colors.border,borderRadius:8,paddingHorizontal:12,paddingVertical:10},
+  datePickerValue:{fontSize:14,fontWeight:'600',color:Colors.textPrimary,marginTop:2},
+  loadMoreBtn:{alignItems:'center',paddingVertical:10,marginTop:4,backgroundColor:Colors.cardBackground,borderRadius:8,borderWidth:1,borderColor:Colors.border},
+  loadMoreText:{fontSize:12,fontWeight:'600',color:'#C04365'},
+  calendarContent:{backgroundColor:'#fff',borderTopLeftRadius:20,borderTopRightRadius:20,padding:20},
+  calNavRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:12,marginBottom:12},
+  calNavBtn:{paddingHorizontal:16,paddingVertical:8},
+  calNavText:{fontSize:20,fontWeight:'700',color:'#C04365'},
+  calMonthLabel:{fontSize:16,fontWeight:'700',color:Colors.textPrimary},
+  calWeekRow:{flexDirection:'row',marginBottom:4},
+  calWeekDay:{width:`${100/7}%` as any,textAlign:'center',fontSize:11,fontWeight:'600',color:Colors.textSecondary,paddingVertical:4},
+  calGrid:{flexDirection:'row',flexWrap:'wrap'},
+  calCell:{width:`${100/7}%` as any,aspectRatio:1,alignItems:'center',justifyContent:'center',borderRadius:20},
+  calCellSelected:{backgroundColor:'#C04365'},
+  calCellText:{fontSize:14,color:Colors.textPrimary,fontWeight:'500'},
+  calCellTextSelected:{color:'#fff',fontWeight:'700'},
+  calCloseBtn:{alignItems:'center',paddingVertical:12,marginTop:8},
+  calCloseText:{fontSize:14,fontWeight:'600',color:Colors.textSecondary},
 });
