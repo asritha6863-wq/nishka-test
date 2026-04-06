@@ -224,6 +224,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **Navigation**: Added sidebar entry "Analytics Dashboard" (purple) and registered in portal routing.
 - Testing: 13/13 backend + 19/19 frontend verified (iteration_122)
 
+### Completed: Drill-Down Analytics (Apr 6, 2026)
+- **Branch Drill-Down**: Click any branch row in rankings to open a slide-in panel showing task status distribution, CRM leads by stage with recent leads, recent tasks list, and employee task stats table (all employees in that branch with task metrics). Employees in the table are clickable for nested drill-down.
+- **Employee Drill-Down**: Click any performer card or employee row to see avatar/initials, 4 stat cards (total tasks, completion %, acceptance %, overdue), avg completion time, status/priority breakdown, and visual task timeline with dot indicators and task cards showing assigners, dates, priorities.
+- **Backend endpoints**: `GET /api/analytics/branch/{branch_id}` and `GET /api/analytics/employee/{employee_id}` with full aggregation.
+- **UX**: Animated slide-in panel from right, close via X or click outside, smooth transitions.
+- Testing: 14/14 backend + 30/30 frontend verified (iteration_123)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
