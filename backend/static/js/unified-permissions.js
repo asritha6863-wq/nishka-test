@@ -559,7 +559,7 @@ function _renderAuditLogTab() {
   html += '<option value="rbac_override_reset"'+(_auditFilters.action_type==='rbac_override_reset'?' selected':'')+'>Employee Override Reset</option>';
   html += '<option value="module_override_set"'+(_auditFilters.action_type==='module_override_set'?' selected':'')+'>Module Override</option>';
   html += '</select>';
-  html += '<input type="text" data-testid="audit-filter-target" placeholder="Filter by role/employee ID..." value="'+(_auditFilters.target_id||'')+'" onchange="_auditFilters.target_id=this.value;_auditPage=0;_upcLoadAudit()" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;width:200px">';
+  html += '<input type="text" data-testid="audit-filter-target" placeholder="Filter by role/employee ID..." value="'+(_auditFilters.target_id||'')+'" oninput="clearTimeout(window._auditDebounce);window._auditDebounce=setTimeout(()=>{_auditFilters.target_id=this.value;_auditPage=0;_upcLoadAudit()},400)" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;width:200px">';
   html += '</div>';
 
   // Timeline
