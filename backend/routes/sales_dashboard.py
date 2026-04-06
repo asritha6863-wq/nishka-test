@@ -678,3 +678,282 @@ async def update_visibility_settings(roles: Dict[str, Dict[str, bool]]):
         upsert=True
     )
     return {"success": True, "roles": roles}
+
+
+# ============ ENHANCED DASHBOARD V2 (Revamped) ============
+
+ARTICLE_LABELS = {
+    "GJW": "Gold Jewellery",
+    "GCGB": "Gold Coins & Bars",
+    "DJW": "Diamond Jewellery",
+    "PRJW": "Precious Stone",
+    "UDJW": "Uncut Diamond",
+    "OTHER": "Other"
+}
+GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
+
+
+@router.get("/v2/dashboard")
+async def get_dashboard_v2(
+    employee_id: str = Query(...),
+    period: str = Query("year", description="year, month, or custom"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
+    branch: Optional[str] = Query(None),
+    article_type: Optional[str] = Query(None, description="GJW,GCGB,DJW,PRJW,UDJW"),
+):
+    """
+    Enhanced sales dashboard with flexible date filtering and KPI summary.
+    Supports year, month, or custom date range.
+    """
+    import calendar
+
+    # Lookup user
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    user_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    # Determine date range
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from = from_date
+        date_to = to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        # Default: full year
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Role-based branch visibility
+    allowed_branches = None
+    if role in MANAGEMENT_ROLES:
+        allowed_branches = None  # all
+    elif role in DIRECTOR_ROLES:
+        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+    elif role == "manager":
+        allowed_branches = [branch_id] if branch_id else None
+    else:
+        allowed_branches = [branch_id] if branch_id else None
+
+    # Apply branch filter (user-selected)
+    effective_branches = allowed_branches
+    if branch:
+        branch_upper = branch.upper()
+        if allowed_branches is None or branch_upper in allowed_branches:
+            effective_branches = [branch_upper]
+        else:
+            effective_branches = []  # no access to this branch
+
+    # Build match filter
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "is_return": False
+    }
+    if effective_branches is not None:
+        if len(effective_branches) == 0:
+            return {"access": "none", "reason": "No access to selected branch"}
+        elif len(effective_branches) == 1:
+            match_filter["branch"] = effective_branches[0]
+        else:
+            match_filter["branch"] = {"$in": effective_branches}
+
+    if article_type:
+        types = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+        if types:
+            match_filter["article_type"] = {"$in": types}
+
+    # Aggregate: by salesperson + article type + branch
+    pipeline = [
+        {"$match": match_filter},
+        {"$facet": {
+            "by_sp": [
+                {"$group": {
+                    "_id": {"sp": "$sales_person", "branch": "$branch"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_wt": {"$sum": "$net_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "profit": {"$sum": "$profit"},
+                }}
+            ],
+            "by_article": [
+                {"$group": {
+                    "_id": "$article_type",
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "profit": {"$sum": "$profit"},
+                }},
+                {"$sort": {"sales_amount": -1}}
+            ],
+            "by_branch": [
+                {"$group": {
+                    "_id": "$branch",
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "salespeople": {"$addToSet": "$sales_person"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "profit": {"$sum": "$profit"},
+                }},
+                {"$sort": {"sales_amount": -1}}
+            ],
+            "gold_weight": [
+                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$group": {
+                    "_id": None,
+                    "total_gold_wt": {"$sum": "$gross_wt"},
+                }}
+            ],
+            "overall": [
+                {"$group": {
+                    "_id": None,
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "branches": {"$addToSet": "$branch"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "profit": {"$sum": "$profit"},
+                }}
+            ]
+        }}
+    ]
+
+    result = await db[SALES_COL].aggregate(pipeline).to_list(1)
+    facets = result[0] if result else {}
+
+    overall = facets.get("overall", [{}])[0] if facets.get("overall") else {}
+    gold_wt_data = facets.get("gold_weight", [{}])[0] if facets.get("gold_weight") else {}
+
+    total_invoices = len(overall.get("invoices", []))
+    total_sales = round(overall.get("sales_amount", 0), 2)
+    total_profit = round(overall.get("profit", 0), 2)
+    total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
+    total_gross_wt = round(overall.get("gross_wt", 0), 3)
+    avg_sale = round(total_sales / total_invoices, 2) if total_invoices > 0 else 0
+
+    # KPI Summary
+    kpi = {
+        "total_turnover": total_sales,
+        "average_sale": avg_sale,
+        "total_gold_weight": total_gold_weight,
+        "gross_profit": total_profit,
+        "total_bills": total_invoices,
+        "total_weight": total_gross_wt,
+        "branches_count": len(overall.get("branches", [])),
+    }
+
+    # Article breakdown
+    article_breakdown = []
+    for a in facets.get("by_article", []):
+        article_breakdown.append({
+            "article_type": a["_id"],
+            "label": ARTICLE_LABELS.get(a["_id"], a["_id"]),
+            "bills": len(a.get("invoices", [])),
+            "gross_wt": round(a["gross_wt"], 3),
+            "sales_amount": round(a["sales_amount"], 2),
+            "profit": round(a["profit"], 2),
+            "is_gold": a["_id"] in GOLD_WEIGHT_TYPES,
+        })
+
+    # Branch breakdown
+    branch_breakdown = []
+    for b in facets.get("by_branch", []):
+        branch_breakdown.append({
+            "branch": b["_id"],
+            "bills": len(b.get("invoices", [])),
+            "salespeople_count": len(b.get("salespeople", [])),
+            "gross_wt": round(b["gross_wt"], 3),
+            "sales_amount": round(b["sales_amount"], 2),
+            "profit": round(b["profit"], 2),
+        })
+
+    # Salesperson rankings
+    sp_map = {}
+    for s in facets.get("by_sp", []):
+        sp = s["_id"]["sp"]
+        br = s["_id"]["branch"]
+        if sp not in sp_map:
+            sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0}
+        sp_map[sp]["total_sales"] += s["sales_amount"]
+        sp_map[sp]["total_profit"] += s["profit"]
+        sp_map[sp]["total_gross_wt"] += s["gross_wt"]
+        sp_map[sp]["total_bills"] += len(s.get("invoices", []))
+
+    salespeople = sorted(sp_map.values(), key=lambda x: x["total_sales"], reverse=True)
+    for i, sp in enumerate(salespeople):
+        sp["rank"] = i + 1
+        sp["total_sales"] = round(sp["total_sales"], 2)
+        sp["total_profit"] = round(sp["total_profit"], 2)
+        sp["total_gross_wt"] = round(sp["total_gross_wt"], 3)
+
+    # Find current user's data
+    my_data = None
+    for sp in salespeople:
+        if sp["sales_person"] == user_name or user_name in sp["sales_person"] or sp["sales_person"] in user_name:
+            my_data = sp
+            break
+
+    # Last data date
+    last_date_doc = await db[SALES_COL].find_one(
+        {"date": {"$ne": None}}, {"_id": 0, "date": 1}, sort=[("date", -1)]
+    )
+    last_data_date = last_date_doc["date"] if last_date_doc else None
+
+    # Available article types for filter
+    all_articles = await db[SALES_COL].distinct("article_type")
+    available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a]
+
+    # Available branches for filter (respecting role visibility)
+    if allowed_branches is None:
+        all_branches_list = await db[SALES_COL].distinct("branch")
+    else:
+        all_branches_list = allowed_branches
+    available_branches = sorted([b for b in all_branches_list if b])
+
+    # Access level
+    if role in MANAGEMENT_ROLES:
+        access = "full"
+    elif role in DIRECTOR_ROLES:
+        access = "director"
+    elif role == "manager":
+        access = "manager"
+    else:
+        access = "employee"
+
+    return {
+        "access": access,
+        "role": role,
+        "user_name": user_name,
+        "period": period,
+        "year": year,
+        "month": month,
+        "date_from": date_from,
+        "date_to": date_to,
+        "last_data_date": last_data_date,
+        "kpi": kpi,
+        "article_breakdown": article_breakdown,
+        "branch_breakdown": branch_breakdown,
+        "salespeople": salespeople if access != "employee" else [],
+        "my_data": my_data,
+        "total_salespeople": len(salespeople),
+        "available_articles": available_articles,
+        "available_branches": available_branches,
+    }

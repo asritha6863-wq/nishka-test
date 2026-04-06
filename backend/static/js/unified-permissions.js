@@ -68,12 +68,15 @@ function _renderPermCenter(c) {
   // Tab Bar
   html += '<div data-testid="perm-center-tabs" style="display:flex;gap:2px;margin-bottom:16px;background:#F3F4F6;border-radius:10px;padding:3px;width:fit-content">';
   html += _upcTab('matrix', 'Role Permissions', 'fa-th');
+  html += _upcTab('store', 'Store Visibility', 'fa-store');
   html += _upcTab('employee', 'Employee Overrides', 'fa-user-edit');
   html += _upcTab('audit', 'Audit Log', 'fa-history');
   html += '</div>';
 
   if (_upcActiveTab === 'matrix') {
     html += _renderRoleMatrix();
+  } else if (_upcActiveTab === 'store') {
+    html += _renderStoreVisibilityTab();
   } else if (_upcActiveTab === 'employee') {
     html += _renderEmployeeOverrides();
   } else if (_upcActiveTab === 'audit') {
@@ -525,6 +528,189 @@ function _upcEmpViewOnly() {
     window._upcEmpPermState[mod] = ['view'];
     allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
   });
+}
+
+
+// ==================== STORE VISIBILITY TAB ====================
+let _svBranches = [];
+let _svUsers = [];
+let _svConfig = {};
+let _svSelectedRole = 'director';
+
+function _renderStoreVisibilityTab() {
+  let html = '<div class="card" data-testid="store-visibility-card" style="padding:20px">';
+  html += '<div style="margin-bottom:16px">';
+  html += '<h3 style="margin:0;color:#1E293B;font-size:16px;font-weight:700">Store Visibility Settings</h3>';
+  html += '<p style="color:#6B7280;font-size:12px;margin:2px 0 0">Control which stores/branches each role or employee can see on the Sales Dashboard</p>';
+  html += '</div>';
+
+  // Role-based visibility rules
+  html += '<div style="background:#F9FAFB;border-radius:10px;padding:14px;margin-bottom:16px">';
+  html += '<div style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px">Role-Based Access Rules</div>';
+
+  const roleRules = [
+    {role:'chairman',icon:'fa-crown',color:'#7C3AED',rule:'All Stores',desc:'Full access to all branches and stores'},
+    {role:'md',icon:'fa-building',color:'#2563EB',rule:'All Stores',desc:'Full access to all branches and stores'},
+    {role:'coo',icon:'fa-sitemap',color:'#0891B2',rule:'All Stores',desc:'Full access to all branches and stores'},
+    {role:'director',icon:'fa-store',color:'#059669',rule:'Assigned Stores',desc:'Can see only their assigned branches (set in Employee Management)'},
+    {role:'hod',icon:'fa-store-alt',color:'#D97706',rule:'Assigned Stores',desc:'Can see only their assigned branches (set in Employee Management)'},
+    {role:'manager',icon:'fa-user-tie',color:'#DC2626',rule:'Own Branch',desc:'Can see only their own branch data'},
+    {role:'hr',icon:'fa-user-shield',color:'#C04365',rule:'Own Branch',desc:'Can see only their own branch data'},
+    {role:'employee',icon:'fa-user',color:'#6B7280',rule:'Own Branch',desc:'Can see only their own branch data'},
+  ];
+
+  roleRules.forEach(r => {
+    const ruleBg = r.rule === 'All Stores' ? '#ECFDF5' : r.rule === 'Assigned Stores' ? '#FFFBEB' : '#F3F4F6';
+    const ruleColor = r.rule === 'All Stores' ? '#059669' : r.rule === 'Assigned Stores' ? '#D97706' : '#6B7280';
+    html += '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #E5E7EB">';
+    html += '<i class="fas '+r.icon+'" style="width:20px;text-align:center;color:'+r.color+';font-size:13px"></i>';
+    html += '<span style="font-weight:600;color:#1E293B;font-size:13px;min-width:80px;text-transform:uppercase">'+r.role+'</span>';
+    html += '<span style="padding:2px 10px;border-radius:4px;background:'+ruleBg+';color:'+ruleColor+';font-size:11px;font-weight:600;min-width:100px;text-align:center">'+r.rule+'</span>';
+    html += '<span style="color:#6B7280;font-size:11px;flex:1">'+r.desc+'</span>';
+    html += '</div>';
+  });
+  html += '</div>';
+
+  // Employee branch assignment section
+  html += '<div style="margin-top:16px">';
+  html += '<div style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px">Employee Branch Assignments</div>';
+  html += '<p style="color:#6B7280;font-size:12px;margin-bottom:10px">Assign multiple branches to Directors, Zonal/Cluster Heads so they can see sales data for those stores</p>';
+
+  // Employee search
+  html += '<div style="margin-bottom:12px;max-width:450px">';
+  html += '<div style="position:relative" class="search-select-wrap">';
+  html += '<input type="text" id="sv-emp-search" autocomplete="off" placeholder="Search employee by name or ID..." oninput="_svFilterEmployees(this.value)" data-testid="sv-emp-search" style="padding:10px 12px;border:1.5px solid #D1D5DB;border-radius:8px;width:100%;font-size:13px;box-sizing:border-box;outline:none;transition:border 0.2s" onfocus="this.style.borderColor=\'#C04365\';document.getElementById(\'sv-emp-list\').style.display=\'block\'" onblur="setTimeout(()=>{document.getElementById(\'sv-emp-list\').style.display=\'none\'},200)">';
+  html += '<div id="sv-emp-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:250px;overflow-y:auto;background:#fff;border:1.5px solid #D1D5DB;border-radius:8px;z-index:50;margin-top:2px;box-shadow:0 8px 24px rgba(0,0,0,0.12)">';
+  
+  const directorRoles = ['director','hod','coo','md','chairman','manager'];
+  _upcUsers.filter(u => u.role !== 'superadmin').sort((a,b) => {
+    const ai = directorRoles.indexOf(a.role);
+    const bi = directorRoles.indexOf(b.role);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  }).forEach(u => {
+    const color = UPC_ROLE_COLORS[u.role] || '#6B7280';
+    html += '<div class="sv-emp-opt" data-search="'+u.employee_id+' '+(u.name||'').toLowerCase()+' '+(u.role||'')+'" onclick="_svSelectEmployee(\''+u.employee_id+'\')" style="padding:10px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #F3F4F6;display:flex;align-items:center;gap:6px" onmouseenter="this.style.background=\'#FDF2F4\'" onmouseleave="this.style.background=\'#fff\'">';
+    html += '<span style="font-weight:600;color:#1E293B">'+u.employee_id+'</span>';
+    html += '<span style="color:#6B7280;flex:1">'+u.name+'</span>';
+    html += '<span style="font-size:10px;padding:1px 6px;border-radius:3px;background:'+color+'15;color:'+color+';font-weight:600">'+u.role.toUpperCase()+'</span>';
+    if (u.branch_id) html += '<span style="font-size:10px;color:#9CA3AF;margin-left:2px">'+u.branch_id+'</span>';
+    html += '</div>';
+  });
+  html += '</div></div></div>';
+
+  html += '<div id="sv-emp-detail" data-testid="sv-emp-detail">';
+  html += '<div style="text-align:center;padding:30px;color:#9CA3AF;font-size:13px"><i class="fas fa-store" style="font-size:28px;display:block;margin-bottom:6px"></i>Select an employee to manage their branch assignments</div>';
+  html += '</div>';
+
+  html += '</div>';
+  html += '</div>';
+  return html;
+}
+
+function _svFilterEmployees(query) {
+  const q = query.toLowerCase();
+  document.querySelectorAll('.sv-emp-opt').forEach(el => {
+    const s = el.getAttribute('data-search') || '';
+    el.style.display = s.includes(q) ? 'flex' : 'none';
+  });
+}
+
+async function _svSelectEmployee(eid) {
+  document.getElementById('sv-emp-list').style.display = 'none';
+  const user = _upcUsers.find(u => u.employee_id === eid);
+  if (!user) return;
+  document.getElementById('sv-emp-search').value = eid + ' - ' + user.name;
+  
+  const container = document.getElementById('sv-emp-detail');
+  container.innerHTML = '<div style="text-align:center;padding:20px"><div class="spinner"></div></div>';
+  
+  try {
+    const [branchRes, userRes] = await Promise.all([
+      fetch(API+'/branches'),
+      fetch(API+'/users/'+eid)
+    ]);
+    const branches = await branchRes.json();
+    const userData = await userRes.json();
+    
+    const roleColor = UPC_ROLE_COLORS[userData.role] || '#6B7280';
+    const assignedBranches = userData.assigned_branches || [];
+    const ownBranch = userData.branch_id || '';
+    
+    let html = '';
+    
+    // Employee info
+    html += '<div style="background:linear-gradient(135deg,#F9FAFB 0%,#FDF2F4 100%);border-radius:10px;padding:14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
+    html += '<div style="display:flex;align-items:center;gap:10px">';
+    html += '<div style="width:36px;height:36px;border-radius:50%;background:'+roleColor+';display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px">'+(userData.name||'?').charAt(0)+'</div>';
+    html += '<div>';
+    html += '<div style="font-weight:700;color:#1E293B;font-size:14px">'+userData.name+' <span style="color:#6B7280;font-weight:400">('+eid+')</span></div>';
+    html += '<div style="display:flex;gap:6px;margin-top:2px">';
+    html += '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:'+roleColor+';color:#fff;font-weight:600">'+userData.role.toUpperCase()+'</span>';
+    if (ownBranch) html += '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#F3F4F6;color:#374151;font-weight:500">Home: '+ownBranch+'</span>';
+    html += '</div></div></div>';
+    html += '</div>';
+    
+    // Branch assignment grid
+    html += '<div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:8px">Assign Branches (check to grant sales visibility):</div>';
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px">';
+    
+    branches.forEach(b => {
+      const bId = (b.branch_id || b.name || '').toUpperCase();
+      const isOwn = bId === ownBranch.toUpperCase();
+      const isAssigned = assignedBranches.map(x => x.toUpperCase()).includes(bId);
+      const checked = isAssigned || isOwn;
+      
+      html += '<label style="display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:6px;cursor:pointer;border:1.5px solid '+(checked?'#C04365':'#E5E7EB')+';background:'+(checked?'#FDF2F4':'#fff')+';transition:all 0.15s" onmouseenter="this.style.borderColor=\'#C04365\'" onmouseleave="if(!this.querySelector(\'input\').checked)this.style.borderColor=\'#E5E7EB\'">';
+      html += '<input type="checkbox" data-testid="sv-branch-'+bId+'" data-branch="'+bId+'" '+(checked?'checked':'')+' '+(isOwn?'disabled':'')+' style="width:16px;height:16px;accent-color:#C04365;cursor:pointer">';
+      html += '<div style="flex:1">';
+      html += '<div style="font-size:12px;font-weight:'+(checked?'600':'400')+';color:#1E293B">'+b.name+'</div>';
+      if (isOwn) html += '<div style="font-size:9px;color:#C04365;font-weight:500">Home Branch</div>';
+      html += '</div></label>';
+    });
+    html += '</div>';
+    
+    // Save button
+    html += '<div style="margin-top:14px;display:flex;gap:8px">';
+    html += '<button data-testid="sv-save-btn" onclick="_svSaveBranches(\''+eid+'\',\''+ownBranch+'\')" style="padding:10px 24px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">Save Assignments</button>';
+    html += '<button data-testid="sv-select-all" onclick="_svSelectAll(true)" style="padding:10px 16px;border:1px solid #22c55e;border-radius:8px;background:#f0fdf4;color:#22c55e;font-size:12px;font-weight:600;cursor:pointer">Select All</button>';
+    html += '<button data-testid="sv-clear-all" onclick="_svSelectAll(false)" style="padding:10px 16px;border:1px solid #DC2626;border-radius:8px;background:#FEF2F2;color:#DC2626;font-size:12px;font-weight:600;cursor:pointer">Clear All</button>';
+    html += '</div>';
+    
+    container.innerHTML = html;
+  } catch(e) {
+    container.innerHTML = '<p style="color:#EF4444;padding:16px">Error: '+e.message+'</p>';
+  }
+}
+
+function _svSelectAll(checked) {
+  document.querySelectorAll('#sv-emp-detail input[type=checkbox]:not(:disabled)').forEach(cb => cb.checked = checked);
+}
+
+async function _svSaveBranches(eid, ownBranch) {
+  const checkboxes = document.querySelectorAll('#sv-emp-detail input[data-branch]');
+  const branches = [];
+  checkboxes.forEach(cb => {
+    if (cb.checked && cb.getAttribute('data-branch') !== ownBranch.toUpperCase()) {
+      branches.push(cb.getAttribute('data-branch'));
+    }
+  });
+  
+  try {
+    const res = await fetch(API+'/users/'+eid, {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({assigned_branches: branches})
+    });
+    if (res.ok) {
+      alert('Branch assignments saved for '+eid+': '+(branches.length ? branches.join(', ') : 'Home branch only'));
+      // Update local user data
+      const idx = _upcUsers.findIndex(u => u.employee_id === eid);
+      if (idx >= 0) _upcUsers[idx].assigned_branches = branches;
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail || 'Failed to save'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
 }
 
 
