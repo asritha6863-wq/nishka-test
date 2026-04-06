@@ -140,7 +140,9 @@ def parse_excel_date(val) -> str:
     for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y",
                 "%Y-%m-%d %H:%M:%S", "%d-%m-%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S",
                 "%d-%m-%Y %H:%M", "%d/%m/%Y %H:%M", "%Y/%m/%d", "%Y.%m.%d",
-                "%d.%m.%Y", "%b %d, %Y", "%B %d, %Y"]:
+                "%d.%m.%Y", "%b %d, %Y", "%B %d, %Y",
+                "%d-%m-%Y %I:%M:%S %p", "%d/%m/%Y %I:%M:%S %p",
+                "%d-%m-%Y %I:%M %p", "%d/%m/%Y %I:%M %p"]:
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
         except ValueError:
@@ -231,11 +233,12 @@ async def upload_and_save(
             sp_raw = get_cell(row, col_map, "Sales Person", "Sales_Person")
             sp_name = normalize_sales_person(str(sp_raw) if sp_raw else "")
             if not sp_name:
-                continue
+                sp_name = "UNASSIGNED"
 
-            invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.") or "").strip()
+            invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
             if not invoice_no:
-                continue
+                # Generate synthetic invoice from row data when column doesn't exist
+                invoice_no = f"{batch_id}-{branch_name}-{total_rows}"
 
             all_invoice_nos.add(invoice_no)
 
