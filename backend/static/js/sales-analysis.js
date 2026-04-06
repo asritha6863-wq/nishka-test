@@ -70,8 +70,8 @@ async function renderSalesAnalysis(c) {
   // Filter bar
   html += '<div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:16px;padding:14px;background:#f8f9fa;border-radius:8px;border:1px solid #e9ecef">';
 
-  // From date
-  const defaultFrom = _dateRange?.min_date || '2026-01-01';
+  // From date - default to latest data date
+  const defaultFrom = _dateRange?.max_date || '2026-01-01';
   const defaultTo = _dateRange?.max_date || '2026-12-31';
   html += '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:4px">FROM DATE</label>';
   html += `<input type="date" id="sa-from-date" value="${defaultFrom}" style="padding:7px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px" data-testid="sa-from-date"></div>`;
@@ -207,9 +207,9 @@ async function handleSalesUpload(type) {
       });
     }
 
-    // Update date inputs to cover new data
-    if (_dateRange && _dateRange.min_date) {
-      document.getElementById('sa-from-date').value = _dateRange.min_date;
+    // Update date inputs to latest data date
+    if (_dateRange && _dateRange.max_date) {
+      document.getElementById('sa-from-date').value = _dateRange.max_date;
       document.getElementById('sa-to-date').value = _dateRange.max_date;
     }
 

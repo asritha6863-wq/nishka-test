@@ -17,7 +17,7 @@ function toDisplay(iso: string) { return iso ? iso.split('-').reverse().join('/'
 
 export default function SalesTab() {
   const user = useAuthStore((s) => s.user);
-  const [period, setPeriod] = useState<PeriodType>('month');
+  const [period, setPeriod] = useState<PeriodType>('custom');
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [fromDate, setFromDate] = useState(todayStr());
@@ -50,10 +50,9 @@ export default function SalesTab() {
           // Default to the month of the latest available data
           setYear(ly);
           setMonth(lm);
-          // Also set custom dates to the full last-data month range
-          const lastDay = new Date(ly, lm, 0).getDate();
-          setFromDate(`${ly}-${String(lm).padStart(2,'0')}-01`);
-          setToDate(`${ly}-${String(lm).padStart(2,'0')}-${String(lastDay).padStart(2,'0')}`);
+          // Set both custom dates to the latest data date
+          setFromDate(lastDate);
+          setToDate(lastDate);
         }
       } catch {}
       setInitialized(true);
