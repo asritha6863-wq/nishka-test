@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../../constants/Colors';
@@ -17,7 +17,7 @@ function toDisplay(iso: string) { return iso ? iso.split('-').reverse().join('/'
 
 export default function SalesTab() {
   const user = useAuthStore((s) => s.user);
-  const [period, setPeriod] = useState<PeriodType>('custom');
+  const [period, setPeriod] = useState<PeriodType>('month');
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [fromDate, setFromDate] = useState(todayStr());
@@ -34,8 +34,31 @@ export default function SalesTab() {
   const [showBranchPicker, setShowBranchPicker] = useState(false);
   const [showArticlePicker, setShowArticlePicker] = useState(false);
   const [targetView, setTargetView] = useState<'branch'|'salesperson'>('branch');
+  const [initialized, setInitialized] = useState(false);
+
+  // On mount, fetch the latest data date and set defaults accordingly
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await api.get('/sales-dashboard/v2/latest-date');
+        const lastDate = res.data?.last_data_date;
+        if (lastDate) {
+          const [ly, lm, ld] = lastDate.split('-').map(Number);
+          // Default to the month of the latest available data
+          setYear(ly);
+          setMonth(lm);
+          // Also set custom dates to the full last-data month range
+          const lastDay = new Date(ly, lm, 0).getDate();
+          setFromDate(`${ly}-${String(lm).padStart(2,'0')}-01`);
+          setToDate(`${ly}-${String(lm).padStart(2,'0')}-${String(lastDay).padStart(2,'0')}`);
+        }
+      } catch {}
+      setInitialized(true);
+    })();
+  }, []);
 
   const loadData = useCallback(async () => {
+    if (!initialized) return;
     try {
       setError('');
       let url = `/sales-dashboard/v2/dashboard?employee_id=${user?.employee_id}&period=${period}&year=${year}`;
@@ -60,9 +83,9 @@ export default function SalesTab() {
     } finally {
       setLoading(false); setRefreshing(false);
     }
-  }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, user]);
+  }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, user, initialized]);
 
-  useEffect(() => { setLoading(true); loadData(); }, [loadData]);
+  useEffect(() => { if (initialized) { setLoading(true); loadData(); } }, [loadData, initialized]);
   const onRefresh = () => { setRefreshing(true); loadData(); };
 
   if (loading) return <SafeAreaView style={s.container}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;

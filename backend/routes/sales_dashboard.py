@@ -961,6 +961,18 @@ async def get_dashboard_v2(
     }
 
 
+# ============ LATEST DATA DATE ============
+
+@router.get("/v2/latest-date")
+async def get_latest_data_date():
+    """Returns the most recent date in the sales_invoices collection."""
+    last_date_doc = await db[SALES_COL].find_one(
+        {"date": {"$ne": None}}, {"_id": 0, "date": 1}, sort=[("date", -1)]
+    )
+    last_data_date = last_date_doc["date"] if last_date_doc else None
+    return {"last_data_date": last_data_date}
+
+
 # ============ TREND DATA (Daily Sales) ============
 
 @router.get("/v2/trend")
