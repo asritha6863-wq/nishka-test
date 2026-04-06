@@ -480,7 +480,7 @@ function renderSpTable(people, showBranch) {
   people.forEach(p => {
     Object.keys(p.categories).forEach(c => catSet.add(c));
   });
-  const catOrder = ['GJW','GCGB','DJW','UDJW','PRJW','OTHER'];
+  const catOrder = ['GJW','GCGB','DJW','UDJW','PRJW','PTJW','OTHER'];
   const activeCats = catOrder.filter(c => catSet.has(c));
 
   const catColors = {
@@ -489,6 +489,7 @@ function renderSpTable(people, showBranch) {
     'DJW': {bg:'#E3F2FD',color:'#1565C0',label:'Diamond (DJW)'},
     'UDJW': {bg:'#F3E5F5',color:'#6A1B9A',label:'Uncut (UDJW)'},
     'PRJW': {bg:'#FCE4EC',color:'#880E4F',label:'Precious (PRJW)'},
+    'PTJW': {bg:'#ECEFF1',color:'#546E7A',label:'Platinum (PTJW)'},
     'OTHER': {bg:'#f0f0f0',color:'#555',label:'Other'}
   };
 
@@ -647,7 +648,7 @@ async function loadSalesUploadHistory() {
       html += '</tr>';
     });
     html += '</tbody></table>';
-    html += '<div style="margin-top:10px;text-align:right"><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
+    html += '<div style="margin-top:10px;text-align:right"><button onclick="reclassifyArticles()" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="reclassify-articles">Fix Article Types</button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
     div.innerHTML = html;
   } catch(e) { /* ignore */ }
 }
@@ -864,6 +865,27 @@ async function deleteUpload(uploadId, fileName) {
       if (row) row.style.cssText = '';
     }
   );
+}
+
+// Reclassify OTHER articles
+async function reclassifyArticles() {
+  if (!confirm('Reclassify article types?\n\nThis will fix any records currently classified as "OTHER" using the updated detection logic.')) return;
+  try {
+    const res = await fetch(API + '/excel-upload/reclassify-articles?confirm=YES', { method: 'POST' });
+    if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Reclassify failed')); return; }
+    const data = await res.json();
+    if (data.reclassified === 0) {
+      alert('No OTHER records found — all articles are already correctly classified.');
+    } else {
+      let msg = `Reclassified ${data.reclassified} records:\n`;
+      for (const [type, count] of Object.entries(data.breakdown || {})) {
+        msg += `  ${type}: ${count}\n`;
+      }
+      if (data.remaining_other > 0) msg += `\n${data.remaining_other} records still classified as OTHER`;
+      alert(msg);
+    }
+    navigate('sales-analysis');
+  } catch(e) { alert('Error: ' + e.message); }
 }
 
 // Clear all sales data

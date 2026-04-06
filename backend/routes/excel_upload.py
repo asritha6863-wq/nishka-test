@@ -57,11 +57,13 @@ def detect_article_type(article_str: str) -> str:
     if not article_str:
         return "OTHER"
     s = article_str.upper().strip()
-    if "UDJW" in s:
+    if "PTJW" in s or s.startswith("PT "):
+        return "PTJW"
+    if "UDJW" in s or s.startswith("UD "):
         return "UDJW"
-    if "PRJW" in s:
+    if "PRJW" in s or s.startswith("PR "):
         return "PRJW"
-    if "DJW" in s:
+    if "DJW" in s or s.startswith("DMD ") or s.startswith("DIAMOND"):
         return "DJW"
     if "GCGB" in s or "GCG" in s:
         return "GCGB"
@@ -74,7 +76,7 @@ def is_sales_return(invoice_no: str) -> bool:
     if not invoice_no:
         return False
     s = str(invoice_no).upper().strip()
-    return bool(re.search(r'(SR[-\s]|RETURN|KARSR|MUSSR|SARSR)', s))
+    return bool(re.search(r'(SR[-\s]|RETURN|SLRT|KARSR|MUSSR|SARSR|BARSR|HAMSR)', s))
 
 
 def safe_float(val) -> float:
@@ -279,8 +281,10 @@ async def upload_and_save(
                 diamond_carat = safe_float(get_cell(row, col_map, "Diamond Carat", "Diamond_Carat", "D CT"))
                 gemstone_carat = safe_float(get_cell(row, col_map, "GemStone Carat", "Gemstone_Carat"))
                 if article_type == "OTHER":
-                    product = str(get_cell(row, col_map, "Product", "Product Category") or "").upper()
-                    if "UD " in product or "UNCUT" in product:
+                    product = str(get_cell(row, col_map, "Product", "Product Category", "Category") or "").upper()
+                    if "PLATINUM" in product or "PTJW" in product:
+                        article_type = "PTJW"
+                    elif "UD " in product or "UNCUT" in product:
                         article_type = "UDJW"
                     elif "PR " in product or "PRECIOUS" in product:
                         article_type = "PRJW"
@@ -805,6 +809,51 @@ async def debug_dates():
     }
 
 
+@router.post("/reclassify-articles")
+async def reclassify_articles(confirm: str = Query(...)):
+    """
+    Reclassify existing sales_invoices records that have article_type='OTHER'.
+    Uses the article_raw field and product-column fallback to determine the correct article_type.
+    Pass confirm=YES to proceed.
+    """
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to reclassify")
+
+    # Find all OTHER records
+    others = []
+    async for doc in db[SALES_COLLECTION].find({"article_type": "OTHER"}, {"_id": 1, "article_raw": 1, "file_type": 1}):
+        others.append(doc)
+
+    if not others:
+        return {"message": "No OTHER records found", "reclassified": 0}
+
+    reclassified = 0
+    breakdown = {}
+    for doc in others:
+        article_raw = doc.get("article_raw", "")
+        new_type = detect_article_type(article_raw)
+
+        if new_type == "OTHER" and doc.get("file_type") == "gold":
+            new_type = "GJW"
+
+        if new_type != "OTHER":
+            await db[SALES_COLLECTION].update_one(
+                {"_id": doc["_id"]},
+                {"$set": {"article_type": new_type}}
+            )
+            reclassified += 1
+            breakdown[new_type] = breakdown.get(new_type, 0) + 1
+
+    remaining = len(others) - reclassified
+    return {
+        "total_other_records": len(others),
+        "reclassified": reclassified,
+        "remaining_other": remaining,
+        "breakdown": breakdown
+    }
+
+
+
 
 # ============== LEGACY PARSE ENDPOINT (kept for backward compatibility) ==============
 
@@ -881,8 +930,10 @@ async def parse_excel(
             article_type = detect_article_type(article_raw)
 
             if file_type == "diamond_stone" and article_type == "OTHER":
-                product = str(get_cell(row, col_map, "Product", "Product Category") or "").upper()
-                if "UD " in product or "UNCUT" in product:
+                product = str(get_cell(row, col_map, "Product", "Product Category", "Category") or "").upper()
+                if "PLATINUM" in product or "PTJW" in product:
+                    article_type = "PTJW"
+                elif "UD " in product or "UNCUT" in product:
                     article_type = "UDJW"
                 elif "PR " in product or "PRECIOUS" in product:
                     article_type = "PRJW"

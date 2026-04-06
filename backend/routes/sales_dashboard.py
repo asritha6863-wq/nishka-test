@@ -953,7 +953,7 @@ async def get_dashboard_v2(
     )
     last_data_date = last_date_doc["date"] if last_date_doc else None
 
-    # Available article types for filter (exclude OTHER and PTJW)
+    # Available article types for filter (exclude OTHER)
     all_articles = await db[SALES_COL].distinct("article_type")
     available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a and a not in HIDDEN_ARTICLES]
 

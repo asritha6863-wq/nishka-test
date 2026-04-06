@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-hrflow.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://payroll-crm-suite.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }

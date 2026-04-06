@@ -3,32 +3,20 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include a newly Unified Permission Center (combining roles, modules, employee overrides, and an audit log), an Alert Scheduler, CRM, Analytics Dashboard, and a revamped Sales Dashboard (v2) with KPI cards, multi-branch visibility controls, and advanced filtering.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include Unified Permission Center, Alert Scheduler, CRM, Analytics Dashboard, and a revamped Sales Dashboard (v2) with multi-branch visibility controls, trend charts, targets vs actuals tracking, advanced filtering, and accurate metric calculations (Average Sale/Day, Gross Profit incorporating making charges/cost, and precise Gross Weights).
 
 **Last working item**: 
-    - Last item agent was working: The user provided feedback on the new Sales Dashboard, requesting 3 new features: 1) Daily/weekly sales trend charts, 2) Sales targets vs actuals comparison, 3) Push notifications for sales milestones. They also requested UI updates: Custom date range as default (today to today) and multi-select dropdowns for Branches and Articles. The agent completely rewrote  and modified the  API to support comma-separated inputs. However, the agent failed to insert the backend endpoints for trends and targets due to an  line boundary error.
-    - Status: IN PROGRESS
-    - Agent Testing Done: N (For the latest trend/target iteration)
-    - Which testing method agent to use? testing_agent_v3_fork
+    - Last item agent was working: The agent was implementing bug fixes based on the user's feedback regarding the Sales Dashboard V2. Specifically, the agent fixed the calendar picker overflowing the screen, updated the Gross Profit formula for Gold to be  (combined with Diamond profit), and restricted the  metric to only calculate GJW (Gold Jewellery) and GCGB (Gold Coins & Bars).
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y
+    - Which testing method agent to use? Screenshot tool and backend Bash/Curl validation.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  Issue 1: Backend file insertion failed for new Sales Dashboard endpoints. (P0)
-     - Attempted fixes: The agent tried to use  on  at line 963, but the file only has 962 lines, resulting in a bounds error.
-     - Next debug checklist: Use  or ensure the line index is correct to append the new endpoints (, , and ) to .
-     - Why fix this issue and what will be achieved with the fix? The mobile frontend () was just rewritten to expect these endpoints. If they are missing, the dashboard will throw network errors.
-     - Status: IN PROGRESS
-     - Is recurring issue? N
-     - Should Test frontend/backend/both after fix? both
-     - Blocked on other issue: None
+  None actively pending implementation. Awaiting user response to confirm the latest fixes (Calendar styling, GP Formula, Gross Weight calculation).
 
 **In progress Task List**: 
-  Task 1: Complete Enhanced Sales Dashboard Feedback (Trends, Targets, UI Defaults) (P0)
-     - Where to resume: Verify the newly overwritten  properly defaults to Custom date ranges (today to today) and handles multi-select arrays for branches and articles. Then successfully add the supporting backend routes to .
-     - What will be achieved with this? Gives management and directors deep-dive charting and actuals vs targets, fulfilling the user's latest request.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix? both
-     - Blocked on something: Adding the endpoints to the backend (Issue 1).
+  None actively in progress.
 
 **Upcoming and Future Tasks**
   - 🔴 P1: WhatsApp / SMS Notifications (CRITICAL: Requires third-party integrations via  for real WhatsApp Business API / SMS delivery).
@@ -37,20 +25,26 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Fixed critical RBAC Bug where partial module permission saves overrode system defaults with empty arrays () (DONE)
-- Built Unified Permission Center replacing three separate admin pages into one () (DONE)
-- Added Permission Audit Log tracking changes with user IDs and timestamps (DONE)
-- Fixed Production Deployment Bug on Render by generating a clean, minimal  containing missing  dependency (DONE)
-- Built Sales Dashboard V2 backend endpoint and Store Visibility admin UI (DONE)
+- Auto-adjusted default Sales Dashboard date to the last available data month () instead of the current system month (DONE)
+- Fixed  calculation to divide total turnover by the number of days in the period rather than the number of bills (DONE)
+- Replaced custom date text inputs with a functional interactive Calendar Modal Picker in Custom view (DONE)
+- Removed  limit on Daily Sales Trend Chart to show all days horizontally (DONE)
+- Implemented incremental Load More functionality for Top Performers list (DONE)
+- Updated Article filters in Mobile app and Admin portal to exclude OTHER, explicitly include PTJW, alongside GJW, GCGB, DJW, PRJW (DONE)
+- Updated Excel Upload parser to capture  and  for GP logic (DONE)
+- Fixed Gross Profit calculation formula:  (DONE)
+- Fixed Gross Weight calculation to only sum up  and  article types (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
-  - Recurrence count: ~5 times
+  - Issue recurrence in previous fork: 
+    1. Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
+    2. DB seed environment mismatch: Default local testing DB is , whereas the user's data defaults to .
+  - Recurrence count: ~6 times
   - Status: RESOLVED (but keep in mind)
-  - Note: To fix this when modifying the React Native Expo app, you MUST run === Building Nishka One (Frontend + Backend) ===
+  - Note: To fix Expo cache issues when modifying the React Native Expo app (), you MUST run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and fully restart both 
   Usage: expo [command] [options]
 
@@ -120,9 +114,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[08:13:41]   Run a command with --help for more info 💡
-[08:13:41]     $ expo start --help
-[08:13:41] and  using supervisor.
+[17:37:53]   Run a command with --help for more info 💡
+[17:37:53]     $ expo start --help
+[17:37:53] and  using supervisor.
 
 **Code Architecture**
 
@@ -130,339 +124,54 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs and static HTML/JS for the admin portal.
 - React Native Expo for the mobile frontend.
-- RBAC (Role-Based Access Control) matrix mapped via MongoDB.
-- Aggregation pipelines in MongoDB (for Sales V2 dashboard).
+- Aggregation pipelines in MongoDB (for Sales V2 dashboard trends, profit calculations, weights).
 
 **key DB schema**
-  - : Uploaded sales data used to calculate turnover, profit, weights.
-  - : Newly created collection storing , , , , and .
-  -  & : Store role rules.
+  - : Collection for uploaded sales data. Key properties: , , , , , , .
 
 **changes in tech stack**
-None, but  was strictly pruned to avoid Render build issues. Do NOT use aiohappyeyeballs==2.6.1
-aiohttp==3.13.3
-aiosignal==1.4.0
-annotated-types==0.7.0
-anyio==4.12.1
-attrs==25.4.0
-bcrypt==4.1.3
-black==26.1.0
-boto3==1.42.42
-botocore==1.42.42
-certifi==2026.1.4
-cffi==2.0.0
-charset-normalizer==3.4.4
-click==8.3.1
-cryptography==46.0.4
-distro==1.9.0
-dnspython==2.8.0
-ecdsa==0.19.1
-email-validator==2.3.0
-emergentintegrations==0.1.1
-et_xmlfile==2.0.0
-fastapi==0.110.0
-fastuuid==0.14.0
-filelock==3.20.3
-flake8==7.3.0
-frozenlist==1.8.0
-fsspec==2026.1.0
-google-ai-generativelanguage==0.6.15
-google-api-core==2.29.0
-google-api-python-client==2.189.0
-google-auth==2.49.0.dev0
-google-auth-httplib2==0.3.0
-google-genai==1.62.0
-google-generativeai==0.8.6
-googleapis-common-protos==1.72.0
-grpcio==1.76.0
-grpcio-status==1.71.2
-h11==0.16.0
-hf-xet==1.2.0
-html5lib==1.1
-httpcore==1.0.9
-httplib2==0.31.2
-httptools==0.7.1
-httpx==0.28.1
-huggingface_hub==1.4.0
-idna==3.11
-importlib_metadata==8.7.1
-iniconfig==2.3.0
-isort==7.0.0
-Jinja2==3.1.6
-jiter==0.13.0
-jmespath==1.1.0
-jq==1.11.0
-jsonschema==4.26.0
-jsonschema-specifications==2025.9.1
-librt==0.7.8
-litellm==1.80.0
-lxml==6.0.2
-markdown-it-py==4.0.0
-MarkupSafe==3.0.3
-mccabe==0.7.0
-mdurl==0.1.2
-motor==3.3.2
-msoffcrypto-tool==6.0.0
-multidict==6.7.1
-mypy==1.19.1
-mypy_extensions==1.1.0
-numpy==2.4.2
-oauthlib==3.3.1
-olefile==0.47
-openai==1.99.9
-openpyxl==3.1.5
-packaging==26.0
-pandas==3.0.0
-passlib==1.7.4
-pathspec==1.0.4
-pdfminer.six==20221105
-pdfplumber==0.10.3
-pillow==12.1.0
-platformdirs==4.5.1
-pluggy==1.6.0
-propcache==0.4.1
-proto-plus==1.27.1
-protobuf==5.29.6
-pyasn1==0.6.2
-pyasn1_modules==0.4.2
-pycodestyle==2.14.0
-pycparser==3.0
-pydantic==2.12.5
-pydantic_core==2.41.5
-pyflakes==3.4.0
-Pygments==2.19.2
-PyJWT==2.11.0
-pymongo==4.5.0
-pyparsing==3.3.2
-PyPDF2==3.0.1
-pypdfium2==5.6.0
-pytest==9.0.2
-python-dateutil==2.9.0.post0
-python-dotenv==1.0.1
-python-jose==3.5.0
-python-multipart==0.0.22
-pytokens==0.4.1
-PyYAML==6.0.3
-referencing==0.37.0
-regex==2026.1.15
-reportlab==4.4.10
-requests==2.32.5
-requests-oauthlib==2.0.0
-rich==14.3.2
-rpds-py==0.30.0
-rsa==4.9.1
-s3transfer==0.16.0
-s5cmd==0.2.0
-shellingham==1.5.4
-six==1.17.0
-sniffio==1.3.1
-starlette==0.36.3
-stripe==14.3.0
-tenacity==9.1.2
-tiktoken==0.12.0
-tokenizers==0.22.2
-tqdm==4.67.3
-typer==0.21.1
-typer-slim==0.21.1
-typing-inspection==0.4.2
-typing_extensions==4.15.0
-tzdata==2025.3
-uritemplate==4.2.0
-urllib3==2.6.3
-uvicorn==0.25.0
-uvloop==0.22.1
-watchfiles==1.1.1
-webencodings==0.5.1
-websockets==15.0.1
-xlrd==2.0.2
-yarl==1.22.0
-zipp==3.23.0 directly into  moving forward.
+None.
 
 **All files of reference** 
--  (Modifying)
--  (Modifying)
--  (Updated)
--  (Updated)
--  (Created)
--  (Updated)
+-  (Updated GP logic, Gross weight constraints, Hidden articles)
+-  (Updated to parse  and  accurately)
+-  (Updated Calendar styling, Load more lists, Trend charts)
+-  (Updated Admin UI for accurate Profit breakdowns)
+- === Building Nishka One (Frontend + Backend) ===
+--- Exporting database for production sync --- (Required to bundle frontend)
 
 **Areas that need refactoring**: 
-None currently. Codebase is well-modularized.
+None currently.
 
 **key api endpoints**
--  (Enhanced filtering endpoint)
--  (New)
--  and 
+-  (Calculates KPIs, Turnover, Profit, and Weight)
+-  (Fetches last known date to default frontend)
+-  and  (Data parsers)
 
 **Critical Info for New Agent** 
-- **Missing Endpoints:** The previous agent overwrote  to expect Trend, Target, and Milestone features but failed to inject the backend handlers. Your immediate priority is finishing  so the app doesn't break.
+- **Next Steps:** There is a pending human message. The agent updated the GP logic, restricted Gross Weight to GJW/GCGB, and fixed the calendar UI, then fired  to seek the user's validation. Wait for user feedback. If approved, ask user if you should proceed with the  feature.
+- **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS before writing any code. Do not implement it using your own internal knowledge.
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- to compile the web bundle, and restart the expo server.
-- **Requirements File:** If adding python packages, append them manually. Using a raw aiohappyeyeballs==2.6.1
-aiohttp==3.13.3
-aiosignal==1.4.0
-annotated-types==0.7.0
-anyio==4.12.1
-attrs==25.4.0
-bcrypt==4.1.3
-black==26.1.0
-boto3==1.42.42
-botocore==1.42.42
-certifi==2026.1.4
-cffi==2.0.0
-charset-normalizer==3.4.4
-click==8.3.1
-cryptography==46.0.4
-distro==1.9.0
-dnspython==2.8.0
-ecdsa==0.19.1
-email-validator==2.3.0
-emergentintegrations==0.1.1
-et_xmlfile==2.0.0
-fastapi==0.110.0
-fastuuid==0.14.0
-filelock==3.20.3
-flake8==7.3.0
-frozenlist==1.8.0
-fsspec==2026.1.0
-google-ai-generativelanguage==0.6.15
-google-api-core==2.29.0
-google-api-python-client==2.189.0
-google-auth==2.49.0.dev0
-google-auth-httplib2==0.3.0
-google-genai==1.62.0
-google-generativeai==0.8.6
-googleapis-common-protos==1.72.0
-grpcio==1.76.0
-grpcio-status==1.71.2
-h11==0.16.0
-hf-xet==1.2.0
-html5lib==1.1
-httpcore==1.0.9
-httplib2==0.31.2
-httptools==0.7.1
-httpx==0.28.1
-huggingface_hub==1.4.0
-idna==3.11
-importlib_metadata==8.7.1
-iniconfig==2.3.0
-isort==7.0.0
-Jinja2==3.1.6
-jiter==0.13.0
-jmespath==1.1.0
-jq==1.11.0
-jsonschema==4.26.0
-jsonschema-specifications==2025.9.1
-librt==0.7.8
-litellm==1.80.0
-lxml==6.0.2
-markdown-it-py==4.0.0
-MarkupSafe==3.0.3
-mccabe==0.7.0
-mdurl==0.1.2
-motor==3.3.2
-msoffcrypto-tool==6.0.0
-multidict==6.7.1
-mypy==1.19.1
-mypy_extensions==1.1.0
-numpy==2.4.2
-oauthlib==3.3.1
-olefile==0.47
-openai==1.99.9
-openpyxl==3.1.5
-packaging==26.0
-pandas==3.0.0
-passlib==1.7.4
-pathspec==1.0.4
-pdfminer.six==20221105
-pdfplumber==0.10.3
-pillow==12.1.0
-platformdirs==4.5.1
-pluggy==1.6.0
-propcache==0.4.1
-proto-plus==1.27.1
-protobuf==5.29.6
-pyasn1==0.6.2
-pyasn1_modules==0.4.2
-pycodestyle==2.14.0
-pycparser==3.0
-pydantic==2.12.5
-pydantic_core==2.41.5
-pyflakes==3.4.0
-Pygments==2.19.2
-PyJWT==2.11.0
-pymongo==4.5.0
-pyparsing==3.3.2
-PyPDF2==3.0.1
-pypdfium2==5.6.0
-pytest==9.0.2
-python-dateutil==2.9.0.post0
-python-dotenv==1.0.1
-python-jose==3.5.0
-python-multipart==0.0.22
-pytokens==0.4.1
-PyYAML==6.0.3
-referencing==0.37.0
-regex==2026.1.15
-reportlab==4.4.10
-requests==2.32.5
-requests-oauthlib==2.0.0
-rich==14.3.2
-rpds-py==0.30.0
-rsa==4.9.1
-s3transfer==0.16.0
-s5cmd==0.2.0
-shellingham==1.5.4
-six==1.17.0
-sniffio==1.3.1
-starlette==0.36.3
-stripe==14.3.0
-tenacity==9.1.2
-tiktoken==0.12.0
-tokenizers==0.22.2
-tqdm==4.67.3
-typer==0.21.1
-typer-slim==0.21.1
-typing-inspection==0.4.2
-typing_extensions==4.15.0
-tzdata==2025.3
-uritemplate==4.2.0
-urllib3==2.6.3
-uvicorn==0.25.0
-uvloop==0.22.1
-watchfiles==1.1.1
-webencodings==0.5.1
-websockets==15.0.1
-xlrd==2.0.2
-yarl==1.22.0
-zipp==3.23.0 breaks the Render deployment.
+- **Making Cost calculation note**: Since older sample records in the DB may lack a  attribute, they are defaulting to 0 in aggregations. Remind the user that the precise GP calculation requires their newly uploaded Excel file to contain the exact  column.
 
 **documents and test reports created in this job** 
-- 
-- 
-- 
-- 
-- 
+-  (Already existed, holds login creds)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Uploaded deployment failing images from Render.
-- Agent: Used deployment subagent and bash to debug. Identified bloated requirements and missing .
-- Agent: Fixed .
-- User: is this ur asking for (uploaded more Render logs)
-- Agent: Confirmed fix and asked user to save to Github.
-- User: its working (uploaded successful deploy image)
-- Agent: Asked for next steps.
-- User: Uploaded image. Wanted to revamp sales dashboard. Wanted date/branch/article filters, and total weight / average sales logic.
-- Agent: Gathered context, asked clarification questions.
-- User: Answered. Confirmed features.
-- Agent: Built V2 Sales Dashboard & Store Visibility tab. Tested 100%.
-- User: Requested Daily/weekly sales trend charts, Sales targets vs actuals, Push notifications for milestones. Also UI corrections: Custom date as default, multi-select branch/article dropdowns with names showing.
-- Agent: Rewrote , updated  filtering, but failed to insert new routes.
-- Pending Human Message: None. Agent ran into a tool bounds error just before the job ended.
+- User: Requested Calendar from and to, complained about daily sales only showing from date 18, and requested a Load More for top performers.
+- Agent: Replaced Custom text inputs with calendar modal, removed limits on , added incremental Load More, deployed and tested via screenshots.
+- User: if i upload data from 1/04/2026 till 05/04/2026 , will this sum up
+- Agent: Provided a detailed explanation of the accumulation logic.
+- User: Indicated calendar click was not working due to overlay intercept.
+- Agent: Fixed touch events intercepting in  Calendar overlay.
+- User: Requested article selection in admin portal and to remove OTHER / add PTJW from the frontend dropdowns. Also pointed out Gross Profit logic (collected_making - making_cost).
+- Agent: Fixed , added  parsing to Excel upload, updated MongoDB aggregation pipelines for GP and Gross Weight (only GJW+GCGB). Fixed Calendar height styling.
+- **PENDING HUMAN MESSAGE**: The job ended while waiting for the user to verify the latest 3 bug fixes related to Calendar layout, GP of Gold formula, and Gross Weight constraints.
 
 **Project Health Check:**
-- Broken:  is missing endpoints expected by the newly saved .
-- Mocked: SMS/WhatsApp is still placeholder.
+- Broken: None
+- Mocked: SMS/WhatsApp (Next up on the roadmap)
 
 **3rd Party Integrations** 
 	• OpenAI / Claude (Active) — Uses Emergent LLM Key.
@@ -470,16 +179,17 @@ zipp==3.23.0 breaks the Render deployment.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: YES (iterations 127-130)
+  - Testing agent used after significant changes: NO (Self-tested heavily with bash queries, screenshots, and curl due to tightly scoped, incremental UI/calculation changes).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: Up to .
-  - Known regressions:  is temporarily out of sync with the backend.
+  - Test files created: None
+  - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager:  /  
 - Portal Admin Access test user:  / 
 - HR user (often used):  / 
+- Employee:  / 
 
 **What agent forgot to execute**
-The agent failed to insert the backend endpoints for Trends, Targets, and Sales Milestones into  because they used  with an out-of-bounds line number. They need to be added using  or  to properly append to the file.</analysis>
+No missed executions. The agent completed all fixes required by the user and is awaiting verification.</analysis>
