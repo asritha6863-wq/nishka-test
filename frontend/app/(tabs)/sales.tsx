@@ -645,7 +645,7 @@ const s = StyleSheet.create({
   calWeekRow:{flexDirection:'row',marginBottom:4},
   calWeekDay:{width:`${100/7}%` as any,textAlign:'center',fontSize:11,fontWeight:'600',color:Colors.textSecondary,paddingVertical:4},
   calGrid:{flexDirection:'row',flexWrap:'wrap'},
-  calCell:{width:`${100/7}%` as any,aspectRatio:1,alignItems:'center',justifyContent:'center',borderRadius:20},
+  calCell:{width:`${100/7}%` as any,height:36,alignItems:'center',justifyContent:'center',borderRadius:18},
   calCellSelected:{backgroundColor:'#C04365'},
   calCellText:{fontSize:14,color:Colors.textPrimary,fontWeight:'500'},
   calCellTextSelected:{color:'#fff',fontWeight:'700'},

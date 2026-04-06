@@ -826,7 +826,8 @@ async def get_dashboard_v2(
                 {"$group": {
                     "_id": None,
                     "total_gold_wt": {"$sum": "$gross_wt"},
-                    "gold_making_profit": {"$sum": "$collected_making"},
+                    "gold_collected_making": {"$sum": "$collected_making"},
+                    "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
                 }}
             ],
             "diamond_profit": [
@@ -859,12 +860,15 @@ async def get_dashboard_v2(
 
     total_invoices = len(overall.get("invoices", []))
     total_sales = round(overall.get("sales_amount", 0), 2)
-    # Gross Profit = Gold Making Profit (collected_making from gold) + Diamond Profit (profit from diamond/stone)
-    gold_making_profit = round(gold_wt_data.get("gold_making_profit", 0), 2)
+    # Gross Profit = Gold Making Profit (collected_making - making_cost) + Diamond Profit (profit from diamond/stone)
+    gold_collected = round(gold_wt_data.get("gold_collected_making", 0), 2)
+    gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2)
+    gold_making_profit = round(gold_collected - gold_cost, 2)
     diamond_profit = round(diamond_profit_data.get("profit", 0), 2)
     total_profit = round(gold_making_profit + diamond_profit, 2)
     total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
-    total_gross_wt = round(overall.get("gross_wt", 0), 3)
+    # Gross Weight = only GJW + GCGB (gold items)
+    total_gross_wt = total_gold_weight
 
     # Average Sale = Total Turnover / Number of days in the selected period
     from datetime import date as date_type

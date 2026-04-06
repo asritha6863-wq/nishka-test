@@ -268,6 +268,7 @@ async def upload_and_save(
             net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
             profit = safe_float(get_cell(row, col_map, "Profit"))
             collected_making = safe_float(get_cell(row, col_map, "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
+            making_cost = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
             pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
             if pcs == 0:
                 pcs = 1
@@ -302,6 +303,7 @@ async def upload_and_save(
                 "sales_amount": round(sales_amount, 2),
                 "net_amount": round(net_amount, 2),
                 "collected_making": round(collected_making, 2),
+                "making_cost": round(making_cost, 2),
                 "profit": round(profit, 2),
                 "pcs": pcs,
                 "diamond_carat": round(diamond_carat, 3),
@@ -482,7 +484,7 @@ async def get_sales_data(
                     {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
                     {"file_type": "gold"}
                 ]}},
-                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "gold_making_profit": {"$sum": "$collected_making"}}}
+                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "gold_making_profit": {"$sum": "$collected_making"}, "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}}}}
             ],
             "diamond_profit_facet": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
@@ -504,8 +506,10 @@ async def get_sales_data(
     diamond_profit_data = facets["diamond_profit_facet"][0] if facets.get("diamond_profit_facet") else {}
     value_sales_data = facets["value_sales"][0] if facets.get("value_sales") else {}
 
-    # Gross Profit = Gold Making Profit (collected_making from gold) + Diamond Profit (profit from diamond/stone)
-    gold_making_profit = round(gold_wt_data.get("gold_making_profit", 0), 2)
+    # Gross Profit = Gold Making Profit (collected_making - making_cost) + Diamond Profit
+    gold_collected = round(gold_wt_data.get("gold_making_profit", 0), 2)
+    gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2) if "gold_making_cost" in gold_wt_data else 0
+    gold_making_profit = round(gold_collected - gold_cost, 2)
     diamond_profit_val = round(diamond_profit_data.get("profit", 0), 2)
     combined_profit = round(gold_making_profit + diamond_profit_val, 2)
 
@@ -869,6 +873,7 @@ async def parse_excel(
             profit = safe_float(get_cell(row, col_map, "Profit"))
             collected_making = safe_float(get_cell(row, col_map, "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
             pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
+            making_cost = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
             if pcs == 0:
                 pcs = 1
 
