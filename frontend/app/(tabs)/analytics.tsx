@@ -5,9 +5,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { analyticsAPI, alertsAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
+import { Linking } from 'react-native';
+
+const API_BASE = process.env.EXPO_PUBLIC_API_URL || '';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 
@@ -81,6 +85,7 @@ const Section = ({ title, icon, children }: { title: string; icon: string; child
 // ═══════════════════════════════════════════════════════
 export default function AnalyticsTab() {
   const user = useAuthStore((s) => s.user);
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<any>(null);
@@ -159,8 +164,20 @@ export default function AnalyticsTab() {
     <SafeAreaView style={s.container}>
       {/* Header */}
       <View style={s.header}>
-        <Text style={s.headerTitle} data-testid="analytics-header">Analytics</Text>
-        <Text style={s.headerSub}>Company-wide insights & metrics</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View>
+            <Text style={s.headerTitle} data-testid="analytics-header">Analytics</Text>
+            <Text style={s.headerSub}>Company-wide insights & metrics</Text>
+          </View>
+          <TouchableOpacity
+            style={s.exportBtn}
+            onPress={() => Linking.openURL(`${API_BASE}/api/analytics/export-pdf`)}
+            data-testid="export-pdf-btn"
+          >
+            <Ionicons name="download-outline" size={16} color="#fff" />
+            <Text style={s.exportBtnTxt}>PDF</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView
@@ -509,6 +526,16 @@ export default function AnalyticsTab() {
                   </TouchableOpacity>
                 </View>
 
+                {/* View Profile button */}
+                <TouchableOpacity
+                  style={s.viewProfileBtn}
+                  onPress={() => { setEmpModal(null); router.push(`/hr/user-detail?id=${empModal.employee?.employee_id}` as any); }}
+                  data-testid="view-profile-btn"
+                >
+                  <Ionicons name="person-circle-outline" size={16} color={Colors.primary} />
+                  <Text style={s.viewProfileTxt}>View Full Profile</Text>
+                </TouchableOpacity>
+
                 {/* Stats */}
                 <View style={s.drillStats}>
                   <View style={s.drillStat}>
@@ -600,6 +627,16 @@ const s = StyleSheet.create({
   header: { padding: 20, paddingBottom: 8 },
   headerTitle: { fontSize: 24, fontWeight: '700', color: Colors.textPrimary },
   headerSub: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
+  exportBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: Colors.primary, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20,
+  },
+  exportBtnTxt: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  viewProfileBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center',
+    backgroundColor: Colors.primary + '12', paddingVertical: 8, borderRadius: 10, marginBottom: 12,
+  },
+  viewProfileTxt: { fontSize: 13, fontWeight: '600', color: Colors.primary },
 
   // Stats Grid
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, paddingTop: 8, gap: 8 },

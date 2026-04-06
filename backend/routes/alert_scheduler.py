@@ -290,3 +290,40 @@ async def alert_summary():
         "unread_alerts": unread_alerts,
         "open_tickets": len(open_tickets),
     }
+
+
+DEFAULT_ALERT_CONFIG = {
+    "escalation_enabled": True,
+    "level1_days": 0,
+    "level2_days": 3,
+    "level3_days": 7,
+    "level1_interval_hours": 24,
+    "level2_interval_hours": 48,
+    "level3_interval_hours": 72,
+    "active_hours_start": 7,
+    "active_hours_end": 22,
+    "check_interval_hours": 2,
+    "sla_check_enabled": True,
+    "notify_roles": ["hr", "superadmin", "coo"],
+}
+
+
+@router.get("/config")
+async def get_alert_config():
+    """Get alert scheduler configuration."""
+    cfg = await db.settings.find_one({"setting_type": "alert_scheduler_config"}, {"_id": 0})
+    config = cfg.get("config", DEFAULT_ALERT_CONFIG) if cfg else DEFAULT_ALERT_CONFIG
+    return {"config": config}
+
+
+@router.put("/config")
+async def update_alert_config(data: dict):
+    """Update alert scheduler configuration."""
+    config = data.get("config", {})
+    merged = {**DEFAULT_ALERT_CONFIG, **config}
+    await db.settings.update_one(
+        {"setting_type": "alert_scheduler_config"},
+        {"$set": {"setting_type": "alert_scheduler_config", "config": merged, "updated_at": datetime.utcnow()}},
+        upsert=True,
+    )
+    return {"config": merged, "message": "Alert config updated"}

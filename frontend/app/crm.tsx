@@ -21,6 +21,12 @@ const STAGE_COLORS: Record<string, string> = {
 };
 const PRIORITY_COLORS: Record<string, string> = { hot: '#EF4444', warm: '#F59E0B', cold: '#3B82F6' };
 
+// Validation helpers
+const isNameValid = (n: string) => /^[A-Za-z\s\.\,\-\']+$/.test(n);
+const autoPhone = (p: string) => { let c = p.trim().replace(/\s/g, ''); if (c && !c.startsWith('+')) c = '+971' + c.replace(/^0+/, ''); return c; };
+const isPhoneValid = (p: string) => /^\+\d{1,4}\d{6,14}$/.test(p.replace(/\s/g, ''));
+const fmtDateDMY = (d: string) => { if (!d) return '-'; const p = d.split('T')[0].split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d; };
+
 export default function CRMPage() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
@@ -69,9 +75,13 @@ export default function CRMPage() {
 
   const createLead = async () => {
     if (!leadForm.title || !leadForm.contact_name) { Alert.alert('Error', 'Title and Contact Name required'); return; }
+    if (!isNameValid(leadForm.contact_name)) { Alert.alert('Error', 'Contact Name must contain only letters (no numbers)'); return; }
+    let phone = leadForm.contact_phone;
+    if (phone) { phone = autoPhone(phone); if (!isPhoneValid(phone)) { Alert.alert('Error', 'Phone must be valid with country code (e.g. +971501234567)'); return; } }
+    if (leadForm.estimated_value && isNaN(parseFloat(leadForm.estimated_value))) { Alert.alert('Error', 'Estimated Value must be a number'); return; }
     try {
       await api.post('/crm/leads', {
-        ...leadForm, estimated_value: parseFloat(leadForm.estimated_value) || 0,
+        ...leadForm, contact_phone: phone, estimated_value: parseFloat(leadForm.estimated_value) || 0,
         next_follow_up: leadForm.next_follow_up || null,
         branch: user?.branch_id || '', created_by: user?.employee_id,
         created_by_name: user?.name, assigned_to: user?.employee_id, assigned_to_name: user?.name,
@@ -84,8 +94,11 @@ export default function CRMPage() {
 
   const createContact = async () => {
     if (!contactForm.name) { Alert.alert('Error', 'Name required'); return; }
+    if (!isNameValid(contactForm.name)) { Alert.alert('Error', 'Name must contain only letters (no numbers)'); return; }
+    let phone = contactForm.phone;
+    if (phone) { phone = autoPhone(phone); if (!isPhoneValid(phone)) { Alert.alert('Error', 'Phone must be valid with country code (e.g. +971501234567)'); return; } }
     try {
-      await api.post('/crm/contacts', { ...contactForm, branch: user?.branch_id || '', created_by: user?.employee_id });
+      await api.post('/crm/contacts', { ...contactForm, phone, branch: user?.branch_id || '', created_by: user?.employee_id });
       setShowContactModal(false);
       setContactForm({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
       load();
@@ -259,8 +272,8 @@ export default function CRMPage() {
               <TextInput style={styles.formInput} value={leadForm.title} onChangeText={v => setLeadForm({ ...leadForm, title: v })} placeholder="e.g. Gold necklace inquiry" data-testid="lead-title" />
               <Text style={styles.formLabel}>Contact Name *</Text>
               <TextInput style={styles.formInput} value={leadForm.contact_name} onChangeText={v => setLeadForm({ ...leadForm, contact_name: v })} autoCapitalize="characters" data-testid="lead-contact-name" />
-              <Text style={styles.formLabel}>Contact Phone</Text>
-              <TextInput style={styles.formInput} value={leadForm.contact_phone} onChangeText={v => setLeadForm({ ...leadForm, contact_phone: v })} keyboardType="phone-pad" />
+              <Text style={styles.formLabel}>Contact Phone (+971)</Text>
+              <TextInput style={styles.formInput} value={leadForm.contact_phone} onChangeText={v => setLeadForm({ ...leadForm, contact_phone: v })} keyboardType="phone-pad" placeholder="+971501234567" />
               <Text style={styles.formLabel}>Source</Text>
               <View style={styles.chipRow}>
                 {(config?.lead_sources || []).map((s: string) => (
@@ -281,7 +294,7 @@ export default function CRMPage() {
               <TextInput style={styles.formInput} value={leadForm.product_interest} onChangeText={v => setLeadForm({ ...leadForm, product_interest: v })} placeholder="e.g. 22K Gold, Diamond" />
               <Text style={styles.formLabel}>Estimated Value (AED)</Text>
               <TextInput style={styles.formInput} value={leadForm.estimated_value} onChangeText={v => setLeadForm({ ...leadForm, estimated_value: v })} keyboardType="numeric" />
-              <Text style={styles.formLabel}>Next Follow-up Date (YYYY-MM-DD)</Text>
+              <Text style={styles.formLabel}>Next Follow-up Date (DD/MM/YYYY)</Text>
               <TextInput style={styles.formInput} value={leadForm.next_follow_up} onChangeText={v => setLeadForm({ ...leadForm, next_follow_up: v })} placeholder="2026-04-10" data-testid="lead-follow-up" />
               <Text style={styles.formLabel}>Notes</Text>
               <TextInput style={[styles.formInput, { height: 60 }]} value={leadForm.notes} onChangeText={v => setLeadForm({ ...leadForm, notes: v })} multiline />
@@ -303,8 +316,8 @@ export default function CRMPage() {
             </View>
             <Text style={styles.formLabel}>Name *</Text>
             <TextInput style={styles.formInput} value={contactForm.name} onChangeText={v => setContactForm({ ...contactForm, name: v })} autoCapitalize="characters" data-testid="contact-name" />
-            <Text style={styles.formLabel}>Phone</Text>
-            <TextInput style={styles.formInput} value={contactForm.phone} onChangeText={v => setContactForm({ ...contactForm, phone: v })} keyboardType="phone-pad" />
+            <Text style={styles.formLabel}>Phone (+971)</Text>
+            <TextInput style={styles.formInput} value={contactForm.phone} onChangeText={v => setContactForm({ ...contactForm, phone: v })} keyboardType="phone-pad" placeholder="+971501234567" />
             <Text style={styles.formLabel}>Email</Text>
             <TextInput style={styles.formInput} value={contactForm.email} onChangeText={v => setContactForm({ ...contactForm, email: v })} keyboardType="email-address" />
             <Text style={styles.formLabel}>Category</Text>
@@ -332,7 +345,7 @@ export default function CRMPage() {
               <Text style={styles.modalTitle}>Set Follow-up</Text>
               <TouchableOpacity onPress={() => setShowFollowUpModal(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
-            <Text style={styles.formLabel}>Date (YYYY-MM-DD) *</Text>
+            <Text style={styles.formLabel}>Date (DD/MM/YYYY) *</Text>
             <TextInput style={styles.formInput} value={followUpForm.date} onChangeText={v => setFollowUpForm({ ...followUpForm, date: v })} placeholder="2026-04-10" data-testid="followup-date" />
             <Text style={styles.formLabel}>Note</Text>
             <TextInput style={[styles.formInput, { height: 50 }]} value={followUpForm.note} onChangeText={v => setFollowUpForm({ ...followUpForm, note: v })} placeholder="Reminder note..." multiline />
@@ -472,7 +485,7 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
                 {(detail.purchase_history || []).slice(0, 15).map((p: any, i: number) => (
                   <View key={i} style={styles.purchaseRow}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.purchaseDate}>{p.date} | {p.branch}</Text>
+                      <Text style={styles.purchaseDate}>{fmtDateDMY(p.date)} | {p.branch}</Text>
                       <Text style={styles.purchaseInv}>Invoice: {p.invoice_no} | {p.items} item(s) | {p.gross_wt}gm</Text>
                     </View>
                     <Text style={styles.purchaseAmount}>AED {p.total_amount?.toLocaleString()}</Text>
@@ -502,7 +515,7 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
                 <View key={a.activity_id} style={styles.activityRow}>
                   <Ionicons name={a.type === 'call' ? 'call' : a.type === 'meeting' ? 'people' : a.type === 'email' ? 'mail' : a.type === 'whatsapp' ? 'logo-whatsapp' : 'ellipse'} size={14} color={Colors.primary} />
                   <View style={{ flex: 1 }}><Text style={styles.activityTitle}>{a.title}</Text>{a.notes ? <Text style={styles.activityNote}>{a.notes}</Text> : null}</View>
-                  <Text style={styles.activityDate}>{a.created_at?.split('T')[0]}</Text>
+                  <Text style={styles.activityDate}>{fmtDateDMY(a.created_at)}</Text>
                 </View>
               ))}</>
             )}
@@ -528,7 +541,7 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
             <Text style={styles.leadContact}>{lead.contact_name} {lead.contact_phone ? `| ${lead.contact_phone}` : ''}</Text>
             {showFollowUpDate && lead.next_follow_up && (
               <Text style={[styles.leadFollowUp, lead.follow_up_status === 'overdue' && { color: '#EF4444' }]}>
-                <Ionicons name="alarm-outline" size={12} /> {lead.next_follow_up?.split('T')[0]}
+                <Ionicons name="alarm-outline" size={12} /> {fmtDateDMY(lead.next_follow_up)}
               </Text>
             )}
           </View>
@@ -544,7 +557,7 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
       {expanded && (
         <View style={styles.leadExpanded}>
           <Text style={styles.leadExpandedLabel}>Source: {lead.source} | Branch: {lead.branch || '-'}</Text>
-          {lead.next_follow_up && <Text style={styles.leadExpandedLabel}>Follow-up: {lead.next_follow_up?.split('T')[0]}</Text>}
+          {lead.next_follow_up && <Text style={styles.leadExpandedLabel}>Follow-up: {fmtDateDMY(lead.next_follow_up)}</Text>}
           {lead.notes ? <Text style={styles.leadExpandedLabel}>Notes: {lead.notes}</Text> : null}
 
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>

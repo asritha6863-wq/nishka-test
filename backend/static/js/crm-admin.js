@@ -10,6 +10,18 @@ const CRM_STAGES = {new:'#6B7280',contacted:'#3B82F6',qualified:'#8B5CF6',propos
 const CRM_PRIORITIES = {hot:'#EF4444',warm:'#F59E0B',cold:'#6B7280'};
 const CRM_SOURCES = ['Walk-in','Referral','Website','Social Media','WhatsApp','Exhibition','Phone Call','Other'];
 
+// Date formatting helper: YYYY-MM-DD → DD/MM/YYYY
+function crmFmtDate(dateStr) {
+  if (!dateStr || dateStr === '-') return '-';
+  var d = dateStr.split('T')[0].split('-');
+  if (d.length === 3) return d[2]+'/'+d[1]+'/'+d[0];
+  return dateStr;
+}
+// Validation helpers
+function crmIsNameValid(name) { return /^[A-Za-z\s\.\,\-\']+$/.test(name); }
+function crmIsPhoneValid(phone) { return /^\+\d{1,4}\d{6,14}$/.test(phone.replace(/\s/g,'')); }
+function crmAutoPhone(phone) { var p = phone.trim().replace(/\s/g,''); if (p && !p.startsWith('+')) p = '+971' + p.replace(/^0+/,''); return p; }
+
 async function renderCRMAdmin(c) {
   c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading CRM...</p></div>';
   try {
@@ -148,7 +160,7 @@ function crmLeadsView() {
     html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+sColor+'20;color:'+sColor+';font-weight:600;text-transform:capitalize">'+l.stage+'</span></td>';
     html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:capitalize">'+l.priority+'</span></td>';
     html += '<td style="padding:8px;font-weight:600">'+(l.estimated_value?l.estimated_value.toLocaleString()+' AED':'-')+'</td>';
-    html += '<td style="padding:8px;font-size:12px;'+(overdue?'color:#EF4444;font-weight:600':'')+'">'+(l.next_follow_up||'-')+'</td>';
+    html += '<td style="padding:8px;font-size:12px;'+(overdue?'color:#EF4444;font-weight:600':'')+'">'+crmFmtDate(l.next_follow_up)+'</td>';
     html += '<td style="padding:8px"><div style="display:flex;gap:4px">';
     html += '<button class="btn btn-info" onclick="crmShowLeadModal(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px">Edit</button>';
     html += '<button onclick="crmDeleteLead(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
@@ -288,11 +300,16 @@ async function crmSaveLead(editId) {
   const title = document.getElementById('crm-l-title').value.trim();
   const name = document.getElementById('crm-l-name').value.trim();
   if (!title || !name) return alert('Title and contact name are required');
+  if (!crmIsNameValid(name)) return alert('Contact Name must contain only letters (no numbers)');
+  var phone = document.getElementById('crm-l-phone').value.trim();
+  if (phone) { phone = crmAutoPhone(phone); if (!crmIsPhoneValid(phone)) return alert('Phone must be valid with country code (e.g. +971501234567)'); }
+  var valStr = document.getElementById('crm-l-value').value;
+  if (valStr && isNaN(parseFloat(valStr))) return alert('Estimated Value must be a number');
 
   const body = {
     title: title,
     contact_name: name,
-    contact_phone: document.getElementById('crm-l-phone').value.trim() || null,
+    contact_phone: phone || null,
     contact_email: document.getElementById('crm-l-email').value.trim() || null,
     source: document.getElementById('crm-l-source').value,
     stage: document.getElementById('crm-l-stage').value,
@@ -361,12 +378,14 @@ function crmShowContactModal(editId) {
 
 async function crmSaveContact(editId) {
   const name = document.getElementById('crm-c-name').value.trim();
-  const phone = document.getElementById('crm-c-phone').value.trim();
-  if (!name || !phone) return alert('Name and phone are required');
+  var phone = document.getElementById('crm-c-phone').value.trim();
+  if (!name) return alert('Name is required');
+  if (!crmIsNameValid(name)) return alert('Name must contain only letters (no numbers)');
+  if (phone) { phone = crmAutoPhone(phone); if (!crmIsPhoneValid(phone)) return alert('Phone must be valid with country code (e.g. +971501234567)'); }
 
   const body = {
     name: name,
-    phone: phone,
+    phone: phone || '',
     email: document.getElementById('crm-c-email').value.trim() || null,
     category: document.getElementById('crm-c-cat').value,
     branch: document.getElementById('crm-c-branch').value.trim() || null,
@@ -443,11 +462,11 @@ function crmExportLeadsCSV() {
     l.priority||'',
     l.estimated_value||0,
     '"'+(l.product_interest||'').replace(/"/g,'""')+'"',
-    l.next_follow_up||'',
+    l.next_follow_up?crmFmtDate(l.next_follow_up):'',
     l.branch||'',
     '"'+(l.notes||'').replace(/"/g,'""')+'"',
     l.created_by||'',
-    l.created_at?l.created_at.slice(0,19).replace('T',' '):''
+    l.created_at?crmFmtDate(l.created_at):''
   ].join(','));
   const csv = [headers.join(','), ...rows].join('\n');
   const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
@@ -474,7 +493,7 @@ function crmExportContactsCSV() {
     ct.total_value||0,
     '"'+(ct.notes||'').replace(/"/g,'""')+'"',
     ct.created_by||'',
-    ct.created_at?ct.created_at.slice(0,19).replace('T',' '):''
+    ct.created_at?crmFmtDate(ct.created_at):''
   ].join(','));
   const csv = [headers.join(','), ...rows].join('\n');
   const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});

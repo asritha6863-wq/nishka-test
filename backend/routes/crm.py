@@ -2,6 +2,7 @@
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File
 from datetime import datetime, timezone, timedelta
 from database import db
+import re
 import io
 
 router = APIRouter(prefix="/api/crm", tags=["CRM"])
@@ -17,6 +18,36 @@ LEAD_STAGES = ["new", "contacted", "qualified", "proposal", "negotiation", "won"
 LEAD_SOURCES = ["Walk-in", "Referral", "WhatsApp", "Phone", "Social Media", "Website", "Event", "Repeat Customer", "Other"]
 LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
+
+# Validation helpers
+NAME_REGEX = re.compile(r'^[A-Za-z\s\.\,\-\']+$')
+PHONE_REGEX = re.compile(r'^\+\d{1,4}\d{6,14}$')
+
+def validate_name(name: str, field: str = "Name"):
+    if not name or not name.strip():
+        raise HTTPException(status_code=400, detail=f"{field} is required")
+    cleaned = name.strip()
+    if not NAME_REGEX.match(cleaned):
+        raise HTTPException(status_code=400, detail=f"{field} must contain only letters, spaces, and basic punctuation (no numbers)")
+    return cleaned
+
+def validate_phone(phone: str):
+    if not phone:
+        return ""
+    cleaned = phone.strip().replace(" ", "")
+    if not cleaned.startswith("+"):
+        cleaned = "+971" + cleaned.lstrip("0")
+    if not PHONE_REGEX.match(cleaned):
+        raise HTTPException(status_code=400, detail="Phone must be a valid number with country code (e.g. +971501234567)")
+    return cleaned
+
+def validate_numeric(value, field: str = "Value"):
+    if value is None or value == "":
+        return 0
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail=f"{field} must be a number")
 
 
 # ========== CONTACTS ==========
@@ -44,16 +75,14 @@ async def list_contacts(
 
 @router.post("/contacts")
 async def create_contact(data: dict):
-    required = ["name"]
-    for f in required:
-        if not data.get(f):
-            raise HTTPException(status_code=400, detail=f"{f} is required")
+    name = validate_name(data.get("name", ""), "Name")
+    phone = validate_phone(data.get("phone", ""))
 
     now = datetime.now(timezone.utc).isoformat()
     contact = {
         "contact_id": f"C-{int(datetime.now(timezone.utc).timestamp()*1000)}",
-        "name": data["name"].upper(),
-        "phone": data.get("phone", ""),
+        "name": name.upper(),
+        "phone": phone,
         "email": data.get("email", ""),
         "category": data.get("category", "Individual"),
         "branch": data.get("branch", "").upper(),
@@ -129,17 +158,18 @@ async def list_leads(
 
 @router.post("/leads")
 async def create_lead(data: dict):
-    required = ["title", "contact_name"]
-    for f in required:
-        if not data.get(f):
-            raise HTTPException(status_code=400, detail=f"{f} is required")
+    if not data.get("title"):
+        raise HTTPException(status_code=400, detail="title is required")
+    contact_name = validate_name(data.get("contact_name", ""), "Contact Name")
+    contact_phone = validate_phone(data.get("contact_phone", ""))
+    estimated_value = validate_numeric(data.get("estimated_value"), "Estimated Value")
 
     now = datetime.now(timezone.utc).isoformat()
     lead = {
         "lead_id": f"L-{int(datetime.now(timezone.utc).timestamp()*1000)}",
         "title": data["title"],
-        "contact_name": data["contact_name"].upper(),
-        "contact_phone": data.get("contact_phone", ""),
+        "contact_name": contact_name.upper(),
+        "contact_phone": contact_phone,
         "contact_email": data.get("contact_email", ""),
         "contact_id": data.get("contact_id"),
         "source": data.get("source", "Walk-in"),
@@ -148,7 +178,7 @@ async def create_lead(data: dict):
         "branch": data.get("branch", "").upper(),
         "assigned_to": data.get("assigned_to", ""),
         "assigned_to_name": data.get("assigned_to_name", ""),
-        "estimated_value": float(data.get("estimated_value", 0)),
+        "estimated_value": estimated_value,
         "product_interest": data.get("product_interest", ""),
         "notes": data.get("notes", ""),
         "tags": data.get("tags", []),

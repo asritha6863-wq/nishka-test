@@ -23,7 +23,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf
 
 # API documentation metadata
 tags_metadata = [
@@ -105,6 +105,7 @@ app.include_router(employee_import.router)
 app.include_router(crm.router)
 app.include_router(analytics_dashboard.router)
 app.include_router(alert_scheduler.router)
+app.include_router(analytics_pdf.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
