@@ -85,14 +85,16 @@ async def get_user_rbac(employee_id: str):
     role = user.get("role", "employee")
     override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     
-    # Get role defaults: first check admin-configured (rbac_permissions collection),
-    # then fall back to hardcoded DEFAULT_RBAC_PERMISSIONS
+    # Get role defaults: START with hardcoded defaults, then overlay admin-configured
+    # This ensures modules not explicitly saved still have their default permissions
+    role_defaults = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    
     saved_role_perms = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved_role_perms and saved_role_perms.get("permissions"):
         # Admin portal has saved custom permissions for this role
         raw_perms = saved_role_perms["permissions"]
         # Convert from {module: {view: true, add: false}} to {module: ["view"]}
-        role_defaults = {}
+        # and overlay onto defaults (saved values take priority)
         for mod, perms in raw_perms.items():
             if isinstance(perms, dict):
                 role_defaults[mod] = [k for k, v in perms.items() if v]
@@ -100,8 +102,6 @@ async def get_user_rbac(employee_id: str):
                 role_defaults[mod] = perms
             else:
                 role_defaults[mod] = []
-    else:
-        role_defaults = DEFAULT_RBAC_PERMISSIONS.get(role, {})
     
     # Merge: user override takes priority over role defaults
     effective = {}
@@ -553,11 +553,11 @@ async def get_all_permissions():
     
     for role_id in all_role_ids:
         saved = next((p for p in saved_perms if p.get("role") == role_id), None)
+        # Start with defaults, overlay saved permissions so new/missing modules keep defaults
+        merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role_id, {}))
         if saved and saved.get("permissions"):
-            result[role_id] = saved.get("permissions")
-        else:
-            # Use default if available, otherwise empty
-            result[role_id] = DEFAULT_RBAC_PERMISSIONS.get(role_id, {})
+            merged.update(saved.get("permissions"))
+        result[role_id] = merged
     
     return result
 
@@ -570,14 +570,13 @@ async def get_role_permissions(role: str):
         if not custom:
             raise HTTPException(status_code=404, detail=f"Role not found: {role}")
     
-    # Get saved permissions
+    # Start with defaults, overlay saved permissions
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
     saved = await db.rbac_permissions.find_one({"role": role})
-    
     if saved and saved.get("permissions"):
-        return {"role": role, "permissions": saved.get("permissions")}
-    else:
-        # Return default permissions
-        return {"role": role, "permissions": DEFAULT_RBAC_PERMISSIONS.get(role, {})}
+        merged.update(saved.get("permissions"))
+    
+    return {"role": role, "permissions": merged}
 
 @router.post("/permissions")
 async def save_all_permissions(data: PermissionsUpdate):
@@ -699,15 +698,13 @@ async def check_permission(employee_id: str, module: str, action: str):
     if role == "superadmin":
         return {"has_permission": True, "role": role, "module": module, "action": action}
     
-    # Get role's permissions
+    # Merge: start with defaults, overlay saved so missing modules keep defaults
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
     saved = await db.rbac_permissions.find_one({"role": role})
-    
     if saved and saved.get("permissions"):
-        perms = saved.get("permissions")
-    else:
-        perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+        merged.update(saved.get("permissions"))
     
-    module_perms = perms.get(module, [])
+    module_perms = merged.get(module, [])
     has_permission = action in module_perms
     
     return {
@@ -724,31 +721,23 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     """
     Verify if an employee has permission to perform an action on a module.
     Returns True if permitted, raises HTTPException if not.
-    Used as a helper function in endpoints that need permission enforcement.
     """
-    # Get user's role
     user = await db.users.find_one({"employee_id": employee_id})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
     
     role = user.get("role", "employee")
-    
-    # SuperAdmin always has full access
     if role == "superadmin":
         return True
     
-    # Get role's permissions
+    # Merge: start with defaults, overlay saved so missing modules keep defaults
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
     saved = await db.rbac_permissions.find_one({"role": role})
-    
     if saved and saved.get("permissions"):
-        perms = saved.get("permissions")
-    else:
-        perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+        merged.update(saved.get("permissions"))
     
-    module_perms = perms.get(module, [])
-    has_permission = action in module_perms
-    
-    if not has_permission:
+    module_perms = merged.get(module, [])
+    if action not in module_perms:
         raise HTTPException(
             status_code=403, 
             detail=f"Permission denied: {role} cannot {action} {module}"
@@ -763,18 +752,14 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
         return []
     
     role = user.get("role", "employee")
-    
-    # SuperAdmin has all permissions
     if role == "superadmin":
         return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
     
-    # Get role's permissions
+    # Merge: start with defaults, overlay saved so missing modules keep defaults
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
     saved = await db.rbac_permissions.find_one({"role": role})
-    
     if saved and saved.get("permissions"):
-        perms = saved.get("permissions")
-    else:
-        perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+        merged.update(saved.get("permissions"))
     
-    return perms.get(module, [])
+    return merged.get(module, [])
 

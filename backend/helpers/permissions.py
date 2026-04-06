@@ -430,8 +430,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop_daily": ["view", "add"],
         "sop_generate": [],
         "sales_dashboard": ["view"],
-        "task_management": ["view"],
-        "task_my_tasks": ["view"],
+        "task_management": ["view", "add"],
+        "task_my_tasks": ["view", "add"],
         "task_assign": [],
         "task_all": [],
     },
@@ -533,10 +533,12 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
             return action in module_perms
     if user.get("is_admin"):
         return True
+    # Merge: start with defaults, overlay saved so missing modules keep defaults
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
-        return action in saved["permissions"].get(module, [])
-    return action in DEFAULT_RBAC_PERMISSIONS.get(role, {}).get(module, [])
+        merged.update(saved["permissions"])
+    return action in merged.get(module, [])
 
 
 async def get_user_permissions(employee_id: str, module: str) -> list:
@@ -554,7 +556,9 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
             return module_perms
     if user.get("is_admin"):
         return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+    # Merge: start with defaults, overlay saved so missing modules keep defaults
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
-        return saved["permissions"].get(module, [])
-    return DEFAULT_RBAC_PERMISSIONS.get(role, {}).get(module, [])
+        merged.update(saved["permissions"])
+    return merged.get(module, [])
