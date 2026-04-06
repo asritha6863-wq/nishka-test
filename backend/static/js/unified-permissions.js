@@ -1,0 +1,525 @@
+// ==================== UNIFIED PERMISSION CENTER ====================
+// Replaces: Roles & Permissions + Module Permissions + User Permission Control
+
+const UPC_MODULES = [
+  {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','export'],icon:'chart-line'},
+  {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','approve','publish'],icon:'file-alt'},
+  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export'],icon:'users'},
+  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export'],icon:'clipboard-list'},
+  {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','approve','export'],icon:'coins'},
+  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','export'],icon:'clock'},
+  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','assign','export'],icon:'tasks'},
+  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','assign','export'],icon:'headset'},
+  {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','approve'],icon:'star'},
+  {key:'quarterly',label:'Quarterly Reviews',rbac:'quarterly',actions:['view','approve'],icon:'calendar-alt'},
+  {key:'workflows',label:'Workflows',rbac:'workflows',actions:['view','add','update'],icon:'project-diagram'},
+  {key:'reports',label:'Reports',rbac:'sales_reports',actions:['view','export'],icon:'file-export'},
+  {key:'incidents',label:'Incidents',rbac:'incidents',actions:['view','add','update'],icon:'exclamation-triangle'},
+  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export'],icon:'address-book'},
+  {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete'],icon:'user-cog'},
+  {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','update'],icon:'shield-alt'},
+];
+
+const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign'};
+const UPC_ROLES = ['chairman','md','coo','director','hod','manager','hr','employee'];
+const UPC_ROLE_COLORS = {chairman:'#7C3AED',md:'#2563EB',coo:'#0891B2',director:'#059669',hod:'#D97706',manager:'#DC2626',hr:'#C04365',employee:'#6B7280'};
+
+let _upcModMap = {};
+let _upcRbacMap = {};
+let _upcExpanded = {};
+let _upcUsers = [];
+let _upcActiveTab = 'matrix';
+let _upcSaving = {};
+
+async function renderPermissionCenter(c) {
+  c.innerHTML = '<div style="text-align:center;padding:60px"><div class="spinner"></div><p style="color:#666;margin-top:12px">Loading Permission Center...</p></div>';
+  try {
+    const [modRes, rbacRes, usersRes] = await Promise.all([
+      fetch(API+'/module-permissions'),
+      fetch(API+'/permissions'),
+      fetch(API+'/users')
+    ]);
+    _upcModMap = await modRes.json();
+    _upcRbacMap = await rbacRes.json();
+    _upcUsers = await usersRes.json();
+    _renderPermCenter(c);
+  } catch(e) {
+    c.innerHTML = '<div class="card"><h3 style="color:#DC2626">Failed to load Permission Center</h3><p>'+e.message+'</p></div>';
+  }
+}
+
+function _renderPermCenter(c) {
+  let html = '';
+
+  // Header
+  html += '<div style="margin-bottom:20px">';
+  html += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">';
+  html += '<div>';
+  html += '<h2 style="margin:0;color:#1E1B2E;font-size:22px;font-weight:700">Permission Center</h2>';
+  html += '<p style="color:#6B7280;font-size:13px;margin:4px 0 0">Manage role-based access and individual overrides in one place</p>';
+  html += '</div>';
+  html += '<div style="display:flex;gap:6px">';
+  html += '<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#22c55e"><span style="width:8px;height:8px;border-radius:50%;background:#22c55e;display:inline-block"></span> Full Access</span>';
+  html += '<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#f59e0b"><span style="width:8px;height:8px;border-radius:50%;background:#f59e0b;display:inline-block"></span> Partial</span>';
+  html += '<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#d1d5db"><span style="width:8px;height:8px;border-radius:50%;background:#d1d5db;display:inline-block"></span> No Access</span>';
+  html += '</div>';
+  html += '</div></div>';
+
+  // Tab Bar
+  html += '<div data-testid="perm-center-tabs" style="display:flex;gap:2px;margin-bottom:16px;background:#F3F4F6;border-radius:10px;padding:3px;width:fit-content">';
+  html += _upcTab('matrix', 'Role Permissions', 'fa-th');
+  html += _upcTab('employee', 'Employee Overrides', 'fa-user-edit');
+  html += '</div>';
+
+  if (_upcActiveTab === 'matrix') {
+    html += _renderRoleMatrix();
+  } else {
+    html += _renderEmployeeOverrides();
+  }
+
+  c.innerHTML = html;
+}
+
+function _upcTab(key, label, icon) {
+  const active = _upcActiveTab === key;
+  return '<button data-testid="tab-'+key+'" onclick="_upcSwitchTab(\''+key+'\')" style="'+
+    'padding:8px 20px;border:none;border-radius:8px;font-size:13px;font-weight:'+(active?'600':'400')+';cursor:pointer;'+
+    'background:'+(active?'#fff':'transparent')+';color:'+(active?'#C04365':'#6B7280')+';'+
+    'box-shadow:'+(active?'0 1px 3px rgba(0,0,0,0.1)':'none')+';transition:all 0.2s'+
+    '"><i class="fas '+icon+'" style="margin-right:6px"></i>'+label+'</button>';
+}
+
+function _upcSwitchTab(tab) {
+  _upcActiveTab = tab;
+  _renderPermCenter(document.getElementById('content'));
+}
+
+// ==================== ROLE MATRIX TAB ====================
+function _renderRoleMatrix() {
+  let html = '<div class="card" style="overflow-x:auto;padding:16px" data-testid="role-matrix-card">';
+
+  // Role header pills
+  html += '<div style="display:flex;align-items:center;gap:6px;margin-bottom:14px;flex-wrap:wrap">';
+  html += '<span style="font-size:12px;color:#6B7280;font-weight:600;margin-right:4px">ROLES:</span>';
+  UPC_ROLES.forEach(r => {
+    const color = UPC_ROLE_COLORS[r] || '#6B7280';
+    html += '<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 12px;border-radius:20px;border:1.5px solid '+color+';font-size:11px;font-weight:600;color:'+color+';text-transform:uppercase;letter-spacing:0.3px">'+r+'</span>';
+  });
+  html += '</div>';
+
+  // Matrix Table
+  html += '<table data-testid="perm-matrix" style="width:100%;border-collapse:separate;border-spacing:0;font-size:12px">';
+  
+  // Header
+  html += '<thead><tr>';
+  html += '<th style="padding:10px 12px;text-align:left;background:#F9FAFB;border-bottom:2px solid #E5E7EB;border-radius:8px 0 0 0;min-width:190px;font-size:13px;color:#374151">Module</th>';
+  UPC_ROLES.forEach((r, i) => {
+    const color = UPC_ROLE_COLORS[r] || '#6B7280';
+    const lastRadius = i === UPC_ROLES.length - 1 ? 'border-radius:0 8px 0 0;' : '';
+    html += '<th style="padding:10px 4px;text-align:center;background:#F9FAFB;border-bottom:2px solid #E5E7EB;'+lastRadius+'min-width:78px">';
+    html += '<span style="font-size:10px;font-weight:700;color:'+color+';text-transform:uppercase;letter-spacing:0.5px">'+r+'</span>';
+    html += '</th>';
+  });
+  html += '</tr></thead><tbody>';
+
+  // Module rows
+  UPC_MODULES.forEach((mod, mi) => {
+    const isExpanded = _upcExpanded[mod.key];
+    const stripeBg = mi % 2 === 0 ? '#FFFFFF' : '#FAFBFC';
+
+    // Parent row
+    html += '<tr data-testid="row-'+mod.key+'" style="background:'+stripeBg+';cursor:pointer;transition:background 0.15s" onmouseenter="this.style.background=\'#F0F4FF\'" onmouseleave="this.style.background=\''+stripeBg+'\'">';
+    html += '<td onclick="_upcToggleExpand(\''+mod.key+'\')" style="padding:10px 12px;border-bottom:1px solid #F0F0F0;font-weight:600;color:#1E293B;white-space:nowrap">';
+    html += '<i class="fas fa-'+(isExpanded?'chevron-down':'chevron-right')+'" style="width:14px;font-size:10px;color:#9CA3AF;margin-right:6px;transition:transform 0.2s"></i>';
+    html += '<i class="fas fa-'+(mod.icon||'cube')+'" style="width:16px;color:#C04365;margin-right:6px;font-size:12px"></i>';
+    html += mod.label;
+    html += '</td>';
+
+    UPC_ROLES.forEach(role => {
+      const rbacActions = (_upcRbacMap[role] || {})[mod.rbac] || [];
+      const activeCount = mod.actions.filter(a => rbacActions.includes(a)).length;
+      const totalCount = mod.actions.length;
+      const pct = totalCount > 0 ? Math.round(activeCount / totalCount * 100) : 0;
+
+      let cellContent = '';
+      let cellBg = '';
+      if (activeCount === totalCount && totalCount > 0) {
+        cellBg = 'rgba(34,197,94,0.06)';
+        cellContent = '<span style="color:#22c55e;font-size:15px;font-weight:700">&#10003;</span>';
+      } else if (activeCount > 0) {
+        cellBg = 'rgba(245,158,11,0.06)';
+        cellContent = '<span style="color:#f59e0b;font-size:12px;font-weight:600">'+activeCount+'/'+totalCount+'</span>';
+      } else {
+        cellBg = '';
+        cellContent = '<span style="color:#D1D5DB;font-size:14px">&#8212;</span>';
+      }
+
+      html += '<td onclick="event.stopPropagation();_upcToggleAll(\''+role+'\',\''+mod.key+'\',\''+mod.rbac+'\')" data-testid="cell-'+role+'-'+mod.key+'" ';
+      html += 'style="padding:8px 4px;text-align:center;border-bottom:1px solid #F0F0F0;background:'+cellBg+';cursor:pointer;transition:all 0.15s" ';
+      html += 'title="'+role.toUpperCase()+' / '+mod.label+': '+activeCount+'/'+totalCount+' actions">';
+      html += cellContent;
+      html += '</td>';
+    });
+    html += '</tr>';
+
+    // Expanded sub-rows
+    if (isExpanded) {
+      mod.actions.forEach(action => {
+        html += '<tr data-testid="subrow-'+mod.key+'-'+action+'" style="background:#FEFCFD">';
+        html += '<td style="padding:6px 12px 6px 46px;border-bottom:1px solid #F8F0F2;color:#6B7280;font-size:12px">';
+        html += '<i class="fas fa-'+ _actionIcon(action) +'" style="width:14px;font-size:10px;color:#9CA3AF;margin-right:4px"></i>';
+        html += (UPC_ACT_LABELS[action] || action);
+        html += '</td>';
+        UPC_ROLES.forEach(role => {
+          const rbacActions = (_upcRbacMap[role] || {})[mod.rbac] || [];
+          const has = rbacActions.includes(action);
+          const savingKey = role+'-'+mod.rbac+'-'+action;
+          const saving = _upcSaving[savingKey];
+          html += '<td onclick="_upcToggleSub(\''+role+'\',\''+mod.key+'\',\''+mod.rbac+'\',\''+action+'\')" data-testid="sub-'+role+'-'+mod.rbac+'-'+action+'" ';
+          html += 'style="padding:5px;text-align:center;border-bottom:1px solid #F8F0F2;cursor:pointer;transition:all 0.15s">';
+          if (saving) {
+            html += '<span style="color:#C04365;font-size:10px"><i class="fas fa-spinner fa-spin"></i></span>';
+          } else {
+            html += has
+              ? '<span style="color:#22c55e;font-size:14px;font-weight:700">&#10003;</span>'
+              : '<span style="color:#E5E7EB;font-size:14px">&#10007;</span>';
+          }
+          html += '</td>';
+        });
+        html += '</tr>';
+      });
+    }
+  });
+
+  html += '</tbody></table>';
+
+  // Role Quick Actions
+  html += '<div style="margin-top:18px;padding-top:14px;border-top:1px solid #E5E7EB">';
+  html += '<div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:8px">Quick Actions by Role</div>';
+  html += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
+  UPC_ROLES.forEach(role => {
+    const color = UPC_ROLE_COLORS[role] || '#6B7280';
+    html += '<div style="display:flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid #E5E7EB;border-radius:6px;font-size:11px">';
+    html += '<span style="color:'+color+';font-weight:600;text-transform:uppercase;min-width:60px">'+role+'</span>';
+    html += '<button data-testid="qa-full-'+role+'" onclick="_upcGrantAll(\''+role+'\')" style="padding:2px 8px;border:1px solid #22c55e;border-radius:4px;background:#f0fdf4;color:#22c55e;font-size:10px;cursor:pointer;font-weight:600" title="Grant all permissions to '+role+'">Full</button>';
+    html += '<button data-testid="qa-view-'+role+'" onclick="_upcViewOnly(\''+role+'\')" style="padding:2px 8px;border:1px solid #f59e0b;border-radius:4px;background:#fffbeb;color:#f59e0b;font-size:10px;cursor:pointer;font-weight:600" title="Set view-only for '+role+'">View</button>';
+    html += '<button data-testid="qa-reset-'+role+'" onclick="_upcResetRole(\''+role+'\')" style="padding:2px 8px;border:1px solid #9CA3AF;border-radius:4px;background:#F9FAFB;color:#6B7280;font-size:10px;cursor:pointer;font-weight:600" title="Reset to defaults for '+role+'">Reset</button>';
+    html += '</div>';
+  });
+  html += '</div></div>';
+
+  html += '</div>';
+  return html;
+}
+
+function _actionIcon(action) {
+  const map = {view:'eye',add:'plus',update:'edit',delete:'trash-alt',approve:'check-circle',publish:'paper-plane',export:'file-export',assign:'user-plus'};
+  return map[action] || 'circle';
+}
+
+function _upcToggleExpand(modKey) {
+  _upcExpanded[modKey] = !_upcExpanded[modKey];
+  _renderPermCenter(document.getElementById('content'));
+}
+
+async function _upcToggleAll(role, modKey, rbacKey) {
+  const mod = UPC_MODULES.find(m => m.key === modKey);
+  if (!mod) return;
+  const rbacActions = (_upcRbacMap[role] || {})[rbacKey] || [];
+  const allOn = mod.actions.every(a => rbacActions.includes(a));
+
+  try {
+    // Toggle: if all ON → turn all OFF. Otherwise → turn all ON.
+    const permRes = await fetch(API+'/permissions/'+role);
+    const permData = await permRes.json();
+    const perms = permData.permissions || {};
+    perms[rbacKey] = allOn ? [] : [...mod.actions];
+    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+
+    // Sync module visibility
+    const modRes = await fetch(API+'/module-permissions/'+role);
+    const modData = await modRes.json();
+    const modules = modData.modules || {};
+    modules[modKey] = !allOn;
+    await fetch(API+'/module-permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({modules})});
+
+    // Refresh
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcToggleSub(role, modKey, rbacKey, action) {
+  try {
+    const permRes = await fetch(API+'/permissions/'+role);
+    const permData = await permRes.json();
+    const perms = permData.permissions || {};
+    const current = perms[rbacKey] || [];
+
+    if (current.includes(action)) {
+      perms[rbacKey] = current.filter(a => a !== action);
+    } else {
+      perms[rbacKey] = [...current, action];
+    }
+    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+
+    // Sync module visibility
+    if (perms[rbacKey].length > 0) {
+      const modRes = await fetch(API+'/module-permissions/'+role);
+      const modData = await modRes.json();
+      const modules = modData.modules || {};
+      if (!modules[modKey]) {
+        modules[modKey] = true;
+        await fetch(API+'/module-permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({modules})});
+      }
+    } else {
+      const modRes = await fetch(API+'/module-permissions/'+role);
+      const modData = await modRes.json();
+      const modules = modData.modules || {};
+      modules[modKey] = false;
+      await fetch(API+'/module-permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({modules})});
+    }
+
+    // Refresh
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcGrantAll(role) {
+  if (!confirm('Grant FULL ACCESS to all modules for ' + role.toUpperCase() + '?')) return;
+  try {
+    const perms = {};
+    UPC_MODULES.forEach(mod => { perms[mod.rbac] = [...mod.actions]; });
+    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+    const modRes = await fetch(API+'/module-permissions/'+role);
+    const modData = await modRes.json();
+    const modules = modData.modules || {};
+    UPC_MODULES.forEach(mod => { modules[mod.key] = true; });
+    await fetch(API+'/module-permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({modules})});
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcViewOnly(role) {
+  if (!confirm('Set VIEW-ONLY for all modules for ' + role.toUpperCase() + '?')) return;
+  try {
+    const perms = {};
+    UPC_MODULES.forEach(mod => { perms[mod.rbac] = ['view']; });
+    await fetch(API+'/permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcResetRole(role) {
+  if (!confirm('Reset ' + role.toUpperCase() + ' to default permissions? This cannot be undone.')) return;
+  try {
+    await fetch(API+'/permissions/reset/'+role, {method:'POST'});
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+// ==================== EMPLOYEE OVERRIDES TAB ====================
+function _renderEmployeeOverrides() {
+  const subModuleMap = {
+    'sop': [{key:'sop_library',label:'SOP Library'},{key:'sop_daily',label:'Daily SOP Checklist'},{key:'sop_generate',label:'Generate / Create SOP'}],
+    'helpdesk': [{key:'helpdesk_my_tickets',label:'My Tickets'},{key:'helpdesk_pending',label:'Pending Approval'},{key:'helpdesk_it_queue',label:'IT Queue'},{key:'helpdesk_all',label:'All Tickets'}],
+    'task_management': [{key:'task_my_tasks',label:'My Tasks'},{key:'task_assign',label:'Assign Tasks'},{key:'task_all',label:'All Tasks'}],
+    'employees': [{key:'hr_employee_directory',label:'Employee Directory'},{key:'hr_departments',label:'Departments'},{key:'hr_create_employee',label:'Create Employee'},{key:'hr_forms',label:'Forms Management'}],
+    'sales_reports': [{key:'reports_store_ranking',label:'Store Ranking'},{key:'reports_consolidated',label:'Consolidated Report'},{key:'reports_hr_completed',label:'HR Completed Reviews'},{key:'reports_task_compliance',label:'Task Compliance'}],
+  };
+  window._upcSubModuleMap = subModuleMap;
+
+  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','incentives','helpdesk','sop','sales_dashboard','sales_reports','task_management','crm'];
+  const allActions = ['view','add','update','delete','export','approve','publish','assign'];
+  const moduleLabels = {user_management:'User Management',employees:'Employees',departments:'Departments',branches:'Branches',forms:'Forms',form_assignments:'Form Assignments',responses:'Responses',appraisals:'Appraisals',incentives:'Incentives',helpdesk:'Helpdesk',sop:'SOPs',sales_dashboard:'Sales Dashboard',sales_reports:'Sales Reports',attendance:'Attendance',roles_permissions:'Roles & Permissions',task_management:'Task Management',crm:'CRM'};
+  window._upcAllModules = allModules;
+  window._upcAllActions = allActions;
+  window._upcModuleLabels = moduleLabels;
+
+  let html = '<div class="card" data-testid="employee-overrides-card" style="padding:20px">';
+  html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">';
+  html += '<div>';
+  html += '<h3 style="margin:0;color:#1E293B;font-size:16px;font-weight:700">Employee-Specific Permissions</h3>';
+  html += '<p style="color:#6B7280;font-size:12px;margin:2px 0 0">Override role defaults for individual employees. Changes override role settings.</p>';
+  html += '</div></div>';
+
+  // Employee search/select
+  html += '<div style="margin-bottom:16px;max-width:450px">';
+  html += '<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:4px">Select Employee</label>';
+  html += '<div style="position:relative" class="search-select-wrap">';
+  html += '<input type="text" id="upc-emp-search" autocomplete="off" placeholder="Search by name or ID..." onfocus="openSearchSelect(\'upc-emp\')" oninput="filterSearchSelect(\'upc-emp\')" data-testid="emp-search-input" style="padding:10px 12px;border:1.5px solid #D1D5DB;border-radius:8px;width:100%;font-size:13px;box-sizing:border-box;outline:none;transition:border 0.2s" onfocus="this.style.borderColor=\'#C04365\'" onblur="setTimeout(()=>{this.style.borderColor=\'#D1D5DB\'},200)">';
+  html += '<input type="hidden" id="upc-emp" value="">';
+  html += '<div id="upc-emp-list" class="search-select-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:250px;overflow-y:auto;background:#fff;border:1.5px solid #D1D5DB;border-radius:8px;z-index:50;margin-top:2px;box-shadow:0 8px 24px rgba(0,0,0,0.12)">';
+  html += '<div class="ss-opt" data-value="" onclick="_upcPickEmp(\'\',\'\')" style="padding:10px 12px;cursor:pointer;font-size:13px;color:#9CA3AF;border-bottom:1px solid #F3F4F6">-- Choose an employee --</div>';
+  _upcUsers.filter(u => u.role !== 'superadmin').sort((a,b) => a.name.localeCompare(b.name)).forEach(u => {
+    const color = UPC_ROLE_COLORS[u.role] || '#6B7280';
+    const label = u.employee_id + ' - ' + (u.name||'Unknown') + ' (' + (u.role||'employee').toUpperCase() + ')';
+    html += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+(u.name||'').toLowerCase()+' '+(u.role||'')+'" onclick="_upcPickEmp(\''+u.employee_id+'\',\''+label.replace(/'/g,"\\'")+'\')" style="padding:10px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #F3F4F6;transition:background 0.1s" onmouseenter="this.style.background=\'#FDF2F4\'" onmouseleave="this.style.background=\'#fff\'">';
+    html += '<span style="font-weight:600;color:#1E293B">'+u.employee_id+'</span>';
+    html += ' <span style="color:#6B7280">'+u.name+'</span>';
+    html += ' <span style="font-size:10px;padding:1px 6px;border-radius:3px;background:'+color+'15;color:'+color+';font-weight:600">'+u.role.toUpperCase()+'</span>';
+    html += '</div>';
+  });
+  html += '</div></div></div>';
+
+  html += '<div id="upc-emp-matrix" data-testid="emp-matrix-container">';
+  html += '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px"><i class="fas fa-user-shield" style="font-size:32px;display:block;margin-bottom:8px"></i>Select an employee to manage their permissions</div>';
+  html += '</div>';
+
+  html += '</div>';
+  return html;
+}
+
+function _upcPickEmp(eid, label) {
+  document.getElementById('upc-emp').value = eid;
+  document.getElementById('upc-emp-search').value = eid ? label : '';
+  document.getElementById('upc-emp-list').style.display = 'none';
+  if (eid) _upcLoadEmpPerms(eid);
+  else document.getElementById('upc-emp-matrix').innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px"><i class="fas fa-user-shield" style="font-size:32px;display:block;margin-bottom:8px"></i>Select an employee to manage their permissions</div>';
+}
+
+async function _upcLoadEmpPerms(eid) {
+  const container = document.getElementById('upc-emp-matrix');
+  container.innerHTML = '<div style="text-align:center;padding:30px"><div class="spinner"></div></div>';
+  try {
+    const res = await fetch(API+'/user-rbac/'+eid);
+    const data = await res.json();
+    window._upcEmpPermState = {};
+
+    const allModules = window._upcAllModules;
+    const allActions = window._upcAllActions;
+    const moduleLabels = window._upcModuleLabels;
+    const subModuleMap = window._upcSubModuleMap;
+
+    let html = '';
+    // User info card
+    const roleColor = UPC_ROLE_COLORS[data.role] || '#6B7280';
+    html += '<div style="background:linear-gradient(135deg,#F9FAFB 0%,#FDF2F4 100%);border-radius:10px;padding:14px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
+    html += '<div style="display:flex;align-items:center;gap:10px">';
+    html += '<div style="width:36px;height:36px;border-radius:50%;background:'+roleColor+';display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px">'+data.name.charAt(0)+'</div>';
+    html += '<div>';
+    html += '<div style="font-weight:700;color:#1E293B;font-size:14px">'+data.name+' <span style="color:#6B7280;font-weight:400">('+eid+')</span></div>';
+    html += '<div style="display:flex;gap:6px;margin-top:2px">';
+    html += '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:'+roleColor+';color:#fff;font-weight:600">'+data.role.toUpperCase()+'</span>';
+    if (data.is_admin) html += '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#10B981;color:#fff;font-weight:600">ADMIN</span>';
+    html += data.has_override
+      ? '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#F59E0B;color:#fff;font-weight:600">CUSTOM PERMS</span>'
+      : '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#6B7280;color:#fff;font-weight:600">ROLE DEFAULTS</span>';
+    html += '</div></div></div>';
+    html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
+    html += '</div>';
+
+    // Permission table
+    html += '<div style="overflow-x:auto"><table data-testid="emp-perm-table" style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0">';
+    html += '<thead><tr><th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:200px">Module</th>';
+    allActions.forEach(a => {
+      html += '<th style="text-align:center;padding:8px 4px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:60px;font-size:11px;text-transform:capitalize">'+a+'</th>';
+    });
+    html += '</tr></thead><tbody>';
+
+    allModules.forEach((mod, i) => {
+      const effective = data.effective_permissions[mod] || [];
+      window._upcEmpPermState[mod] = [...effective];
+      const bg = i % 2 === 0 ? '#fff' : '#FAFBFC';
+      html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+'</td>';
+      allActions.forEach(act => {
+        const checked = effective.includes(act);
+        html += '<td style="text-align:center;padding:6px;border-bottom:1px solid #F0F0F0"><input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:16px;height:16px;cursor:pointer;accent-color:#C04365"></td>';
+      });
+      html += '</tr>';
+
+      const subs = subModuleMap[mod];
+      if (subs) {
+        subs.forEach(sub => {
+          const subEff = data.effective_permissions[sub.key] || [];
+          window._upcEmpPermState[sub.key] = [...subEff];
+          html += '<tr style="background:#FEFCFD"><td style="padding:6px 10px 6px 30px;color:#6B7280;font-size:11px;border-bottom:1px solid #F8F0F2"><i class="fas fa-level-up-alt fa-rotate-90" style="font-size:9px;color:#D1D5DB;margin-right:4px"></i>'+sub.label+'</td>';
+          allActions.forEach(act => {
+            const checked = subEff.includes(act);
+            html += '<td style="text-align:center;padding:4px;border-bottom:1px solid #F8F0F2"><input type="checkbox" data-testid="emp-perm-'+sub.key+'-'+act+'" id="emp-p-'+sub.key+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+sub.key+'\',\''+act+'\',this.checked)" style="width:14px;height:14px;cursor:pointer;accent-color:#C04365"></td>';
+          });
+          html += '</tr>';
+        });
+      }
+    });
+
+    html += '</tbody></table></div>';
+
+    // Action buttons
+    html += '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">';
+    html += '<button data-testid="save-emp-perms" onclick="_upcSaveEmpPerms(\''+eid+'\')" style="padding:10px 24px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:opacity 0.2s" onmouseenter="this.style.opacity=0.9" onmouseleave="this.style.opacity=1">Save Permissions</button>';
+    html += '<button data-testid="emp-full-access" onclick="_upcEmpFullAccess()" style="padding:10px 20px;background:#10B981;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Grant Full Access</button>';
+    html += '<button data-testid="emp-view-only" onclick="_upcEmpViewOnly()" style="padding:10px 20px;background:#F59E0B;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Set View Only</button>';
+    html += '</div>';
+
+    container.innerHTML = html;
+  } catch(e) {
+    container.innerHTML = '<p style="color:#EF4444;padding:16px">Error loading permissions: '+e.message+'</p>';
+  }
+}
+
+function _upcToggleEmpPerm(mod, act, checked) {
+  if (!window._upcEmpPermState[mod]) window._upcEmpPermState[mod] = [];
+  if (checked && !window._upcEmpPermState[mod].includes(act)) window._upcEmpPermState[mod].push(act);
+  if (!checked) window._upcEmpPermState[mod] = window._upcEmpPermState[mod].filter(a => a !== act);
+}
+
+async function _upcSaveEmpPerms(eid) {
+  try {
+    const res = await fetch(API+'/user-rbac/'+eid+'?updated_by='+(currentUser?.employee_id||'superadmin'), {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({permissions: window._upcEmpPermState})
+    });
+    if (res.ok) {
+      alert('Permissions saved for ' + eid);
+      _upcLoadEmpPerms(eid);
+    } else {
+      const d = await res.json();
+      alert('Error: ' + (d.detail || 'Failed to save'));
+    }
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcResetEmpPerms(eid) {
+  if (!confirm('Reset ' + eid + ' to role defaults? All custom overrides will be removed.')) return;
+  try {
+    await fetch(API+'/user-rbac/'+eid, {method:'DELETE'});
+    alert('Reset to defaults for ' + eid);
+    _upcLoadEmpPerms(eid);
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+function _upcEmpFullAccess() {
+  const allMods = [...window._upcAllModules];
+  Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
+  const allActs = window._upcAllActions;
+  allMods.forEach(mod => {
+    window._upcEmpPermState[mod] = [...allActs];
+    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = true; });
+  });
+}
+
+function _upcEmpViewOnly() {
+  const allMods = [...window._upcAllModules];
+  Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
+  const allActs = window._upcAllActions;
+  allMods.forEach(mod => {
+    window._upcEmpPermState[mod] = ['view'];
+    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
+  });
+}
