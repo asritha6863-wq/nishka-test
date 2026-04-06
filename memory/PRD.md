@@ -240,6 +240,17 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Files: `frontend/app/(tabs)/analytics.tsx`, `frontend/app/(tabs)/index.tsx`, `frontend/services/api.ts`
 - Testing: 100% backend (17/17), 100% frontend (30/30) verified (iteration_124)
 
+### Completed: Alert Scheduler - Overdue Tasks & SLA Breach Notifications (Apr 6, 2026)
+- **Alert Scheduler Backend** (`routes/alert_scheduler.py`): Automated background job running every 2 hours (7AM-10PM UAE) with 3-level escalation for overdue tasks:
+  - Level 1: Notify assignee (every 24h)
+  - Level 2: Escalate to assigner after 3+ days overdue (every 48h)
+  - Level 3: Escalate to HR/SuperAdmin/COO after 7+ days (every 72h)
+  - SLA breach detection: Checks open tickets against SLA config and notifies assigned agent
+- **API Endpoints**: `/api/alerts/summary`, `/api/alerts/status`, `/api/alerts/run-now`, `/api/alerts/toggle`
+- **Mobile Active Alerts Banner**: Orange warning banner at top of analytics screen showing overdue task count and SLA breach count when alerts are active
+- Files: `backend/routes/alert_scheduler.py`, `backend/server.py`, `frontend/app/(tabs)/analytics.tsx`, `frontend/services/api.ts`
+- Testing: 100% backend (15/15), 100% frontend (22/22) verified (iteration_125)
+
 ### Pending Tasks
 - P1: WhatsApp integration (requires 3rd party API provider)
 - P1: SMS integration (requires provider)
