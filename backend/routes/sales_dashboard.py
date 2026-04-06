@@ -874,9 +874,14 @@ async def get_dashboard_v2(
         "branches_count": len(overall.get("branches", [])),
     }
 
-    # Article breakdown
+    # Hidden article types to exclude from display
+    HIDDEN_ARTICLES = {"OTHER", "PTJW"}
+
+    # Article breakdown (exclude hidden article types)
     article_breakdown = []
     for a in facets.get("by_article", []):
+        if a["_id"] in HIDDEN_ARTICLES:
+            continue
         article_breakdown.append({
             "article_type": a["_id"],
             "label": ARTICLE_LABELS.get(a["_id"], a["_id"]),
@@ -931,9 +936,9 @@ async def get_dashboard_v2(
     )
     last_data_date = last_date_doc["date"] if last_date_doc else None
 
-    # Available article types for filter
+    # Available article types for filter (exclude OTHER and PTJW)
     all_articles = await db[SALES_COL].distinct("article_type")
-    available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a]
+    available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a and a not in HIDDEN_ARTICLES]
 
     # Available branches for filter (respecting role visibility)
     if allowed_branches is None:
