@@ -478,9 +478,9 @@ function MultiPicker({visible,onClose,title,options,selected,onDone}:any) {
         <View style={s.modalContent} onStartShouldSetResponder={() => true}>
           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
             <Text style={s.modalTitle}>{title}</Text>
-            <View style={{flexDirection:'row',gap:8}}>
-              {sel.length > 0 && <TouchableOpacity onPress={() => setSel([])}><Text style={{color:'#DC2626',fontSize:12,fontWeight:'600'}}>Clear</Text></TouchableOpacity>}
-              <TouchableOpacity onPress={() => onDone(sel)}><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Done</Text></TouchableOpacity>
+            <View style={{flexDirection:'row',gap:20,alignItems:'center'}}>
+              {sel.length > 0 && <TouchableOpacity onPress={() => setSel([])} style={{paddingHorizontal:8,paddingVertical:4}}><Text style={{color:'#DC2626',fontSize:12,fontWeight:'600'}}>Clear</Text></TouchableOpacity>}
+              <TouchableOpacity onPress={() => onDone(sel)} style={{paddingHorizontal:8,paddingVertical:4}}><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Done</Text></TouchableOpacity>
             </View>
           </View>
           {sel.length>0 && <Text style={{fontSize:11,color:Colors.textSecondary,marginBottom:8}}>{sel.length} selected</Text>}
