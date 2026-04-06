@@ -254,10 +254,9 @@ async def get_performance_dashboard(
     last_day = calendar.monthrange(year, month)[1]
     to_date = f"{year}-{month:02d}-{last_day}"
 
-    # Get actual sales from sales_invoices
+    # Get actual sales from sales_invoices (includes returns — negative amounts net out)
     match_filter = {
-        "date": {"$gte": from_date, "$lte": to_date},
-        "is_return": False
+        "date": {"$gte": from_date, "$lte": to_date}
     }
     if branch:
         match_filter["branch"] = branch.upper()
@@ -484,8 +483,7 @@ async def get_my_dashboard(
 
     # Build match filter
     match_filter = {
-        "date": {"$gte": from_date, "$lte": to_date},
-        "is_return": False
+        "date": {"$gte": from_date, "$lte": to_date}
     }
     if branch_filter:
         if len(branch_filter) == 1:
@@ -765,8 +763,7 @@ async def get_dashboard_v2(
 
     # Build match filter
     match_filter = {
-        "date": {"$gte": date_from, "$lte": date_to},
-        "is_return": False
+        "date": {"$gte": date_from, "$lte": date_to}
     }
     if effective_branches is not None:
         if len(effective_branches) == 0:
@@ -1062,8 +1059,7 @@ async def get_sales_trend(
         allowed_branches = [branch_id] if branch_id else None
 
     match_filter = {
-        "date": {"$gte": date_from, "$lte": date_to},
-        "is_return": False
+        "date": {"$gte": date_from, "$lte": date_to}
     }
     if allowed_branches is not None:
         if len(allowed_branches) == 1:
@@ -1147,8 +1143,7 @@ async def get_targets_vs_actuals(
 
     # Get actuals per branch
     match_filter = {
-        "date": {"$gte": date_from, "$lte": date_to},
-        "is_return": False
+        "date": {"$gte": date_from, "$lte": date_to}
     }
     if allowed_branches is not None:
         match_filter["branch"] = {"$in": allowed_branches}

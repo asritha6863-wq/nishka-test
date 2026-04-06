@@ -403,8 +403,7 @@ async def get_sales_data(
         "$or": [
             {"date": {"$gte": from_date, "$lte": to_date}},
             {"date": None}
-        ],
-        "is_return": False
+        ]
     }
     if branch:
         match_filter["branch"] = branch.upper()
@@ -412,21 +411,6 @@ async def get_sales_data(
         types_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
         if types_list:
             match_filter["article_type"] = {"$in": types_list}
-
-    # Also get returns separately for net calculation
-    return_filter = {
-        "$or": [
-            {"date": {"$gte": from_date, "$lte": to_date}},
-            {"date": None}
-        ],
-        "is_return": True
-    }
-    if branch:
-        return_filter["branch"] = branch.upper()
-    if article_types:
-        types_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
-        if types_list:
-            return_filter["article_type"] = {"$in": types_list}
 
     # Categories whose gross weight counts as "gold weight" — only pure gold articles
     GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
@@ -673,8 +657,7 @@ async def get_monthly_trends(
         "$or": [
             {"date": {"$gte": from_date, "$lte": to_date}},
             {"date": None}
-        ],
-        "is_return": False
+        ]
     }
     if branch:
         match_filter["branch"] = branch.upper()

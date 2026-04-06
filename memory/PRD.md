@@ -32,6 +32,12 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Alert Scheduler for SLA breaches
 
 ## Recent Changes (Apr 2026)
+- **Fixed PTJW article detection** — PTJW (Platinum Jewellery) was being classified as "OTHER" and excluded from dashboard totals. Added PTJW + prefix-based detection (DMD→DJW, PR→PRJW, UD→UDJW, PT→PTJW)
+- **Fixed return handling** — Returns (negative sales_amount) are now INCLUDED in sums (negative values naturally offset totals) instead of being filtered out. Dashboard totals now match Excel AE (Net Amount) column exactly.
+- **Added "SLRT" to return detection pattern** (Sales Return invoices like BARSLRT, HAMSLRT)
+- **Added "Fix Article Types" button** in Sales Analysis for reclassifying existing OTHER records (`/api/excel-upload/reclassify-articles`)
+- **Added PTJW category styling** in salesperson breakdown table
+- **Improved secondary fallback** for diamond article detection (checks Category column too, handles PLATINUM→PTJW)
 - RBAC Permission Resolution Bug Fix
 - Unified Permission Center (replaced 3 separate pages)
 - Permission Audit Log
@@ -49,5 +55,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ## Key Date Standard
 All dates: DD/MM/YYYY format
 
-## Credentials
-See /app/memory/test_credentials.md
+## Key Technical Notes
+- DB Name: `nishka_one` (production), `test_database` (local dev)
+- Expo build required: Run `bash /app/build.sh` after modifying React Native files
+- Sales returns are included in totals (negative values net out) — NOT filtered out
+- Article type detection supports: GJW, GCGB, DJW, PRJW, UDJW, PTJW + prefix patterns
