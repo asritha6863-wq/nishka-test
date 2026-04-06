@@ -16,13 +16,15 @@ Multi-level employee performance management system named "Nishka One" for Nishka
   - Store Visibility (role-based access rules + employee branch assignments)
   - Employee Overrides (per-user permission customization)
   - Permission Audit Log (full change history with timeline UI)
-- **Revamped Sales Dashboard** (Mobile):
+- **Revamped Sales Dashboard V2** (Mobile):
   - KPI Cards: Turnover, Average Sale, Gold Weight (GJW+GCGB), Gross Profit
-  - Date Filters: Year (default) / Month / Custom Range
-  - Branch & Article Type filters
+  - Date Filters: Custom (default: today-to-today) / Month / Year
+  - Multi-select Branch & Article Type filters (comma-separated backend support)
   - Role-based drill-down (Management sees all, Director sees assigned, Manager sees own branch)
   - My Performance card with rank
   - Article breakdown, Branch breakdown, Top Performers ranking
+  - **Daily Sales Trend Charts** (bar chart via /v2/trend endpoint)
+  - **Targets vs Actuals Comparison** (branch & salesperson toggle via /v2/targets endpoint)
 - Admin Portal (static HTML/JS) with modular pages
 - Task Management, CRM, Attendance, Payroll, SOP, Helpdesk, Forms, Appraisals
 - Analytics Dashboard with PDF Export
@@ -33,8 +35,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - RBAC Permission Resolution Bug Fix
 - Unified Permission Center (replaced 3 separate pages)
 - Permission Audit Log
-- Revamped Sales Dashboard (mobile) with filters and drill-down
+- Sales Dashboard V2 with enhanced filtering, trend charts, and targets vs actuals
 - Store Visibility settings in Permission Center
+- Added /v2/trend and /v2/targets backend endpoints
+- Frontend rewritten with custom date default, multi-select filters
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications (real integration)
