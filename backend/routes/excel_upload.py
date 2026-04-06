@@ -482,7 +482,11 @@ async def get_sales_data(
                     {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
                     {"file_type": "gold"}
                 ]}},
-                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}}}
+                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "gold_making_profit": {"$sum": "$collected_making"}}}
+            ],
+            "diamond_profit_facet": [
+                {"$match": {"file_type": {"$ne": "gold"}}},
+                {"$group": {"_id": None, "profit": {"$sum": "$profit"}}}
             ],
             "value_sales": [
                 {"$match": {"article_type": {"$in": list(VALUE_SALES_TYPES)}}},
@@ -497,7 +501,13 @@ async def get_sales_data(
     # Build overall summary
     overall = facets["overall"][0] if facets["overall"] else {}
     gold_wt_data = facets["gold_weight"][0] if facets.get("gold_weight") else {}
+    diamond_profit_data = facets["diamond_profit_facet"][0] if facets.get("diamond_profit_facet") else {}
     value_sales_data = facets["value_sales"][0] if facets.get("value_sales") else {}
+
+    # Gross Profit = Gold Making Profit (collected_making from gold) + Diamond Profit (profit from diamond/stone)
+    gold_making_profit = round(gold_wt_data.get("gold_making_profit", 0), 2)
+    diamond_profit_val = round(diamond_profit_data.get("profit", 0), 2)
+    combined_profit = round(gold_making_profit + diamond_profit_val, 2)
 
     summary = {
         "total_sales": round(overall.get("sales_amount", 0), 2),
@@ -506,7 +516,9 @@ async def get_sales_data(
         "diamond_silver_value": round(value_sales_data.get("net_amount", 0), 2),
         "diamond_silver_sales": round(value_sales_data.get("sales_amount", 0), 2),
         "turnover_net": round(overall.get("net_amount", 0), 2),
-        "total_profit": round(overall.get("profit", 0), 2),
+        "total_profit": combined_profit,
+        "gold_making_profit": gold_making_profit,
+        "diamond_profit": diamond_profit_val,
         "total_bills": len(overall.get("invoices", [])),
         "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_salespeople": len(overall.get("salespeople", [])),

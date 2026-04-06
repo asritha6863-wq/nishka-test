@@ -688,6 +688,7 @@ ARTICLE_LABELS = {
     "DJW": "Diamond Jewellery",
     "PRJW": "Precious Stone",
     "UDJW": "Uncut Diamond",
+    "PTJW": "Platinum Jewellery",
     "OTHER": "Other"
 }
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
@@ -825,6 +826,14 @@ async def get_dashboard_v2(
                 {"$group": {
                     "_id": None,
                     "total_gold_wt": {"$sum": "$gross_wt"},
+                    "gold_making_profit": {"$sum": "$collected_making"},
+                }}
+            ],
+            "diamond_profit": [
+                {"$match": {"file_type": {"$ne": "gold"}}},
+                {"$group": {
+                    "_id": None,
+                    "profit": {"$sum": "$profit"},
                 }}
             ],
             "overall": [
@@ -846,10 +855,14 @@ async def get_dashboard_v2(
 
     overall = facets.get("overall", [{}])[0] if facets.get("overall") else {}
     gold_wt_data = facets.get("gold_weight", [{}])[0] if facets.get("gold_weight") else {}
+    diamond_profit_data = facets.get("diamond_profit", [{}])[0] if facets.get("diamond_profit") else {}
 
     total_invoices = len(overall.get("invoices", []))
     total_sales = round(overall.get("sales_amount", 0), 2)
-    total_profit = round(overall.get("profit", 0), 2)
+    # Gross Profit = Gold Making Profit (collected_making from gold) + Diamond Profit (profit from diamond/stone)
+    gold_making_profit = round(gold_wt_data.get("gold_making_profit", 0), 2)
+    diamond_profit = round(diamond_profit_data.get("profit", 0), 2)
+    total_profit = round(gold_making_profit + diamond_profit, 2)
     total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
     total_gross_wt = round(overall.get("gross_wt", 0), 3)
 
@@ -875,7 +888,7 @@ async def get_dashboard_v2(
     }
 
     # Hidden article types to exclude from display
-    HIDDEN_ARTICLES = {"OTHER", "PTJW"}
+    HIDDEN_ARTICLES = {"OTHER"}
 
     # Article breakdown (exclude hidden article types)
     article_breakdown = []
