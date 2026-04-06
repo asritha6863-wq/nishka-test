@@ -142,7 +142,7 @@ function adRender(c) {
     d.branch_rankings.forEach((br, i) => {
       const medal = i === 0 ? '<span style="color:#F59E0B;font-size:14px">&#9733;</span>' : i === 1 ? '<span style="color:#9CA3AF;font-size:14px">&#9733;</span>' : i === 2 ? '<span style="color:#CD7F32;font-size:14px">&#9733;</span>' : '';
       const bg = i % 2 === 0 ? '#f9fafb' : '#fff';
-      h += '<tr style="background:'+bg+'">';
+      h += '<tr style="background:'+bg+';cursor:pointer" onclick="adBranchDrilldown(\''+br.branch_id+'\')" title="Click for details">';
       h += '<td style="padding:10px 6px;font-weight:700;color:#374151">'+medal+' #'+(i+1)+'</td>';
       h += '<td style="padding:10px 6px;font-weight:600;color:#1F2937">'+br.name+'</td>';
       h += '<td style="padding:10px 6px;text-align:center;color:#374151">'+br.task_approved+'/'+br.task_total+'</td>';
@@ -174,7 +174,7 @@ function adRender(c) {
       const initials = a.name.split(' ').slice(0,2).map(w => w[0]).join('');
       const colors = ['#3B82F6','#8B5CF6','#EC4899','#F59E0B','#10B981','#EF4444','#6366F1','#14B8A6','#F97316','#06B6D4'];
       const bg = colors[i % colors.length];
-      h += '<div style="display:flex;align-items:center;gap:12px;padding:10px 0;'+(i < d.tasks.top_assignees.length-1 ? 'border-bottom:1px solid #f3f4f6':'')+ '">';
+      h += '<div style="display:flex;align-items:center;gap:12px;padding:10px 0;cursor:pointer;'+(i < d.tasks.top_assignees.length-1 ? 'border-bottom:1px solid #f3f4f6':'')+ '" onclick="adEmployeeDrilldown(\''+a.employee_id+'\')" title="Click for details">';
       h += '<div style="width:36px;height:36px;border-radius:50%;background:'+bg+';display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:700;flex-shrink:0">'+initials+'</div>';
       h += '<div style="flex:1;min-width:0">';
       h += '<div style="font-size:12px;font-weight:600;color:#1F2937;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+a.name+'</div>';
@@ -262,4 +262,249 @@ function adFormatNum(n) {
   if (n >= 1000000) return (n/1000000).toFixed(1)+'M';
   if (n >= 1000) return (n/1000).toFixed(1)+'K';
   return n.toLocaleString();
+}
+
+// ==================== DRILL-DOWN PANELS ====================
+
+function adCloseDrilldown() {
+  document.getElementById('ad-drilldown')?.remove();
+}
+
+function adDrilldownShell(title, innerHtml) {
+  let h = '<div id="ad-drilldown" style="position:fixed;inset:0;z-index:9000;display:flex" onclick="if(event.target===this)adCloseDrilldown()">';
+  h += '<div style="flex:1" onclick="adCloseDrilldown()"></div>';
+  h += '<div style="width:640px;background:#fff;box-shadow:-4px 0 24px rgba(0,0,0,.12);display:flex;flex-direction:column;animation:adSlideIn .25s ease">';
+  h += '<div style="padding:18px 22px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center">';
+  h += '<h3 style="margin:0;font-size:17px;font-weight:700;color:#1F2937">'+title+'</h3>';
+  h += '<button onclick="adCloseDrilldown()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6B7280;line-height:1">&times;</button>';
+  h += '</div>';
+  h += '<div style="flex:1;overflow-y:auto;padding:20px 22px">'+innerHtml+'</div>';
+  h += '</div></div>';
+  // Add animation
+  if (!document.getElementById('ad-anim-style')) {
+    const style = document.createElement('style');
+    style.id = 'ad-anim-style';
+    style.textContent = '@keyframes adSlideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}';
+    document.head.appendChild(style);
+  }
+  document.getElementById('ad-drilldown')?.remove();
+  document.body.insertAdjacentHTML('beforeend', h);
+}
+
+// ── Branch Drill-Down ──
+async function adBranchDrilldown(branchId) {
+  adDrilldownShell('Loading...', '<div style="text-align:center;padding:40px"><div class="spinner"></div></div>');
+  try {
+    const res = await fetch(API+'/analytics/branch/'+branchId);
+    const d = await res.json();
+    let h = '';
+
+    // Branch header
+    h += '<div style="margin-bottom:20px">';
+    h += '<div style="font-size:20px;font-weight:800;color:#1F2937">'+d.branch_name+'</div>';
+    h += '<div style="font-size:12px;color:#6B7280;margin-top:2px">Branch ID: '+d.branch_id+'</div>';
+    h += '</div>';
+
+    // Stats row
+    h += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:22px">';
+    h += adDDStatCard(d.tasks.total, 'Tasks', '#3B82F6');
+    h += adDDStatCard(d.tasks.overdue, 'Overdue', '#EF4444');
+    h += adDDStatCard(d.crm.total_leads, 'CRM Leads', '#8B5CF6');
+    h += adDDStatCard(d.employees.total, 'Employees', '#10B981');
+    h += '</div>';
+
+    // Task status breakdown
+    h += '<div style="margin-bottom:20px">';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:10px">Task Status Distribution</div>';
+    if (d.tasks.total === 0) {
+      h += '<div style="padding:16px;background:#f9fafb;border-radius:8px;text-align:center;color:#9CA3AF;font-size:13px">No tasks assigned to this branch</div>';
+    } else {
+      const maxS = Math.max(...Object.values(d.tasks.by_status), 1);
+      Object.entries(d.tasks.by_status).forEach(([s, cnt]) => {
+        const pct = Math.round(cnt / maxS * 100);
+        const label = s.replace(/_/g,' ').replace(/\b\w/g, c=>c.toUpperCase());
+        h += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">';
+        h += '<span style="width:80px;font-size:11px;text-align:right;color:#374151;font-weight:500">'+label+'</span>';
+        h += '<div style="flex:1;background:#f3f4f6;border-radius:5px;height:18px;overflow:hidden">';
+        h += '<div style="width:'+pct+'%;height:100%;background:'+(AD_STATUS_COLORS[s]||'#6B7280')+';border-radius:5px;min-width:28px;display:flex;align-items:center;justify-content:flex-end;padding-right:6px">';
+        h += '<span style="font-size:10px;color:#fff;font-weight:700">'+cnt+'</span></div></div></div>';
+      });
+      h += '<div style="margin-top:6px;font-size:12px;color:#10B981;font-weight:600">Completion rate: '+d.tasks.completion_rate+'%</div>';
+    }
+    h += '</div>';
+
+    // CRM leads by stage
+    h += '<div style="margin-bottom:20px">';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:10px">CRM Leads ('+d.crm.total_leads+') &middot; Contacts: '+d.crm.contacts+'</div>';
+    if (d.crm.total_leads === 0) {
+      h += '<div style="padding:16px;background:#f9fafb;border-radius:8px;text-align:center;color:#9CA3AF;font-size:13px">No CRM leads for this branch</div>';
+    } else {
+      Object.entries(d.crm.by_stage).forEach(([stage, cnt]) => {
+        h += '<span style="display:inline-block;margin:0 6px 6px 0;padding:5px 12px;border-radius:16px;font-size:11px;font-weight:600;background:'+(AD_STAGE_COLORS[stage]||'#6B7280')+'20;color:'+(AD_STAGE_COLORS[stage]||'#6B7280')+'">'+stage+': '+cnt+'</span>';
+      });
+      // Recent leads
+      if (d.crm.recent_leads.length) {
+        h += '<div style="margin-top:10px">';
+        d.crm.recent_leads.forEach(l => {
+          h += '<div style="padding:8px 10px;background:#f9fafb;border-radius:6px;margin-bottom:4px;font-size:12px;display:flex;justify-content:space-between">';
+          h += '<span style="font-weight:600;color:#1F2937">'+l.title+'</span>';
+          h += '<span style="color:'+(AD_STAGE_COLORS[l.stage]||'#6B7280')+';font-weight:600;text-transform:capitalize">'+l.stage+'</span>';
+          h += '</div>';
+        });
+        h += '</div>';
+      }
+    }
+    h += '</div>';
+
+    // Recent tasks
+    h += '<div style="margin-bottom:20px">';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:10px">Recent Tasks</div>';
+    if (!d.tasks.recent.length) {
+      h += '<div style="padding:16px;background:#f9fafb;border-radius:8px;text-align:center;color:#9CA3AF;font-size:13px">No recent tasks</div>';
+    } else {
+      d.tasks.recent.forEach(t => {
+        const statusColor = AD_STATUS_COLORS[t.status] || '#6B7280';
+        const priColor = AD_PRIORITY_COLORS[t.priority] || '#6B7280';
+        h += '<div style="padding:10px 12px;background:#f9fafb;border-radius:8px;margin-bottom:6px;border-left:3px solid '+statusColor+'">';
+        h += '<div style="display:flex;justify-content:space-between;align-items:center">';
+        h += '<span style="font-size:12px;font-weight:600;color:#1F2937">'+t.title+'</span>';
+        h += '<span style="font-size:10px;padding:2px 8px;border-radius:10px;background:'+statusColor+'18;color:'+statusColor+';font-weight:600;text-transform:capitalize">'+t.status.replace(/_/g,' ')+'</span>';
+        h += '</div>';
+        h += '<div style="font-size:11px;color:#6B7280;margin-top:3px">'+t.task_id+' &middot; '+(t.assigned_to_name||t.assigned_to)+' &middot; <span style="color:'+priColor+'">'+t.priority+'</span>'+(t.due_date?' &middot; Due: '+t.due_date:'')+'</div>';
+        h += '</div>';
+      });
+    }
+    h += '</div>';
+
+    // Employee stats
+    h += '<div>';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:10px">Employee Task Stats ('+d.employees.total+' employees)</div>';
+    if (!d.employees.stats.length) {
+      h += '<div style="padding:16px;background:#f9fafb;border-radius:8px;text-align:center;color:#9CA3AF;font-size:13px">No employee data</div>';
+    } else {
+      h += '<table style="width:100%;border-collapse:collapse;font-size:11px">';
+      h += '<thead><tr style="border-bottom:2px solid #e5e7eb"><th style="text-align:left;padding:6px;color:#6B7280">Employee</th><th style="text-align:center;padding:6px;color:#6B7280">Tasks</th><th style="text-align:center;padding:6px;color:#6B7280">Done</th><th style="text-align:center;padding:6px;color:#6B7280">Rate</th></tr></thead><tbody>';
+      d.employees.stats.forEach((e, i) => {
+        h += '<tr style="background:'+(i%2===0?'#f9fafb':'#fff')+';cursor:pointer" onclick="adEmployeeDrilldown(\''+e.employee_id+'\')">';
+        h += '<td style="padding:7px 6px"><b>'+e.employee_id+'</b> '+e.name+'</td>';
+        h += '<td style="padding:7px 6px;text-align:center">'+e.total_tasks+'</td>';
+        h += '<td style="padding:7px 6px;text-align:center;color:#10B981;font-weight:600">'+e.approved+'</td>';
+        h += '<td style="padding:7px 6px;text-align:center"><span style="padding:2px 6px;border-radius:8px;font-size:10px;font-weight:700;background:'+(e.rate>=70?'#D1FAE5;color:#065F46':e.rate>=40?'#FEF3C7;color:#92400E':'#F3F4F6;color:#6B7280')+'">'+e.rate+'%</span></td>';
+        h += '</tr>';
+      });
+      h += '</tbody></table>';
+    }
+    h += '</div>';
+
+    adDrilldownShell(d.branch_name + ' — Detail', h);
+  } catch(e) {
+    adDrilldownShell('Error', '<div style="padding:20px;color:#EF4444">'+e.message+'</div>');
+  }
+}
+
+// ── Employee Drill-Down ──
+async function adEmployeeDrilldown(empId) {
+  adDrilldownShell('Loading...', '<div style="text-align:center;padding:40px"><div class="spinner"></div></div>');
+  try {
+    const res = await fetch(API+'/analytics/employee/'+empId);
+    const d = await res.json();
+    let h = '';
+
+    // Employee header
+    const emp = d.employee;
+    const initials = emp.name.split(' ').slice(0,2).map(w=>w[0]).join('');
+    h += '<div style="display:flex;align-items:center;gap:16px;margin-bottom:22px">';
+    h += '<div style="width:52px;height:52px;border-radius:50%;background:#6366F1;display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px;font-weight:700;flex-shrink:0">'+initials+'</div>';
+    h += '<div>';
+    h += '<div style="font-size:18px;font-weight:800;color:#1F2937">'+emp.name+'</div>';
+    h += '<div style="font-size:12px;color:#6B7280">'+emp.employee_id+(emp.department?' &middot; '+emp.department:'')+(emp.designation?' &middot; '+emp.designation:'')+(emp.branch_name?' &middot; '+emp.branch_name:'')+'</div>';
+    h += '</div></div>';
+
+    // Stats row
+    h += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:22px">';
+    h += adDDStatCard(d.tasks.total, 'Total Tasks', '#3B82F6');
+    h += adDDStatCard(d.tasks.completion_rate+'%', 'Completion', '#10B981');
+    h += adDDStatCard(d.tasks.acceptance_rate+'%', 'Acceptance', '#8B5CF6');
+    h += adDDStatCard(d.tasks.overdue, 'Overdue', '#EF4444');
+    h += '</div>';
+
+    // Avg completion time
+    if (d.tasks.avg_completion_days !== null) {
+      h += '<div style="padding:12px 14px;background:linear-gradient(135deg,#EEF2FF,#E0E7FF);border-radius:10px;margin-bottom:18px;display:flex;align-items:center;gap:10px">';
+      h += '<span style="font-size:11px;font-weight:600;color:#6366F1">Avg Completion Time</span>';
+      h += '<span style="font-size:18px;font-weight:800;color:#4338CA">'+d.tasks.avg_completion_days+' days</span>';
+      h += '</div>';
+    }
+
+    // Status breakdown
+    h += '<div style="margin-bottom:18px">';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:8px">Status Breakdown</div>';
+    h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+    Object.entries(d.tasks.by_status).forEach(([s, cnt]) => {
+      const label = s.replace(/_/g,' ').replace(/\b\w/g, c=>c.toUpperCase());
+      h += '<div style="padding:8px 14px;border-radius:10px;background:'+(AD_STATUS_COLORS[s]||'#6B7280')+'14;text-align:center">';
+      h += '<div style="font-size:16px;font-weight:800;color:'+(AD_STATUS_COLORS[s]||'#6B7280')+'">'+cnt+'</div>';
+      h += '<div style="font-size:10px;color:#6B7280;font-weight:600">'+label+'</div>';
+      h += '</div>';
+    });
+    h += '</div></div>';
+
+    // Priority breakdown
+    h += '<div style="margin-bottom:18px">';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:8px">Priority Breakdown</div>';
+    h += '<div style="display:flex;gap:8px">';
+    ['critical','high','medium','low'].forEach(p => {
+      const cnt = d.tasks.by_priority[p] || 0;
+      if (cnt === 0) return;
+      h += '<span style="padding:5px 12px;border-radius:16px;font-size:11px;font-weight:700;background:'+(AD_PRIORITY_COLORS[p])+'18;color:'+(AD_PRIORITY_COLORS[p])+'">'+p+': '+cnt+'</span>';
+    });
+    h += '</div></div>';
+
+    // Task timeline
+    h += '<div>';
+    h += '<div style="font-size:13px;font-weight:700;color:#1F2937;margin-bottom:10px">Task Timeline ('+d.tasks.timeline.length+' recent)</div>';
+    if (!d.tasks.timeline.length) {
+      h += '<div style="padding:16px;background:#f9fafb;border-radius:8px;text-align:center;color:#9CA3AF;font-size:13px">No tasks assigned</div>';
+    } else {
+      d.tasks.timeline.forEach((t, i) => {
+        const statusColor = AD_STATUS_COLORS[t.status] || '#6B7280';
+        const isLast = i === d.tasks.timeline.length - 1;
+        h += '<div style="display:flex;gap:12px;padding-bottom:'+(isLast?'0':'12px')+';">';
+        // Timeline dot + line
+        h += '<div style="display:flex;flex-direction:column;align-items:center;width:20px;flex-shrink:0">';
+        h += '<div style="width:10px;height:10px;border-radius:50%;background:'+statusColor+';flex-shrink:0"></div>';
+        if (!isLast) h += '<div style="width:2px;flex:1;background:#e5e7eb;margin-top:4px"></div>';
+        h += '</div>';
+        // Task card
+        h += '<div style="flex:1;padding:10px 12px;background:#f9fafb;border-radius:8px;border-left:3px solid '+statusColor+'">';
+        h += '<div style="display:flex;justify-content:space-between;align-items:center">';
+        h += '<span style="font-size:12px;font-weight:600;color:#1F2937">'+t.title+'</span>';
+        h += '<span style="font-size:10px;padding:2px 8px;border-radius:10px;background:'+statusColor+'18;color:'+statusColor+';font-weight:600;text-transform:capitalize">'+t.status.replace(/_/g,' ')+'</span>';
+        h += '</div>';
+        h += '<div style="font-size:11px;color:#6B7280;margin-top:3px">';
+        h += t.task_id+' &middot; by '+(t.assigned_by_name||t.assigned_by);
+        h += ' &middot; <span style="color:'+(AD_PRIORITY_COLORS[t.priority]||'#6B7280')+'">'+t.priority+'</span>';
+        if (t.due_date) h += ' &middot; Due: '+t.due_date;
+        h += '</div>';
+        h += '<div style="font-size:10px;color:#9CA3AF;margin-top:3px">';
+        if (t.created_at) h += 'Created: '+t.created_at.slice(0,10);
+        if (t.accepted_at) h += ' &middot; Accepted: '+t.accepted_at.slice(0,10);
+        if (t.completed_at) h += ' &middot; Completed: '+t.completed_at.slice(0,10);
+        h += '</div>';
+        h += '</div></div>';
+      });
+    }
+    h += '</div>';
+
+    adDrilldownShell(emp.name + ' — Performance', h);
+  } catch(e) {
+    adDrilldownShell('Error', '<div style="padding:20px;color:#EF4444">'+e.message+'</div>');
+  }
+}
+
+function adDDStatCard(value, label, color) {
+  return '<div style="padding:12px;background:'+color+'0A;border-radius:10px;text-align:center;border:1px solid '+color+'20">' +
+    '<div style="font-size:20px;font-weight:800;color:'+color+'">'+value+'</div>' +
+    '<div style="font-size:10px;color:#6B7280;font-weight:600;margin-top:2px">'+label+'</div>' +
+    '</div>';
 }

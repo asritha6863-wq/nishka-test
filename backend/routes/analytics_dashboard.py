@@ -160,3 +160,141 @@ async def analytics_dashboard(branch_id: Optional[str] = Query(None)):
         },
         "branch_rankings": branch_rankings,
     }
+
+
+@router.get("/branch/{branch_id}")
+async def branch_drilldown(branch_id: str):
+    """Detailed analytics for a specific branch."""
+    branch = await db.branches.find_one({"branch_id": branch_id}, {"_id": 0})
+    branch_name = branch.get("name", branch_id) if branch else branch_id
+
+    # Tasks for this branch
+    tasks = await db.tasks.find({"branch_id": branch_id}, {"_id": 0, "task_id": 1, "title": 1, "status": 1, "priority": 1, "category": 1, "assigned_to": 1, "due_date": 1, "created_at": 1, "completed_at": 1}).to_list(1000)
+    today = _now()[:10]
+    by_status = {}
+    overdue = 0
+    for t in tasks:
+        s = t.get("status", "created")
+        by_status[s] = by_status.get(s, 0) + 1
+        if t.get("due_date") and t["due_date"] < today and s not in ("approved", "cancelled"):
+            overdue += 1
+    approved = by_status.get("approved", 0)
+    task_rate = round((approved / len(tasks) * 100) if tasks else 0, 1)
+
+    # Recent tasks (last 10)
+    recent_tasks = sorted(tasks, key=lambda t: t.get("created_at", ""), reverse=True)[:10]
+    for rt in recent_tasks:
+        emp = await db.users.find_one({"employee_id": rt.get("assigned_to")}, {"_id": 0, "name": 1})
+        rt["assigned_to_name"] = emp.get("name", rt.get("assigned_to", "")) if emp else rt.get("assigned_to", "")
+
+    # CRM leads for this branch
+    leads = await db.crm_leads.find({"$or": [{"branch": branch_id}, {"branch": branch_name}]}, {"_id": 0, "lead_id": 1, "title": 1, "stage": 1, "priority": 1, "contact_name": 1, "estimated_value": 1, "created_at": 1}).to_list(500)
+    lead_by_stage = {}
+    for l in leads:
+        stage = l.get("stage", "new")
+        lead_by_stage[stage] = lead_by_stage.get(stage, 0) + 1
+
+    # CRM contacts for this branch
+    contacts_count = await db.crm_contacts.count_documents({"branch": {"$in": [branch_id, branch_name]}})
+
+    # Employees in this branch
+    employees = await db.users.find({"$or": [{"branch_id": branch_id}, {"branch_name": branch_name}], "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "department": 1, "designation": 1}).to_list(500)
+
+    # Per-employee task stats
+    emp_stats = []
+    for emp in employees:
+        eid = emp["employee_id"]
+        emp_tasks = [t for t in tasks if t.get("assigned_to") == eid]
+        emp_approved = sum(1 for t in emp_tasks if t.get("status") == "approved")
+        emp_stats.append({
+            "employee_id": eid,
+            "name": emp.get("name", eid),
+            "department": emp.get("department", ""),
+            "designation": emp.get("designation", ""),
+            "total_tasks": len(emp_tasks),
+            "approved": emp_approved,
+            "rate": round((emp_approved / len(emp_tasks) * 100) if emp_tasks else 0, 1),
+        })
+    emp_stats.sort(key=lambda x: x["approved"], reverse=True)
+
+    return {
+        "branch_id": branch_id,
+        "branch_name": branch_name,
+        "tasks": {
+            "total": len(tasks),
+            "by_status": by_status,
+            "overdue": overdue,
+            "completion_rate": task_rate,
+            "recent": recent_tasks,
+        },
+        "crm": {
+            "total_leads": len(leads),
+            "by_stage": lead_by_stage,
+            "contacts": contacts_count,
+            "recent_leads": sorted(leads, key=lambda l: l.get("created_at", ""), reverse=True)[:5],
+        },
+        "employees": {
+            "total": len(employees),
+            "stats": emp_stats[:20],
+        },
+    }
+
+
+@router.get("/employee/{employee_id}")
+async def employee_drilldown(employee_id: str):
+    """Detailed analytics for a specific employee."""
+    emp = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "name": 1, "department": 1, "designation": 1, "branch_name": 1, "branch_id": 1, "phone": 1, "email": 1})
+    if not emp:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    # All tasks assigned to this employee
+    tasks = await db.tasks.find({"assigned_to": employee_id}, {"_id": 0, "task_id": 1, "title": 1, "status": 1, "priority": 1, "category": 1, "assigned_by": 1, "due_date": 1, "created_at": 1, "accepted_at": 1, "completed_at": 1}).to_list(500)
+    today = _now()[:10]
+    by_status = {}
+    by_priority = {}
+    overdue = 0
+    completed_times = []
+    for t in tasks:
+        s = t.get("status", "created")
+        by_status[s] = by_status.get(s, 0) + 1
+        p = t.get("priority", "medium")
+        by_priority[p] = by_priority.get(p, 0) + 1
+        if t.get("due_date") and t["due_date"] < today and s not in ("approved", "cancelled"):
+            overdue += 1
+        if t.get("completed_at") and t.get("created_at"):
+            try:
+                from datetime import datetime as dt
+                created = dt.fromisoformat(t["created_at"].replace("Z", "+00:00"))
+                completed = dt.fromisoformat(t["completed_at"].replace("Z", "+00:00"))
+                days = (completed - created).total_seconds() / 86400
+                completed_times.append(round(days, 1))
+            except Exception:
+                pass
+
+    approved = by_status.get("approved", 0)
+    total = len(tasks)
+    completion_rate = round((approved / total * 100) if total > 0 else 0, 1)
+    accepted = sum(1 for t in tasks if t.get("accepted_at"))
+    acceptance_rate = round((accepted / total * 100) if total > 0 else 0, 1)
+    avg_completion_days = round(sum(completed_times) / len(completed_times), 1) if completed_times else None
+
+    # Resolve assigner names for recent tasks
+    recent_tasks = sorted(tasks, key=lambda t: t.get("created_at", ""), reverse=True)[:15]
+    for rt in recent_tasks:
+        assigner = await db.users.find_one({"employee_id": rt.get("assigned_by")}, {"_id": 0, "name": 1})
+        rt["assigned_by_name"] = assigner.get("name", rt.get("assigned_by", "")) if assigner else rt.get("assigned_by", "")
+
+    return {
+        "employee": emp,
+        "tasks": {
+            "total": total,
+            "by_status": by_status,
+            "by_priority": by_priority,
+            "overdue": overdue,
+            "completion_rate": completion_rate,
+            "acceptance_rate": acceptance_rate,
+            "avg_completion_days": avg_completion_days,
+            "timeline": recent_tasks,
+        },
+    }
