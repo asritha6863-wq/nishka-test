@@ -82,7 +82,7 @@ const PLATFORM_MODULES = [
   { 
     key: 'reports', icon: 'pie-chart-outline', title: 'Reports & Analytics', 
     description: 'Insights & data visualization',
-    color: '#607D8B', route: null, roles: ['hr', 'superadmin', 'coo', 'chairman'], comingSoon: true, priority: 8
+    color: '#607D8B', route: '/(tabs)/analytics', roles: ['hr', 'superadmin', 'coo', 'chairman', 'md', 'hod', 'director', 'cluster_director', 'zonal_director'], priority: 8
   },
   { 
     key: 'incidents', icon: 'warning-outline', title: 'Incident Reports', 

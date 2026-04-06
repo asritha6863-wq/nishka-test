@@ -555,3 +555,16 @@ export const payrollAPI = {
     return `${baseUrl}/payroll/payslips/${payslip_id}/pdf`;
   },
 };
+
+
+// Analytics Dashboard API
+export const analyticsAPI = {
+  getDashboard: (branch_id?: string) => {
+    const params = branch_id ? `?branch_id=${branch_id}` : '';
+    return api.get(`/analytics/dashboard${params}`);
+  },
+  getBranchDrilldown: (branch_id: string) =>
+    api.get(`/analytics/branch/${branch_id}`),
+  getEmployeeDrilldown: (employee_id: string) =>
+    api.get(`/analytics/employee/${employee_id}`),
+};
