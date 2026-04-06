@@ -23,7 +23,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard
+from routes import analytics_dashboard, alert_scheduler
 
 # API documentation metadata
 tags_metadata = [
@@ -104,6 +104,7 @@ app.include_router(hr_scheduler.router)
 app.include_router(employee_import.router)
 app.include_router(crm.router)
 app.include_router(analytics_dashboard.router)
+app.include_router(alert_scheduler.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -223,6 +224,10 @@ async def startup_db_client():
         # Start HR notification scheduler (daily birthday/anniversary emails)
         from routes.hr_scheduler import start_scheduler
         start_scheduler()
+        
+        # Start alert scheduler (overdue tasks & SLA breach notifications)
+        from routes.alert_scheduler import start_alert_scheduler
+        start_alert_scheduler()
         
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")

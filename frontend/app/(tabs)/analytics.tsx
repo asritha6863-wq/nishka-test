@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { analyticsAPI } from '../../services/api';
+import { analyticsAPI, alertsAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 const { width: SCREEN_W } = Dimensions.get('window');
@@ -84,14 +84,19 @@ export default function AnalyticsTab() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<any>(null);
+  const [alerts, setAlerts] = useState<any>(null);
   const [branchModal, setBranchModal] = useState<any>(null);
   const [empModal, setEmpModal] = useState<any>(null);
   const [drillLoading, setDrillLoading] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await analyticsAPI.getDashboard();
-      setData(res.data);
+      const [dashRes, alertRes] = await Promise.all([
+        analyticsAPI.getDashboard(),
+        alertsAPI.getSummary().catch(() => ({ data: null })),
+      ]);
+      setData(dashRes.data);
+      setAlerts(alertRes.data);
     } catch (e) { console.log('Analytics load error', e); }
     setLoading(false);
     setRefreshing(false);
@@ -163,6 +168,32 @@ export default function AnalyticsTab() {
         contentContainerStyle={s.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
       >
+        {/* ── Active Alerts Banner ── */}
+        {alerts && (alerts.overdue_tasks > 0 || alerts.sla_breached_tickets > 0) && (
+          <View style={s.alertBanner} data-testid="alerts-banner">
+            <View style={s.alertIconWrap}>
+              <Ionicons name="warning" size={20} color="#D32F2F" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.alertTitle}>Active Alerts</Text>
+              <View style={s.alertItems}>
+                {alerts.overdue_tasks > 0 && (
+                  <View style={s.alertChip}>
+                    <Ionicons name="time" size={12} color="#E65100" />
+                    <Text style={s.alertChipTxt}>{alerts.overdue_tasks} overdue tasks</Text>
+                  </View>
+                )}
+                {alerts.sla_breached_tickets > 0 && (
+                  <View style={[s.alertChip, { backgroundColor: '#FFEBEE' }]}>
+                    <Ionicons name="alert-circle" size={12} color="#C62828" />
+                    <Text style={[s.alertChipTxt, { color: '#C62828' }]}>{alerts.sla_breached_tickets} SLA breaches</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* ── Overview Cards ── */}
         <View style={s.statsGrid} data-testid="overview-stats">
           <StatCard icon="people" label="Employees" value={overview.total_employees} color="#5C6BC0" />
@@ -572,6 +603,24 @@ const s = StyleSheet.create({
 
   // Stats Grid
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, paddingTop: 8, gap: 8 },
+
+  // Alert Banner
+  alertBanner: {
+    flexDirection: 'row', marginHorizontal: 16, marginTop: 8, padding: 12,
+    backgroundColor: '#FFF3E0', borderRadius: 12, borderWidth: 1, borderColor: '#FFE0B2',
+    alignItems: 'center', gap: 10,
+  },
+  alertIconWrap: {
+    width: 36, height: 36, borderRadius: 18, backgroundColor: '#FFEBEE',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  alertTitle: { fontSize: 13, fontWeight: '700', color: '#BF360C', marginBottom: 4 },
+  alertItems: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  alertChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#FFF8E1', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10,
+  },
+  alertChipTxt: { fontSize: 11, fontWeight: '600', color: '#E65100' },
   statCard: {
     width: (SCREEN_W - 40) / 3, backgroundColor: Colors.cardBackground, borderRadius: 14,
     padding: 12, alignItems: 'center', borderWidth: 1, borderColor: Colors.border,

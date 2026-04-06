@@ -568,3 +568,11 @@ export const analyticsAPI = {
   getEmployeeDrilldown: (employee_id: string) =>
     api.get(`/analytics/employee/${employee_id}`),
 };
+
+// Alert Scheduler API
+export const alertsAPI = {
+  getSummary: () => api.get('/alerts/summary'),
+  getStatus: () => api.get('/alerts/status'),
+  runNow: () => api.post('/alerts/run-now'),
+  toggle: () => api.post('/alerts/toggle'),
+};
