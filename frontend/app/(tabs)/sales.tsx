@@ -176,7 +176,7 @@ export default function SalesTab() {
           <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7" icon="S"/>
           <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" icon="T"/>
           <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" icon="G" sub="GJW + GCGB"/>
-          <KpiCard label="Diamond/Silver" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" icon="D" sub="Net (DJW)"/>
+          <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" icon="D" sub="Net (Studded)"/>
         </View>
 
         {/* KPI Cards - Row 2 */}

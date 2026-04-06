@@ -690,6 +690,7 @@ ARTICLE_LABELS = {
     "OTHER": "Other"
 }
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
+STUDDED_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
 
 
 @router.get("/v2/dashboard")
@@ -891,7 +892,7 @@ async def get_dashboard_v2(
         "diamond_profit": diamond_profit,
         "diamond_silver_value": round(sum(
             a.get("net_amount", 0) for a in facets.get("by_article", [])
-            if a["_id"] == "DJW"
+            if a["_id"] in STUDDED_TYPES
         ), 2),
         "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_bills": total_invoices,

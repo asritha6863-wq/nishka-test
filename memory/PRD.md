@@ -17,6 +17,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
   - Gold GP = `collected_making` - `making_cost` (for GJW + GCGB records)
   - Diamond GP = sum of `profit` field (from Excel Profit column for DJW+PRJW+UDJW+PTJW)
 - **Gold Gross Weight** = gross_wt of GJW + GCGB only
+- **Studded Value** = net_amount of DJW + PRJW + UDJW + PTJW (renamed from "Diamond/Silver" on frontend only)
 - Returns (negative sales_amount) are INCLUDED in totals — they naturally offset positive amounts
 - Bills = unique invoice count (no duplicates)
 
@@ -28,6 +29,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Aligned Admin Portal + Mobile Dashboard** — both show identical 8 KPI metrics
 - Added "Fix Article Types" reclassify button
 - Added Avg Sale/Day and Profit Margin to dashboard cards
+- **Renamed "Diamond/Silver" KPI to "Studded"** (frontend only) on both Mobile + Admin Portal
+- **Studded KPI now sums ALL 4 non-gold article types** (DJW + PRJW + UDJW + PTJW net_amount), not just DJW
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications

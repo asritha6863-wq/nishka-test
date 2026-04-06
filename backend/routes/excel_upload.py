@@ -417,8 +417,8 @@ async def get_sales_data(
 
     # Categories whose gross weight counts as "gold weight" — only pure gold articles
     GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
-    # Categories treated as "value sales" (no weight tracking)
-    VALUE_SALES_TYPES = {"DJW"}
+    # Categories treated as "value sales" (studded — all non-gold article types)
+    VALUE_SALES_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
 
     pipeline = [
         {"$match": match_filter},

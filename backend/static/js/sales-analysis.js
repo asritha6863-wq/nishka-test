@@ -337,9 +337,9 @@ function renderSummaryCards(s) {
         <div style="font-size:9px;color:#888;margin-top:2px">GJW + GCGB</div>
       </div>
       <div style="${cardStyle}">
-        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Diamond/Silver Value</div>
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Studded Value</div>
         <div style="font-size:18px;font-weight:800;color:#90CAF9;margin-top:4px">AED ${(s.diamond_silver_value||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
-        <div style="font-size:9px;color:#888;margin-top:2px">Net value (DJW)</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">Net (Studded)</div>
       </div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px" data-testid="sa-summary-cards-row2">

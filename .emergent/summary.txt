@@ -3,17 +3,17 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features include Unified Permission Center, Alert Scheduler, CRM, Analytics Dashboard, and a revamped Sales Dashboard (v2) with multi-branch visibility controls, trend charts, targets vs actuals tracking, advanced filtering, and accurate metric calculations (Average Sale/Day, Gross Profit incorporating making charges/cost, and precise Gross Weights).
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The Sales Dashboard (V2) accurately processes multi-format Gold and Diamond Excel uploads, parses unique dates/invoice formats, deduplicates records reliably, correctly handles negative returns by netting them, and displays perfectly aligned 8-KPI summary reports on both the Mobile Frontend and the Admin Portal backend.
 
 **Last working item**: 
-    - Last item agent was working: The agent was implementing bug fixes based on the user's feedback regarding the Sales Dashboard V2. Specifically, the agent fixed the calendar picker overflowing the screen, updated the Gross Profit formula for Gold to be  (combined with Diamond profit), and restricted the  metric to only calculate GJW (Gold Jewellery) and GCGB (Gold Coins & Bars).
+    - Last item agent was working: The user requested that both the Mobile App and the Admin Portal Sales Dashboards open by default to the Custom date view, with both the From Date and To Date pre-selected to the *latest available data date* (e.g., 31/03/2026). The agent successfully implemented this and verified that shared invoice numbers across Gold & Diamond are accurately counted as a single bill.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? Screenshot tool and backend Bash/Curl validation.
+    - Which testing method agent to use? Screenshot tool and backend Bash validation.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  None actively pending implementation. Awaiting user response to confirm the latest fixes (Calendar styling, GP Formula, Gross Weight calculation).
+  None actively pending implementation. Awaiting user response to confirm the latest UI changes.
 
 **In progress Task List**: 
   None actively in progress.
@@ -25,15 +25,12 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Auto-adjusted default Sales Dashboard date to the last available data month () instead of the current system month (DONE)
-- Fixed  calculation to divide total turnover by the number of days in the period rather than the number of bills (DONE)
-- Replaced custom date text inputs with a functional interactive Calendar Modal Picker in Custom view (DONE)
-- Removed  limit on Daily Sales Trend Chart to show all days horizontally (DONE)
-- Implemented incremental Load More functionality for Top Performers list (DONE)
-- Updated Article filters in Mobile app and Admin portal to exclude OTHER, explicitly include PTJW, alongside GJW, GCGB, DJW, PRJW (DONE)
-- Updated Excel Upload parser to capture  and  for GP logic (DONE)
-- Fixed Gross Profit calculation formula:  (DONE)
-- Fixed Gross Weight calculation to only sum up  and  article types (DONE)
+- Fixed  to correctly classify  (Platinum) articles instead of marking them as  (DONE)
+- Modified MongoDB aggregations to *include* returns (negative  /  rows) in turnover totals instead of filtering them out with  (DONE)
+- Enhanced Excel Parser to handle Gold data formats with missing Invoice No (creates synthetic ID), AM/PM date string parsing, and defaults missing salespeople to UNASSIGNED (DONE)
+- Aligned Admin Portal and V2 Mobile Dashboard to show the exact same 8 KPI metrics (Total Sales, Turnover Net, Gold Gross Wt, Diamond/Silver Value, Gross Profit, Avg Sale/Day, Total Bills, Profit Margin) (DONE)
+- Fixed a critical DB duplicate detection bug where diamond invoices overlapping with gold invoice numbers were getting skipped. Deduplication is now checked against  AND  (DONE)
+- Pre-selected the Custom date filter and defaulted From and To dates to the maximum available data date across all UI platforms (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -41,8 +38,7 @@ None.
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: 
     1. Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
-    2. DB seed environment mismatch: Default local testing DB is , whereas the user's data defaults to .
-  - Recurrence count: ~6 times
+  - Recurrence count: ~7 times
   - Status: RESOLVED (but keep in mind)
   - Note: To fix Expo cache issues when modifying the React Native Expo app (), you MUST run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and fully restart both 
@@ -114,9 +110,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[17:37:53]   Run a command with --help for more info 💡
-[17:37:53]     $ expo start --help
-[17:37:53] and  using supervisor.
+[20:14:20]   Run a command with --help for more info 💡
+[20:14:20]     $ expo start --help
+[20:14:20] and  using supervisor.
 
 **Code Architecture**
 
@@ -124,50 +120,119 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs and static HTML/JS for the admin portal.
 - React Native Expo for the mobile frontend.
-- Aggregation pipelines in MongoDB (for Sales V2 dashboard trends, profit calculations, weights).
+- Aggregation pipelines in MongoDB.
 
 **key DB schema**
-  - : Collection for uploaded sales data. Key properties: , , , , , , .
+  - : Collection for uploaded sales data. Key properties: , , , , , , , , .
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
--  (Updated GP logic, Gross weight constraints, Hidden articles)
--  (Updated to parse  and  accurately)
--  (Updated Calendar styling, Load more lists, Trend charts)
--  (Updated Admin UI for accurate Profit breakdowns)
+-  (Updated aggregations, aligned mobile V2 APIs to Admin Portal)
+-  (Fixed PTJW detection, AM/PM date parsing, dedup logic)
+-  (Updated 8-KPI UI grid, Custom date defaults)
+-  (Updated 8-KPI UI grid, Custom date defaults)
 - === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- (Required to bundle frontend)
+-  (Updated)
 
 **Areas that need refactoring**: 
 None currently.
 
 **key api endpoints**
--  (Calculates KPIs, Turnover, Profit, and Weight)
--  (Fetches last known date to default frontend)
--  and  (Data parsers)
+-  (Calculates all aligned metrics)
+-  (Data parsing)
 
 **Critical Info for New Agent** 
-- **Next Steps:** There is a pending human message. The agent updated the GP logic, restricted Gross Weight to GJW/GCGB, and fixed the calendar UI, then fired  to seek the user's validation. Wait for user feedback. If approved, ask user if you should proceed with the  feature.
-- **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS before writing any code. Do not implement it using your own internal knowledge.
+- **Business Logic Verified**: The system now perfectly matches exact values from the client's Excel uploads. Do not modify the gross profit or turnover calculations (Returns are meant to be netted/included, not ignored).
+- **Deduplication**:  overlapping happens naturally between Gold and Diamond files. The deduplication logic successfully uses  to differentiate.
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- to compile the web bundle, and restart the expo server.
-- **Making Cost calculation note**: Since older sample records in the DB may lack a  attribute, they are defaulting to 0 in aggregations. Remind the user that the precise GP calculation requires their newly uploaded Excel file to contain the exact  column.
+--- Exporting database for production sync --- to compile the web bundle, and restart the 
+  Usage: expo [command] [options]
+
+  Options:
+  
+    -V, --version                     output the version number
+    --non-interactive                 Fail, if an interactive prompt would be required to continue.
+    -h, --help                        output usage information
+  
+  Commands:
+
+    init [name]                       Create a new Expo project
+    start [path]                      Start a local dev server for the app
+    start:web [path]                  Start a Webpack dev server for the web app
+    export [path]                     Export the static files of the app for hosting it on a web server
+    install [packages...]             Install a module or other package to a project
+    run:android [path]                Run the Android app binary locally
+    run:ios [path]                    Run the iOS app binary locally
+    send [path]                       Share the project's URL to an email address
+
+    login                             Login to an Expo account
+    logout                            Logout of an Expo account
+    register                          Sign up for a new Expo account
+    whoami                            Return the currently authenticated account
+
+    client:install:ios                Install Expo Go for iOS on the simulator
+    client:install:android            Install Expo Go for Android on a connected device or emulator
+
+    config [path]                     Show the project config
+    doctor [path]                     Diagnose issues with the project
+    upgrade [sdk-version]             Upgrade the project packages and config for the given SDK version
+
+    customize:web [path]              Eject the default web files for customization
+    prebuild [path]                   Create native iOS and Android project files before building natively.
+                                      Learn more: https://docs.expo.dev/workflow/customizing/
+
+    build:web [path]                  Build the web app for production
+
+    credentials:manager [path]        Superseded by eas credentials in eas-cli
+
+    url [path]                        Log a URL for opening the project in Expo Go
+    url:ipa [path]                    Log the download URL for the standalone iOS binary
+    url:apk [path]                    Log the download URL for the standalone Android binary
+
+    webhooks [path]                   List all webhooks for a project
+    webhooks:add [path]               Add a webhook to a project
+    webhooks:remove [path]            Delete a webhook
+    webhooks:update [path]            Update an existing webhook
+
+    build:ios [path]                  Superseded by eas build in eas-cli
+    build:android [path]              Superseded by eas build in eas-cli
+    build:status [path]               Superseded by eas build:list in eas-cli
+    eject [path]                      Superseded by expo prebuild
+    fetch:ios:certs [path]            Superseded by eas credentials in eas-cli
+    fetch:android:keystore [path]     Superseded by eas credentials in eas-cli
+    fetch:android:hashes [path]       Superseded by eas credentials in eas-cli
+    fetch:android:upload-cert [path]  Superseded by eas credentials in eas-cli
+    publish [path]                    Superseded by eas update in eas-cli
+    publish:set [path]                Superseded by eas update:republish in eas-cli
+    publish:rollback [path]           Superseded by eas update:republish in eas-cli
+    publish:history [path]            Superseded by eas update:list in eas-cli
+    publish:details [path]            Superseded by eas update:view in eas-cli
+    push:android:upload [path]        Superseded by eas credentials in eas-cli
+    push:android:show [path]          Superseded by eas credentials in eas-cli
+    push:android:clear [path]         Superseded by eas credentials in eas-cli
+    upload:android [path]             Superseded by eas submit in eas-cli
+    upload:ios [path]                 Superseded by eas submit in eas-cli
+    client:ios [path]                 Superseded by Expo Dev Clients
+
+[20:14:20]   Run a command with --help for more info 💡
+[20:14:20]     $ expo start --help
+[20:14:20] and  servers.
+- **Next Steps:** Awaiting user feedback. If they approve the dashboard state, prompt them to proceed with the  feature.
+- **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
 
 **documents and test reports created in this job** 
--  (Already existed, holds login creds)
+-  (Already existed)
+-  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Requested Calendar from and to, complained about daily sales only showing from date 18, and requested a Load More for top performers.
-- Agent: Replaced Custom text inputs with calendar modal, removed limits on , added incremental Load More, deployed and tested via screenshots.
-- User: if i upload data from 1/04/2026 till 05/04/2026 , will this sum up
-- Agent: Provided a detailed explanation of the accumulation logic.
-- User: Indicated calendar click was not working due to overlay intercept.
-- Agent: Fixed touch events intercepting in  Calendar overlay.
-- User: Requested article selection in admin portal and to remove OTHER / add PTJW from the frontend dropdowns. Also pointed out Gross Profit logic (collected_making - making_cost).
-- Agent: Fixed , added  parsing to Excel upload, updated MongoDB aggregation pipelines for GP and Gross Weight (only GJW+GCGB). Fixed Calendar height styling.
-- **PENDING HUMAN MESSAGE**: The job ended while waiting for the user to verify the latest 3 bug fixes related to Calendar layout, GP of Gold formula, and Gross Weight constraints.
+- User: Uploaded Diamond/Gold Excel files to verify correct turnover mappings and gross profit formulas. Requested shared invoice numbers count as one bill.
+- Agent: Verified equations perfectly match the dashboard. Fixed a dedup bug that incorrectly skipped valid Diamond rows. 
+- User: Uploaded screenshot requesting the UI's Custom tab default to the latest available data date for both From/To fields. 
+- Agent: Validated bill counting behavior (already functional via Mongo ). Updated  and  to handle the requested date defaults. Rebuilt Expo web view. Showed the user the final synced screens.
+- **PENDING HUMAN MESSAGE**: The job ended after the agent completed the default date filters. Wait for the user to confirm the update is good before moving to new tasks.
 
 **Project Health Check:**
 - Broken: None
@@ -179,7 +244,7 @@ None currently.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Self-tested heavily with bash queries, screenshots, and curl due to tightly scoped, incremental UI/calculation changes).
+  - Testing agent used after significant changes: NO (Self-tested heavily with bash queries, MongoDB scripts, and screenshot validation for UI matching).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -192,4 +257,4 @@ None currently.
 - Employee:  / 
 
 **What agent forgot to execute**
-No missed executions. The agent completed all fixes required by the user and is awaiting verification.</analysis>
+No missed executions. The agent completed all metric alignment, bug fixes, and default view requests.</analysis>
