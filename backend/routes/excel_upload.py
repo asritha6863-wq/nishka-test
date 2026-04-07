@@ -462,6 +462,7 @@ async def get_sales_data(
                     "invoices": {"$addToSet": "$invoice_no"},
                     "salespeople": {"$addToSet": "$sales_person"},
                     "branches": {"$addToSet": "$branch"},
+                    "dates": {"$addToSet": "$date"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "net_wt": {"$sum": "$net_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
@@ -508,16 +509,23 @@ async def get_sales_data(
     diamond_profit_val = round(diamond_profit_data.get("profit", 0), 2)
     combined_profit = round(gold_making_profit + diamond_profit_val, 2)
 
-    # Average Sale per Day
-    from datetime import date as date_type
-    try:
-        d_from = date_type.fromisoformat(from_date)
-        d_to = date_type.fromisoformat(to_date)
-        num_days = max((d_to - d_from).days + 1, 1)
-    except Exception:
-        num_days = 1
+    # Average Sale per Day - based on actual days with data
+    data_dates = overall.get("dates", [])
+    num_days = len([d for d in data_dates if d]) if data_dates else 0
+    if num_days == 0:
+        from datetime import date as date_type
+        try:
+            d_from = date_type.fromisoformat(from_date)
+            d_to = date_type.fromisoformat(to_date)
+            num_days = max((d_to - d_from).days + 1, 1)
+        except Exception:
+            num_days = 1
     total_sales_val = round(overall.get("sales_amount", 0), 2)
+    turnover_net_val = round(overall.get("net_amount", 0), 2)
+    gold_gross_wt_val = round(gold_wt_data.get("gross_wt", 0), 3)
     avg_sale_per_day = round(total_sales_val / num_days, 2) if total_sales_val > 0 else 0
+    avg_turnover_per_day = round(turnover_net_val / num_days, 2) if turnover_net_val > 0 else 0
+    avg_weight_per_day = round(gold_gross_wt_val / num_days, 3) if gold_gross_wt_val > 0 else 0
 
     ARTICLE_LABELS = {
         "DJW": "Diamond Jewellery", "PRJW": "Precious Stone",
@@ -544,6 +552,8 @@ async def get_sales_data(
         "total_salespeople": len(overall.get("salespeople", [])),
         "total_branches": len(overall.get("branches", [])),
         "average_sale_per_day": avg_sale_per_day,
+        "avg_turnover_per_day": avg_turnover_per_day,
+        "avg_weight_per_day": avg_weight_per_day,
         "num_days": num_days
     }
 

@@ -35,6 +35,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Removed single-letter icon badges** (S, T, G, D, P, A, B, %) from KPI cards; labels now highlighted with matching accent colors and colored left borders
 - **Fixed Total Bills KPI visibility** — color changed from #fff (invisible on white) to #374151
 - **Fixed Calendar scrolling** — set fixed minHeight on calendar grid (6 rows) to prevent layout jumps when navigating months
+- **Fixed Clear/Done button spacing** — increased gap from 8px to 20px in multi-select pickers
+- **Fixed Avg Sale/Day calculation** — now divides by actual data days (distinct dates with data) instead of full calendar period. Year 2026 with Jan+Feb+Mar data = 90 days, not 365
+- **Added Avg Turnover/Day and Avg Weight/Day** — shown as sub-text on Total Sales, Turnover (Net), and Gold Gross Wt KPI cards on both Mobile and Admin Portal
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications

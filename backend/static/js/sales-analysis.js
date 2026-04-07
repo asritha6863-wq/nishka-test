@@ -337,15 +337,17 @@ function renderSummaryCards(s) {
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Total Sales</div>
         <div style="font-size:18px;font-weight:800;color:#4FC3F7;margin-top:4px">AED ${s.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">Avg: ${(s.average_sale_per_day||0).toLocaleString(undefined,{minimumFractionDigits:0})}/day</div>
       </div>
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Turnover (Net)</div>
         <div style="font-size:18px;font-weight:800;color:#2ecc71;margin-top:4px">AED ${s.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">Avg: ${(s.avg_turnover_per_day||0).toLocaleString(undefined,{minimumFractionDigits:0})}/day</div>
       </div>
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gold Gross Wt</div>
         <div style="font-size:18px;font-weight:800;color:#e9c46a;margin-top:4px">${(s.gold_gross_wt||0).toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
-        <div style="font-size:9px;color:#888;margin-top:2px">GJW + GCGB</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">Avg: ${(s.avg_weight_per_day||0).toLocaleString(undefined,{minimumFractionDigits:1})} gm/day</div>
       </div>
       <div style="${cardStyle};cursor:pointer;position:relative" onclick="toggleStuddedBreakdown()" data-testid="studded-card">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Studded Value</div>

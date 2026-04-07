@@ -841,6 +841,7 @@ async def get_dashboard_v2(
                     "_id": None,
                     "invoices": {"$addToSet": "$invoice_no"},
                     "branches": {"$addToSet": "$branch"},
+                    "dates": {"$addToSet": "$date"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
@@ -870,22 +871,33 @@ async def get_dashboard_v2(
     # Gross Weight = only GJW + GCGB (gold items)
     total_gross_wt = total_gold_weight
 
-    # Average Sale = Total Turnover / Number of days in the selected period
-    from datetime import date as date_type
-    try:
-        d_from = date_type.fromisoformat(date_from)
-        d_to = date_type.fromisoformat(date_to)
-        num_days = max((d_to - d_from).days + 1, 1)
-    except Exception:
-        num_days = 1
-    avg_sale = round(total_sales / num_days, 2) if total_sales > 0 else 0
+    # Average Sale = Total Sales / Number of days that have actual data
+    data_dates = overall.get("dates", [])
+    num_data_days = len([d for d in data_dates if d]) if data_dates else 0
+    # Fallback: use calendar days if no distinct dates available
+    if num_data_days == 0:
+        from datetime import date as date_type
+        try:
+            d_from = date_type.fromisoformat(date_from)
+            d_to = date_type.fromisoformat(date_to)
+            num_data_days = max((d_to - d_from).days + 1, 1)
+        except Exception:
+            num_data_days = 1
+
+    turnover_net = round(overall.get("net_amount", 0), 2)
+    avg_sale = round(total_sales / num_data_days, 2) if total_sales > 0 else 0
+    avg_turnover = round(turnover_net / num_data_days, 2) if turnover_net > 0 else 0
+    avg_weight = round(total_gold_weight / num_data_days, 3) if total_gold_weight > 0 else 0
 
     # KPI Summary
     kpi = {
         "total_sales": total_sales,
         "total_turnover": total_sales,
-        "turnover_net": round(overall.get("net_amount", 0), 2),
+        "turnover_net": turnover_net,
         "average_sale": avg_sale,
+        "avg_turnover": avg_turnover,
+        "avg_weight": avg_weight,
+        "num_data_days": num_data_days,
         "total_gold_weight": total_gold_weight,
         "gross_profit": total_profit,
         "gold_making_profit": gold_making_profit,

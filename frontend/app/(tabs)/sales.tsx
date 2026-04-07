@@ -175,9 +175,9 @@ export default function SalesTab() {
 
         {/* KPI Cards - Row 1 */}
         <View style={s.kpiGrid} data-testid="kpi-grid">
-          <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7"/>
-          <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71"/>
-          <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" sub="GJW + GCGB"/>
+          <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7" sub={`Avg: ${formatNum(kpi.average_sale||0)}/day`}/>
+          <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" sub={`Avg: ${formatNum(kpi.avg_turnover||0)}/day`}/>
+          <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" sub={`Avg: ${kpi.avg_weight?.toFixed(1)||'0'} gm/day`}/>
           <TouchableOpacity onPress={() => setShowStuddedBreakdown(true)} activeOpacity={0.7} style={{width:'48%' as any}}>
             <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
@@ -186,7 +186,7 @@ export default function SalesTab() {
         {/* KPI Cards - Row 2 */}
         <View style={s.kpiGrid} data-testid="kpi-grid-row2">
           <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub={`G: ${formatNum(kpi.gold_making_profit||0)} + D: ${formatNum(kpi.diamond_profit||0)}`}/>
-          <KpiCard label="Avg Sale/Day" value={`AED ${formatNum(kpi.average_sale)}`} color="#f4a261"/>
+          <KpiCard label="Avg Sale/Day" value={`AED ${formatNum(kpi.average_sale)}`} color="#f4a261" sub={`${kpi.num_data_days||0} days`}/>
           <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub={`${kpi.total_salespeople||data?.total_salespeople||0} salespeople`}/>
           <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe"/>
         </View>
