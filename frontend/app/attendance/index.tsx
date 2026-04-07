@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   Platform,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -15,6 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { attendanceAPI, leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
+import { getCurrentLocation } from '../../components/LocationGate';
+
+declare const faceapi: any;
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -41,6 +46,11 @@ export default function AttendanceHub() {
   const [checkingIn, setCheckingIn] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [faceStatus, setFaceStatus] = useState<any>(null);
+  const [showSelfieModal, setShowSelfieModal] = useState(false);
+  const [selfieStep, setSelfieStep] = useState<'camera' | 'matching' | 'done'>('camera');
+  const selfieVideoRef = useRef<HTMLVideoElement | null>(null);
+  const selfieStreamRef = useRef<MediaStream | null>(null);
 
   // Check if user is a manager/approver
   const isManager = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'hr', 'superadmin', 'chairman'].includes(user?.role || '');
@@ -49,13 +59,15 @@ export default function AttendanceHub() {
     if (!user?.employee_id) return;
     
     try {
-      const [todayRes, summaryRes] = await Promise.all([
+      const [todayRes, summaryRes, faceRes] = await Promise.all([
         attendanceAPI.getTodayStatus(user.employee_id),
         attendanceAPI.getSummary(user.employee_id),
+        attendanceAPI.getFaceStatus(user.employee_id),
       ]);
       
       setTodayStatus(todayRes.data);
       setSummary(summaryRes.data);
+      setFaceStatus(faceRes.data);
       
       // Load pending approvals for managers
       if (isManager) {
@@ -79,13 +91,113 @@ export default function AttendanceHub() {
     loadData();
   };
 
+  // Helper: get current GPS
+  const getGPS = (): { latitude?: number; longitude?: number } => {
+    const loc = getCurrentLocation();
+    if (loc) return { latitude: loc.latitude, longitude: loc.longitude };
+    return {};
+  };
+
+  // Helper: stop selfie camera
+  const stopSelfieCamera = () => {
+    if (selfieStreamRef.current) {
+      selfieStreamRef.current.getTracks().forEach(t => t.stop());
+      selfieStreamRef.current = null;
+    }
+  };
+
+  // Selfie-based face verification + check-in
+  const doCheckInWithFace = async () => {
+    setSelfieStep('matching');
+    try {
+      const video = selfieVideoRef.current;
+      if (!video || typeof faceapi === 'undefined') throw new Error('Camera not ready');
+
+      // Load models if needed
+      if (!faceapi.nets.ssdMobilenetv1.isLoaded) {
+        await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
+        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+      }
+
+      const detection = await faceapi.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
+      if (!detection) {
+        setActionError('No face detected. Please look at the camera and try again.');
+        setSelfieStep('camera');
+        return;
+      }
+
+      // Capture selfie image
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d')!.drawImage(video, 0, 0);
+      const selfieImage = canvas.toDataURL('image/jpeg', 0.6);
+
+      stopSelfieCamera();
+      setShowSelfieModal(false);
+
+      // Now do check-in with GPS + face
+      setCheckingIn(true);
+      const gps = getGPS();
+      await attendanceAPI.checkIn({
+        employee_id: user!.employee_id,
+        ...gps,
+        face_descriptor: Array.from(detection.descriptor),
+        selfie_image: selfieImage,
+      });
+      await loadData();
+      setSelfieStep('done');
+    } catch (error: any) {
+      const msg = error?.response?.data?.detail || error?.message || 'Check-in failed';
+      setActionError(msg);
+    } finally {
+      setCheckingIn(false);
+      stopSelfieCamera();
+    }
+  };
+
+  // Open selfie modal for face check-in
+  const openSelfieModal = async () => {
+    setShowSelfieModal(true);
+    setSelfieStep('camera');
+    setActionError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: 480, height: 360 },
+      });
+      selfieStreamRef.current = stream;
+      // Wait for video element to mount
+      setTimeout(() => {
+        if (selfieVideoRef.current) {
+          selfieVideoRef.current.srcObject = stream;
+          selfieVideoRef.current.play();
+        }
+      }, 300);
+    } catch {
+      setActionError('Camera access denied');
+      setShowSelfieModal(false);
+    }
+  };
+
   const handleCheckIn = async () => {
     if (!user?.employee_id) return;
-    setCheckingIn(true);
     setActionError(null);
-    
+
+    // If face is approved, require selfie verification
+    if (faceStatus?.status === 'approved' && Platform.OS === 'web') {
+      openSelfieModal();
+      return;
+    }
+
+    // No face registration — just GPS check-in
+    setCheckingIn(true);
     try {
-      await attendanceAPI.checkIn(user.employee_id);
+      const gps = getGPS();
+      await attendanceAPI.checkIn({
+        employee_id: user.employee_id,
+        ...gps,
+      });
       await loadData();
     } catch (error: any) {
       const msg = error?.response?.data?.detail || 'Check-in failed';
@@ -101,7 +213,11 @@ export default function AttendanceHub() {
     setActionError(null);
     
     try {
-      await attendanceAPI.checkOut(user.employee_id);
+      const gps = getGPS();
+      await attendanceAPI.checkOut({
+        employee_id: user.employee_id,
+        ...gps,
+      });
       await loadData();
     } catch (error: any) {
       const msg = error?.response?.data?.detail || 'Check-out failed';
@@ -361,6 +477,23 @@ export default function AttendanceHub() {
               <Text style={styles.quickActionTitle}>Holidays</Text>
             </TouchableOpacity>
 
+            <TouchableOpacity
+              style={styles.quickActionCard}
+              onPress={() => router.push('/attendance/face-register' as any)}
+              data-testid="face-register-btn"
+            >
+              <View style={[styles.quickActionIcon, { backgroundColor: faceStatus?.status === 'approved' ? '#D1FAE5' : '#FFF7ED' }]}>
+                <Ionicons
+                  name={faceStatus?.status === 'approved' ? 'shield-checkmark' : 'scan-outline'}
+                  size={24}
+                  color={faceStatus?.status === 'approved' ? '#059669' : '#EA580C'}
+                />
+              </View>
+              <Text style={styles.quickActionTitle}>
+                {faceStatus?.status === 'approved' ? 'Face OK' : faceStatus?.status === 'pending' ? 'Face Pending' : 'Register Face'}
+              </Text>
+            </TouchableOpacity>
+
             {isManager && (
               <TouchableOpacity
                 style={styles.quickActionCard}
@@ -433,6 +566,47 @@ export default function AttendanceHub() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Selfie Verification Modal */}
+      {Platform.OS === 'web' && (
+        <Modal visible={showSelfieModal} transparent animationType="slide" data-testid="selfie-modal">
+          <View style={styles.modalOverlay}>
+            <View style={styles.selfieModalContent}>
+              <View style={styles.selfieModalHeader}>
+                <Text style={styles.selfieModalTitle}>Face Verification</Text>
+                <TouchableOpacity onPress={() => { stopSelfieCamera(); setShowSelfieModal(false); }} data-testid="close-selfie-modal">
+                  <Ionicons name="close" size={24} color={Colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.selfieModalSubtext}>
+                Look at the camera and tap "Verify & Check In"
+              </Text>
+              <View style={styles.selfieVideoContainer}>
+                <video
+                  ref={(el: any) => { selfieVideoRef.current = el; }}
+                  style={{ width: '100%', maxWidth: 360, borderRadius: 12, transform: 'scaleX(-1)' }}
+                  playsInline muted autoPlay
+                />
+              </View>
+              {selfieStep === 'matching' ? (
+                <View style={styles.selfieMatchingRow}>
+                  <ActivityIndicator size="small" color={Colors.primary} />
+                  <Text style={styles.selfieMatchingText}>Verifying face...</Text>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.checkInBtn, { marginTop: 16 }]}
+                  onPress={doCheckInWithFace}
+                  data-testid="verify-checkin-btn"
+                >
+                  <Ionicons name="shield-checkmark" size={20} color="#FFF" />
+                  <Text style={styles.actionBtnText}>Verify & Check In</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        </Modal>
+      )}
     </SafeAreaView>
   );
 }
@@ -775,4 +949,23 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textAlign: 'center',
   },
+  modalOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center', alignItems: 'center', padding: 20,
+  },
+  selfieModalContent: {
+    backgroundColor: Colors.cardBackground, borderRadius: 20,
+    padding: 24, width: '100%', maxWidth: 420, alignItems: 'center',
+  },
+  selfieModalHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    width: '100%', marginBottom: 8,
+  },
+  selfieModalTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
+  selfieModalSubtext: {
+    fontSize: 14, color: Colors.textSecondary, textAlign: 'center', marginBottom: 16,
+  },
+  selfieVideoContainer: { width: '100%', alignItems: 'center', borderRadius: 12, overflow: 'hidden' },
+  selfieMatchingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 },
+  selfieMatchingText: { fontSize: 15, color: Colors.primary, fontWeight: '600' },
 });

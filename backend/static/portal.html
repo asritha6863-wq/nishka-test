@@ -335,6 +335,8 @@ function renderSidebar() {
     html += '<div class="sub-item" onclick="navigate(\'holiday-master\')">Holiday Master</div>';
     html += '<div class="sub-item" onclick="navigate(\'roster-management\')">Roster Management</div>';
     html += '<div class="sub-item" onclick="navigate(\'leave-accrual-run\')">Leave Accrual Run</div>';
+    html += '<div class="sub-item" onclick="navigate(\'branch-locations\')">Branch GPS Locations</div>';
+    html += '<div class="sub-item" onclick="navigate(\'face-approvals\')">Face Registration Approvals</div>';
     html += '</div>';
     html += '<div class="nav-item" onclick="toggleMenu(\'payroll\')">Payroll <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-payroll">';
@@ -477,6 +479,8 @@ const CMD_MODULES = [
   {key:'weekly-off-rules',label:'Weekly Off Rules',cat:'Attendance',icon:'W'},
   {key:'holiday-master',label:'Holiday Master',cat:'Attendance',icon:'H'},
   {key:'roster-management',label:'Roster Management',cat:'Attendance',icon:'R'},
+  {key:'branch-locations',label:'Branch GPS Locations',cat:'Attendance',icon:'G'},
+  {key:'face-approvals',label:'Face Approvals',cat:'Attendance',icon:'F'},
   {key:'leave-accrual-rules',label:'Leave Accrual Rules',cat:'Leave',icon:'L'},
   {key:'leave-accrual-run',label:'Leave Accrual Run',cat:'Leave',icon:'L'},
   {key:'payroll-settings',label:'Payroll Settings',cat:'Payroll',icon:'P'},
@@ -767,6 +771,8 @@ async function renderPage(page) {
     case 'leave-accrual-rules': await renderLeaveAccrualRules(c); break;
     case 'holiday-master': await renderHolidayMaster(c); break;
     case 'roster-management': await renderRosterManagement(c); break;
+    case 'branch-locations': await renderBranchLocations(c); break;
+    case 'face-approvals': await renderFaceApprovals(c); break;
     case 'leave-accrual-run': await renderLeaveAccrualRun(c); break;
     case 'payroll-settings': await renderPayrollSettings(c); break;
     case 'salary-grades': await renderSalaryGrades(c); break;
@@ -1091,6 +1097,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/performance-reports.js"></script>
 <script src="/api/portal-assets/analytics-dashboard.js"></script>
 <script src="/api/portal-assets/alert-config.js"></script>
+<script src="/api/portal-assets/geo-face-admin.js"></script>
 
 <script>
 // === DATA MIGRATION PAGE ===

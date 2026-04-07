@@ -453,11 +453,16 @@ export const ticketAPI = {
 
 // Attendance API
 export const attendanceAPI = {
-  // Check-in/out
-  checkIn: (employee_id: string, location?: string, notes?: string) =>
-    api.post('/attendance/check-in', { employee_id, location, notes }),
-  checkOut: (employee_id: string, notes?: string) =>
-    api.post('/attendance/check-out', { employee_id, notes }),
+  // Check-in/out (now with GPS + face)
+  checkIn: (data: {
+    employee_id: string; location?: string; notes?: string;
+    latitude?: number; longitude?: number;
+    face_descriptor?: number[]; selfie_image?: string;
+  }) => api.post('/attendance/check-in', data),
+  checkOut: (data: {
+    employee_id: string; notes?: string;
+    latitude?: number; longitude?: number;
+  }) => api.post('/attendance/check-out', data),
   getTodayStatus: (employee_id: string) =>
     api.get(`/attendance/today/${employee_id}`),
   getHistory: (employee_id: string, month?: number, year?: number) => {
@@ -476,6 +481,8 @@ export const attendanceAPI = {
     const query = params.toString();
     return api.get(`/attendance/summary/${employee_id}${query ? `?${query}` : ''}`);
   },
+  getGeoSettings: () => api.get('/attendance/geo-settings'),
+  getFaceStatus: (employee_id: string) => api.get(`/attendance/face-status/${employee_id}`),
 };
 
 // Leave Management API

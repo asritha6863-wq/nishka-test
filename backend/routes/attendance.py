@@ -1,6 +1,7 @@
 """
 Attendance & Leave Management Routes
-Handles employee check-in/out, leave requests, and approvals
+Handles employee check-in/out, leave requests, approvals,
+geo-attendance (GPS), and facial recognition
 """
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -8,11 +9,14 @@ from typing import Optional, List, Literal
 from datetime import datetime, timezone, timedelta
 from database import db
 import uuid
+import math
 
 router = APIRouter(prefix="/api", tags=["Attendance"])
 
 # UAE timezone (UTC+4)
 UAE_TZ = timezone(timedelta(hours=4))
+
+FACE_MATCH_THRESHOLD = 0.6  # Euclidean distance threshold for face match
 
 def _to_uae_iso(val):
     """Convert a datetime value to UAE timezone ISO string."""
@@ -22,15 +26,52 @@ def _to_uae_iso(val):
         val = val.replace(tzinfo=timezone.utc)
     return val.astimezone(UAE_TZ).isoformat()
 
+def haversine_distance(lat1, lon1, lat2, lon2):
+    """Calculate distance in meters between two GPS coordinates."""
+    R = 6371000
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp/2)**2 + math.cos(p1)*math.cos(p2)*math.sin(dl/2)**2
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
+
+def face_descriptor_distance(d1, d2):
+    """Euclidean distance between two 128-d face descriptors."""
+    if not d1 or not d2 or len(d1) != len(d2):
+        return float('inf')
+    return math.sqrt(sum((a - b) ** 2 for a, b in zip(d1, d2)))
+
 # ============ PYDANTIC MODELS ============
 
 class CheckInRequest(BaseModel):
     employee_id: str
     location: Optional[str] = None
     notes: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    face_descriptor: Optional[List[float]] = None
+    selfie_image: Optional[str] = None
 
 class CheckOutRequest(BaseModel):
     employee_id: str
+    notes: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+class BranchLocationInput(BaseModel):
+    branch_name: str
+    latitude: float
+    longitude: float
+    radius_meters: float = 200
+
+class FaceRegisterInput(BaseModel):
+    employee_id: str
+    face_descriptor: List[float]
+    reference_image: str  # base64
+
+class FaceApprovalInput(BaseModel):
+    employee_id: str
+    approved: bool
     notes: Optional[str] = None
 
 class LeaveRequest(BaseModel):
@@ -49,7 +90,7 @@ class LeaveActionRequest(BaseModel):
 
 @router.post("/attendance/check-in")
 async def check_in(request: CheckInRequest):
-    """Employee check-in for the day"""
+    """Employee check-in with GPS validation and face verification"""
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
     # Check if already checked in today
@@ -57,47 +98,97 @@ async def check_in(request: CheckInRequest):
         "employee_id": request.employee_id,
         "date": today
     })
-    
     if existing and existing.get("check_in_time"):
         raise HTTPException(status_code=400, detail="Already checked in today")
     
+    geo_status = None
+    geo_distance = None
+    face_match = None
+    face_distance_val = None
+    
+    # --- GPS VALIDATION ---
+    if request.latitude is not None and request.longitude is not None:
+        # Find user's assigned branch and its location
+        user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
+        assigned = (user or {}).get("assigned_branches", [])
+        nearest_dist = float('inf')
+        matched_branch = None
+        
+        if assigned:
+            for br_name in assigned:
+                br_loc = await db.branch_locations.find_one({"branch_name": br_name.upper()}, {"_id": 0})
+                if br_loc:
+                    dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
+                    if dist < nearest_dist:
+                        nearest_dist = dist
+                        matched_branch = br_loc
+        else:
+            # No assigned branches — check all branch locations
+            async for br_loc in db.branch_locations.find({}, {"_id": 0}):
+                dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
+                if dist < nearest_dist:
+                    nearest_dist = dist
+                    matched_branch = br_loc
+        
+        if matched_branch:
+            geo_distance = round(nearest_dist, 1)
+            geo_status = "within_range" if nearest_dist <= matched_branch.get("radius_meters", 200) else "out_of_range"
+        else:
+            geo_status = "no_branch_configured"
+    
+    # --- FACE VERIFICATION ---
+    if request.face_descriptor:
+        face_reg = await db.face_registrations.find_one(
+            {"employee_id": request.employee_id, "status": "approved"},
+            {"_id": 0, "face_descriptor": 1}
+        )
+        if face_reg and face_reg.get("face_descriptor"):
+            dist = face_descriptor_distance(request.face_descriptor, face_reg["face_descriptor"])
+            face_distance_val = round(dist, 4)
+            face_match = dist < FACE_MATCH_THRESHOLD
+        else:
+            face_match = None  # No approved face registration
+    
     check_in_time = datetime.now(UAE_TZ)
     
+    attendance_data = {
+        "check_in_time": check_in_time,
+        "location": request.location,
+        "notes": request.notes,
+        "updated_at": check_in_time,
+        "geo_lat": request.latitude,
+        "geo_lng": request.longitude,
+        "geo_status": geo_status,
+        "geo_distance_m": geo_distance,
+        "face_match": face_match,
+        "face_distance": face_distance_val,
+        "selfie_image": request.selfie_image,
+    }
+    
     if existing:
-        # Update existing record (rare edge case)
-        await db.attendance.update_one(
-            {"_id": existing["_id"]},
-            {"$set": {
-                "check_in_time": check_in_time,
-                "location": request.location,
-                "notes": request.notes,
-                "updated_at": check_in_time
-            }}
-        )
+        await db.attendance.update_one({"_id": existing["_id"]}, {"$set": attendance_data})
         attendance_id = str(existing.get("attendance_id", existing["_id"]))
     else:
-        # Create new attendance record
         attendance_id = f"ATT-{datetime.now(UAE_TZ).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
-        attendance_record = {
+        attendance_data.update({
             "attendance_id": attendance_id,
             "employee_id": request.employee_id,
             "date": today,
-            "check_in_time": check_in_time,
             "check_out_time": None,
-            "location": request.location,
-            "notes": request.notes,
             "status": "present",
             "working_hours": None,
             "created_at": check_in_time,
-            "updated_at": check_in_time
-        }
-        await db.attendance.insert_one(attendance_record)
+        })
+        await db.attendance.insert_one(attendance_data)
     
     return {
         "message": "Check-in successful",
         "attendance_id": attendance_id,
         "check_in_time": check_in_time.isoformat(),
-        "date": today
+        "date": today,
+        "geo_status": geo_status,
+        "geo_distance_m": geo_distance,
+        "face_match": face_match,
     }
 
 
@@ -140,7 +231,9 @@ async def check_out(request: CheckOutRequest):
             "check_out_time": check_out_time,
             "working_hours": working_hours,
             "notes": request.notes if request.notes else existing.get("notes"),
-            "updated_at": check_out_time
+            "updated_at": check_out_time,
+            "checkout_geo_lat": request.latitude,
+            "checkout_geo_lng": request.longitude,
         }}
     )
     
@@ -287,6 +380,144 @@ async def get_team_attendance(manager_id: str):
         "absent_count": absent_count,
         "team_members": team_members
     }
+
+
+
+# ============ BRANCH LOCATIONS (GEO-ATTENDANCE) ============
+
+@router.get("/admin/branch-locations")
+async def get_branch_locations():
+    """Get all branch GPS locations"""
+    locations = []
+    async for loc in db.branch_locations.find({}, {"_id": 0}):
+        locations.append(loc)
+    return {"locations": locations}
+
+@router.post("/admin/branch-locations")
+async def upsert_branch_location(data: BranchLocationInput):
+    """Create or update branch GPS location"""
+    now = datetime.now(UAE_TZ)
+    await db.branch_locations.update_one(
+        {"branch_name": data.branch_name.upper()},
+        {"$set": {
+            "branch_name": data.branch_name.upper(),
+            "latitude": data.latitude,
+            "longitude": data.longitude,
+            "radius_meters": data.radius_meters,
+            "updated_at": now.isoformat(),
+        }},
+        upsert=True
+    )
+    return {"message": f"Branch location for {data.branch_name.upper()} saved", "branch_name": data.branch_name.upper()}
+
+@router.delete("/admin/branch-locations/{branch_name}")
+async def delete_branch_location(branch_name: str):
+    """Delete a branch GPS location"""
+    result = await db.branch_locations.delete_one({"branch_name": branch_name.upper()})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Branch location not found")
+    return {"message": f"Branch location {branch_name.upper()} deleted"}
+
+
+# ============ FACE REGISTRATION & VERIFICATION ============
+
+@router.post("/attendance/face-register")
+async def face_register(data: FaceRegisterInput):
+    """Submit face registration (video liveness passed on client side)"""
+    now = datetime.now(UAE_TZ)
+    existing = await db.face_registrations.find_one({"employee_id": data.employee_id})
+    
+    reg_data = {
+        "employee_id": data.employee_id,
+        "face_descriptor": data.face_descriptor,
+        "reference_image": data.reference_image,
+        "status": "pending",
+        "submitted_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }
+    
+    if existing:
+        await db.face_registrations.update_one(
+            {"employee_id": data.employee_id},
+            {"$set": reg_data}
+        )
+    else:
+        await db.face_registrations.insert_one(reg_data)
+    
+    return {"message": "Face registration submitted for approval", "status": "pending"}
+
+@router.get("/attendance/face-status/{employee_id}")
+async def get_face_status(employee_id: str):
+    """Check face registration status for an employee"""
+    reg = await db.face_registrations.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "face_descriptor": 0}  # Don't return descriptor in status check
+    )
+    if not reg:
+        return {"status": "not_registered", "employee_id": employee_id}
+    return {
+        "status": reg.get("status", "pending"),
+        "employee_id": employee_id,
+        "submitted_at": reg.get("submitted_at"),
+        "approved_at": reg.get("approved_at"),
+        "approved_by": reg.get("approved_by"),
+        "notes": reg.get("notes"),
+        "has_reference_image": bool(reg.get("reference_image")),
+    }
+
+@router.get("/admin/face-registrations")
+async def list_face_registrations(status: Optional[str] = None):
+    """List face registrations for HR approval"""
+    query = {}
+    if status:
+        query["status"] = status
+    
+    registrations = []
+    async for reg in db.face_registrations.find(query, {"_id": 0, "face_descriptor": 0}):
+        # Get employee name
+        user = await db.users.find_one({"employee_id": reg["employee_id"]}, {"_id": 0, "name": 1})
+        reg["employee_name"] = (user or {}).get("name", reg["employee_id"])
+        registrations.append(reg)
+    
+    return {"registrations": registrations}
+
+@router.post("/admin/face-approve")
+async def approve_face_registration(data: FaceApprovalInput):
+    """HR approves or rejects face registration"""
+    now = datetime.now(UAE_TZ)
+    reg = await db.face_registrations.find_one({"employee_id": data.employee_id})
+    if not reg:
+        raise HTTPException(status_code=404, detail="No face registration found")
+    
+    new_status = "approved" if data.approved else "rejected"
+    update = {
+        "status": new_status,
+        "notes": data.notes,
+        "updated_at": now.isoformat(),
+    }
+    if data.approved:
+        update["approved_at"] = now.isoformat()
+        update["approved_by"] = "HR"
+    
+    await db.face_registrations.update_one(
+        {"employee_id": data.employee_id},
+        {"$set": update}
+    )
+    return {"message": f"Face registration {new_status}", "employee_id": data.employee_id, "status": new_status}
+
+@router.get("/attendance/geo-settings")
+async def get_geo_settings():
+    """Get geo-attendance and face settings for frontend"""
+    locations = []
+    async for loc in db.branch_locations.find({}, {"_id": 0}):
+        locations.append(loc)
+    return {
+        "geo_enabled": len(locations) > 0,
+        "face_enabled": True,
+        "branch_locations": locations,
+        "face_match_threshold": FACE_MATCH_THRESHOLD,
+    }
+
 
 
 # ============ LEAVE MANAGEMENT ENDPOINTS ============
