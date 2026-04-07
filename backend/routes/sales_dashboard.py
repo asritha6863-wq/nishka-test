@@ -1137,17 +1137,20 @@ async def get_dashboard_v2(
     all_articles = await db[SALES_COL].distinct("article_type")
     available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a and a not in HIDDEN_ARTICLES]
 
-    # Available branches for filter (respecting role visibility) — normalized & deduplicated
-    if allowed_branches is None:
-        all_branches_list = await db[SALES_COL].distinct("branch")
-    else:
-        all_branches_list = allowed_branches
-    # Normalize to canonical names and deduplicate
-    canonical_set = set()
-    for b in all_branches_list:
+    # Available branches for filter — only branches with actual data in the current period
+    # Use date range + role visibility (NOT user's branch selection) so dropdown always shows all valid options
+    avail_match = {"date": {"$gte": date_from, "$lte": date_to}}
+    if allowed_branches is not None:
+        if len(allowed_branches) == 1:
+            avail_match["branch"] = allowed_branches[0]
+        elif len(allowed_branches) > 1:
+            avail_match["branch"] = {"$in": allowed_branches}
+    avail_branches_raw = await db[SALES_COL].distinct("branch", avail_match)
+    branches_with_data = set()
+    for b in avail_branches_raw:
         if b:
-            canonical_set.add(normalize_branch(b))
-    available_branches = sorted(canonical_set)
+            branches_with_data.add(normalize_branch(b))
+    available_branches = sorted(branches_with_data)
 
     # Access level
     if role in MANAGEMENT_ROLES:
