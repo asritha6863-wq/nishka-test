@@ -3,17 +3,17 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The Sales Dashboard (V2) accurately processes multi-format Gold and Diamond Excel uploads. It now correctly aggregates all 4 studded article types (DJW, PRJW, UDJW, PTJW) under a unified Studded KPI across the platform, completely replacing the legacy Diamond/Silver terminology. Both mobile and admin frontends feature an interactive tooltip/modal providing a detailed breakdown of these studded category contributions. The project has also been sanitized for deployment readiness (bloated  cleaned, hardcoded secrets moved to ).
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The application has a highly functional Sales Dashboard that recently underwent significant UI and calculation improvements. The KPI cards now feature colored left borders instead of single-letter icons, and the daily average calculations (Sales, Turnover, Weight) accurately reflect averages based on *actual days with sales data* rather than the total calendar days in a selected period. Both mobile and admin portal views are synchronized with these updates.
 
 **Last working item**: 
-    - Last item agent was working: The user requested to call the Deployer Agent and run a health check to verify readiness for deployment. The agent successfully ran the scan, identified deployment blockers (duplicate  patterns in  and a hardcoded secret in ), and resolved them.
+    - Last item agent was working: Updating the dashboard's average calculations (Avg Sale/Day, Avg Turnover, and Avg Weight). The agent modified the MongoDB aggregation pipelines to count the distinct number of dates with invoice data () and divided the totals by this number, rather than the total calendar days. The UI for both mobile and admin portals was updated to display these averages as subtext on the KPI cards.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? Deployment Agent and Backend Bash validation.
+    - Which testing method agent to use? manual testing by python -c and screenshot tool.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  None actively pending implementation. Awaiting user to provide the next instruction.
+  None actively pending. All user-reported UI and calculation issues from the session were resolved.
 
 **In progress Task List**: 
   None actively in progress.
@@ -25,11 +25,12 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Renamed Diamond/Silver to Studded across Mobile App () and Admin Portal UIs () (DONE)
-- Updated Sales KPI calculations in  and  to aggregate all 4 diamond/stone article types (DJW, PRJW, UDJW, PTJW) instead of only DJW (DONE)
-- Added an interactive Studded Breakdown tooltip/modal on both Mobile and Admin Portal frontends to show individual article monetary contributions (DONE)
-- Cleaned up  by removing ~50 duplicate  entries to pass deployment health checks (DONE)
-- Removed hardcoded emergency reset secret in , replacing it with  loaded from the backend  file (DONE)
+- Removed single-letter icons from mobile KPI cards and added colored left borders/highlighting () (DONE)
+- Fixed Total Bills visibility issue on the mobile dashboard by changing text color from white to dark () (DONE)
+- Fixed calendar layout shift issue by setting a fixed minimum height () (DONE)
+- Increased spacing and touch target size for Clear and Done buttons in multi-select pickers () (DONE)
+- Fixed daily average calculations (Avg Sale, Avg Turnover, Avg Weight) to divide by  instead of total calendar days (, ) (DONE)
+- Added daily averages as sub-text on corresponding KPI cards in both mobile and admin portal (, ) (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -109,9 +110,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[20:58:57]   Run a command with --help for more info 💡
-[20:58:57]     $ expo start --help
-[20:58:57] and  using supervisor.
+[06:38:27]   Run a command with --help for more info 💡
+[06:38:27]     $ expo start --help
+[06:38:27] and  using supervisor. (The agent successfully did this multiple times in this session to apply frontend changes).
 
 **Code Architecture**
 
@@ -119,33 +120,29 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs and static HTML/JS for the admin portal.
 - React Native Expo for the mobile frontend.
-- Aggregation pipelines in MongoDB.
+- Complex Aggregation pipelines in MongoDB (grouping by date to find ).
 
 **key DB schema**
-  - : Collection for uploaded sales data. Key properties: , , , , , , , , .
+  - : Collection for uploaded sales data. Key properties: , , , , , , , , , Tue Apr  7 06:38:27 UTC 2026.
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
--  (Updated aggregations for Studded, added breakdown response)
--  (Updated VALUE_SALES_TYPES, added breakdown facet)
--  (Renamed labels, added breakdown modal UI)
--  (Renamed labels, added toggle breakdown logic)
--  (Replaced hardcoded secret with env var)
--  (Removed duplicate *.env lines)
--  (Added EMERGENCY_RESET_SECRET)
+-  (Updated KPI UI, Calendar height, Picker button spacing, added averages subtext)
+-  (Updated aggregation for  and averages)
+-  (Updated aggregation for  and averages)
+-  (Updated to display new average subtexts)
+-  (Updated with new calculations documentation)
 - === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- (Required to bundle frontend)
--  (Updated)
+--- Exporting database for production sync --- (Used to bundle frontend)
 
 **Areas that need refactoring**: 
 None currently.
 
 **key api endpoints**
--  (Calculates aligned metrics + breakdown)
--  (Admin portal specific data + breakdown)
--  (Emergency password reset logic)
+-  (Calculates aligned metrics, breakdown, and new daily averages)
+-  (Admin portal specific data with new daily averages)
 
 **Critical Info for New Agent** 
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
@@ -218,23 +215,28 @@ None currently.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[20:58:57]   Run a command with --help for more info 💡
-[20:58:57]     $ expo start --help
-[20:58:57] and  servers.
-- **Next Steps:** Awaiting user feedback. If they approve the current deployment-ready state, they will likely prompt you to proceed with the  feature.
+[06:38:27]   Run a command with --help for more info 💡
+[06:38:27]     $ expo start --help
+[06:38:27] and  servers.
+- **Next Steps:** The user has been fine-tuning dashboard UI and calculations. If they approve the current state, they will likely prompt you to proceed with the  feature.
 - **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
 
 **documents and test reports created in this job** 
 -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Uploaded screenshots showing the Diamond / Silver KPI was only calculating DJW totals. Requested renaming it to Studded and calculating the sum of all 4 non-gold articles.
-- Agent: Analyzed the code, fixed aggregations on backend, updated mobile and admin frontends, tested, and took screenshots. Proposed an enhancement to add a click-to-view breakdown of the Studded stats.
-- User: Approved the enhancement (yeah).
-- Agent: Implemented the breakdown modals on both the Mobile and Admin portal. Verified with screenshots. Finished the task.
-- User: Call Deployer Agent and Run Health Check to Check for Readiness for Deployment
-- Agent: Invoked Deployer agent. Found blockers ( bloat and a hardcoded auth secret). Fixed the issues, re-ran checks, confirmed deployment readiness, and finished.
-- **PENDING HUMAN MESSAGE**: The session ended after completing the deployment health check. Await user confirmation to proceed to the next feature (likely Notifications).
+- User: Asked to confirm plan via ask_human.
+- User: Uploaded screenshots showing 3 UI issues (single letters on KPIs, Total Bills missing, Calendar jumping).
+- Agent: Fixed the 3 UI issues in , tested, and finished the task.
+- User: Uploaded screenshots showing Clear and Done buttons too close together.
+- Agent: Increased button gap to 20px and added padding, tested, and finished.
+- User: Asked for explanation of Total Sales vs Net Turnover.
+- Agent: Explained Gross vs Net billing.
+- User: Asked what average sale/day is showing.
+- Agent: Explained it divides by 365 days (full calendar), asked if it should divide by actual data days instead.
+- User: Confirmed it should divide by actual data days (e.g., 90 days for Jan-Mar), and requested similar logic for turnover and weight averages.
+- Agent: Updated backend aggregations to count data days, calculated new averages, updated mobile and admin frontends, tested, and finished.
+- **PENDING HUMAN MESSAGE**: The session ended after completing the calculation updates. Await user confirmation to proceed to the next feature (likely Notifications).
 
 **Project Health Check:**
 - Broken: None
@@ -246,7 +248,7 @@ None currently.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Used Deployer Agent to test deployment readiness; self-tested UI changes with bash queries and screenshot validations).
+  - Testing agent used after significant changes: NO (Self-tested with python script queries and screenshot validations for UI).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -259,4 +261,4 @@ None currently.
 - Employee:  / 
 
 **What agent forgot to execute**
-No missed executions. All tasks and deployment blockers were fully resolved.</analysis>
+No missed executions. All tasks and user queries were addressed and resolved.</analysis>

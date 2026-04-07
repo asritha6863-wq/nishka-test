@@ -848,6 +848,14 @@ async def get_dashboard_v2(
                     "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": "$profit"},
                 }}
+            ],
+            "gold_invoices": [
+                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
+            ],
+            "studded_invoices": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
             ]
         }}
     ]
@@ -889,6 +897,44 @@ async def get_dashboard_v2(
     avg_turnover = round(turnover_net / num_data_days, 2) if turnover_net > 0 else 0
     avg_weight = round(total_gold_weight / num_data_days, 3) if total_gold_weight > 0 else 0
 
+    # Breakdown computations
+    by_article_data = facets.get("by_article", [])
+    gold_invoices_data = facets.get("gold_invoices", [{}])[0] if facets.get("gold_invoices") else {}
+    studded_invoices_data = facets.get("studded_invoices", [{}])[0] if facets.get("studded_invoices") else {}
+
+    # Turnover breakdown (gold vs studded)
+    gold_turnover = round(sum(a.get("net_amount", 0) for a in by_article_data if a["_id"] in GOLD_WEIGHT_TYPES), 2)
+    studded_turnover = round(sum(a.get("net_amount", 0) for a in by_article_data if a["_id"] in STUDDED_TYPES), 2)
+
+    # Gold weight breakdown (GJW vs GCGB)
+    gjw_weight = round(sum(a.get("gross_wt", 0) for a in by_article_data if a["_id"] == "GJW"), 3)
+    gcgb_weight = round(sum(a.get("gross_wt", 0) for a in by_article_data if a["_id"] == "GCGB"), 3)
+
+    # Bills breakdown (unique invoices per category)
+    gold_bills = len(gold_invoices_data.get("invoices", []))
+    studded_bills = len(studded_invoices_data.get("invoices", []))
+
+    # Studded value and breakdown
+    studded_value = round(sum(a.get("net_amount", 0) for a in by_article_data if a["_id"] in STUDDED_TYPES), 2)
+    studded_breakdown = {
+        ARTICLE_LABELS.get(a["_id"], a["_id"]): round(a.get("net_amount", 0), 2)
+        for a in by_article_data if a["_id"] in STUDDED_TYPES
+    }
+
+    # Averages per data day
+    avg_studded = round(studded_value / num_data_days, 2) if num_data_days > 0 and studded_value > 0 else 0
+    avg_bills = round(total_invoices / num_data_days, 1) if num_data_days > 0 and total_invoices > 0 else 0
+    avg_gold_turnover = round(gold_turnover / num_data_days, 2) if num_data_days > 0 and gold_turnover > 0 else 0
+    avg_studded_turnover = round(studded_turnover / num_data_days, 2) if num_data_days > 0 and studded_turnover > 0 else 0
+    avg_gjw_weight = round(gjw_weight / num_data_days, 3) if num_data_days > 0 and gjw_weight > 0 else 0
+    avg_gcgb_weight = round(gcgb_weight / num_data_days, 3) if num_data_days > 0 and gcgb_weight > 0 else 0
+    avg_gold_bills = round(gold_bills / num_data_days, 1) if num_data_days > 0 and gold_bills > 0 else 0
+    avg_studded_bills = round(studded_bills / num_data_days, 1) if num_data_days > 0 and studded_bills > 0 else 0
+    avg_studded_breakdown = {
+        name: round(val / num_data_days, 2) if num_data_days > 0 else 0
+        for name, val in studded_breakdown.items()
+    }
+
     # KPI Summary
     kpi = {
         "total_sales": total_sales,
@@ -902,15 +948,23 @@ async def get_dashboard_v2(
         "gross_profit": total_profit,
         "gold_making_profit": gold_making_profit,
         "diamond_profit": diamond_profit,
-        "diamond_silver_value": round(sum(
-            a.get("net_amount", 0) for a in facets.get("by_article", [])
-            if a["_id"] in STUDDED_TYPES
-        ), 2),
-        "studded_breakdown": {
-            ARTICLE_LABELS.get(a["_id"], a["_id"]): round(a.get("net_amount", 0), 2)
-            for a in facets.get("by_article", [])
-            if a["_id"] in STUDDED_TYPES
-        },
+        "diamond_silver_value": studded_value,
+        "studded_breakdown": studded_breakdown,
+        "gold_turnover": gold_turnover,
+        "studded_turnover": studded_turnover,
+        "gjw_weight": gjw_weight,
+        "gcgb_weight": gcgb_weight,
+        "gold_bills": gold_bills,
+        "studded_bills": studded_bills,
+        "avg_studded": avg_studded,
+        "avg_bills": avg_bills,
+        "avg_gold_turnover": avg_gold_turnover,
+        "avg_studded_turnover": avg_studded_turnover,
+        "avg_gjw_weight": avg_gjw_weight,
+        "avg_gcgb_weight": avg_gcgb_weight,
+        "avg_gold_bills": avg_gold_bills,
+        "avg_studded_bills": avg_studded_bills,
+        "avg_studded_breakdown": avg_studded_breakdown,
         "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_bills": total_invoices,
         "total_weight": total_gross_wt,

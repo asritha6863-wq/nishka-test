@@ -38,6 +38,14 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Fixed Clear/Done button spacing** — increased gap from 8px to 20px in multi-select pickers
 - **Fixed Avg Sale/Day calculation** — now divides by actual data days (distinct dates with data) instead of full calendar period. Year 2026 with Jan+Feb+Mar data = 90 days, not 365
 - **Added Avg Turnover/Day and Avg Weight/Day** — shown as sub-text on Total Sales, Turnover (Net), and Gold Gross Wt KPI cards on both Mobile and Admin Portal
+- **Restructured KPI Dashboard Layout (5 rows)** — Removed Total Sales & Avg Sale/Day standalone cards. New layout:
+  - Row 1: Turnover (Net) | Avg Turnover (tap → Gold + Studded breakdown)
+  - Row 2: Gold Gross Wt | Avg Gold Wt (tap → Gold Jewellery + Gold Coins & Bars)
+  - Row 3: Studded | Avg Studded (tap → Diamond Jewellery, Precious Stone, Uncut Diamond, Platinum Jewellery)
+  - Row 4: Gross Profit | Profit Margin (tap Gross Profit → Gold Jewellery Profit + Studded Profit)
+  - Row 5: Total Bills | Avg Bills (tap → Gold Bills + Studded Bills)
+- **Generic Breakdown Modal** — all KPI cards now tappable with consistent bottom-sheet breakdown showing totals, sub-items, and percentages
+- **Backend: Added breakdown data** — gold_turnover, studded_turnover, gjw_weight, gcgb_weight, gold_bills, studded_bills, avg_studded, avg_bills, and all corresponding averages per data day
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications

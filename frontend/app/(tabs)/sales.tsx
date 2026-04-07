@@ -59,7 +59,7 @@ export default function SalesTab() {
     })();
   }, []);
 
-  const [showStuddedBreakdown, setShowStuddedBreakdown] = useState(false);
+  const [activeBreakdown, setActiveBreakdown] = useState<string|null>(null);
 
   const loadData = useCallback(async () => {
     if (!initialized) return;
@@ -173,22 +173,52 @@ export default function SalesTab() {
 
         {error ? <Text style={s.errorText}>{error}</Text> : null}
 
-        {/* KPI Cards - Row 1 */}
-        <View style={s.kpiGrid} data-testid="kpi-grid">
-          <KpiCard label="Total Sales" value={`AED ${formatNum(kpi.total_sales||kpi.total_turnover)}`} color="#4FC3F7" sub={`Avg: ${formatNum(kpi.average_sale||0)}/day`}/>
-          <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" sub={`Avg: ${formatNum(kpi.avg_turnover||0)}/day`}/>
-          <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" sub={`Avg: ${kpi.avg_weight?.toFixed(1)||'0'} gm/day`}/>
-          <TouchableOpacity onPress={() => setShowStuddedBreakdown(true)} activeOpacity={0.7} style={{width:'48%' as any}}>
-            <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
+        {/* KPI Row 1: Turnover */}
+        <View style={s.kpiGrid} data-testid="kpi-row-turnover">
+          <TouchableOpacity onPress={() => setActiveBreakdown('turnover')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-turnover">
+            <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_turnover')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-turnover">
+            <KpiCard label="Avg Turnover" value={`AED ${formatNum(kpi.avg_turnover||0)}`} color="#2ecc71" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
 
-        {/* KPI Cards - Row 2 */}
-        <View style={s.kpiGrid} data-testid="kpi-grid-row2">
-          <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub={`G: ${formatNum(kpi.gold_making_profit||0)} + D: ${formatNum(kpi.diamond_profit||0)}`}/>
-          <KpiCard label="Avg Sale/Day" value={`AED ${formatNum(kpi.average_sale)}`} color="#f4a261" sub={`${kpi.num_data_days||0} days`}/>
-          <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub={`${kpi.total_salespeople||data?.total_salespeople||0} salespeople`}/>
+        {/* KPI Row 2: Gold Weight */}
+        <View style={s.kpiGrid} data-testid="kpi-row-gold">
+          <TouchableOpacity onPress={() => setActiveBreakdown('gold_wt')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-gold-wt">
+            <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_gold_wt')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-gold-wt">
+            <KpiCard label="Avg Gold Wt" value={`${(kpi.avg_weight||0).toFixed(1)} gm/day`} color="#D4A017" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
+        </View>
+
+        {/* KPI Row 3: Studded */}
+        <View style={s.kpiGrid} data-testid="kpi-row-studded">
+          <TouchableOpacity onPress={() => setActiveBreakdown('studded')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-studded">
+            <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_studded')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-studded">
+            <KpiCard label="Avg Studded" value={`AED ${formatNum(kpi.avg_studded||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
+        </View>
+
+        {/* KPI Row 4: Profit */}
+        <View style={s.kpiGrid} data-testid="kpi-row-profit">
+          <TouchableOpacity onPress={() => setActiveBreakdown('profit')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-gross-profit">
+            <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
           <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe"/>
+        </View>
+
+        {/* KPI Row 5: Bills */}
+        <View style={s.kpiGrid} data-testid="kpi-row-bills">
+          <TouchableOpacity onPress={() => setActiveBreakdown('bills')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-total-bills">
+            <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_bills')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-bills">
+            <KpiCard label="Avg Bills" value={`${formatNum(kpi.avg_bills||0)}/day`} color="#374151" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
         </View>
 
         {/* Daily Trend Chart */}
@@ -295,33 +325,8 @@ export default function SalesTab() {
         <View style={{height:40}}/>
       </ScrollView>
 
-      {/* Studded Breakdown Modal */}
-      <Modal visible={showStuddedBreakdown} transparent animationType="fade" onRequestClose={() => setShowStuddedBreakdown(false)}>
-        <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={() => setShowStuddedBreakdown(false)}>
-          <View style={s.modalContent} onStartShouldSetResponder={() => true}>
-            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
-              <Text style={s.modalTitle}>Studded Breakdown</Text>
-              <TouchableOpacity onPress={() => setShowStuddedBreakdown(false)}><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Close</Text></TouchableOpacity>
-            </View>
-            <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
-              <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>Total Studded</Text>
-              <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>AED {formatNum(kpi.diamond_silver_value||0)}</Text>
-            </View>
-            {kpi.studded_breakdown && Object.entries(kpi.studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => (
-              <View key={name} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6'}}>
-                <Text style={{fontSize:13,fontWeight:'600',color:'#374151'}}>{name}</Text>
-                <View style={{alignItems:'flex-end'}}>
-                  <Text style={{fontSize:13,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(val)}</Text>
-                  {kpi.diamond_silver_value > 0 && <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{((val/kpi.diamond_silver_value)*100).toFixed(1)}%</Text>}
-                </View>
-              </View>
-            ))}
-            {(!kpi.studded_breakdown || Object.keys(kpi.studded_breakdown).length === 0) && (
-              <Text style={s.tapHint}>No studded data available</Text>
-            )}
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      {/* Generic Breakdown Modal */}
+      <BreakdownModal activeType={activeBreakdown} kpi={kpi} onClose={() => setActiveBreakdown(null)} />
 
       {/* Multi-Select Branch Picker */}
       <MultiPicker
@@ -370,6 +375,126 @@ function formatNum(n: number) {
   if (Math.abs(n)>=1000000) return (n/1000000).toFixed(2)+'M';
   if (Math.abs(n)>=1000) return (n/1000).toFixed(1)+'K';
   return n.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2});
+}
+
+function getBreakdownConfig(type: string, kpi: any) {
+  if (!type || !kpi) return null;
+  const pct = (val: number, total: number) => total > 0 ? ((val/total)*100).toFixed(1) : '0.0';
+  switch(type) {
+    case 'turnover':
+      return {
+        title: 'Turnover Breakdown', totalLabel: 'Total Turnover (Net)',
+        totalDisplay: `AED ${formatNum(kpi.turnover_net||0)}`,
+        items: [
+          {name:'Gold Turnover', display:`AED ${formatNum(kpi.gold_turnover||0)}`, pct: pct(kpi.gold_turnover||0, kpi.turnover_net||0)},
+          {name:'Studded Turnover', display:`AED ${formatNum(kpi.studded_turnover||0)}`, pct: pct(kpi.studded_turnover||0, kpi.turnover_net||0)},
+        ]
+      };
+    case 'avg_turnover':
+      return {
+        title: 'Avg Turnover/Day', totalLabel: 'Avg Turnover/Day',
+        totalDisplay: `AED ${formatNum(kpi.avg_turnover||0)}`,
+        items: [
+          {name:'Avg Gold Turnover', display:`AED ${formatNum(kpi.avg_gold_turnover||0)}`, pct: pct(kpi.avg_gold_turnover||0, kpi.avg_turnover||0)},
+          {name:'Avg Studded Turnover', display:`AED ${formatNum(kpi.avg_studded_turnover||0)}`, pct: pct(kpi.avg_studded_turnover||0, kpi.avg_turnover||0)},
+        ]
+      };
+    case 'gold_wt':
+      return {
+        title: 'Gold Weight Breakdown', totalLabel: 'Total Gold Gross Weight',
+        totalDisplay: `${(kpi.total_gold_weight||0).toFixed(3)} gm`,
+        items: [
+          {name:'Gold Jewellery', display:`${(kpi.gjw_weight||0).toFixed(3)} gm`, pct: pct(kpi.gjw_weight||0, kpi.total_gold_weight||0)},
+          {name:'Gold Coins & Bars', display:`${(kpi.gcgb_weight||0).toFixed(3)} gm`, pct: pct(kpi.gcgb_weight||0, kpi.total_gold_weight||0)},
+        ]
+      };
+    case 'avg_gold_wt':
+      return {
+        title: 'Avg Gold Weight/Day', totalLabel: 'Avg Gold Weight/Day',
+        totalDisplay: `${(kpi.avg_weight||0).toFixed(3)} gm`,
+        items: [
+          {name:'Avg Gold Jewellery', display:`${(kpi.avg_gjw_weight||0).toFixed(3)} gm`, pct: pct(kpi.avg_gjw_weight||0, kpi.avg_weight||0)},
+          {name:'Avg Gold Coins & Bars', display:`${(kpi.avg_gcgb_weight||0).toFixed(3)} gm`, pct: pct(kpi.avg_gcgb_weight||0, kpi.avg_weight||0)},
+        ]
+      };
+    case 'studded': {
+      const items = kpi.studded_breakdown ? Object.entries(kpi.studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
+        name, display:`AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_silver_value||0)
+      })) : [];
+      return {
+        title: 'Studded Breakdown', totalLabel: 'Total Studded',
+        totalDisplay: `AED ${formatNum(kpi.diamond_silver_value||0)}`, items
+      };
+    }
+    case 'avg_studded': {
+      const items = kpi.avg_studded_breakdown ? Object.entries(kpi.avg_studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
+        name:`Avg ${name}`, display:`AED ${formatNum(val)}`, pct: pct(val, kpi.avg_studded||0)
+      })) : [];
+      return {
+        title: 'Avg Studded/Day', totalLabel: 'Avg Studded/Day',
+        totalDisplay: `AED ${formatNum(kpi.avg_studded||0)}`, items
+      };
+    }
+    case 'profit':
+      return {
+        title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',
+        totalDisplay: `AED ${formatNum(kpi.gross_profit||0)}`,
+        items: [
+          {name:'Gold Jewellery Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gross_profit||0)},
+          {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
+        ]
+      };
+    case 'bills':
+      return {
+        title: 'Bills Breakdown', totalLabel: 'Total Bills',
+        totalDisplay: `${kpi.total_bills||0}`,
+        items: [
+          {name:'Gold Bills', display:`${kpi.gold_bills||0}`, pct: pct(kpi.gold_bills||0, kpi.total_bills||0)},
+          {name:'Studded Bills', display:`${kpi.studded_bills||0}`, pct: pct(kpi.studded_bills||0, kpi.total_bills||0)},
+        ]
+      };
+    case 'avg_bills':
+      return {
+        title: 'Avg Bills/Day', totalLabel: 'Avg Bills/Day',
+        totalDisplay: `${formatNum(kpi.avg_bills||0)}`,
+        items: [
+          {name:'Avg Gold Bills', display:`${formatNum(kpi.avg_gold_bills||0)}`, pct: pct(kpi.avg_gold_bills||0, kpi.avg_bills||0)},
+          {name:'Avg Studded Bills', display:`${formatNum(kpi.avg_studded_bills||0)}`, pct: pct(kpi.avg_studded_bills||0, kpi.avg_bills||0)},
+        ]
+      };
+    default: return null;
+  }
+}
+
+function BreakdownModal({activeType, kpi, onClose}: {activeType: string|null, kpi: any, onClose: () => void}) {
+  const config = getBreakdownConfig(activeType||'', kpi);
+  if (!activeType || !config) return null;
+  return (
+    <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={onClose}>
+        <View style={s.modalContent} onStartShouldSetResponder={() => true}>
+          <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+            <Text style={s.modalTitle}>{config.title}</Text>
+            <TouchableOpacity onPress={onClose} data-testid="breakdown-close"><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Close</Text></TouchableOpacity>
+          </View>
+          <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
+            <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
+            <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
+          </View>
+          {config.items.map((item: any) => (
+            <View key={item.name} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6'}}>
+              <Text style={{fontSize:13,fontWeight:'600',color:'#374151'}}>{item.name}</Text>
+              <View style={{alignItems:'flex-end'}}>
+                <Text style={{fontSize:13,fontWeight:'700',color:'#1565C0'}}>{item.display}</Text>
+                <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
+              </View>
+            </View>
+          ))}
+          {config.items.length === 0 && <Text style={s.tapHint}>No data available</Text>}
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
 }
 
 // ===== SUB COMPONENTS =====

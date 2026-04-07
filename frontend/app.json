@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://emp-assess-portal.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-2.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }
