@@ -208,7 +208,9 @@ export default function SalesTab() {
           <TouchableOpacity onPress={() => setActiveBreakdown('profit')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-gross-profit">
             <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
-          <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe"/>
+          <TouchableOpacity onPress={() => setActiveBreakdown('profit_margin')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-profit-margin">
+            <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe" sub="Tap for breakdown" fullWidth/>
+          </TouchableOpacity>
         </View>
 
         {/* KPI Row 5: Bills */}
@@ -444,6 +446,19 @@ function getBreakdownConfig(type: string, kpi: any) {
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
         ]
       };
+    case 'profit_margin': {
+      const overallMargin = kpi.total_sales > 0 ? ((kpi.gross_profit||0)/(kpi.total_sales)*100) : 0;
+      const goldMargin = kpi.gold_turnover > 0 ? ((kpi.gold_making_profit||0)/(kpi.gold_turnover)*100) : 0;
+      const studdedMargin = kpi.studded_turnover > 0 ? ((kpi.diamond_profit||0)/(kpi.studded_turnover)*100) : 0;
+      return {
+        title: 'Profit Margin Breakdown', totalLabel: 'Overall Profit Margin',
+        totalDisplay: `${overallMargin.toFixed(1)}%`,
+        items: [
+          {name:'Gold Profit Margin', display:`${goldMargin.toFixed(1)}%`, pct: pct(goldMargin, overallMargin)},
+          {name:'Studded Profit Margin', display:`${studdedMargin.toFixed(1)}%`, pct: pct(studdedMargin, overallMargin)},
+        ]
+      };
+    }
     case 'bills':
       return {
         title: 'Bills Breakdown', totalLabel: 'Total Bills',
