@@ -481,6 +481,29 @@ async def get_my_dashboard(
         # Regular employee: their own branch
         branch_filter = [branch_id] if branch_id else None
 
+    # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
+    if branch_filter is not None:
+        sales_branches = await db[SALES_COL].distinct("branch")
+        sales_set = {b.upper() for b in sales_branches if b}
+        expanded = set(branch_filter)
+        def _norm(s):
+            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+            out = []
+            for c in s:
+                if not out or c != out[-1]:
+                    out.append(c)
+            return "".join(out)
+        for ab in list(branch_filter):
+            ab_upper = ab.upper()
+            ab_norm = _norm(ab)
+            for sb in sales_set:
+                sb_norm = _norm(sb)
+                if sb in ab_upper or ab_upper in sb or ab_norm == sb_norm:
+                    expanded.add(sb)
+                elif ab_norm in sb_norm or sb_norm in ab_norm:
+                    expanded.add(sb)
+        branch_filter = list(expanded)
+
     # Build match filter
     match_filter = {
         "date": {"$gte": from_date, "$lte": to_date}
@@ -750,6 +773,30 @@ async def get_dashboard_v2(
         allowed_branches = [branch_id] if branch_id else None
     else:
         allowed_branches = [branch_id] if branch_id else None
+
+    # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
+    if allowed_branches is not None:
+        sales_branches = await db[SALES_COL].distinct("branch")
+        sales_set = {b.upper() for b in sales_branches if b}
+        expanded = set(allowed_branches)
+        def _norm(s):
+            """Normalize: uppercase, strip prefixes, collapse consecutive duplicate chars."""
+            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+            out = []
+            for c in s:
+                if not out or c != out[-1]:
+                    out.append(c)
+            return "".join(out)
+        for ab in list(allowed_branches):
+            ab_upper = ab.upper()
+            ab_norm = _norm(ab)
+            for sb in sales_set:
+                sb_norm = _norm(sb)
+                if sb in ab_upper or ab_upper in sb or ab_norm == sb_norm:
+                    expanded.add(sb)
+                elif ab_norm in sb_norm or sb_norm in ab_norm:
+                    expanded.add(sb)
+        allowed_branches = list(expanded)
 
     # Apply branch filter (user-selected, supports comma-separated multi-select)
     effective_branches = allowed_branches
