@@ -11,6 +11,17 @@ import uuid
 
 router = APIRouter(prefix="/api", tags=["Attendance"])
 
+# UAE timezone (UTC+4)
+UAE_TZ = timezone(timedelta(hours=4))
+
+def _to_uae_iso(val):
+    """Convert a datetime value to UAE timezone ISO string."""
+    if not val:
+        return None
+    if val.tzinfo is None:
+        val = val.replace(tzinfo=timezone.utc)
+    return val.astimezone(UAE_TZ).isoformat()
+
 # ============ PYDANTIC MODELS ============
 
 class CheckInRequest(BaseModel):
@@ -39,7 +50,7 @@ class LeaveActionRequest(BaseModel):
 @router.post("/attendance/check-in")
 async def check_in(request: CheckInRequest):
     """Employee check-in for the day"""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
     # Check if already checked in today
     existing = await db.attendance.find_one({
@@ -50,7 +61,7 @@ async def check_in(request: CheckInRequest):
     if existing and existing.get("check_in_time"):
         raise HTTPException(status_code=400, detail="Already checked in today")
     
-    check_in_time = datetime.now(timezone.utc)
+    check_in_time = datetime.now(UAE_TZ)
     
     if existing:
         # Update existing record (rare edge case)
@@ -66,7 +77,7 @@ async def check_in(request: CheckInRequest):
         attendance_id = str(existing.get("attendance_id", existing["_id"]))
     else:
         # Create new attendance record
-        attendance_id = f"ATT-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        attendance_id = f"ATT-{datetime.now(UAE_TZ).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
         attendance_record = {
             "attendance_id": attendance_id,
             "employee_id": request.employee_id,
@@ -93,7 +104,7 @@ async def check_in(request: CheckInRequest):
 @router.post("/attendance/check-out")
 async def check_out(request: CheckOutRequest):
     """Employee check-out for the day"""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
     # Find today's attendance record
     existing = await db.attendance.find_one({
@@ -107,17 +118,21 @@ async def check_out(request: CheckOutRequest):
     if existing.get("check_out_time"):
         raise HTTPException(status_code=400, detail="Already checked out today")
     
-    check_out_time = datetime.now(timezone.utc)
+    check_out_time = datetime.now(UAE_TZ)
     check_in_time = existing.get("check_in_time")
     
     # Calculate working hours
     working_hours = None
     if check_in_time:
-        # Ensure check_in_time is timezone-aware for subtraction
+        # Ensure both times are timezone-aware for correct subtraction
         if check_in_time.tzinfo is None:
+            # Old records stored as UTC naive — treat as UTC
             check_in_time = check_in_time.replace(tzinfo=timezone.utc)
-        delta = check_out_time - check_in_time
-        working_hours = round(delta.total_seconds() / 3600, 2)  # Hours with 2 decimal places
+        # Convert both to UTC for accurate delta
+        ci_utc = check_in_time.astimezone(timezone.utc)
+        co_utc = check_out_time.astimezone(timezone.utc)
+        delta = co_utc - ci_utc
+        working_hours = round(delta.total_seconds() / 3600, 2)
     
     await db.attendance.update_one(
         {"_id": existing["_id"]},
@@ -141,7 +156,7 @@ async def check_out(request: CheckOutRequest):
 @router.get("/attendance/today/{employee_id}")
 async def get_today_attendance(employee_id: str):
     """Get today's attendance status for an employee"""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
     record = await db.attendance.find_one(
         {"employee_id": employee_id, "date": today},
@@ -158,15 +173,9 @@ async def get_today_attendance(employee_id: str):
             "working_hours": None
         }
     
-    # Convert datetime objects to ISO strings
-    if record.get("check_in_time"):
-        record["check_in_time"] = record["check_in_time"].isoformat()
-    if record.get("check_out_time"):
-        record["check_out_time"] = record["check_out_time"].isoformat()
-    if record.get("created_at"):
-        record["created_at"] = record["created_at"].isoformat()
-    if record.get("updated_at"):
-        record["updated_at"] = record["updated_at"].isoformat()
+    # Convert datetime objects to ISO strings in UAE timezone
+    for field in ("check_in_time", "check_out_time", "created_at", "updated_at"):
+        record[field] = _to_uae_iso(record.get(field))
     
     return record
 
@@ -179,7 +188,7 @@ async def get_attendance_history(
     limit: int = Query(default=30, le=100)
 ):
     """Get attendance history for an employee"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UAE_TZ)
     target_month = month or now.month
     target_year = year or now.year
     
@@ -200,15 +209,9 @@ async def get_attendance_history(
     
     records = []
     async for record in cursor:
-        # Convert datetime objects
-        if record.get("check_in_time"):
-            record["check_in_time"] = record["check_in_time"].isoformat()
-        if record.get("check_out_time"):
-            record["check_out_time"] = record["check_out_time"].isoformat()
-        if record.get("created_at"):
-            record["created_at"] = record["created_at"].isoformat()
-        if record.get("updated_at"):
-            record["updated_at"] = record["updated_at"].isoformat()
+        # Convert datetime objects to UAE timezone
+        for field in ("check_in_time", "check_out_time", "created_at", "updated_at"):
+            record[field] = _to_uae_iso(record.get(field))
         records.append(record)
     
     # Calculate summary stats
@@ -232,7 +235,7 @@ async def get_attendance_history(
 @router.get("/attendance/team/{manager_id}")
 async def get_team_attendance(manager_id: str):
     """Get today's attendance for all team members under a manager"""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
     # Get team members
     team_cursor = db.users.find(
@@ -259,10 +262,8 @@ async def get_team_attendance(manager_id: str):
         
         if attendance:
             status = "present" if attendance.get("check_in_time") else "absent"
-            if attendance.get("check_in_time"):
-                check_in_time = attendance["check_in_time"].isoformat()
-            if attendance.get("check_out_time"):
-                check_out_time = attendance["check_out_time"].isoformat()
+            check_in_time = _to_uae_iso(attendance.get("check_in_time"))
+            check_out_time = _to_uae_iso(attendance.get("check_out_time"))
             working_hours = attendance.get("working_hours")
         
         team_members.append({
@@ -330,8 +331,8 @@ async def create_leave_request(request: LeaveRequest):
     # Determine approver (manager first, then director)
     approver_id = employee.get("manager_id") or employee.get("director_id")
     
-    leave_id = f"LV-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
-    now = datetime.now(timezone.utc)
+    leave_id = f"LV-{datetime.now(UAE_TZ).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+    now = datetime.now(UAE_TZ)
     
     leave_record = {
         "leave_id": leave_id,
@@ -393,8 +394,8 @@ async def get_my_leave_requests(
         requests.append(req)
     
     # Calculate leave balance summary using accrual rules
-    current_year = datetime.now(timezone.utc).year
-    current_month = datetime.now(timezone.utc).month
+    current_year = datetime.now(UAE_TZ).year
+    current_month = datetime.now(UAE_TZ).month
     approved_leaves = await db.leave_requests.find({
         "employee_id": employee_id,
         "status": "approved",
@@ -492,7 +493,7 @@ async def process_leave_action(
     if leave.get("status") != "pending":
         raise HTTPException(status_code=400, detail=f"Leave request is already {leave.get('status')}")
     
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UAE_TZ)
     
     update_data = {
         "status": "approved" if request.action == "approve" else "rejected",
@@ -562,7 +563,7 @@ async def cancel_leave_request(
         {"leave_id": leave_id},
         {"$set": {
             "status": "cancelled",
-            "updated_at": datetime.now(timezone.utc)
+            "updated_at": datetime.now(UAE_TZ)
         }}
     )
     
@@ -579,7 +580,7 @@ async def get_team_leave_calendar(
     year: Optional[int] = None
 ):
     """Get approved leaves for team members for calendar view"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UAE_TZ)
     target_month = month or now.month
     target_year = year or now.year
     
@@ -640,7 +641,7 @@ async def get_attendance_summary(
     year: Optional[int] = None
 ):
     """Get attendance summary with leave balance for an employee"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UAE_TZ)
     target_month = month or now.month
     target_year = year or now.year
     
@@ -673,7 +674,7 @@ async def get_attendance_summary(
     
     # Get leave balance using accrual rules
     current_year = target_year
-    current_month_now = datetime.now(timezone.utc).month
+    current_month_now = datetime.now(UAE_TZ).month
     approved_leaves = await db.leave_requests.find({
         "employee_id": employee_id,
         "status": "approved",
