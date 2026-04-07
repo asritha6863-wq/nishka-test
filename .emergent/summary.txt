@@ -3,17 +3,17 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The application has a highly functional Sales Dashboard that recently underwent significant UI and calculation improvements. The KPI cards now feature colored left borders instead of single-letter icons, and the daily average calculations (Sales, Turnover, Weight) accurately reflect averages based on *actual days with sales data* rather than the total calendar days in a selected period. Both mobile and admin portal views are synchronized with these updates.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The Sales Dashboard features a newly restructured 5-row KPI grid with detailed tap-to-breakdown functionality on both total and average metrics. Metrics include Turnover, Gold Weight, Studded, Gross Profit/Margin, and Bills. All KPI cards dynamically display breakdowns (e.g., Gold vs Studded) via modals when tapped.
 
 **Last working item**: 
-    - Last item agent was working: Updating the dashboard's average calculations (Avg Sale/Day, Avg Turnover, and Avg Weight). The agent modified the MongoDB aggregation pipelines to count the distinct number of dates with invoice data () and divided the totals by this number, rather than the total calendar days. The UI for both mobile and admin portals was updated to display these averages as subtext on the KPI cards.
+    - Last item agent was working: Adding a tap-to-breakdown modal for the Profit Margin KPI card to show Gold Profit Margin vs Studded Profit Margin, ensuring it matched the interactive behavior of all other KPI cards.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? manual testing by python -c and screenshot tool.
+    - Which testing method agent to use? screenshot tool
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  None actively pending. All user-reported UI and calculation issues from the session were resolved.
+  None actively pending. All user-reported UI restructuring and breakdown functionality requests were successfully implemented and verified.
 
 **In progress Task List**: 
   None actively in progress.
@@ -25,12 +25,10 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Removed single-letter icons from mobile KPI cards and added colored left borders/highlighting () (DONE)
-- Fixed Total Bills visibility issue on the mobile dashboard by changing text color from white to dark () (DONE)
-- Fixed calendar layout shift issue by setting a fixed minimum height () (DONE)
-- Increased spacing and touch target size for Clear and Done buttons in multi-select pickers () (DONE)
-- Fixed daily average calculations (Avg Sale, Avg Turnover, Avg Weight) to divide by  instead of total calendar days (, ) (DONE)
-- Added daily averages as sub-text on corresponding KPI cards in both mobile and admin portal (, ) (DONE)
+- Restructured Mobile Dashboard KPI cards into a 5-row grid () (DONE)
+- Added breakdown data fields (gold/studded turnover, bills breakdown, profit margin breakdown) to the backend KPI response pipeline () (DONE)
+- Implemented tap-to-breakdown modals for Turnover, Gold Weight, Studded, Gross Profit, Total Bills, and Profit Margin () (DONE)
+- Fixed missing aggregation facets for gold/studded bills that occurred due to parallel editing race conditions () (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -110,9 +108,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[06:38:27]   Run a command with --help for more info 💡
-[06:38:27]     $ expo start --help
-[06:38:27] and  using supervisor. (The agent successfully did this multiple times in this session to apply frontend changes).
+[08:04:11]   Run a command with --help for more info 💡
+[08:04:11]     $ expo start --help
+[08:04:11] and  using supervisor. (The agent successfully followed this flow to apply the complex frontend changes).
 
 **Code Architecture**
 
@@ -120,29 +118,26 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs and static HTML/JS for the admin portal.
 - React Native Expo for the mobile frontend.
-- Complex Aggregation pipelines in MongoDB (grouping by date to find ).
+- Highly Complex Aggregation Pipelines in MongoDB (utilizing  to calculate multiple breakdowns simultaneously).
 
 **key DB schema**
-  - : Collection for uploaded sales data. Key properties: , , , , , , , , , Tue Apr  7 06:38:27 UTC 2026.
+  - : Collection for uploaded sales data. Key properties: , , , , , , , , , Tue Apr  7 08:04:11 UTC 2026.
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
--  (Updated KPI UI, Calendar height, Picker button spacing, added averages subtext)
--  (Updated aggregation for  and averages)
--  (Updated aggregation for  and averages)
--  (Updated to display new average subtexts)
--  (Updated with new calculations documentation)
+-  (Updated layout to 5 rows, added breakdown modals for all metrics)
+-  (Added missing breakdown facets to MongoDB pipeline for turnover, bills, and profit margin)
+-  (Updated with structural layout changes)
 - === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- (Used to bundle frontend)
+--- Exporting database for production sync --- (Used to compile web bundle for Expo)
 
 **Areas that need refactoring**: 
-None currently.
+- Admin portal () might need layout alignment with the newly restructured mobile KPI cards. The current session focused entirely on the mobile () view based on user screenshots.
 
 **key api endpoints**
--  (Calculates aligned metrics, breakdown, and new daily averages)
--  (Admin portal specific data with new daily averages)
+-  (Returns aligned metrics, complete with new breakdown fields like , , , , , , , etc.)
 
 **Critical Info for New Agent** 
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
@@ -215,28 +210,25 @@ None currently.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[06:38:27]   Run a command with --help for more info 💡
-[06:38:27]     $ expo start --help
-[06:38:27] and  servers.
-- **Next Steps:** The user has been fine-tuning dashboard UI and calculations. If they approve the current state, they will likely prompt you to proceed with the  feature.
+[08:04:11]   Run a command with --help for more info 💡
+[08:04:11]     $ expo start --help
+[08:04:11] and  servers.
+- **Next Steps:** The user has been heavily customizing the mobile KPI dashboard layout. If they confirm it looks good, prompt them to proceed with the  feature.
 - **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
 
 **documents and test reports created in this job** 
 -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Asked to confirm plan via ask_human.
-- User: Uploaded screenshots showing 3 UI issues (single letters on KPIs, Total Bills missing, Calendar jumping).
-- Agent: Fixed the 3 UI issues in , tested, and finished the task.
-- User: Uploaded screenshots showing Clear and Done buttons too close together.
-- Agent: Increased button gap to 20px and added padding, tested, and finished.
-- User: Asked for explanation of Total Sales vs Net Turnover.
-- Agent: Explained Gross vs Net billing.
-- User: Asked what average sale/day is showing.
-- Agent: Explained it divides by 365 days (full calendar), asked if it should divide by actual data days instead.
-- User: Confirmed it should divide by actual data days (e.g., 90 days for Jan-Mar), and requested similar logic for turnover and weight averages.
-- Agent: Updated backend aggregations to count data days, calculated new averages, updated mobile and admin frontends, tested, and finished.
-- **PENDING HUMAN MESSAGE**: The session ended after completing the calculation updates. Await user confirmation to proceed to the next feature (likely Notifications).
+- User: Asked to use ask_human tool to confirm plan.
+- Agent: Used ask_human.
+- User: Uploaded an image requesting a complete UI overhaul of KPI cards into 5 specific rows with tap to breakdown modals for total and average values.
+- Agent: Analyzed the file, asked clarifying questions via ask_human.
+- User: Provided answers and confirmed the exact layout requirements.
+- Agent: Restructured backend data and frontend UI, fixed a DB aggregation facet issue, tested extensively via screenshots, and finished the task.
+- User: Asked why Profit Margin doesn't have a tap-to-breakdown like the other cards.
+- Agent: Added tap-to-breakdown for Profit Margin, tested with screenshots, and finished.
+- **PENDING HUMAN MESSAGE**: Await user confirmation that the mobile dashboard layout is fully satisfactory. If it is, propose moving to the P1 Notifications task.
 
 **Project Health Check:**
 - Broken: None
@@ -248,7 +240,7 @@ None currently.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Self-tested with python script queries and screenshot validations for UI).
+  - Testing agent used after significant changes: NO (Self-tested with python script queries and extensive sequential screenshot validations for all new UI modals).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -261,4 +253,4 @@ None currently.
 - Employee:  / 
 
 **What agent forgot to execute**
-No missed executions. All tasks and user queries were addressed and resolved.</analysis>
+- The agent successfully implemented the requested layout on the mobile view (), but the *admin portal* () was not updated to reflect this new 5-row structure. While the user specifically provided mobile screenshots, be prepared to mirror these layout changes on the web admin side if requested.</analysis>
