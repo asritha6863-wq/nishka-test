@@ -63,14 +63,14 @@ export default function AttendanceHistory() {
   const formatTime = (isoString: string | null) => {
     if (!isoString) return '--:--';
     const date = new Date(isoString);
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
   };
 
   const formatDay = (dateStr: string) => {
     const date = new Date(dateStr);
     return {
       day: date.getDate(),
-      weekday: date.toLocaleDateString('en-US', { weekday: 'short' }),
+      weekday: date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Asia/Dubai' }),
     };
   };
 

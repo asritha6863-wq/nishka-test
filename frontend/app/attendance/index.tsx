@@ -230,12 +230,12 @@ export default function AttendanceHub() {
   const formatTime = (isoString: string | null) => {
     if (!isoString) return '--:--';
     const date = new Date(isoString);
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
   };
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Dubai' });
   };
 
   const getStatusBadge = () => {
@@ -297,7 +297,7 @@ export default function AttendanceHub() {
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>Attendance & Leave</Text>
           <Text style={styles.headerSubtitle}>
-            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'Asia/Dubai' })}
           </Text>
         </View>
       </View>
