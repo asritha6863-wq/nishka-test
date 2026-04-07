@@ -53,6 +53,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Facial Recognition System** — Bank-style liveness detection (blink 3 times) for face registration. HR approval workflow. Selfie face matching at check-in using face-api.js. Admin portal page for face registration approvals.
 - **Branch Name Normalization** — All branch names in API responses normalized to canonical names: KARAMA, BARSHA, MUSAFFAH, HAMDAN. `BRANCH_CANONICAL_MAP` in `sales_dashboard.py`.
 - **Inactive Branch Filtering** — Branch dropdown only shows branches with actual sales data in the selected period. HO, MEENA BAZAR, SAFARI MALL excluded when no data.
+- **Studded Profit Expanded** — Gross Profit drill-down now expands Studded Profit into 4 sub-rows: Diamond Jewellery, Precious Stone, Uncut Diamond, Platinum Jewellery.
+- **Gold Profit + Stone Charges** — Gold Gross Profit formula updated: (Making Collected - Making Cost) + (Stone Collected - Stone Cost). Excel upload now parses `stone_collected` and `stone_cost` fields.
+- **Frontend timezone hardcoded** — All attendance pages force `timeZone: 'Asia/Dubai'` in all `toLocaleTimeString`/`toLocaleDateString` calls. Permanent fix regardless of browser/server timezone.
 
 ## New Collections
 - `branch_locations`: `{branch_name, latitude, longitude, radius_meters, updated_at}`

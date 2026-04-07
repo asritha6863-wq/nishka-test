@@ -437,18 +437,28 @@ function getBreakdownConfig(type: string, kpi: any) {
         totalDisplay: `AED ${formatNum(kpi.avg_studded||0)}`, items
       };
     }
-    case 'profit':
+    case 'profit': {
+      // Build studded profit sub-items from breakdown
+      const studdedItems = kpi.studded_profit_breakdown
+        ? Object.entries(kpi.studded_profit_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
+            name: `  ${name}`, display: `AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_profit||0), indent: true
+          }))
+        : [];
       return {
         title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',
         totalDisplay: `AED ${formatNum(kpi.gross_profit||0)}`,
         items: [
-          {name:'Gold Jewellery Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gross_profit||0)},
+          {name:'Gold Gross Profit', display:`AED ${formatNum(kpi.gold_gross_profit||kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_gross_profit||kpi.gold_making_profit||0, kpi.gross_profit||0)},
+          {name:'  Making Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true},
+          ...(kpi.gold_stone_profit ? [{name:'  Stone Profit', display:`AED ${formatNum(kpi.gold_stone_profit||0)}`, pct: pct(kpi.gold_stone_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true}] : []),
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
+          ...studdedItems,
         ]
       };
+    }
     case 'profit_margin': {
       const overallMargin = kpi.total_sales > 0 ? ((kpi.gross_profit||0)/(kpi.total_sales)*100) : 0;
-      const goldMargin = kpi.gold_turnover > 0 ? ((kpi.gold_making_profit||0)/(kpi.gold_turnover)*100) : 0;
+      const goldMargin = kpi.gold_turnover > 0 ? ((kpi.gold_gross_profit||kpi.gold_making_profit||0)/(kpi.gold_turnover)*100) : 0;
       const studdedMargin = kpi.studded_turnover > 0 ? ((kpi.diamond_profit||0)/(kpi.studded_turnover)*100) : 0;
       return {
         title: 'Profit Margin Breakdown', totalLabel: 'Overall Profit Margin',
@@ -497,10 +507,10 @@ function BreakdownModal({activeType, kpi, onClose}: {activeType: string|null, kp
             <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
           </View>
           {config.items.map((item: any) => (
-            <View key={item.name} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6'}}>
-              <Text style={{fontSize:13,fontWeight:'600',color:'#374151'}}>{item.name}</Text>
+            <View key={item.name} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6', paddingLeft: item.indent ? 16 : 0, backgroundColor: item.indent ? '#FAFBFC' : 'transparent'}}>
+              <Text style={{fontSize: item.indent ? 12 : 13, fontWeight: item.indent ? '500' : '600', color: item.indent ? '#6B7280' : '#374151'}}>{item.name}</Text>
               <View style={{alignItems:'flex-end'}}>
-                <Text style={{fontSize:13,fontWeight:'700',color:'#1565C0'}}>{item.display}</Text>
+                <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>
                 <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
               </View>
             </View>

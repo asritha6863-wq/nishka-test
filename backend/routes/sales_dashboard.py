@@ -906,6 +906,8 @@ async def get_dashboard_v2(
                     "total_gold_wt": {"$sum": "$gross_wt"},
                     "gold_collected_making": {"$sum": "$collected_making"},
                     "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "gold_stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "gold_stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
                 }}
             ],
             "diamond_profit": [
@@ -914,6 +916,18 @@ async def get_dashboard_v2(
                     "_id": None,
                     "profit": {"$sum": "$profit"},
                 }}
+            ],
+            "studded_breakdown": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {
+                    "_id": "$article_type",
+                    "profit": {"$sum": "$profit"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"profit": -1}}
             ],
             "overall": [
                 {"$group": {
@@ -948,12 +962,16 @@ async def get_dashboard_v2(
 
     total_invoices = len(overall.get("invoices", []))
     total_sales = round(overall.get("sales_amount", 0), 2)
-    # Gross Profit = Gold Making Profit (collected_making - making_cost) + Diamond Profit (profit from diamond/stone)
+    # Gross Profit = Gold Making Profit + Gold Stone Profit + Diamond/Studded Profit
     gold_collected = round(gold_wt_data.get("gold_collected_making", 0), 2)
     gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2)
     gold_making_profit = round(gold_collected - gold_cost, 2)
+    gold_stone_collected = round(gold_wt_data.get("gold_stone_collected", 0), 2)
+    gold_stone_cost_val = round(gold_wt_data.get("gold_stone_cost", 0), 2)
+    gold_stone_profit = round(gold_stone_collected - gold_stone_cost_val, 2)
+    gold_gross_profit = round(gold_making_profit + gold_stone_profit, 2)
     diamond_profit = round(diamond_profit_data.get("profit", 0), 2)
-    total_profit = round(gold_making_profit + diamond_profit, 2)
+    total_profit = round(gold_gross_profit + diamond_profit, 2)
     total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
     # Gross Weight = only GJW + GCGB (gold items)
     total_gross_wt = total_gold_weight
@@ -1000,6 +1018,13 @@ async def get_dashboard_v2(
         for a in by_article_data if a["_id"] in STUDDED_TYPES
     }
 
+    # Studded profit breakdown by article type (DJW, PRJW, UDJW, PTJW)
+    studded_profit_data = facets.get("studded_breakdown", [])
+    studded_profit_breakdown = {}
+    for sb in studded_profit_data:
+        label = ARTICLE_LABELS.get(sb["_id"], sb["_id"])
+        studded_profit_breakdown[label] = round(sb.get("profit", 0), 2)
+
     # Averages per data day
     avg_studded = round(studded_value / num_data_days, 2) if num_data_days > 0 and studded_value > 0 else 0
     avg_bills = round(total_invoices / num_data_days, 1) if num_data_days > 0 and total_invoices > 0 else 0
@@ -1026,7 +1051,14 @@ async def get_dashboard_v2(
         "total_gold_weight": total_gold_weight,
         "gross_profit": total_profit,
         "gold_making_profit": gold_making_profit,
+        "gold_stone_profit": gold_stone_profit,
+        "gold_stone_collected": gold_stone_collected,
+        "gold_stone_cost": gold_stone_cost_val,
+        "gold_gross_profit": gold_gross_profit,
+        "gold_collected_making": gold_collected,
+        "gold_making_cost": gold_cost,
         "diamond_profit": diamond_profit,
+        "studded_profit_breakdown": studded_profit_breakdown,
         "diamond_silver_value": studded_value,
         "studded_breakdown": studded_breakdown,
         "gold_turnover": gold_turnover,
