@@ -483,6 +483,14 @@ export const attendanceAPI = {
   },
   getGeoSettings: () => api.get('/attendance/geo-settings'),
   getFaceStatus: (employee_id: string) => api.get(`/attendance/face-status/${employee_id}`),
+  createOutPass: (employee_id: string, reason?: string) =>
+    api.post('/attendance/out-pass', { employee_id, reason }),
+  returnFromOutPass: (data: { employee_id: string; latitude?: number; longitude?: number }) =>
+    api.post('/attendance/out-pass/return', data),
+  getOutPasses: (employee_id: string) =>
+    api.get(`/attendance/out-passes/${employee_id}`),
+  sendHeartbeat: (data: { employee_id: string; latitude: number; longitude: number }) =>
+    api.post('/attendance/heartbeat', data),
 };
 
 // Leave Management API

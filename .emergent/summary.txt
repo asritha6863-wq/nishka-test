@@ -1,28 +1,34 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module, CRM module, and an automated Notification Center (Email/WhatsApp/SMS) with customizable templates and event triggers.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows (now enhanced with Geo-fencing and Face Recognition), a full payroll processing module, CRM module, and an automated Notification Center (Email/WhatsApp/SMS) with customizable templates and event triggers.
 
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Robust role-based access control (RBAC) and employee-level module overrides exist. The Sales Dashboard features a 5-row KPI grid with detailed tap-to-breakdown functionality, actively filtering uploaded sales data by employee assigned branches.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Features robust role-based access control (RBAC). The Sales Dashboard actively filters uploaded sales data, processes advanced MongoDB aggregations for KPIs (including Gold vs. Studded profit breakdowns, Stone costs), and correctly maps standard branch names. The Attendance module is active, enforcing UAE timezones and utilizing GPS Geofencing (50m radius) alongside Face Recognition for secure check-ins/check-outs, including an Out Pass (Going Out) system with heartbeat tracking.
 
 **Last working item**: 
-    - Last item agent was working: Investigating and resolving access issues for user 043. Fixed a frontend permission key mapping (), a backend dependency bug incorrectly linking  access to  access, and standardized mismatched branch names across the entire database to strictly use uniform identifiers (KARAMA, BARSHA, MUSAFFAH, HAMDAN).
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y
-    - Which testing method agent to use? screenshot tool / manual python scripts
+    - Last item agent was working: Implementing the user's latest Geo-attendance refinements: Reducing branch geofence radius to 50m, making GPS mandatory, adding an auto check-out trigger (if outside geofence > 1 hr), and creating a Going Out (Out Pass) UI flow on the attendance frontend page with an active location heartbeat.
+    - Status: TESTING PENDING
+    - Agent Testing Done: N (Backend was tested, but frontend UI for Going Out was just built and not yet verified).
+    - Which testing method agent to use? screenshot tool / testing agent v3 fork
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  Issue 1: Production Branch Name Standardization (Pending User Code Deployment)
-     - Attempted fixes: Standardized branch names in , , and  collections on the preview environment. Created a backend migration endpoint () to run on production.
-     - Next debug checklist: Check if the user has deployed the code to production. Once deployed, the endpoint  needs to be triggered to clean up old branch names like Al Karama to KARAMA on their production DB.
-     - Why fix this issue and what will be achieved with the fix?: Mismatched branch names cause data to show as 0 on the sales dashboard for specific users.
-     - Status: USER VERIFICATION PENDING
+  Issue 1: Test and Verify the Going Out / Heartbeat UI on the Attendance Page (Priority: P0)
+     - Attempted fixes: The agent updated  to include Going Out and Return buttons, and a GPS heartbeat interval. The web bundle was built via , but the agent finished before restarting the server and visually verifying it.
+     - Next debug checklist: 
+        1. Run expo: ERROR (not running)
+backend: stopped
+expo: started
+backend: started to apply the built frontend.
+        2. Navigate to the Attendance page and take a screenshot to ensure the new buttons render correctly.
+        3. Test the check-in and Going Out API flow.
+     - Why fix this issue and what will be achieved with the fix?: Ensures the latest requested attendance feature is actively usable by employees without regressions.
+     - Status: TESTING PENDING
      - Is recurring issue? N
-     - Should Test frontend/backend/both after fix? backend (verify DB update)
+     - Should Test frontend/backend/both after fix? both (Screenshot for UI,  for the flow).
 
 **In progress Task List**: 
-  None actively in progress.
+  None actively in progress aside from the pending UI verification above.
 
 **Upcoming and Future Tasks**
   - 🔴 P1: WhatsApp / SMS Notifications (CRITICAL: Requires third-party integrations via  for real WhatsApp Business API / SMS delivery).
@@ -31,19 +37,19 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Granted Sales Module access to employee 043 via employee module overrides (DONE)
-- Mapped  to  permission key in frontend  () (DONE)
-- Fixed backend permission logic where Sales module was incorrectly disabled if Forms module was disabled () (DONE)
-- Added branch name normalization logic directly into dashboard aggregation queries to map older legacy branch spellings () (DONE)
-- Standardized branch names to strict uppercase formats (KARAMA, BARSHA, MUSAFFAH, HAMDAN) on the preview database (DONE)
-- Created  migration endpoint in  (DONE)
+- Fixed Duplicate Branch names on Frontend sales dropdown and hid inactive branches lacking sales data (DONE)
+- Permanently locked Attendance Timezone to UAE (UTC+4) across backend endpoints and frontend display (DONE)
+- Built Base Geo-Attendance + Face Recognition: Added backend APIs, Admin Pages for configuration, and a Face Selfie UI utilizing  (DONE)
+- Fixed Sales Dashboard Profit Breakdown: Expanded Studded Profit into 4 sub-categories and corrected Gold GP formula to include Stone Profit ( - ) (DONE)
+- Implemented robust Excel deduplication using a composite  to catch duplicate data uploads lacking invoice numbers (DONE)
+- Set Geofence radius to 50m and created backend APIs for Out Pass and Heartbeat tracking (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
-  - Recurrence count: ~7 times
+  - Recurrence count: ~8 times
   - Status: RESOLVED
   - Note: To fix Expo cache issues when modifying the React Native Expo app (), you MUST run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and fully restart both 
@@ -115,39 +121,43 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[09:34:25]   Run a command with --help for more info 💡
-[09:34:25]     $ expo start --help
-[09:34:25] and  using supervisor.
+[14:59:39]   Run a command with --help for more info 💡
+[14:59:39]     $ expo start --help
+[14:59:39] and  using supervisor.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs.
-- React Native Expo for the mobile frontend.
-- Complex Aggregation Pipelines in MongoDB (utilizing  and smart branch name string normalization).
+- React Native Expo for the mobile/web frontend.
+- Complex Aggregation Pipelines in MongoDB (incorporating  for  and  for breakdowns).
+- Geolocation tracking (Haversine formula for distance).
+- Client-side facial recognition via .
 
 **key DB schema**
   - : 
-  -  / : Used for branch selection mapping.
-  - : Collection mapping roles/users to accessible modules.
+  - : 
+  - : 
 
 **changes in tech stack**
-None.
+- Integrated  via CDN in the frontend  for facial tracking and liveness detection.
 
 **All files of reference** 
--  (Fixed  permission mapping to render the tile)
--  (Removed faulty dependency logic disabling sales when forms were disabled)
--  (Improved MongoDB query logic to normalize branch strings like Al Karama vs KARAMA)
--  (Added  endpoint)
+-  (Updated GP formulas and studded profit categories)
+-  (Added  hashing and stone charge extraction)
+-  (Added UAE timezone enforcement, out-pass models, and geo constraints)
+-  (Added strict  time formatting, face-selfie captures, and Going Out buttons)
+-  &  (New Admin Portal pages for Face Approvals and Branch GPS configs)
 
 **Areas that need refactoring**: 
 None currently.
 
 **key api endpoints**
--  (Returns accessible modules based on role and overrides)
--  (New endpoint to force branch name standardization across multiple collections)
--  
+-  (Now mandates GPS and handles Face Match)
+-  &  (New Out-Pass endpoints)
+-  (Admin endpoint to clean up duplicate Excel rows)
+-  (CRUD for geofences)
 
 **Critical Info for New Agent** 
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
@@ -220,30 +230,29 @@ None currently.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[09:34:26]   Run a command with --help for more info 💡
-[09:34:26]     $ expo start --help
-[09:34:26] and  servers.
-- **Production Sync Data:** Ensure the user deploys the recent changes to their production environment. The agent set up a  endpoint to fix their corrupted production database entries. If they report branch mismatch issues again, instruct them to call that endpoint.
-- **Next Steps:** If the user confirms the sales dashboard visibility and branch names are fixed on their device, propose moving to the P1 Notifications task.
+[14:59:39]   Run a command with --help for more info 💡
+[14:59:39]     $ expo start --help
+[14:59:39] and  servers.
+- **Timezones:** The user was extremely frustrated with timezone mismatches. All frontend display elements for attendance MUST explicitly use  in  / .
+- **Stone Profits:** The new Gross Profit formula is . Warn the user that older uploaded Excel files won't show Stone profit unless they delete the old batch via the portal and re-upload it, as deduplication will skip exact invoice matches.
 - **Integrations:** For the P1 Notifications task, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
 
 **documents and test reports created in this job** 
-- None newly created.
+-  (100% pass on core Geo/Face features)
+-  (Updated with Geo/Face & Dashboard changes)
+- 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Asked to give access to 043 Sameer.
-- Agent: Cleaned up duplicate DB records and granted full admin access.
-- User: Clarified they don't want total admin access, just Sales and Turnover dashboard via permission control.
-- Agent: Set up employee module overrides specifically for Sales and granted 043 assigned branches.
-- User: Shared screenshot showing 043 still couldn't see the Sales tile.
-- Agent: Found frontend missing  entry, fixed it, rebuilt, and verified on preview.
-- User: Uploaded screenshots showing 043 still couldn't see the Sales tile on production.
-- Agent: Discovered backend bug where  access mistakenly disabled . Applied hotfix on production and fixed code for deployment.
-- User: Shared screenshot showing 043 only seeing 1 branch on production and 0 values.
-- Agent: Diagnosed branch name mismatches (Al Karama vs KARAMA). Fixed code logic to normalize branch names.
-- User: Requested to standardize all branch names everywhere in the system to KARAMA, BARSHA, MUSAFFAH AND HAMDAN.
-- Agent: Wrote migration script, ran it on preview, and created an endpoint for production. Asked for confirmation.
-- **PENDING HUMAN MESSAGE**: Await user confirmation that 043's access is completely correct on production. Check if they are ready to proceed to the next roadmap item (WhatsApp/SMS).
+- User: Asked why Attendance time was mismatching and demanded a permanent fix.
+- Agent: Enforced  timezone formatting natively on the frontend and tested.
+- User: Requested expansion of Studded Profit breakdown (Diamond, Precious, Uncut, Platinum) and inclusion of Stone Collected/Cost into the Gold GP formula.
+- Agent: Extracted stone columns from Excel parser, updated V2 dashboard backend aggregations, and styled the frontend expansion.
+- User: Asked about duplicate Excel data prevention.
+- Agent: Implemented  composite hashing to prevent duplicates where Invoice No was missing. Cleaned preview DB.
+- User: Uploaded Excel file to double-check Gold GP calculation.
+- Agent: Parsed the specific file, verified the exact values matching the new code, and explained it to the user.
+- User: Confirmed the GP calculation is exactly what they wanted. Asked what to do about Geo-attendance (GPS, 50m radius, mandatory, auto-checkout, Going Out approvals).
+- Agent: Implemented Backend Out-pass logic, 50m radius, and added Going Out / Return UI and heartbeat to the frontend React Native code. Built the bundle.
 
 **Project Health Check:**
 - Broken: None
@@ -255,7 +264,7 @@ None currently.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Self-tested with python scripts, bash commands, and screenshots).
+  - Testing agent used after significant changes: YES (Ran iteration_132 for Face/Geo basics; passed 100%).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -268,4 +277,19 @@ None currently.
 - Employee / Target test user for Sales:  / 
 
 **What agent forgot to execute**
-- The agent fully prepared the backend standardizing endpoint but relies on the user to deploy the repository to production and then manually trigger it. Next agent should confirm if this production deployment/triggering happened if data mismatches are reported.</analysis>
+- The agent wrote the frontend UI code for the new Going Out / Return buttons on the Attendance page and executed . However, it stopped before running expo: stopped
+backend: stopped
+expo: started
+backend: started and taking a screenshot to verify the new UI rendered correctly. The new agent must start by verifying this UI.
+
+**Debugging checklist for current issue**
+    Issue: Verify Going Out Attendance UI is active and functional
+    
+    Commands to execute:
+    expo: stopped
+backend: stopped
+expo: started
+backend: started
+    Frontend pages to check:
+    - View  via the  using the HR or Employee credential.
+    - Confirm the presence of Going Out and Return buttons.</analysis>

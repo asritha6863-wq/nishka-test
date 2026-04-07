@@ -51,6 +51,10 @@ export default function AttendanceHub() {
   const [selfieStep, setSelfieStep] = useState<'camera' | 'matching' | 'done'>('camera');
   const selfieVideoRef = useRef<HTMLVideoElement | null>(null);
   const selfieStreamRef = useRef<MediaStream | null>(null);
+  const [outPassActive, setOutPassActive] = useState(false);
+  const [goingOut, setGoingOut] = useState(false);
+  const [returningIn, setReturningIn] = useState(false);
+  const heartbeatRef = useRef<any>(null);
 
   // Check if user is a manager/approver
   const isManager = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'hr', 'superadmin', 'chairman'].includes(user?.role || '');
@@ -59,15 +63,21 @@ export default function AttendanceHub() {
     if (!user?.employee_id) return;
     
     try {
-      const [todayRes, summaryRes, faceRes] = await Promise.all([
+      const [todayRes, summaryRes, faceRes, outPassRes] = await Promise.all([
         attendanceAPI.getTodayStatus(user.employee_id),
         attendanceAPI.getSummary(user.employee_id),
         attendanceAPI.getFaceStatus(user.employee_id),
+        attendanceAPI.getOutPasses(user.employee_id),
       ]);
       
       setTodayStatus(todayRes.data);
       setSummary(summaryRes.data);
       setFaceStatus(faceRes.data);
+      
+      // Check for active out-pass
+      const passes = outPassRes.data?.passes || [];
+      const active = passes.find((p: any) => p.status === 'active');
+      setOutPassActive(!!active);
       
       // Load pending approvals for managers
       if (isManager) {
@@ -227,6 +237,63 @@ export default function AttendanceHub() {
     }
   };
 
+  // Going Out handler
+  const handleGoingOut = async () => {
+    if (!user?.employee_id) return;
+    setGoingOut(true);
+    setActionError(null);
+    try {
+      await attendanceAPI.createOutPass(user.employee_id, 'Going out');
+      setOutPassActive(true);
+      await loadData();
+    } catch (error: any) {
+      setActionError(error?.response?.data?.detail || 'Failed to create out-pass');
+    } finally {
+      setGoingOut(false);
+    }
+  };
+
+  // Return from out-pass
+  const handleReturnIn = async () => {
+    if (!user?.employee_id) return;
+    setReturningIn(true);
+    setActionError(null);
+    try {
+      const gps = getGPS();
+      await attendanceAPI.returnFromOutPass({ employee_id: user.employee_id, ...gps });
+      setOutPassActive(false);
+      await loadData();
+    } catch (error: any) {
+      setActionError(error?.response?.data?.detail || 'Failed to confirm return');
+    } finally {
+      setReturningIn(false);
+    }
+  };
+
+  // GPS heartbeat every 5 minutes while checked in
+  useEffect(() => {
+    const isCheckedIn = todayStatus?.status === 'present' && todayStatus?.check_in_time && !todayStatus?.check_out_time;
+    if (isCheckedIn && user?.employee_id) {
+      const sendHeartbeat = () => {
+        const loc = getCurrentLocation();
+        if (loc) {
+          attendanceAPI.sendHeartbeat({
+            employee_id: user.employee_id,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+          }).catch(() => {});
+        }
+      };
+      // Send immediately then every 5 minutes
+      sendHeartbeat();
+      heartbeatRef.current = setInterval(sendHeartbeat, 5 * 60 * 1000);
+      return () => { if (heartbeatRef.current) clearInterval(heartbeatRef.current); };
+    } else {
+      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+    }
+  }, [todayStatus?.status, todayStatus?.check_in_time, todayStatus?.check_out_time, user?.employee_id]);
+
+
   const formatTime = (isoString: string | null) => {
     if (!isoString) return '--:--';
     const date = new Date(isoString);
@@ -370,21 +437,66 @@ export default function AttendanceHub() {
                   )}
                 </TouchableOpacity>
               ) : !todayStatus?.check_out_time ? (
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.checkOutBtn]}
-                  onPress={handleCheckOut}
-                  disabled={checkingOut}
-                  data-testid="check-out-btn"
-                >
-                  {checkingOut ? (
-                    <ActivityIndicator size="small" color="#FFF" />
+                <View style={{ width: '100%', gap: 10 }}>
+                  <TouchableOpacity
+                    style={[styles.actionBtn, styles.checkOutBtn]}
+                    onPress={handleCheckOut}
+                    disabled={checkingOut}
+                    data-testid="check-out-btn"
+                  >
+                    {checkingOut ? (
+                      <ActivityIndicator size="small" color="#FFF" />
+                    ) : (
+                      <>
+                        <Ionicons name="log-out" size={20} color="#FFF" />
+                        <Text style={styles.actionBtnText}>Check Out</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                  
+                  {/* Going Out / Return Button */}
+                  {!outPassActive ? (
+                    <TouchableOpacity
+                      style={[styles.actionBtn, { backgroundColor: '#D97706' }]}
+                      onPress={handleGoingOut}
+                      disabled={goingOut}
+                      data-testid="going-out-btn"
+                    >
+                      {goingOut ? (
+                        <ActivityIndicator size="small" color="#FFF" />
+                      ) : (
+                        <>
+                          <Ionicons name="walk-outline" size={20} color="#FFF" />
+                          <Text style={styles.actionBtnText}>Going Out</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
                   ) : (
-                    <>
-                      <Ionicons name="log-out" size={20} color="#FFF" />
-                      <Text style={styles.actionBtnText}>Check Out</Text>
-                    </>
+                    <TouchableOpacity
+                      style={[styles.actionBtn, { backgroundColor: '#059669' }]}
+                      onPress={handleReturnIn}
+                      disabled={returningIn}
+                      data-testid="return-btn"
+                    >
+                      {returningIn ? (
+                        <ActivityIndicator size="small" color="#FFF" />
+                      ) : (
+                        <>
+                          <Ionicons name="return-down-back" size={20} color="#FFF" />
+                          <Text style={styles.actionBtnText}>I'm Back (Return)</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
                   )}
-                </TouchableOpacity>
+                  
+                  {outPassActive && (
+                    <View style={{ backgroundColor: '#FEF3C7', padding: 10, borderRadius: 8, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 12, color: '#92400E', fontWeight: '600' }}>
+                        Out-pass active. Return to branch within 1 hour to avoid auto check-out.
+                      </Text>
+                    </View>
+                  )}
+                </View>
               ) : (
                 <View style={styles.completedMessage}>
                   <Ionicons name="checkmark-circle" size={20} color="#059669" />

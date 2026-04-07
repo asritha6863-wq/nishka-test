@@ -74,6 +74,15 @@ class FaceApprovalInput(BaseModel):
     approved: bool
     notes: Optional[str] = None
 
+class OutPassRequest(BaseModel):
+    employee_id: str
+    reason: Optional[str] = None
+
+class LocationHeartbeatRequest(BaseModel):
+    employee_id: str
+    latitude: float
+    longitude: float
+
 class LeaveRequest(BaseModel):
     employee_id: str
     leave_type: Literal["annual", "sick", "emergency", "unpaid"]
@@ -90,7 +99,7 @@ class LeaveActionRequest(BaseModel):
 
 @router.post("/attendance/check-in")
 async def check_in(request: CheckInRequest):
-    """Employee check-in with GPS validation and face verification"""
+    """Employee check-in with MANDATORY GPS validation and face verification"""
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
     # Check if already checked in today
@@ -98,45 +107,46 @@ async def check_in(request: CheckInRequest):
         "employee_id": request.employee_id,
         "date": today
     })
-    if existing and existing.get("check_in_time"):
+    if existing and existing.get("check_in_time") and not existing.get("auto_checked_out"):
         raise HTTPException(status_code=400, detail="Already checked in today")
     
-    geo_status = None
-    geo_distance = None
-    face_match = None
-    face_distance_val = None
+    # --- GPS IS MANDATORY ---
+    if request.latitude is None or request.longitude is None:
+        raise HTTPException(status_code=400, detail="Location access is required for check-in. Please enable GPS.")
     
-    # --- GPS VALIDATION ---
-    if request.latitude is not None and request.longitude is not None:
-        # Find user's assigned branch and its location
-        user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
-        assigned = (user or {}).get("assigned_branches", [])
-        nearest_dist = float('inf')
-        matched_branch = None
-        
-        if assigned:
-            for br_name in assigned:
-                br_loc = await db.branch_locations.find_one({"branch_name": br_name.upper()}, {"_id": 0})
-                if br_loc:
-                    dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
-                    if dist < nearest_dist:
-                        nearest_dist = dist
-                        matched_branch = br_loc
-        else:
-            # No assigned branches — check all branch locations
-            async for br_loc in db.branch_locations.find({}, {"_id": 0}):
-                dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
-                if dist < nearest_dist:
-                    nearest_dist = dist
-                    matched_branch = br_loc
-        
-        if matched_branch:
-            geo_distance = round(nearest_dist, 1)
-            geo_status = "within_range" if nearest_dist <= matched_branch.get("radius_meters", 200) else "out_of_range"
-        else:
-            geo_status = "no_branch_configured"
+    # Find nearest branch and validate geofence
+    user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
+    assigned = (user or {}).get("assigned_branches", [])
+    nearest_dist = float('inf')
+    matched_branch = None
+    
+    branch_query = {}
+    if assigned:
+        branch_query = {"branch_name": {"$in": [b.upper() for b in assigned]}}
+    
+    async for br_loc in db.branch_locations.find(branch_query, {"_id": 0}):
+        dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
+        if dist < nearest_dist:
+            nearest_dist = dist
+            matched_branch = br_loc
+    
+    geo_distance = round(nearest_dist, 1) if matched_branch else None
+    radius = matched_branch.get("radius_meters", 50) if matched_branch else 50
+    
+    if not matched_branch:
+        raise HTTPException(status_code=400, detail="No branch GPS configured. Contact admin to set up branch locations.")
+    
+    if nearest_dist > radius:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You are {geo_distance}m away from {matched_branch['branch_name']}. Must be within {radius}m to check in."
+        )
+    
+    geo_status = "within_range"
     
     # --- FACE VERIFICATION ---
+    face_match = None
+    face_distance_val = None
     if request.face_descriptor:
         face_reg = await db.face_registrations.find_one(
             {"employee_id": request.employee_id, "status": "approved"},
@@ -146,26 +156,29 @@ async def check_in(request: CheckInRequest):
             dist = face_descriptor_distance(request.face_descriptor, face_reg["face_descriptor"])
             face_distance_val = round(dist, 4)
             face_match = dist < FACE_MATCH_THRESHOLD
-        else:
-            face_match = None  # No approved face registration
     
     check_in_time = datetime.now(UAE_TZ)
     
     attendance_data = {
         "check_in_time": check_in_time,
-        "location": request.location,
+        "location": matched_branch["branch_name"],
         "notes": request.notes,
         "updated_at": check_in_time,
         "geo_lat": request.latitude,
         "geo_lng": request.longitude,
         "geo_status": geo_status,
         "geo_distance_m": geo_distance,
+        "geo_branch": matched_branch["branch_name"],
         "face_match": face_match,
         "face_distance": face_distance_val,
         "selfie_image": request.selfie_image,
+        "auto_checked_out": False,
     }
     
     if existing:
+        attendance_data["status"] = "present"
+        attendance_data["check_out_time"] = None
+        attendance_data["working_hours"] = None
         await db.attendance.update_one({"_id": existing["_id"]}, {"$set": attendance_data})
         attendance_id = str(existing.get("attendance_id", existing["_id"]))
     else:
@@ -188,6 +201,7 @@ async def check_in(request: CheckInRequest):
         "date": today,
         "geo_status": geo_status,
         "geo_distance_m": geo_distance,
+        "geo_branch": matched_branch["branch_name"],
         "face_match": face_match,
     }
 
@@ -517,6 +531,235 @@ async def get_geo_settings():
         "branch_locations": locations,
         "face_match_threshold": FACE_MATCH_THRESHOLD,
     }
+
+
+
+# ============ OUT PASS (GOING OUT) ============
+
+@router.post("/attendance/out-pass")
+async def create_out_pass(request: OutPassRequest):
+    """Employee requests to go out of geofence. Auto-approved. Creates audit trail."""
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    now = datetime.now(UAE_TZ)
+    
+    # Must be checked in
+    attendance = await db.attendance.find_one({
+        "employee_id": request.employee_id,
+        "date": today,
+        "check_in_time": {"$ne": None},
+        "check_out_time": None,
+    })
+    if not attendance:
+        raise HTTPException(status_code=400, detail="You must be checked in to request an out-pass")
+    
+    # Check if already has active out-pass
+    active_pass = await db.out_passes.find_one({
+        "employee_id": request.employee_id,
+        "date": today,
+        "status": "active",
+    })
+    if active_pass:
+        raise HTTPException(status_code=400, detail="You already have an active out-pass")
+    
+    out_pass = {
+        "pass_id": f"OP-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}",
+        "employee_id": request.employee_id,
+        "date": today,
+        "out_time": now,
+        "in_time": None,
+        "reason": request.reason or "Going out",
+        "status": "active",
+        "duration_minutes": None,
+        "created_at": now,
+    }
+    await db.out_passes.insert_one(out_pass)
+    
+    # Update attendance record to track out-pass
+    await db.attendance.update_one(
+        {"_id": attendance["_id"]},
+        {"$set": {"has_active_out_pass": True, "updated_at": now}}
+    )
+    
+    return {
+        "message": "Out-pass approved. You may leave the premises.",
+        "pass_id": out_pass["pass_id"],
+        "out_time": now.isoformat(),
+        "status": "active",
+    }
+
+@router.post("/attendance/out-pass/return")
+async def return_from_out_pass(request: CheckInRequest):
+    """Employee returns from out-pass. Must be within geofence to return."""
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    now = datetime.now(UAE_TZ)
+    
+    # Find active out-pass
+    active_pass = await db.out_passes.find_one({
+        "employee_id": request.employee_id,
+        "date": today,
+        "status": "active",
+    })
+    if not active_pass:
+        raise HTTPException(status_code=400, detail="No active out-pass found")
+    
+    # GPS validation for return
+    if request.latitude is None or request.longitude is None:
+        raise HTTPException(status_code=400, detail="Location access required to confirm return")
+    
+    # Validate within geofence
+    user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
+    assigned = (user or {}).get("assigned_branches", [])
+    nearest_dist = float('inf')
+    matched_branch = None
+    branch_query = {"branch_name": {"$in": [b.upper() for b in assigned]}} if assigned else {}
+    async for br_loc in db.branch_locations.find(branch_query, {"_id": 0}):
+        dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
+        if dist < nearest_dist:
+            nearest_dist = dist
+            matched_branch = br_loc
+    
+    radius = matched_branch.get("radius_meters", 50) if matched_branch else 50
+    if not matched_branch or nearest_dist > radius:
+        dist_display = round(nearest_dist, 1) if matched_branch else "?"
+        raise HTTPException(status_code=400, detail=f"You are {dist_display}m away. Must be within {radius}m to confirm return.")
+    
+    # Close the out-pass
+    out_time = active_pass["out_time"]
+    if out_time.tzinfo is None:
+        out_time = out_time.replace(tzinfo=UAE_TZ)
+    duration = round((now - out_time).total_seconds() / 60, 1)
+    
+    await db.out_passes.update_one(
+        {"_id": active_pass["_id"]},
+        {"$set": {"in_time": now, "status": "completed", "duration_minutes": duration}}
+    )
+    
+    # Update attendance
+    attendance = await db.attendance.find_one({
+        "employee_id": request.employee_id, "date": today
+    })
+    if attendance:
+        await db.attendance.update_one(
+            {"_id": attendance["_id"]},
+            {"$set": {"has_active_out_pass": False, "updated_at": now}}
+        )
+    
+    return {
+        "message": f"Welcome back! Out-pass closed ({duration} minutes).",
+        "duration_minutes": duration,
+        "status": "completed",
+    }
+
+@router.get("/attendance/out-passes/{employee_id}")
+async def get_out_passes(employee_id: str, date: Optional[str] = None):
+    """Get out-pass history for an employee"""
+    query = {"employee_id": employee_id}
+    if date:
+        query["date"] = date
+    else:
+        query["date"] = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    
+    passes = []
+    async for p in db.out_passes.find(query, {"_id": 0}).sort("out_time", -1):
+        for field in ("out_time", "in_time", "created_at"):
+            p[field] = _to_uae_iso(p.get(field))
+        passes.append(p)
+    return {"passes": passes}
+
+
+# ============ LOCATION HEARTBEAT & AUTO CHECK-OUT ============
+
+@router.post("/attendance/heartbeat")
+async def location_heartbeat(request: LocationHeartbeatRequest):
+    """Frontend sends GPS heartbeat every 5-10 minutes while checked in.
+    If out of geofence for >1 hour (without out-pass), auto check-out."""
+    today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    now = datetime.now(UAE_TZ)
+    
+    attendance = await db.attendance.find_one({
+        "employee_id": request.employee_id,
+        "date": today,
+        "check_in_time": {"$ne": None},
+        "check_out_time": None,
+    })
+    if not attendance:
+        return {"status": "not_checked_in"}
+    
+    # Check if has active out-pass (skip geofence check)
+    if attendance.get("has_active_out_pass"):
+        return {"status": "out_pass_active", "geofence": "skipped"}
+    
+    # Check geofence
+    user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
+    assigned = (user or {}).get("assigned_branches", [])
+    nearest_dist = float('inf')
+    matched_branch = None
+    branch_query = {"branch_name": {"$in": [b.upper() for b in assigned]}} if assigned else {}
+    async for br_loc in db.branch_locations.find(branch_query, {"_id": 0}):
+        dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
+        if dist < nearest_dist:
+            nearest_dist = dist
+            matched_branch = br_loc
+    
+    radius = matched_branch.get("radius_meters", 50) if matched_branch else 50
+    within = matched_branch and nearest_dist <= radius
+    
+    # Store heartbeat
+    await db.attendance.update_one(
+        {"_id": attendance["_id"]},
+        {"$set": {
+            "last_heartbeat": now,
+            "last_heartbeat_lat": request.latitude,
+            "last_heartbeat_lng": request.longitude,
+            "last_heartbeat_within": within,
+            "last_heartbeat_distance": round(nearest_dist, 1) if matched_branch else None,
+        }}
+    )
+    
+    if not within:
+        # Track when they first went out of range
+        first_out = attendance.get("first_out_of_range")
+        if not first_out:
+            await db.attendance.update_one(
+                {"_id": attendance["_id"]},
+                {"$set": {"first_out_of_range": now}}
+            )
+            return {"status": "warning", "geofence": "out_of_range", "message": "You are outside the geofence. Return within 1 hour or you will be auto checked-out."}
+        else:
+            # Check if out for >1 hour
+            if first_out.tzinfo is None:
+                first_out = first_out.replace(tzinfo=UAE_TZ)
+            minutes_out = (now - first_out).total_seconds() / 60
+            if minutes_out >= 60:
+                # AUTO CHECK-OUT
+                check_in_time = attendance.get("check_in_time")
+                if check_in_time and check_in_time.tzinfo is None:
+                    check_in_time = check_in_time.replace(tzinfo=timezone.utc)
+                working_hours = round((now.astimezone(timezone.utc) - check_in_time.astimezone(timezone.utc)).total_seconds() / 3600, 2) if check_in_time else None
+                
+                await db.attendance.update_one(
+                    {"_id": attendance["_id"]},
+                    {"$set": {
+                        "check_out_time": now,
+                        "working_hours": working_hours,
+                        "auto_checked_out": True,
+                        "auto_checkout_reason": f"Outside geofence for {round(minutes_out)}+ minutes",
+                        "updated_at": now,
+                        "first_out_of_range": None,
+                    }}
+                )
+                return {"status": "auto_checked_out", "message": f"Auto checked-out: outside geofence for {round(minutes_out)} minutes."}
+            else:
+                remaining = round(60 - minutes_out)
+                return {"status": "warning", "geofence": "out_of_range", "minutes_remaining": remaining, "message": f"Outside geofence. Auto check-out in {remaining} minutes."}
+    else:
+        # Within range — clear the out-of-range timer
+        if attendance.get("first_out_of_range"):
+            await db.attendance.update_one(
+                {"_id": attendance["_id"]},
+                {"$set": {"first_out_of_range": None}}
+            )
+        return {"status": "ok", "geofence": "within_range"}
 
 
 
