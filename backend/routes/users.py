@@ -1458,3 +1458,94 @@ async def get_director_team(director_id: str):
         user.pop("password", None)
     return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team]
 
+
+
+BRANCH_STANDARDIZE_MAP = {
+    'AL Karama': 'KARAMA', 'Al Karama': 'KARAMA', 'AL KARAMA': 'KARAMA', 'Karama': 'KARAMA',
+    'Al Barsha': 'BARSHA', 'AL Barsha': 'BARSHA', 'AL BARSHA': 'BARSHA', 'Barsha': 'BARSHA',
+    'Mussafah': 'MUSAFFAH', 'MUSSAFAH': 'MUSAFFAH', 'Musaffah': 'MUSAFFAH',
+    'Hamdan': 'HAMDAN', 'hamdan': 'HAMDAN',
+    'Meena Bazar': 'MEENA BAZAR', 'meena bazar': 'MEENA BAZAR',
+    'SAFARI MALL-SHARJAH': 'SAFARI MALL-SHARJAH',
+    'HO': 'HO', 'ho': 'HO',
+}
+
+@router.post("/admin/standardize-branches")
+async def standardize_branches():
+    """One-time migration: standardize all branch names across the system."""
+    results = {}
+
+    # 1. branches collection
+    branches = await db.branches.find({}).to_list(100)
+    br_updated = 0
+    for b in branches:
+        old_id = b.get('branch_id', '')
+        new_id = BRANCH_STANDARDIZE_MAP.get(old_id, old_id)
+        if old_id != new_id:
+            await db.branches.update_one({'_id': b['_id']}, {'$set': {'branch_id': new_id, 'name': new_id}})
+            br_updated += 1
+    results['branches_updated'] = br_updated
+
+    # 1b. masters collection (branch records)
+    masters = await db.masters.find({'master_type': 'branch'}).to_list(100)
+    m_updated = 0
+    for m in masters:
+        old_id = m.get('metadata', {}).get('branch_id', '')
+        new_id = BRANCH_STANDARDIZE_MAP.get(old_id, old_id)
+        if old_id != new_id:
+            await db.masters.update_one({'_id': m['_id']}, {'$set': {'metadata.branch_id': new_id, 'value': new_id}})
+            m_updated += 1
+    results['masters_updated'] = m_updated
+
+    # 2. users.branch_id and assigned_branches
+    users = await db.users.find({}).to_list(10000)
+    u_count = 0
+    for u in users:
+        updates = {}
+        old_br = u.get('branch_id', '')
+        if old_br and old_br in BRANCH_STANDARDIZE_MAP:
+            new_br = BRANCH_STANDARDIZE_MAP[old_br]
+            if old_br != new_br:
+                updates['branch_id'] = new_br
+        old_ab = u.get('assigned_branches', [])
+        if old_ab:
+            new_ab = list(set([BRANCH_STANDARDIZE_MAP.get(b, b) for b in old_ab]))
+            if sorted(new_ab) != sorted(old_ab):
+                updates['assigned_branches'] = new_ab
+        if updates:
+            await db.users.update_one({'_id': u['_id']}, {'$set': updates})
+            u_count += 1
+    results['users_updated'] = u_count
+
+    # 3. branch_sales_targets
+    for old, new in BRANCH_STANDARDIZE_MAP.items():
+        if old != new:
+            r = await db.branch_sales_targets.update_many({'branch': old}, {'$set': {'branch': new}})
+            if r.modified_count:
+                results[f'branch_sales_targets_{old}'] = r.modified_count
+
+    # 4. employee_sales_targets
+    for old, new in BRANCH_STANDARDIZE_MAP.items():
+        if old != new:
+            r = await db.employee_sales_targets.update_many({'branch': old}, {'$set': {'branch': new}})
+            if r.modified_count:
+                results[f'employee_sales_targets_{old}'] = r.modified_count
+
+    # 5. leave_requests, attendance, tickets
+    for col_name in ['leave_requests', 'attendance', 'tickets']:
+        for old, new in BRANCH_STANDARDIZE_MAP.items():
+            if old != new:
+                r = await db[col_name].update_many({'branch_id': old}, {'$set': {'branch_id': new}})
+                if r.modified_count:
+                    results[f'{col_name}_{old}'] = r.modified_count
+
+    # Verify
+    final_branches = [b['branch_id'] for b in await db.branches.find({}, {'_id': 0, 'branch_id': 1}).to_list(100)]
+    final_user_branches = await db.users.distinct('branch_id')
+
+    return {
+        "success": True,
+        "changes": results,
+        "final_branches": final_branches,
+        "final_user_branches": final_user_branches
+    }
