@@ -477,7 +477,7 @@ async def get_my_modules(employee_id: str):
     
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") == False:
-        modules["sales"] = False
+        modules["form-scores"] = False
     
     return {
         "employee_id": employee_id,
