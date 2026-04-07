@@ -534,7 +534,7 @@ async def get_my_dashboard(
     sp_map = {}
     for r in rows:
         sp = r["_id"]["sp"]
-        br = r["_id"]["branch"]
+        br = normalize_branch(r["_id"]["branch"])
         cat = r["_id"]["cat"]
         bills = len(r["invoices"])
         if sp not in sp_map:
@@ -715,6 +715,32 @@ ARTICLE_LABELS = {
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
 STUDDED_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
 
+# Canonical branch names — all variants map to these
+BRANCH_CANONICAL_MAP = {
+    "AL BARSHA": "BARSHA",
+    "AL KARAMA": "KARAMA",
+    "MUSSAFAH": "MUSAFFAH",
+    "MUSSAFFAH": "MUSAFFAH",
+    "AL MUSAFFAH": "MUSAFFAH",
+    "AL MUSSAFAH": "MUSAFFAH",
+    "AL MUSSAFFAH": "MUSAFFAH",
+    "AL HAMDAN": "HAMDAN",
+    "HEAD OFFICE": "HO",
+}
+
+def normalize_branch(name: str) -> str:
+    """Convert any branch variant to its canonical name."""
+    upper = (name or "").strip().upper()
+    return BRANCH_CANONICAL_MAP.get(upper, upper)
+
+def get_all_variants(canonical: str) -> list:
+    """Given a canonical branch name, return all DB variants that map to it."""
+    variants = {canonical}
+    for variant, canon in BRANCH_CANONICAL_MAP.items():
+        if canon == canonical:
+            variants.add(variant)
+    return list(variants)
+
 
 @router.get("/v2/dashboard")
 async def get_dashboard_v2(
@@ -799,13 +825,19 @@ async def get_dashboard_v2(
         allowed_branches = list(expanded)
 
     # Apply branch filter (user-selected, supports comma-separated multi-select)
+    # User sends canonical names; expand them to all DB variants for querying
     effective_branches = allowed_branches
     if branch:
-        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        selected_canonical = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        # Expand each canonical name to all its DB variants
+        expanded_selected = set()
+        for cn in selected_canonical:
+            expanded_selected.update(get_all_variants(cn))
         if allowed_branches is None:
-            effective_branches = selected
+            effective_branches = list(expanded_selected)
         else:
-            effective_branches = [b for b in selected if b in allowed_branches]
+            allowed_set = set(allowed_branches)
+            effective_branches = [b for b in expanded_selected if b in allowed_set]
             if not effective_branches:
                 effective_branches = []
 
@@ -1039,23 +1071,41 @@ async def get_dashboard_v2(
             "is_gold": a["_id"] in GOLD_WEIGHT_TYPES,
         })
 
-    # Branch breakdown
-    branch_breakdown = []
+    # Branch breakdown — normalize and merge variants into canonical names
+    branch_breakdown_map = {}
     for b in facets.get("by_branch", []):
+        canonical = normalize_branch(b["_id"])
+        if canonical not in branch_breakdown_map:
+            branch_breakdown_map[canonical] = {
+                "branch": canonical,
+                "bills": 0,
+                "salespeople": set(),
+                "gross_wt": 0,
+                "sales_amount": 0,
+                "profit": 0,
+            }
+        entry = branch_breakdown_map[canonical]
+        entry["bills"] += len(b.get("invoices", []))
+        entry["salespeople"].update(b.get("salespeople", []))
+        entry["gross_wt"] += b["gross_wt"]
+        entry["sales_amount"] += b["sales_amount"]
+        entry["profit"] += b["profit"]
+    branch_breakdown = []
+    for entry in sorted(branch_breakdown_map.values(), key=lambda x: x["sales_amount"], reverse=True):
         branch_breakdown.append({
-            "branch": b["_id"],
-            "bills": len(b.get("invoices", [])),
-            "salespeople_count": len(b.get("salespeople", [])),
-            "gross_wt": round(b["gross_wt"], 3),
-            "sales_amount": round(b["sales_amount"], 2),
-            "profit": round(b["profit"], 2),
+            "branch": entry["branch"],
+            "bills": entry["bills"],
+            "salespeople_count": len(entry["salespeople"]),
+            "gross_wt": round(entry["gross_wt"], 3),
+            "sales_amount": round(entry["sales_amount"], 2),
+            "profit": round(entry["profit"], 2),
         })
 
     # Salesperson rankings
     sp_map = {}
     for s in facets.get("by_sp", []):
         sp = s["_id"]["sp"]
-        br = s["_id"]["branch"]
+        br = normalize_branch(s["_id"]["branch"])
         if sp not in sp_map:
             sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0}
         sp_map[sp]["total_sales"] += s["sales_amount"]
@@ -1087,12 +1137,17 @@ async def get_dashboard_v2(
     all_articles = await db[SALES_COL].distinct("article_type")
     available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a and a not in HIDDEN_ARTICLES]
 
-    # Available branches for filter (respecting role visibility)
+    # Available branches for filter (respecting role visibility) — normalized & deduplicated
     if allowed_branches is None:
         all_branches_list = await db[SALES_COL].distinct("branch")
     else:
         all_branches_list = allowed_branches
-    available_branches = sorted([b for b in all_branches_list if b])
+    # Normalize to canonical names and deduplicate
+    canonical_set = set()
+    for b in all_branches_list:
+        if b:
+            canonical_set.add(normalize_branch(b))
+    available_branches = sorted(canonical_set)
 
     # Access level
     if role in MANAGEMENT_ROLES:

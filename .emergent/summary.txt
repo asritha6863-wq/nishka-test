@@ -3,17 +3,23 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). The Sales Dashboard features a newly restructured 5-row KPI grid with detailed tap-to-breakdown functionality on both total and average metrics. Metrics include Turnover, Gold Weight, Studded, Gross Profit/Margin, and Bills. All KPI cards dynamically display breakdowns (e.g., Gold vs Studded) via modals when tapped.
+A comprehensive full-stack PM application (FastAPI backend + React Native Expo frontend + Modular JS admin portal). Robust role-based access control (RBAC) and employee-level module overrides exist. The Sales Dashboard features a 5-row KPI grid with detailed tap-to-breakdown functionality, actively filtering uploaded sales data by employee assigned branches.
 
 **Last working item**: 
-    - Last item agent was working: Adding a tap-to-breakdown modal for the Profit Margin KPI card to show Gold Profit Margin vs Studded Profit Margin, ensuring it matched the interactive behavior of all other KPI cards.
+    - Last item agent was working: Investigating and resolving access issues for user 043. Fixed a frontend permission key mapping (), a backend dependency bug incorrectly linking  access to  access, and standardized mismatched branch names across the entire database to strictly use uniform identifiers (KARAMA, BARSHA, MUSAFFAH, HAMDAN).
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? screenshot tool
+    - Which testing method agent to use? screenshot tool / manual python scripts
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  None actively pending. All user-reported UI restructuring and breakdown functionality requests were successfully implemented and verified.
+  Issue 1: Production Branch Name Standardization (Pending User Code Deployment)
+     - Attempted fixes: Standardized branch names in , , and  collections on the preview environment. Created a backend migration endpoint () to run on production.
+     - Next debug checklist: Check if the user has deployed the code to production. Once deployed, the endpoint  needs to be triggered to clean up old branch names like Al Karama to KARAMA on their production DB.
+     - Why fix this issue and what will be achieved with the fix?: Mismatched branch names cause data to show as 0 on the sales dashboard for specific users.
+     - Status: USER VERIFICATION PENDING
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? backend (verify DB update)
 
 **In progress Task List**: 
   None actively in progress.
@@ -25,19 +31,20 @@ A comprehensive full-stack PM application (FastAPI backend + React Native Expo f
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
 
 **Completed work in this session**
-- Restructured Mobile Dashboard KPI cards into a 5-row grid () (DONE)
-- Added breakdown data fields (gold/studded turnover, bills breakdown, profit margin breakdown) to the backend KPI response pipeline () (DONE)
-- Implemented tap-to-breakdown modals for Turnover, Gold Weight, Studded, Gross Profit, Total Bills, and Profit Margin () (DONE)
-- Fixed missing aggregation facets for gold/studded bills that occurred due to parallel editing race conditions () (DONE)
+- Granted Sales Module access to employee 043 via employee module overrides (DONE)
+- Mapped  to  permission key in frontend  () (DONE)
+- Fixed backend permission logic where Sales module was incorrectly disabled if Forms module was disabled () (DONE)
+- Added branch name normalization logic directly into dashboard aggregation queries to map older legacy branch spellings () (DONE)
+- Standardized branch names to strict uppercase formats (KARAMA, BARSHA, MUSAFFAH, HAMDAN) on the preview database (DONE)
+- Created  migration endpoint in  (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork (Check 1st <LLM message history> array entry)
-    1. Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
+  - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
   - Recurrence count: ~7 times
-  - Status: RESOLVED (but keep in mind)
+  - Status: RESOLVED
   - Note: To fix Expo cache issues when modifying the React Native Expo app (), you MUST run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and fully restart both 
   Usage: expo [command] [options]
@@ -108,36 +115,39 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[08:04:11]   Run a command with --help for more info 💡
-[08:04:11]     $ expo start --help
-[08:04:11] and  using supervisor. (The agent successfully followed this flow to apply the complex frontend changes).
+[09:34:25]   Run a command with --help for more info 💡
+[09:34:25]     $ expo start --help
+[09:34:25] and  using supervisor.
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- FastAPI backend serving REST APIs and static HTML/JS for the admin portal.
+- FastAPI backend serving REST APIs.
 - React Native Expo for the mobile frontend.
-- Highly Complex Aggregation Pipelines in MongoDB (utilizing  to calculate multiple breakdowns simultaneously).
+- Complex Aggregation Pipelines in MongoDB (utilizing  and smart branch name string normalization).
 
 **key DB schema**
-  - : Collection for uploaded sales data. Key properties: , , , , , , , , , Tue Apr  7 08:04:11 UTC 2026.
+  - : 
+  -  / : Used for branch selection mapping.
+  - : Collection mapping roles/users to accessible modules.
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
--  (Updated layout to 5 rows, added breakdown modals for all metrics)
--  (Added missing breakdown facets to MongoDB pipeline for turnover, bills, and profit margin)
--  (Updated with structural layout changes)
-- === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- (Used to compile web bundle for Expo)
+-  (Fixed  permission mapping to render the tile)
+-  (Removed faulty dependency logic disabling sales when forms were disabled)
+-  (Improved MongoDB query logic to normalize branch strings like Al Karama vs KARAMA)
+-  (Added  endpoint)
 
 **Areas that need refactoring**: 
-- Admin portal () might need layout alignment with the newly restructured mobile KPI cards. The current session focused entirely on the mobile () view based on user screenshots.
+None currently.
 
 **key api endpoints**
--  (Returns aligned metrics, complete with new breakdown fields like , , , , , , , etc.)
+-  (Returns accessible modules based on role and overrides)
+-  (New endpoint to force branch name standardization across multiple collections)
+-  
 
 **Critical Info for New Agent** 
 - **Expo Bundle:** If you touch any React Native files (), remember to execute === Building Nishka One (Frontend + Backend) ===
@@ -210,25 +220,30 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[08:04:11]   Run a command with --help for more info 💡
-[08:04:11]     $ expo start --help
-[08:04:11] and  servers.
-- **Next Steps:** The user has been heavily customizing the mobile KPI dashboard layout. If they confirm it looks good, prompt them to proceed with the  feature.
-- **Integrations:** If transitioning to Notifications, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
+[09:34:26]   Run a command with --help for more info 💡
+[09:34:26]     $ expo start --help
+[09:34:26] and  servers.
+- **Production Sync Data:** Ensure the user deploys the recent changes to their production environment. The agent set up a  endpoint to fix their corrupted production database entries. If they report branch mismatch issues again, instruct them to call that endpoint.
+- **Next Steps:** If the user confirms the sales dashboard visibility and branch names are fixed on their device, propose moving to the P1 Notifications task.
+- **Integrations:** For the P1 Notifications task, you **MUST** use the  subagent to get the proper SDKs and playbook for WhatsApp/SMS. DO NOT implement it via internal knowledge alone.
 
 **documents and test reports created in this job** 
--  (Updated)
+- None newly created.
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Asked to use ask_human tool to confirm plan.
-- Agent: Used ask_human.
-- User: Uploaded an image requesting a complete UI overhaul of KPI cards into 5 specific rows with tap to breakdown modals for total and average values.
-- Agent: Analyzed the file, asked clarifying questions via ask_human.
-- User: Provided answers and confirmed the exact layout requirements.
-- Agent: Restructured backend data and frontend UI, fixed a DB aggregation facet issue, tested extensively via screenshots, and finished the task.
-- User: Asked why Profit Margin doesn't have a tap-to-breakdown like the other cards.
-- Agent: Added tap-to-breakdown for Profit Margin, tested with screenshots, and finished.
-- **PENDING HUMAN MESSAGE**: Await user confirmation that the mobile dashboard layout is fully satisfactory. If it is, propose moving to the P1 Notifications task.
+- User: Asked to give access to 043 Sameer.
+- Agent: Cleaned up duplicate DB records and granted full admin access.
+- User: Clarified they don't want total admin access, just Sales and Turnover dashboard via permission control.
+- Agent: Set up employee module overrides specifically for Sales and granted 043 assigned branches.
+- User: Shared screenshot showing 043 still couldn't see the Sales tile.
+- Agent: Found frontend missing  entry, fixed it, rebuilt, and verified on preview.
+- User: Uploaded screenshots showing 043 still couldn't see the Sales tile on production.
+- Agent: Discovered backend bug where  access mistakenly disabled . Applied hotfix on production and fixed code for deployment.
+- User: Shared screenshot showing 043 only seeing 1 branch on production and 0 values.
+- Agent: Diagnosed branch name mismatches (Al Karama vs KARAMA). Fixed code logic to normalize branch names.
+- User: Requested to standardize all branch names everywhere in the system to KARAMA, BARSHA, MUSAFFAH AND HAMDAN.
+- Agent: Wrote migration script, ran it on preview, and created an endpoint for production. Asked for confirmation.
+- **PENDING HUMAN MESSAGE**: Await user confirmation that 043's access is completely correct on production. Check if they are ready to proceed to the next roadmap item (WhatsApp/SMS).
 
 **Project Health Check:**
 - Broken: None
@@ -240,7 +255,7 @@ None.
     • WhatsApp/SMS (Pending) — Will require User Credentials (Requires ).
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Self-tested with python script queries and extensive sequential screenshot validations for all new UI modals).
+  - Testing agent used after significant changes: NO (Self-tested with python scripts, bash commands, and screenshots).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -249,8 +264,8 @@ None.
 - SuperAdmin:  / 
 - Manager:  /  
 - Portal Admin Access test user:  / 
-- HR user (often used):  / 
-- Employee:  / 
+- HR user:  / 
+- Employee / Target test user for Sales:  / 
 
 **What agent forgot to execute**
-- The agent successfully implemented the requested layout on the mobile view (), but the *admin portal* () was not updated to reflect this new 5-row structure. While the user specifically provided mobile screenshots, be prepared to mirror these layout changes on the web admin side if requested.</analysis>
+- The agent fully prepared the backend standardizing endpoint but relies on the user to deploy the repository to production and then manually trigger it. Next agent should confirm if this production deployment/triggering happened if data mismatches are reported.</analysis>

@@ -158,7 +158,7 @@ Save to `frontend/assets/images/`:
 
 Your production backend URL is already configured:
 ```
-EXPO_PUBLIC_BACKEND_URL=https://emp-assess-hub-1.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://nishka-payroll-crm.preview.emergentagent.com
 ```
 
 **Important**: Once you deploy the backend to production, update this URL in:

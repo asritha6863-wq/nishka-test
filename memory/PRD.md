@@ -47,6 +47,11 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Generic Breakdown Modal** — all KPI cards now tappable with consistent bottom-sheet breakdown showing totals, sub-items, and percentages
 - **Backend: Added breakdown data** — gold_turnover, studded_turnover, gjw_weight, gcgb_weight, gold_bills, studded_bills, avg_studded, avg_bills, and all corresponding averages per data day
 
+## Recent Changes (Apr 7, 2026)
+- **Branch Name Normalization (Backend)** — All branch names in API responses (available_branches, branch_breakdown, salesperson rankings) are now normalized to canonical names: KARAMA, BARSHA, MUSAFFAH, HAMDAN, HO, MEENA BAZAR. Old variants like "AL BARSHA", "AL KARAMA" are automatically mapped.
+- **BRANCH_CANONICAL_MAP** in `sales_dashboard.py` — central mapping for all known variants. When filtering by a canonical name, the backend expands it to include all DB variants for correct aggregation.
+- **Fixed duplicate branch dropdown** — Frontend branch selector now shows only 4 canonical branches instead of 8+ duplicates.
+
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
 - P2: Scheme Management Module
@@ -60,3 +65,4 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - Gold Excel may have header on row 5, may lack Invoice No column
 - Rows without Sales Person assigned "UNASSIGNED"
 - Admin Portal uses `/api/excel-upload/sales-data`, Mobile uses `/api/sales-dashboard/v2/dashboard`
+- **Branch normalization**: `BRANCH_CANONICAL_MAP` in `/app/backend/routes/sales_dashboard.py` — add new mappings here if new branch name variants appear in production data

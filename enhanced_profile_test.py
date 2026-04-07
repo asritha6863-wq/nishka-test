@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 
 # Base URL for API testing
-BASE_URL = "https://emp-assess-hub-1.preview.emergentagent.com/api"
+BASE_URL = "https://nishka-payroll-crm.preview.emergentagent.com/api"
 
 def generate_test_image_base64():
     """Generate a small test image in base64 format (1x1 pixel PNG)"""
