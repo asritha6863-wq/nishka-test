@@ -10,6 +10,7 @@ import uuid
 import logging
 import io
 import re
+import hashlib
 
 from database import db
 
@@ -236,6 +237,7 @@ async def upload_and_save(
                 sp_name = "UNASSIGNED"
 
             invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
+            has_real_invoice = bool(invoice_no)
             if not invoice_no:
                 # Generate synthetic invoice from row data when column doesn't exist
                 invoice_no = f"{batch_id}-{branch_name}-{total_rows}"
@@ -299,8 +301,13 @@ async def upload_and_save(
                 # Gold file upload without clear article marker defaults to GJW
                 article_type = "GJW"
 
+            # Create content fingerprint for robust dedup (handles re-uploads without invoice_no)
+            fp_str = f"{date_str}|{branch_name}|{sp_name}|{article_type}|{round(gross_wt,3)}|{round(sales_amount,2)}|{round(net_amount,2)}|{round(profit,2)}|{round(collected_making,2)}"
+            row_fingerprint = hashlib.md5(fp_str.encode()).hexdigest()
+
             rows_to_insert.append({
                 "invoice_no": invoice_no,
+                "row_fingerprint": row_fingerprint,
                 "date": date_str,
                 "branch": branch_name,
                 "sales_person": sp_name,
@@ -327,8 +334,12 @@ async def upload_and_save(
 
         wb.close()
 
-        # Deduplication: find which invoice_nos already exist for this file_type
+        # DUAL DEDUPLICATION:
+        # 1) By invoice_no (for files with real invoice numbers)
+        # 2) By row_fingerprint (catches re-uploads even without invoice numbers)
         existing_invoices = set()
+        existing_fingerprints = set()
+
         if all_invoice_nos:
             cursor = db[SALES_COLLECTION].find(
                 {"invoice_no": {"$in": list(all_invoice_nos)}, "file_type": file_type},
@@ -337,8 +348,24 @@ async def upload_and_save(
             async for doc in cursor:
                 existing_invoices.add(doc["invoice_no"])
 
-        # Filter out duplicates
-        new_rows = [r for r in rows_to_insert if r["invoice_no"] not in existing_invoices]
+        # Collect all fingerprints from this upload batch
+        all_fingerprints = [r["row_fingerprint"] for r in rows_to_insert]
+        if all_fingerprints:
+            cursor = db[SALES_COLLECTION].find(
+                {"row_fingerprint": {"$in": all_fingerprints}, "file_type": file_type},
+                {"_id": 0, "row_fingerprint": 1}
+            )
+            async for doc in cursor:
+                existing_fingerprints.add(doc["row_fingerprint"])
+
+        # Filter out duplicates - row is duplicate if EITHER invoice_no or fingerprint already exists
+        new_rows = []
+        for r in rows_to_insert:
+            if r["invoice_no"] in existing_invoices:
+                continue
+            if r["row_fingerprint"] in existing_fingerprints:
+                continue
+            new_rows.append(r)
         duplicate_count = len(rows_to_insert) - len(new_rows)
 
         # Insert new rows
@@ -349,6 +376,7 @@ async def upload_and_save(
 
         # Ensure indexes
         await db[SALES_COLLECTION].create_index("invoice_no")
+        await db[SALES_COLLECTION].create_index("row_fingerprint")
         await db[SALES_COLLECTION].create_index("date")
         await db[SALES_COLLECTION].create_index("branch")
         await db[SALES_COLLECTION].create_index("sales_person")
@@ -391,6 +419,46 @@ async def upload_and_save(
     except Exception as e:
         logger.error(f"Excel upload error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to process Excel file: {str(e)}")
+
+
+
+@router.post("/admin/dedup-sales")
+async def dedup_sales_data():
+    """Backfill fingerprints and remove duplicate sales records.
+    Safe to run multiple times. Run on production after deployment."""
+    import hashlib as hl
+
+    # Step 1: Backfill fingerprints for records that don't have them
+    backfilled = 0
+    cursor = db[SALES_COLLECTION].find({"row_fingerprint": {"$exists": False}})
+    async for doc in cursor:
+        fp_str = f"{doc.get('date','')}|{doc.get('branch','')}|{doc.get('sales_person','')}|{doc.get('article_type','')}|{doc.get('gross_wt',0)}|{doc.get('sales_amount',0)}|{doc.get('net_amount',0)}|{doc.get('profit',0)}|{doc.get('collected_making',0)}"
+        fp = hl.md5(fp_str.encode()).hexdigest()
+        await db[SALES_COLLECTION].update_one({"_id": doc["_id"]}, {"$set": {"row_fingerprint": fp}})
+        backfilled += 1
+
+    # Step 2: Find and remove duplicates (keep first of each fingerprint)
+    pipeline = [
+        {"$group": {"_id": "$row_fingerprint", "count": {"$sum": 1}, "ids": {"$push": "$_id"}}},
+        {"$match": {"count": {"$gt": 1}}}
+    ]
+    removed = 0
+    async for d in db[SALES_COLLECTION].aggregate(pipeline):
+        ids_to_delete = d["ids"][1:]
+        await db[SALES_COLLECTION].delete_many({"_id": {"$in": ids_to_delete}})
+        removed += len(ids_to_delete)
+
+    # Step 3: Create index
+    await db[SALES_COLLECTION].create_index("row_fingerprint")
+
+    total = await db[SALES_COLLECTION].count_documents({})
+    return {
+        "fingerprints_backfilled": backfilled,
+        "duplicates_removed": removed,
+        "total_records_remaining": total,
+        "message": f"Dedup complete. Backfilled {backfilled}, removed {removed} duplicates."
+    }
+
 
 
 # ============== QUERY ENDPOINTS ==============
