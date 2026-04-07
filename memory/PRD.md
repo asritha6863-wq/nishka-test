@@ -48,9 +48,25 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Backend: Added breakdown data** — gold_turnover, studded_turnover, gjw_weight, gcgb_weight, gold_bills, studded_bills, avg_studded, avg_bills, and all corresponding averages per data day
 
 ## Recent Changes (Apr 7, 2026)
-- **Branch Name Normalization (Backend)** — All branch names in API responses (available_branches, branch_breakdown, salesperson rankings) are now normalized to canonical names: KARAMA, BARSHA, MUSAFFAH, HAMDAN, HO, MEENA BAZAR. Old variants like "AL BARSHA", "AL KARAMA" are automatically mapped.
-- **BRANCH_CANONICAL_MAP** in `sales_dashboard.py` — central mapping for all known variants. When filtering by a canonical name, the backend expands it to include all DB variants for correct aggregation.
-- **Fixed duplicate branch dropdown** — Frontend branch selector now shows only 4 canonical branches instead of 8+ duplicates.
+- **Attendance Time Fix** — All attendance timestamps now use UAE timezone (UTC+4). Check-in/out times show correct local time instead of UTC.
+- **Geo-Attendance** — GPS coordinates captured during check-in/out. Haversine distance validation against configured branch locations. Admin portal page to manage branch GPS coordinates with geofence radius.
+- **Facial Recognition System** — Bank-style liveness detection (blink 3 times) for face registration. HR approval workflow. Selfie face matching at check-in using face-api.js. Admin portal page for face registration approvals.
+- **Branch Name Normalization** — All branch names in API responses normalized to canonical names: KARAMA, BARSHA, MUSAFFAH, HAMDAN. `BRANCH_CANONICAL_MAP` in `sales_dashboard.py`.
+- **Inactive Branch Filtering** — Branch dropdown only shows branches with actual sales data in the selected period. HO, MEENA BAZAR, SAFARI MALL excluded when no data.
+
+## New Collections
+- `branch_locations`: `{branch_name, latitude, longitude, radius_meters, updated_at}`
+- `face_registrations`: `{employee_id, face_descriptor, reference_image, status, submitted_at, approved_at, approved_by, notes}`
+
+## New API Endpoints
+- `GET /api/admin/branch-locations` - List branch GPS locations
+- `POST /api/admin/branch-locations` - Create/update branch location
+- `DELETE /api/admin/branch-locations/{name}` - Delete branch location
+- `POST /api/attendance/face-register` - Submit face registration
+- `GET /api/attendance/face-status/{id}` - Check face registration status
+- `GET /api/admin/face-registrations` - List face registrations (HR)
+- `POST /api/admin/face-approve` - Approve/reject face registration
+- `GET /api/attendance/geo-settings` - Get geo/face settings for frontend
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
