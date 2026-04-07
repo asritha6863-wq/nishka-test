@@ -215,6 +215,7 @@ export default function Home() {
   const getFilteredModules = () => {
     const moduleKeyMap: { [key: string]: string } = {
       'hrms': 'hr_team', 'forms': 'forms', 'sales': 'sales',
+      'sales-turnover': 'sales',
       'incentives': 'incentives', 'attendance': 'attendance', 'payroll': 'attendance',
       'tasks': 'tasks', 'task-management': 'tasks', 'tickets': 'tickets',
       'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows',
