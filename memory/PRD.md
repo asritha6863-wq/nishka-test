@@ -116,6 +116,11 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Data**: Uploaded 1,448 Diamond & Stone sales records (Q1 2026) with proper `product` and `purity` fields. Old records without product field were cleared and re-uploaded.
 - **Navigation**: 3-level drill-down: Level 0 (bottom sheet) → Level 1 (full-screen purity) → Level 2 (full-screen products). Back/Close buttons work correctly at each level.
 
+## Bug Fixes (Apr 8, 2026 — Post drill-down)
+- **Background Color Fix**: Changed dark navy (#1A1A2E) headers on drill-down screens to white (#FFFFFF) with dark text and light border.
+- **Diamond Carat Added**: Product drill-down (Level 2) now shows diamond carat per product (purple, `ct`) and total Diamond Carat summary card. Backend `/v2/purity-products` endpoint now includes `diamond_carat` field in aggregation.
+- **Data Consistency Verified**: Mobile dashboard and admin portal produce identical numbers (turnover 45.39M, gold_wt 74,226.821 gm, studded 3.74M, bills 7702) when no article filter is active. User's mismatch was caused by "1 Article" filter being active on mobile.
+
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
 - P2: Scheme Management Module
