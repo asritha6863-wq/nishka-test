@@ -626,7 +626,8 @@ async def return_from_out_pass(request: CheckInRequest):
     # Close the out-pass
     out_time = active_pass["out_time"]
     if out_time.tzinfo is None:
-        out_time = out_time.replace(tzinfo=UAE_TZ)
+        # MongoDB stores in UTC internally, so mark as UTC
+        out_time = out_time.replace(tzinfo=timezone.utc)
     duration = round((now - out_time).total_seconds() / 60, 1)
     
     await db.out_passes.update_one(
