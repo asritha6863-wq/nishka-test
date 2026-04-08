@@ -327,7 +327,7 @@ export default function UserDetailPage() {
     if (!userDetails) return;
     const u = userDetails as any;
     setEditForm({
-      name: u.name || '', email: u.email || '', role: u.role || 'employee',
+      name: u.name || '', email: u.email || '', role: (u.role || 'employee').toLowerCase(),
       department: u.department || '', branch_id: u.branch_id || '',
       designation: u.designation || '',
       reviewer_1: u.reviewer_1 || '', reviewer_2: u.reviewer_2 || '', reviewer_3: u.reviewer_3 || '',

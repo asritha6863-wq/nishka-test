@@ -3,13 +3,13 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A robust full-stack PM application (FastAPI backend + React Native Expo frontend). Features Role-Based Access Control (RBAC). The Sales Dashboard processes advanced MongoDB aggregations. The system handles Excel uploads for sales data. Recently, a multi-level drill-down feature was added to the Sales Dashboard for Gold Gross Weight, allowing users to click to see a breakdown by Purity (22K, 24K, 18K), and then click a specific Purity to view a full-screen breakdown of individual Products (e.g., 22 KARAT CHAIN) along with their respective item counts, weights, amounts, and percentage contributions.
+A robust full-stack PM application (FastAPI backend + React Native Expo frontend). Features Role-Based Access Control (RBAC). The Sales Dashboard processes advanced MongoDB aggregations and handles Excel file uploads for tracking sales data. Recently, a fully functional 4-level cascading drill-down feature was completed for the Sales Dashboard: Article (Gold/Diamond) -> Purity (e.g., 22K) -> Product (e.g., 22 KARAT CHAIN) -> Category (e.g., UAE, SINGAPORE). The system accurately displays respective item counts, weights, amounts, diamond carats, and percentage contributions. Employee profiles strictly segregate official names from cosmetic display names.
 
 **Last working item**: 
-    - Last item agent was working: Applying minor UI fixes to the newly built full-screen Product Drill-down (Level 2) modal on the Sales Dashboard. The agent changed the background color to pure white () to remove an off-color background, and added the percentage () display for Items on each product card based on user feedback.
+    - Last item agent was working: Implementing the Level 3 (Product -> Category) drill-down for Gold and Diamond sales. The agent updated the Excel parser to dynamically map the  column by header name (making it future-proof against column shifts) and defaulting to UNKNOWN if empty. Re-uploaded all data, built the  API, and added the tappable frontend UI. 
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? screenshot tool (already verified visually by agent).
+    - Which testing method agent to use? testing_agent_v3_fork (Passed 100%)
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
@@ -24,13 +24,16 @@ None currently active.
   - 🟢 P3: Custom Workflow Builder.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
   - 🟢 P3: Historical BioTime backfill (Set up a one-time sync to pull historical BioTime data for the past 30 days).
+  - 🟢 P4: Add Level 4 drill-down (Category -> Individual Invoices) - Suggested by the agent, pending user approval.
 
 **Completed work in this session**
-- Implemented Level 1 Gold Turnover Purity Drill-down (22K, 24K, 18K) on frontend and backend (DONE).
-- Fixed Sales Data Issue: Deleted 9,671 legacy gold records lacking purity data and uploaded a new Excel file containing accurate Purity data to fix frontend dashboard aggregations (DONE).
-- Fixed Excel Parser Bug: Updated  to ensure the  string from the Excel file is actually saved into the MongoDB document schema, requiring a re-upload of the data (DONE).
-- Implemented Level 2 Product Drill-down: Added a new backend endpoint  and rebuilt the frontend  to support navigating from Purity -> Specific Products list (DONE).
-- Enhanced Product Drill-down UI: Made the product view full-screen for mobile, added % of weight, % of amount, and % of items to the product cards, and fixed background color styling (DONE).
+- Fixed background color bug: Replaced dark navy headers with pure white on all drill-down screens (DONE).
+- Fixed profile name sync issue: Enforced strict separation of  (auto-computed from first/middle/last) and  (cosmetic). Protected the  field from direct overrides across backend endpoints (DONE).
+- Added  display to studded products in the API and UI (DONE).
+- Added  extraction to  with dynamic header mapping (DONE).
+- Deleted old records and re-uploaded Gold/Diamond Excel files to populate category data (DONE).
+- Created backend endpoint  (DONE).
+- Implemented Level 3 Drill-down (Product -> Category) on frontend (DONE).
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -109,9 +112,9 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[19:32:04]   Run a command with --help for more info 💡
-[19:32:04]     $ expo start --help
-[19:32:04] and  using supervisor (expo: ERROR (not running)
+[21:44:24]   Run a command with --help for more info 💡
+[21:44:24]     $ expo start --help
+[21:44:24] and  using supervisor (expo: ERROR (not running)
 backend: ERROR (not running)
 expo: started
 backend: started).
@@ -127,47 +130,47 @@ backend: started).
 
 **key DB schema**
   - : 
+  - : 
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
--  (Fixed schema to properly save  strings to DB).
--  (Added  facet and  endpoint).
--  (Rewrote  to handle multi-level drill-downs and full-screen UI).
+-  (Updated to dynamically extract  column).
+-  (Added  endpoint and ).
+-  (Fixed name vs. display_name update logic).
+-  (Added Level 3 category drill-down UI and fixed styling).
 
 **Areas that need refactoring**: 
-None.
+None currently.
 
 **key api endpoints**
--  (Excel parser endpoint)
--  (Main dashboard KPI endpoint fetching purity breakdowns)
--  (New endpoint returning aggregated products grouped by purity)
+-  
+-  
+-  
+-  (New Category endpoint)
 
 **Critical Info for New Agent** 
 - **Expo Build:** Do not forget to execute === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- when modifying React Native files.
-- **Data State:** The  collection recently had all its legacy gold data wiped and replaced with a newly uploaded Excel file to correctly populate the  and  fields. Avoid using dummy records without these fields as it will break the drill-down logic.
+- **Excel Parsing:** Excel column mapping is now dynamic (based on header names, not fixed positional indexes) to handle future structural changes in the Excel sheets, as explicitly requested by the user.
+- **Employee Names:** Official  is auto-computed from , , and . Do not allow direct overwrites of the  field in user updates.  is strictly for cosmetic frontend display on the user's personal profile header.
 
 **documents and test reports created in this job** 
--  (Level 1 Purity drill-down testing - Passed)
--  (Level 2 Product drill-down testing - Passed)
+- 
+-  
+-  
+- 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: right now do only for gold
-- Agent: Built Level 1 (Purity) drill-down for Gold Turnover. Tested successfully.
-- User: Uploaded new Excel (Gold_Sales_Analysis_08_04 NEW WITH PURITY.xlsx) and noted current dashboard values don't match the file.
-- Agent: Analyzed Excel. Deleted old legacy gold records (which were missing purity data) and uploaded the new file. Values aligned perfectly.
-- User: WHAT WAS THE REASON IT SHOWED WRONG DATA
-- Agent: Explained old uploaded files lacked the Purity column.
-- User: OK, I HOPE PRIFT REMAIN SAME , PLEASE EXPLAIN THE PROFIT
-- Agent: Explained Gold vs Studded profit calculations and confirmed profit metrics remained stable.
-- User: Uploaded image. WHEN I CLICK GROSS WEIGHT WT AND THEN IF CLICK ON LIKE TAP TO BREAKDOWN LIKE DRILL DOWN SHOW IN GOLD JEWELLERY FIRST DRILL DOWN SAME PURITY , THEN IF I CLICK AGAIN 22K JEWELLERY THEN SHOW ROW H PRODUCT... (Requested multi-level drill-down).
-- Agent: Fixed backend to save  column, created new endpoint, rebuilt frontend modal for Level 2 drill-down.
-- User: I WANT TO BE VIEWD IN FULL SCREEN OF MOBILE AND ALSO INCLUDE % OF WEIGHT AND AMOUNT AND ITEMS ALSO
-- Agent: Updated frontend modal to full-screen and added weight/amount percentages.
-- User: WHY THERE IS SOME OTHER COLOUR IN BACKGROUNG SCREEN BEHIND 22 PRODUCTS , WHY YOU DIDNIT INCUDE % IN ITEMS
-- Agent: Fixed background color to pure white () and added  to frontend cards. Verified via screenshot. (Status: User Verification Pending).
+- User: Uploaded Excel. I HOPE SAME DRILL DOWM METHOD WILL WORK ON SAME THING , IN J ROW PURITY IS MENTIONED SAME DRILL METHOD FOR DIAMOND...
+- Agent: Uploaded new Diamond Excel, created  and modified , built UI for Studded items, and tested successfully.
+- User: Uploaded screenshots reporting 3 bugs: 1) Dark background color still showing, 2) Data mismatch between mobile dashboard and admin portal, 3) Missing diamond carat.
+- Agent: Fixed background styling, identified that the data mismatch was caused by an active 1 Article mobile filter, and added  to the API and UI. Tested successfully.
+- User: Uploaded screenshots reporting 2 issues: 1) Sync issues across branch data, 2) Editing profile display name accidentally changed the official name globally.
+- Agent: Restored user 043's name, enforced separation of official  (auto-computed) and  (cosmetic), and verified global branch synchronizations.
+- User: Uploaded new Excels. FOR EXAMPLE in gold after 22kt chain drill dowm category... THIS ROW WILL CHANGE IN FUTURE SO U HAVE TO BUILD IN THAT WAT, WHEN EVER THERE IS EMPTY IN COLUM... TRY TO USE ADVANCE METHOD... OR USE UNKNOWN CATEGORY
+- Agent: Added  to the Excel parser dynamically via headers, wiped old data, re-uploaded files, built  API, and added Level 3 Category drill-down to frontend. Finished and asked if the user wanted a 5th level (Invoices). (Status: User Verification Pending)
 
 **Project Health Check:**
 - Broken: None
@@ -181,7 +184,7 @@ None.
     • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials.
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Ran iteration_137 and iteration_138).
+  - Testing agent used after significant changes: YES (Ran iteration_139, 140, 141 - All Passed).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -191,4 +194,4 @@ None.
 - COO User (To test Sales Module permissions):  /  
 
 **What agent forgot to execute**
-- Nothing apparent. The agent successfully implemented the cascading feature requests and UI tweaks from the user.</analysis>
+- Nothing apparent. The agent successfully implemented the cascading drill-down features, fixed styling bugs, and safeguarded the profile name schema.</analysis>

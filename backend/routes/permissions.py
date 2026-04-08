@@ -206,7 +206,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches",
+        "branches": "branches", "crm": "crm",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():
@@ -333,7 +333,7 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
         "forms": "forms", "hr_team": "employees", "attendance": "attendance",
         "sales": "sales_dashboard", "incentives": "incentives", "sop": "sop",
         "tickets": "helpdesk", "appraisals": "appraisals", "tasks": "task_management",
-        "branches": "branches",
+        "branches": "branches", "crm": "crm",
     }
     current_rbac = await db.rbac_permissions.find_one({"role": role})
     if current_rbac and current_rbac.get("permissions"):
@@ -462,18 +462,27 @@ async def get_my_modules(employee_id: str):
         defaults.update(saved)  # DB overrides defaults, but new keys survive
     modules = defaults
     
-    # NOTE: Module Permissions (saved via admin portal) is the single source of truth
-    # for tile visibility. RBAC controls action-level access (view/add/update/delete)
-    # within a module, NOT whether the tile shows.
-    
-    # Apply per-user RBAC overrides — only employee_module_overrides affect tile visibility
-    user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
-    
-    # Apply employee-specific overrides (these take priority)
+    # Apply employee-specific module overrides (these take priority)
     emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
     if emp_override and emp_override.get("modules"):
         for mod_key, enabled in emp_override["modules"].items():
             modules[mod_key] = enabled
+    
+    # Also check user RBAC overrides directly for module visibility
+    # This handles modules (e.g. CRM) that may not have been synced yet
+    user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
+    if user_rbac and user_rbac.get("permissions"):
+        rbac_to_mod = {
+            "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+            "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+            "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+            "branches": "branches", "crm": "crm",
+        }
+        for rbac_key, mod_key in rbac_to_mod.items():
+            if rbac_key in user_rbac["permissions"]:
+                has_view = "view" in user_rbac["permissions"][rbac_key]
+                # RBAC override takes priority over role defaults for tile visibility
+                modules[mod_key] = has_view
     
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") == False:
@@ -649,7 +658,7 @@ async def save_all_permissions(data: PermissionsUpdate):
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches",
+        "branches": "branches", "crm": "crm",
     }
     
     for role, perms in data.permissions.items():
@@ -711,7 +720,7 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]], 
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches",
+        "branches": "branches", "crm": "crm",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():

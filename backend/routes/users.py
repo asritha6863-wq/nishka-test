@@ -1172,6 +1172,10 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
 
+    # Normalize role to lowercase to prevent case-mismatch issues
+    if "role" in update_dict and isinstance(update_dict["role"], str):
+        update_dict["role"] = update_dict["role"].lower()
+
     # Validate phone numbers
     phone_errors = validate_all_phones(update_dict)
     if phone_errors:
