@@ -555,6 +555,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
     const totalWt = productDrill.products.reduce((s: number, p: any) => s + p.gross_wt, 0);
     const totalAmt = productDrill.products.reduce((s: number, p: any) => s + p.net_amount, 0);
     const totalItems = productDrill.products.reduce((s: number, p: any) => s + p.count, 0);
+    const totalDmCarat = productDrill.products.reduce((s: number, p: any) => s + (p.diamond_carat || 0), 0);
     const headerTitle = productDrill.articleLabel
       ? `${productDrill.articleLabel} - ${productDrill.purity}`
       : `${productDrill.purity} Products`;
@@ -562,11 +563,11 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setProductDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="product-drill-fullscreen">
           {/* Header */}
-          <View style={{backgroundColor:'#1A1A2E',paddingTop:48,paddingBottom:16,paddingHorizontal:16}}>
+          <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
             <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
               <TouchableOpacity onPress={() => setProductDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="drill-back">
-                <Text style={{color:'#D4A017',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
-                <Text style={{color:'#fff',fontSize:16,fontWeight:'700'}} numberOfLines={1}>{headerTitle}</Text>
+                <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
+                <Text style={{color:'#1A1A2E',fontSize:16,fontWeight:'700'}} numberOfLines={1}>{headerTitle}</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
                 <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
@@ -575,19 +576,25 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
           </View>
 
           {/* Summary Cards */}
-          <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
-            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+          <View style={{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
-              <Text style={{fontSize:16,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
             </View>
-            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
-              <Text style={{fontSize:16,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
             </View>
-            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
-              <Text style={{fontSize:16,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
             </View>
+            {totalDmCarat > 0 && (
+              <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
+                <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Diamond Carat</Text>
+                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}}>{totalDmCarat.toFixed(3)} ct</Text>
+              </View>
+            )}
           </View>
 
           {/* Product List */}
@@ -599,8 +606,9 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
                 const wtPct = totalWt > 0 ? ((p.gross_wt / totalWt) * 100).toFixed(1) : '0';
                 const amtPct = totalAmt > 0 ? ((p.net_amount / totalAmt) * 100).toFixed(1) : '0';
                 const itemPct = totalItems > 0 ? ((p.count / totalItems) * 100).toFixed(1) : '0';
+                const dmCarat = p.diamond_carat || 0;
                 return (
-                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8}} data-testid={`product-row-${i}`}>
+                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`product-row-${i}`}>
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                       <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{p.product}</Text>
                       <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{p.count} items ({itemPct}%)</Text>
@@ -610,6 +618,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
                         <Text style={{fontSize:12,fontWeight:'700',color:'#D4A017'}}>{p.gross_wt.toFixed(3)} gm</Text>
                         <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{wtPct}% of weight</Text>
                       </View>
+                      {dmCarat > 0 && (
+                        <View style={{alignItems:'center'}}>
+                          <Text style={{fontSize:12,fontWeight:'700',color:'#7C3AED'}}>{dmCarat.toFixed(3)} ct</Text>
+                          <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>diamond</Text>
+                        </View>
+                      )}
                       <View style={{alignItems:'flex-end'}}>
                         <Text style={{fontSize:12,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(p.net_amount)}</Text>
                         <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
@@ -636,11 +650,11 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setPurityDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="purity-drill-fullscreen">
           {/* Header */}
-          <View style={{backgroundColor:'#1A1A2E',paddingTop:48,paddingBottom:16,paddingHorizontal:16}}>
+          <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
             <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
               <TouchableOpacity onPress={() => setPurityDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="purity-drill-back">
-                <Text style={{color:'#90CAF9',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
-                <Text style={{color:'#fff',fontSize:18,fontWeight:'700'}}>{purityDrill.label}</Text>
+                <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
+                <Text style={{color:'#1A1A2E',fontSize:18,fontWeight:'700'}}>{purityDrill.label}</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
                 <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>

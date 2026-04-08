@@ -1575,6 +1575,7 @@ async def get_purity_products(
             "_id": "$product",
             "gross_wt": {"$sum": "$gross_wt"},
             "net_amount": {"$sum": "$net_amount"},
+            "diamond_carat": {"$sum": {"$ifNull": ["$diamond_carat", 0]}},
             "count": {"$sum": 1},
         }},
         {"$sort": {"net_amount": -1}},
@@ -1589,6 +1590,7 @@ async def get_purity_products(
             "product": name,
             "gross_wt": round(r["gross_wt"], 3),
             "net_amount": round(r["net_amount"], 2),
+            "diamond_carat": round(r.get("diamond_carat", 0), 3),
             "count": r["count"],
         })
 
