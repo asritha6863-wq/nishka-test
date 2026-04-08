@@ -1444,3 +1444,71 @@ async def get_targets_vs_actuals(
         })
 
     return {"items": items}
+
+
+
+@router.get("/v2/purity-products")
+async def get_purity_products(
+    employee_id: str = Query(...),
+    purity: str = Query(..., description="e.g. 22K, 24K, 18K"),
+    period: str = Query("year"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+):
+    """Return product-level breakdown for a given gold purity (drill-down level 2)."""
+    import calendar
+
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from, date_to = from_date, to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "article_type": {"$in": list(GOLD_WEIGHT_TYPES)},
+        "purity": purity.upper(),
+    }
+    if branch:
+        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        expanded = set()
+        for cn in selected:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$product",
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_amount": {"$sum": "$net_amount"},
+            "count": {"$sum": 1},
+        }},
+        {"$sort": {"gross_wt": -1}},
+        {"$limit": 50},
+    ]
+
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    products = []
+    for r in rows:
+        name = r["_id"] or "UNKNOWN"
+        products.append({
+            "product": name,
+            "gross_wt": round(r["gross_wt"], 3),
+            "net_amount": round(r["net_amount"], 2),
+            "count": r["count"],
+        })
+
+    return {"purity": purity.upper(), "products": products}

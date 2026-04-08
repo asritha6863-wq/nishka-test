@@ -327,6 +327,7 @@ async def upload_and_save(
                 "sales_person": sp_name,
                 "article_raw": article_raw,
                 "article_type": article_type,
+                "product": product_name,
                 "purity": purity,
                 "gross_wt": round(gross_wt, 3),
                 "net_wt": round(net_wt, 3),
