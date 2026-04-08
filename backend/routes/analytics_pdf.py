@@ -193,7 +193,7 @@ async def export_analytics_pdf():
     # Footer
     elements.append(Spacer(1, 10*mm))
     footer_style = ParagraphStyle('Footer', parent=styles['Normal'], fontSize=8, textColor=GRAY, alignment=TA_CENTER)
-    elements.append(Paragraph("Nishka One Performance Management System - Confidential", footer_style))
+    elements.append(Paragraph("Nishka One - Seamless Operations & Workforce Engine - Confidential", footer_style))
 
     doc.build(elements)
     buf.seek(0)

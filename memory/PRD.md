@@ -99,6 +99,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Admin Portal** — Updated notification events grid with Push column. WhatsApp config form updated with Meta Cloud API labels and setup instructions.
 - **API Endpoints**: POST /api/push-tokens/register, DELETE /api/push-tokens/{token}, GET /api/push-tokens/{employee_id}, POST /api/notification-center/dispatch, POST /api/whatsapp/test-send
 
+### App Branding & Bug Fixes (Apr 8, 2026)
+- **Updated App Tagline** — Changed "Performance Management System" to "Seamless Operations & Workforce Engine" across backend server description and PDF reports.
+- **Fixed Sales & Turnover for COO role** — Employee 007 (COO) couldn't see Sales module because `sales: false` was set in module permissions. Updated COO role to have all modules enabled.
+
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
 - P2: Scheme Management Module

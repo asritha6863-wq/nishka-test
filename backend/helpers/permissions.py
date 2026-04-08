@@ -482,8 +482,11 @@ DEFAULT_MODULE_PERMISSIONS = {
         "incidents": True, "branch-performance": True, "branches": True,
     },
     "coo": {
-        "sales": False, "forms": True, "hr_team": True, "sop": True,
-        "incentives": False, "attendance": True, "tasks": True, "tickets": True,
+        "sales": True, "forms": True, "hr_team": True, "sop": True,
+        "incentives": True, "attendance": True, "tasks": True, "tickets": True,
+        "appraisals": True, "quarterly": True, "workflows": True, "reports": True,
+        "incidents": True, "branch-performance": True, "branches": True,
+        "crm": True, "form-scores": True,
         "appraisals": True, "quarterly": True, "workflows": True, "reports": True,
         "incidents": True, "branch-performance": False, "branches": True,
     },

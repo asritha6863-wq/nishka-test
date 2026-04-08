@@ -1,5 +1,5 @@
 """
-Nishka One - Performance Management System
+Nishka One - Seamless Operations & Workforce Engine
 Main application entry point.
 All routes are organized in /app/backend/routes/
 """
@@ -58,7 +58,7 @@ tags_metadata = [
 
 app = FastAPI(
     title="Nishka One API",
-    description="Multi-level employee performance management system for Nishka Jewellery (UAE). Covers assessments, Helpdesk/SLA, scheme incentives, SOPs, sales tracking, and a full Web Admin Portal.",
+    description="Nishka One - Seamless Operations & Workforce Engine for Nishka Jewellery (UAE). Covers Sales, CRM, Attendance, HR, Assessments, Helpdesk/SLA, Scheme Incentives, SOPs, Payroll, and a full Web Admin Portal.",
     version="2.0.0",
     openapi_tags=tags_metadata,
     openapi_url="/api/openapi.json",
