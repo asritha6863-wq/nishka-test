@@ -136,6 +136,11 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - P3: Custom Workflow Builder
 - P3: Production Password Policy (DOB DDMMYYYY)
 - P3: Historical BioTime backfill (one-time 30-day sync)
+- P4: Level 4 drill-down (Category -> Individual Invoices)
+
+## Bug Fixes (Apr 2026 - Latest)
+- **CRM Module Visibility Bug (FIXED)**: CRM tile was showing on frontend for employees even when CRM permissions were fully disabled in Permission Center Employee Overrides. Root cause: `"crm"` was missing from the `rbac_to_mod` sync mapping in `permissions.py` (4 locations). Added `"crm": "crm"` mapping. Also added direct RBAC-to-module visibility fallback check in `get_my_modules` endpoint.
+- **Role Dropdown Display Bug (FIXED)**: Edit Profile Role dropdown showed "-- Select --" despite role being stored correctly. Root cause: potential case mismatch between stored role (e.g., "COO") and dropdown option values ("coo"). Fixed by normalizing roles to lowercase in `update_user` backend endpoint and `toLowerCase()` in frontend `openEdit` function.
 
 ## Key Technical Notes
 - DB Name: `nishka_one` (production), `test_database` (local dev)
