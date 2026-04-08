@@ -109,6 +109,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Backend**: Added `gold_by_purity` facet to dashboard aggregation. New endpoint `/api/sales-dashboard/v2/purity-products` returns product-level data per purity.
 - **Fix**: `product` field was missing from `excel_upload.py` document storage — now saved correctly. Gold data re-uploaded with correct purity and product fields (9,809 records).
 
+## Recent Changes (Apr 8, 2026 — Studded Multi-Level Drill-down)
+- **Studded Purity Drill-down (Level 1)** — Tapping a category in the Studded Breakdown modal (Diamond Jewellery, Precious Stone, Uncut Diamond, Platinum Jewellery) now opens a full-screen purity breakdown showing each purity (18K, 22K, 14K, OTHER) with net_amount, gross_wt, profit, count, bills, and percentages.
+- **Studded Product Drill-down (Level 2)** — Tapping a purity in the purity breakdown opens a full-screen product list (e.g., "18 KARAT DMD FINGER RING") with weight%, amount%, items%.
+- **Backend**: New endpoint `/api/sales-dashboard/v2/studded-purity` returns purity breakdown per article type. Modified `/api/sales-dashboard/v2/purity-products` to accept optional `article_type` parameter (backward-compatible: defaults to gold types when omitted).
+- **Data**: Uploaded 1,448 Diamond & Stone sales records (Q1 2026) with proper `product` and `purity` fields. Old records without product field were cleared and re-uploaded.
+- **Navigation**: 3-level drill-down: Level 0 (bottom sheet) → Level 1 (full-screen purity) → Level 2 (full-screen products). Back/Close buttons work correctly at each level.
+
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
 - P2: Scheme Management Module
