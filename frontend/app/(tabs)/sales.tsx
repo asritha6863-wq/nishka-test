@@ -436,8 +436,9 @@ function getBreakdownConfig(type: string, kpi: any) {
         ]
       };
     case 'studded': {
+      const STUDDED_ARTICLE_MAP: Record<string,string> = {'Diamond Jewellery':'DJW','Precious Stone':'PRJW','Uncut Diamond':'UDJW','Platinum Jewellery':'PTJW'};
       const items = kpi.studded_breakdown ? Object.entries(kpi.studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
-        name, display:`AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_silver_value||0)
+        name, display:`AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_silver_value||0), drillStuddedArticle: STUDDED_ARTICLE_MAP[name] || undefined
       })) : [];
       return {
         title: 'Studded Breakdown', totalLabel: 'Total Studded',
@@ -509,45 +510,66 @@ function getBreakdownConfig(type: string, kpi: any) {
 
 function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any}) {
   const config = getBreakdownConfig(activeType||'', kpi);
-  const [productDrill, setProductDrill] = useState<{purity: string, products: any[]} | null>(null);
+  const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
+  const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
   const [loadingProducts, setLoadingProducts] = useState(false);
+  const [loadingPurity, setLoadingPurity] = useState(false);
 
-  const handlePurityTap = async (purity: string) => {
+  const handlePurityTap = async (purity: string, articleType?: string) => {
     if (!filterParams) return;
     setLoadingProducts(true);
     try {
       let url = `/sales-dashboard/v2/purity-products?employee_id=${filterParams.employee_id}&purity=${purity}&period=${filterParams.period}&year=${filterParams.year}`;
+      if (articleType) url += `&article_type=${articleType}`;
       if (filterParams.month) url += `&month=${filterParams.month}`;
       if (filterParams.from_date) url += `&from_date=${filterParams.from_date}`;
       if (filterParams.to_date) url += `&to_date=${filterParams.to_date}`;
       if (filterParams.branch) url += `&branch=${encodeURIComponent(filterParams.branch)}`;
       const res = await api.get(url);
-      setProductDrill({purity, products: res.data.products || []});
+      setProductDrill({purity, products: res.data.products || [], articleType, articleLabel: purityDrill?.label});
     } catch { }
     setLoadingProducts(false);
   };
 
-  React.useEffect(() => { setProductDrill(null); }, [activeType]);
+  const handleStuddedArticleTap = async (articleType: string) => {
+    if (!filterParams) return;
+    setLoadingPurity(true);
+    try {
+      let url = `/sales-dashboard/v2/studded-purity?employee_id=${filterParams.employee_id}&article_type=${articleType}&period=${filterParams.period}&year=${filterParams.year}`;
+      if (filterParams.month) url += `&month=${filterParams.month}`;
+      if (filterParams.from_date) url += `&from_date=${filterParams.from_date}`;
+      if (filterParams.to_date) url += `&to_date=${filterParams.to_date}`;
+      if (filterParams.branch) url += `&branch=${encodeURIComponent(filterParams.branch)}`;
+      const res = await api.get(url);
+      setPurityDrill({articleType, label: res.data.label || articleType, purities: res.data.purities || []});
+    } catch { }
+    setLoadingPurity(false);
+  };
+
+  React.useEffect(() => { setProductDrill(null); setPurityDrill(null); }, [activeType]);
 
   if (!activeType || !config) return null;
 
-  // Full-screen product drill view
+  // Full-screen product drill view (Level 2 - Products)
   if (productDrill) {
     const totalWt = productDrill.products.reduce((s: number, p: any) => s + p.gross_wt, 0);
     const totalAmt = productDrill.products.reduce((s: number, p: any) => s + p.net_amount, 0);
     const totalItems = productDrill.products.reduce((s: number, p: any) => s + p.count, 0);
+    const headerTitle = productDrill.articleLabel
+      ? `${productDrill.articleLabel} - ${productDrill.purity}`
+      : `${productDrill.purity} Products`;
     return (
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setProductDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="product-drill-fullscreen">
           {/* Header */}
           <View style={{backgroundColor:'#1A1A2E',paddingTop:48,paddingBottom:16,paddingHorizontal:16}}>
             <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
-              <TouchableOpacity onPress={() => setProductDrill(null)} style={{flexDirection:'row',alignItems:'center'}} data-testid="drill-back">
+              <TouchableOpacity onPress={() => setProductDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="drill-back">
                 <Text style={{color:'#D4A017',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
-                <Text style={{color:'#fff',fontSize:18,fontWeight:'700'}}>{productDrill.purity} Products</Text>
+                <Text style={{color:'#fff',fontSize:16,fontWeight:'700'}} numberOfLines={1}>{headerTitle}</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
-                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600'}}>Close</Text>
+                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -605,7 +627,100 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
     );
   }
 
-  // Standard bottom-sheet breakdown (Level 1)
+  // Full-screen purity drill view for studded (Level 1 - Purity breakdown)
+  if (purityDrill) {
+    const totalAmt = purityDrill.purities.reduce((s: number, p: any) => s + p.net_amount, 0);
+    const totalWt = purityDrill.purities.reduce((s: number, p: any) => s + p.gross_wt, 0);
+    const totalItems = purityDrill.purities.reduce((s: number, p: any) => s + p.count, 0);
+    return (
+      <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setPurityDrill(null)}>
+        <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="purity-drill-fullscreen">
+          {/* Header */}
+          <View style={{backgroundColor:'#1A1A2E',paddingTop:48,paddingBottom:16,paddingHorizontal:16}}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <TouchableOpacity onPress={() => setPurityDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="purity-drill-back">
+                <Text style={{color:'#90CAF9',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
+                <Text style={{color:'#fff',fontSize:18,fontWeight:'700'}}>{purityDrill.label}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
+                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Summary Cards */}
+          <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
+              <Text style={{fontSize:16,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+            </View>
+            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
+              <Text style={{fontSize:16,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
+            </View>
+            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
+              <Text style={{fontSize:16,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
+            </View>
+          </View>
+
+          {/* Purity List */}
+          {loadingPurity ? (
+            <ActivityIndicator size="large" color={Colors.primary} style={{marginTop:40}}/>
+          ) : (
+            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:12}}>
+              <Text style={{fontSize:12,color:'#94A3B8',marginBottom:8,textAlign:'center'}}>Tap a purity to see products</Text>
+              {purityDrill.purities.map((p: any, i: number) => {
+                const amtPct = totalAmt > 0 ? ((p.net_amount / totalAmt) * 100).toFixed(1) : '0';
+                const wtPct = totalWt > 0 ? ((p.gross_wt / totalWt) * 100).toFixed(1) : '0';
+                const itemPct = totalItems > 0 ? ((p.count / totalItems) * 100).toFixed(1) : '0';
+                return (
+                  <TouchableOpacity
+                    key={i}
+                    activeOpacity={0.6}
+                    onPress={() => handlePurityTap(p.purity, purityDrill.articleType)}
+                    style={{backgroundColor:'#fff',borderRadius:12,padding:16,marginBottom:10,borderWidth:1,borderColor:'#E5E7EB'}}
+                    data-testid={`purity-row-${i}`}
+                  >
+                    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+                      <View style={{flexDirection:'row',alignItems:'center'}}>
+                        <View style={{backgroundColor:'#F0F7FF',borderRadius:8,paddingHorizontal:12,paddingVertical:6,marginRight:12}}>
+                          <Text style={{fontSize:16,fontWeight:'800',color:'#1565C0'}}>{p.purity}</Text>
+                        </View>
+                        <View>
+                          <Text style={{fontSize:14,fontWeight:'700',color:'#1A1A2E'}}>AED {formatNum(p.net_amount)}</Text>
+                          <Text style={{fontSize:11,color:'#94A3B8',marginTop:2}}>{amtPct}% of amount</Text>
+                        </View>
+                      </View>
+                      <Text style={{fontSize:14,color:'#94A3B8'}}>{'>'}</Text>
+                    </View>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:10,paddingTop:10,borderTopWidth:1,borderTopColor:'#F3F4F6'}}>
+                      <View>
+                        <Text style={{fontSize:12,fontWeight:'600',color:'#D4A017'}}>{p.gross_wt.toFixed(3)} gm</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>{wtPct}% of weight</Text>
+                      </View>
+                      <View style={{alignItems:'center'}}>
+                        <Text style={{fontSize:12,fontWeight:'600',color:'#2E7D32'}}>{p.count} items</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>{itemPct}%</Text>
+                      </View>
+                      <View style={{alignItems:'flex-end'}}>
+                        <Text style={{fontSize:12,fontWeight:'600',color:'#7C3AED'}}>{p.bills} bills</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>Profit: {formatNum(p.profit)}</Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+              {purityDrill.purities.length === 0 && <Text style={s.tapHint}>No purity data found</Text>}
+              <View style={{height:30}}/>
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+    );
+  }
+
+  // Standard bottom-sheet breakdown (Level 0)
   return (
     <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
       <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={onClose}>
@@ -618,18 +733,22 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
             <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
             <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
           </View>
+          {loadingPurity && <ActivityIndicator size="small" color={Colors.primary} style={{marginVertical:10}}/>}
           <ScrollView style={{maxHeight:400}}>
             {config.items.map((item: any) => (
               <TouchableOpacity
                 key={item.name}
-                activeOpacity={item.drillPurity ? 0.6 : 1}
-                onPress={() => item.drillPurity ? handlePurityTap(item.drillPurity) : null}
+                activeOpacity={item.drillPurity || item.drillStuddedArticle ? 0.6 : 1}
+                onPress={() => {
+                  if (item.drillPurity) handlePurityTap(item.drillPurity);
+                  else if (item.drillStuddedArticle) handleStuddedArticleTap(item.drillStuddedArticle);
+                }}
                 style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6', paddingLeft: item.indent ? 16 : 0, backgroundColor: item.indent ? '#FAFBFC' : 'transparent'}}
                 data-testid={`drill-item-${item.name}`}
               >
                 <View style={{flexDirection:'row',alignItems:'center'}}>
                   <Text style={{fontSize: item.indent ? 12 : 13, fontWeight: item.indent ? '500' : '600', color: item.indent ? '#6B7280' : '#374151'}}>{item.name}</Text>
-                  {item.drillPurity && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
+                  {(item.drillPurity || item.drillStuddedArticle) && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
                 </View>
                 <View style={{alignItems:'flex-end'}}>
                   <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>

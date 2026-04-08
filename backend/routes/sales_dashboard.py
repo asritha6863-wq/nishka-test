@@ -1447,10 +1447,10 @@ async def get_targets_vs_actuals(
 
 
 
-@router.get("/v2/purity-products")
-async def get_purity_products(
+@router.get("/v2/studded-purity")
+async def get_studded_purity(
     employee_id: str = Query(...),
-    purity: str = Query(..., description="e.g. 22K, 24K, 18K"),
+    article_type: str = Query(..., description="DJW, PRJW, UDJW, or PTJW"),
     period: str = Query("year"),
     year: int = Query(None),
     month: Optional[int] = Query(None),
@@ -1458,7 +1458,7 @@ async def get_purity_products(
     to_date: Optional[str] = Query(None),
     branch: Optional[str] = Query(None),
 ):
-    """Return product-level breakdown for a given gold purity (drill-down level 2)."""
+    """Return purity breakdown for a specific studded article type (drill-down level 1)."""
     import calendar
 
     now = datetime.now(timezone.utc)
@@ -1475,9 +1475,90 @@ async def get_purity_products(
         date_from = f"{year}-01-01"
         date_to = f"{year}-12-31"
 
+    at = article_type.strip().upper()
     match_filter = {
         "date": {"$gte": date_from, "$lte": date_to},
-        "article_type": {"$in": list(GOLD_WEIGHT_TYPES)},
+        "article_type": at,
+    }
+    if branch:
+        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        expanded = set()
+        for cn in selected:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$purity",
+            "net_amount": {"$sum": "$net_amount"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "profit": {"$sum": "$profit"},
+            "count": {"$sum": 1},
+            "invoices": {"$addToSet": "$invoice_no"},
+        }},
+        {"$sort": {"net_amount": -1}},
+    ]
+
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    purities = []
+    for r in rows:
+        purity_label = r["_id"] or "OTHER"
+        purities.append({
+            "purity": purity_label,
+            "net_amount": round(r["net_amount"], 2),
+            "gross_wt": round(r["gross_wt"], 3),
+            "profit": round(r["profit"], 2),
+            "count": r["count"],
+            "bills": len(r.get("invoices", [])),
+        })
+
+    return {
+        "article_type": at,
+        "label": ARTICLE_LABELS.get(at, at),
+        "purities": purities,
+    }
+
+
+@router.get("/v2/purity-products")
+async def get_purity_products(
+    employee_id: str = Query(...),
+    purity: str = Query(..., description="e.g. 22K, 24K, 18K"),
+    article_type: Optional[str] = Query(None, description="Specific article type e.g. DJW, GJW. Defaults to gold types."),
+    period: str = Query("year"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+):
+    """Return product-level breakdown for a given purity (drill-down level 2). Supports gold and studded types."""
+    import calendar
+
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from, date_to = from_date, to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Determine which article types to filter
+    if article_type:
+        at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+    else:
+        at_list = list(GOLD_WEIGHT_TYPES)
+
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "article_type": {"$in": at_list},
         "purity": purity.upper(),
     }
     if branch:
@@ -1496,7 +1577,7 @@ async def get_purity_products(
             "net_amount": {"$sum": "$net_amount"},
             "count": {"$sum": 1},
         }},
-        {"$sort": {"gross_wt": -1}},
+        {"$sort": {"net_amount": -1}},
         {"$limit": 50},
     ]
 
