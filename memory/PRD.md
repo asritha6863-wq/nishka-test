@@ -114,7 +114,14 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Studded Product Drill-down (Level 2)** — Tapping a purity in the purity breakdown opens a full-screen product list (e.g., "18 KARAT DMD FINGER RING") with weight%, amount%, items%.
 - **Backend**: New endpoint `/api/sales-dashboard/v2/studded-purity` returns purity breakdown per article type. Modified `/api/sales-dashboard/v2/purity-products` to accept optional `article_type` parameter (backward-compatible: defaults to gold types when omitted).
 - **Data**: Uploaded 1,448 Diamond & Stone sales records (Q1 2026) with proper `product` and `purity` fields. Old records without product field were cleared and re-uploaded.
-- **Navigation**: 3-level drill-down: Level 0 (bottom sheet) → Level 1 (full-screen purity) → Level 2 (full-screen products). Back/Close buttons work correctly at each level.
+- **Navigation**: 4-level drill-down: Level 0 (bottom sheet) → Level 1 (full-screen purity) → Level 2 (full-screen products) → Level 3 (full-screen categories). Back/Close buttons work correctly at each level.
+
+## Category Drill-down (Apr 8, 2026 — Level 3)
+- **Category field added to Excel parser**: Both Gold (column M) and Diamond (column H) category fields are now extracted using header-based mapping (not position-based, so future column changes are handled). Empty categories fall back to "UNKNOWN CATEGORY".
+- **Re-uploaded data**: Both Gold (9,809 records) and Diamond (1,448 records) Excel files re-uploaded with the new `category` field. All records have valid categories.
+- **Backend**: New endpoint `/api/sales-dashboard/v2/product-categories` returns category breakdown for a given product+purity combination, including gross_wt, net_amount, diamond_carat, and count per category.
+- **Frontend**: Product rows are now tappable (with ">" indicator and "Tap a product to see categories" hint). Tapping opens a full-screen category breakdown showing weight%, amount%, items%, and diamond carat (for diamond products).
+- **Key categories**: Gold (UAE, SINGAPORE, CASTING, KOLKATA, KERALA, ITALIAN, ELECTRO FORMING, etc.), Diamond (JEBY, GENERIC, CELESTE CLUSTER, BLISS, ILLUSIA, BORN RARE, etc.)
 
 ## Bug Fixes (Apr 8, 2026 — Post drill-down)
 - **Background Color Fix**: Changed dark navy (#1A1A2E) headers on drill-down screens to white (#FFFFFF) with dark text and light border.
