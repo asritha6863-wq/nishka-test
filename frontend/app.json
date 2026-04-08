@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-pm-portal.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://purity-drill-down.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }

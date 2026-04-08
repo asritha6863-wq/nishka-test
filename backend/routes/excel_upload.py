@@ -39,18 +39,31 @@ def detect_file_type(headers: list) -> str:
     return "gold"
 
 
-def parse_purity(purity_str) -> str:
-    if not purity_str:
-        return "OTHER"
-    s = str(purity_str).upper().strip()
-    if "24" in s:
-        return "24K"
-    if "22" in s:
-        return "22K"
-    if "18" in s:
-        return "18K"
-    if "14" in s:
-        return "14K"
+def parse_purity(purity_str, product_str=None) -> str:
+    """Parse purity from dedicated Purity column, or fall back to Product name."""
+    if purity_str:
+        s = str(purity_str).upper().strip()
+        if "24" in s:
+            return "24K"
+        if "22" in s:
+            return "22K"
+        if "18" in s:
+            return "18K"
+        if "14" in s:
+            return "14K"
+    # Fall back to product name
+    if product_str:
+        p = str(product_str).upper().strip()
+        if "24 KARAT" in p or "24K" in p or "99.9" in p:
+            return "24K"
+        if "22 KARAT" in p or "22K" in p:
+            return "22K"
+        if "18 KARAT" in p or "18K" in p:
+            return "18K"
+        if "14 KARAT" in p or "14K" in p:
+            return "14K"
+        if "INGOT" in p:
+            return "24K"
     return "OTHER"
 
 
@@ -260,7 +273,8 @@ async def upload_and_save(
             # Parse fields
             article_raw = str(get_cell(row, col_map, "Article") or "").strip()
             article_type = detect_article_type(article_raw)
-            purity = parse_purity(get_cell(row, col_map, "Purity"))
+            product_name = str(get_cell(row, col_map, "Product") or "").strip()
+            purity = parse_purity(get_cell(row, col_map, "Purity"), product_name)
 
             sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
             is_return = is_sales_return(invoice_no)
