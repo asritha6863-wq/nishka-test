@@ -81,11 +81,17 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `POST /api/admin/face-approve` - Approve/reject face registration
 - `GET /api/attendance/geo-settings` - Get geo/face settings for frontend
 
+## Recent Changes (Apr 8, 2026 - Deployment Fix)
+- **Render Deployment Fix** — Cleaned `requirements.txt` to remove Emergent-exclusive packages (`emergentintegrations`, `litellm`, `tiktoken`, `jq`, `hf-xet`, `tokenizers`, `google-genai`, `google-generativeai`, `boto3`, `stripe`, etc.) that required a custom pip index URL and/or system build tools (Rust compiler, libjq-dev). Reduced from 139 to 74 packages. The `emergentintegrations` import is already wrapped in try/except so production deployment gracefully falls back.
+- **Cleaned .gitignore** — Removed ~48 duplicate corrupted lines (`-e` and repeated `# Environment files` entries).
+- **Removed pip.conf from git** — Custom pip index URL (`d33sy5i8bnduwe.cloudfront.net`) no longer needed in production since `emergentintegrations` is removed from requirements.
+
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
 - P2: Scheme Management Module
 - P3: Custom Workflow Builder
 - P3: Production Password Policy (DOB DDMMYYYY)
+- P3: Historical BioTime backfill (one-time 30-day sync)
 
 ## Key Technical Notes
 - DB Name: `nishka_one` (production), `test_database` (local dev)
