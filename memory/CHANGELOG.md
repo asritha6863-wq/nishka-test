@@ -1,5 +1,14 @@
 # Nishka One - Changelog
 
+## April 8, 2026
+### Out-Pass (Going Out) System — Verified & Bug Fixed
+- **Verified** "Going Out" button renders correctly on Attendance page after check-in (amber button with walk icon)
+- **Verified** "Return" button (green) replaces "Going Out" when out-pass is active, with warning banner about auto check-out
+- **Fixed** out-pass duration calculation bug — MongoDB stores datetimes as UTC; code was labeling naive UTC as UAE (UTC+4), causing a 4-hour (240-minute) offset. Now correctly marks as `timezone.utc` at `/app/backend/routes/attendance.py` line 630
+- **Verified** complete flow: check-in → going out → heartbeat (geofence skipped) → return → check-out
+- **Verified** GPS is mandatory for all attendance actions (check-in, check-out, return from out-pass)
+- All 14 backend tests passed (iteration 133)
+
 ## April 1, 2026
 ### Bug Fix - Ticket Submission from Emergent Preview & Attachment Handling
 - **Fixed** `compressionValues[compressionQuality]` undefined variable crash in Gallery image picker (`create.tsx` line 175) — changed to use `compressionValue` (0.6 constant)
