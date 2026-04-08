@@ -128,6 +128,7 @@ export default function Home() {
   const globalUnreadCount = useNotificationStore((state) => state.unreadCount);
   const fetchGlobalUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
+  const [permissionsLoaded, setPermissionsLoaded] = useState(false);
 
   const loadCelebrations = useCallback(async () => {
     try {
@@ -142,6 +143,7 @@ export default function Home() {
       const response = await api.get(`/my-modules/${user.employee_id}`);
       setModulePermissions(response.data.modules || {});
     } catch (error) { setModulePermissions({}); }
+    setPermissionsLoaded(true);
   }, [user?.employee_id]);
 
   const loadNotificationCount = useCallback(async () => {
@@ -217,6 +219,8 @@ export default function Home() {
       'reports': 'reports', 'incidents': 'incidents', 'crm': 'crm',
       'branch-performance': 'branch-performance',
     };
+    // Wait until permissions are loaded to avoid flashing all modules
+    if (!permissionsLoaded) return [];
     if (Object.keys(modulePermissions).length === 0) {
       return PLATFORM_MODULES.filter(m => m.roles.includes('all') || m.roles.includes(user?.role || ''));
     }
@@ -323,7 +327,12 @@ export default function Home() {
             <Text style={styles.sectionSub}>Access all your business tools</Text>
           </View>
           <View style={styles.modulesGrid}>
-            {getFilteredModules()
+            {!permissionsLoaded ? (
+              <View style={{ width: '100%', padding: 30, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={Colors.primary} />
+                <Text style={{ color: '#9CA3AF', fontSize: 12, marginTop: 8 }}>Loading modules...</Text>
+              </View>
+            ) : getFilteredModules()
               .sort((a, b) => a.priority - b.priority)
               .map((mod) => (
                 <PlatformModuleCard

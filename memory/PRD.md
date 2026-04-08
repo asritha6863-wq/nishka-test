@@ -141,6 +141,7 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 ## Bug Fixes (Apr 2026 - Latest)
 - **CRM Module Visibility Bug (FIXED)**: CRM tile was showing on frontend for employees even when CRM permissions were fully disabled in Permission Center Employee Overrides. Root cause: `"crm"` was missing from the `rbac_to_mod` sync mapping in `permissions.py` (4 locations). Added `"crm": "crm"` mapping. Also added direct RBAC-to-module visibility fallback check in `get_my_modules` endpoint.
 - **Role Dropdown Display Bug (FIXED)**: Edit Profile Role dropdown showed "-- Select --" despite role being stored correctly. Root cause: potential case mismatch between stored role (e.g., "COO") and dropdown option values ("coo"). Fixed by normalizing roles to lowercase in `update_user` backend endpoint and `toLowerCase()` in frontend `openEdit` function.
+- **Module Flash on Login (FIXED)**: After login, ALL modules flashed briefly before being filtered to only permitted ones. Root cause: `getFilteredModules()` fell back to role-based defaults while `/api/my-modules/` API was still loading. Fixed by adding `permissionsLoaded` state flag and showing "Loading modules..." spinner until permissions API completes.
 
 ## Completed Features
 - **Permission Audit Log**: Fully implemented with backend logging (`permission_audit_log` collection) and admin portal UI (Permission Center → Audit Log tab). Tracks all permission changes with timeline view, filters (target type, action type, employee/role ID), pagination, and expandable change details.
