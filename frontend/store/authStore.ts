@@ -7,6 +7,7 @@ interface User {
   id: string;
   employee_id: string;
   name: string;
+  display_name?: string;
   email: string;
   personal_email?: string;
   work_email?: string;
@@ -15,6 +16,7 @@ interface User {
   manager_id?: string;
   branch_id?: string;
   profile_picture?: string;
+  designation?: string;
 }
 
 interface AuthState {

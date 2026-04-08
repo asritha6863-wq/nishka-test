@@ -251,7 +251,7 @@ export default function Home() {
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.greeting}>{getGreeting()},</Text>
-              <Text style={styles.userName}>{user?.name}</Text>
+              <Text style={styles.userName}>{user?.display_name || user?.name}</Text>
               <View style={styles.roleBadge}>
                 <Ionicons name="shield-checkmark" size={12} color={Colors.white} />
                 <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>

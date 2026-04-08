@@ -1250,6 +1250,34 @@ async def upload_profile_picture(employee_id: str, file: UploadFile = File(...))
     return {"success": True, "profile_picture": data_uri}
 
 
+class DisplayNameUpdate(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=50)
+
+@router.put("/users/{employee_id}/display-name")
+async def update_display_name(employee_id: str, body: DisplayNameUpdate):
+    """Employee sets a custom display name (cosmetic only, does not change official name)."""
+    user = await db.users.find_one({"employee_id": employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    old_display = user.get("display_name", user.get("name", ""))
+    await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"display_name": body.display_name.strip(), "updated_at": datetime.utcnow()}}
+    )
+    
+    # Audit log
+    from routes.audit import log_audit
+    await log_audit(
+        employee_id=employee_id,
+        action="display_name_changed",
+        details=f"Display name changed from '{old_display}' to '{body.display_name.strip()}'",
+    )
+    
+    return {"success": True, "display_name": body.display_name.strip()}
+
+
+
 
 @router.put("/users/{employee_id}/profile-direct")
 async def direct_profile_update(employee_id: str, changes: dict):

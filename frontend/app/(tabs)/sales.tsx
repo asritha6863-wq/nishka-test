@@ -107,7 +107,7 @@ export default function SalesTab() {
           <View style={s.headerRow}>
             <View>
               <Text style={s.headerTitle}>Sales Dashboard</Text>
-              <Text style={s.headerSub}>{user?.name}</Text>
+              <Text style={s.headerSub}>{user?.display_name || user?.name}</Text>
             </View>
             {lastDateFmt && <View style={s.lastDateBadge}><Text style={s.lastDateText}>Data till {lastDateFmt}</Text></View>}
           </View>

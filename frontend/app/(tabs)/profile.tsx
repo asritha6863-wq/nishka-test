@@ -8,6 +8,7 @@ import {
   Image,
   Platform,
   Alert,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
@@ -17,9 +18,12 @@ import Colors from '../../constants/Colors';
 
 export default function Profile() {
   const router = useRouter();
-  const { user, logout } = useAuthStore();
+  const { user, logout, setUser } = useAuthStore();
   const [uploading, setUploading] = useState(false);
   const [profilePic, setProfilePic] = useState(user?.profile_picture || '');
+  const [editingDisplayName, setEditingDisplayName] = useState(false);
+  const [displayNameInput, setDisplayNameInput] = useState(user?.display_name || '');
+  const [savingName, setSavingName] = useState(false);
 
   const pickImage = async () => {
     if (Platform.OS === 'web') {
@@ -61,6 +65,23 @@ export default function Profile() {
     }
   };
 
+  const saveDisplayName = async () => {
+    const trimmed = displayNameInput.trim();
+    if (!trimmed || !user?.employee_id) return;
+    setSavingName(true);
+    try {
+      await api.put(`/users/${user.employee_id}/display-name`, { display_name: trimmed });
+      await setUser({ ...user, display_name: trimmed });
+      setEditingDisplayName(false);
+      Alert.alert('Done', 'Display name updated');
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail;
+      Alert.alert('Error', typeof detail === 'string' ? detail : 'Could not update display name');
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scrollView}>
@@ -72,7 +93,7 @@ export default function Profile() {
             ) : (
               <View style={styles.avatarPlaceholder}>
                 <Text style={styles.avatarInitial}>
-                  {user?.name ? user.name.charAt(0).toUpperCase() : '?'}
+                  {user?.display_name ? user.display_name.charAt(0).toUpperCase() : user?.name ? user.name.charAt(0).toUpperCase() : '?'}
                 </Text>
               </View>
             )}
@@ -83,10 +104,85 @@ export default function Profile() {
           <Text style={styles.tapHint}>
             {uploading ? 'Uploading...' : 'Tap to change photo'}
           </Text>
-          <Text style={styles.userName}>{user?.name}</Text>
+          <Text style={styles.userName}>{user?.display_name || user?.name}</Text>
           <Text style={styles.userEmail}>{(user as any)?.work_email || user?.email || (user as any)?.personal_email || ''}</Text>
           <View style={styles.roleBadge} data-testid="designation-badge">
             <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
+          </View>
+        </View>
+
+        {/* Display Name */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Display Name</Text>
+          <View style={styles.infoCard}>
+            <Text style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
+              Set a custom name shown on the home screen greeting. This won't change your official name.
+            </Text>
+            {editingDisplayName ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TextInput
+                  value={displayNameInput}
+                  onChangeText={setDisplayNameInput}
+                  placeholder="Enter display name"
+                  maxLength={50}
+                  data-testid="display-name-input"
+                  style={{
+                    flex: 1,
+                    borderWidth: 1,
+                    borderColor: '#ddd',
+                    borderRadius: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 15,
+                    backgroundColor: '#f9f9f9',
+                  }}
+                />
+                <TouchableOpacity
+                  onPress={saveDisplayName}
+                  disabled={savingName || !displayNameInput.trim()}
+                  data-testid="save-display-name-btn"
+                  style={{
+                    backgroundColor: savingName ? '#ccc' : Colors.primary,
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>
+                    {savingName ? '...' : 'Save'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => { setEditingDisplayName(false); setDisplayNameInput(user?.display_name || ''); }}
+                  style={{ paddingHorizontal: 8, paddingVertical: 10 }}
+                >
+                  <Text style={{ color: '#999', fontSize: 13 }}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={() => { setDisplayNameInput(user?.display_name || user?.name || ''); setEditingDisplayName(true); }}
+                data-testid="edit-display-name-btn"
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingVertical: 6,
+                }}
+              >
+                <View>
+                  <Text style={{ fontSize: 16, fontWeight: '600', color: '#1a1a1a' }}>
+                    {user?.display_name || user?.name || 'Set display name'}
+                  </Text>
+                  {user?.display_name && user.display_name !== user.name && (
+                    <Text style={{ fontSize: 11, color: '#999', marginTop: 2 }}>
+                      Official: {user.name}
+                    </Text>
+                  )}
+                </View>
+                <Text style={{ fontSize: 14, color: Colors.primary }}>Edit</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 

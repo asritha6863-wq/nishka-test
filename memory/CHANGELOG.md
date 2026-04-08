@@ -8,6 +8,9 @@
 - **Admin Portal** — Two new pages: "BioTime Integration" (sync status, terminal mapping, live transactions) and "Mobile Check-in Config" (per-employee toggle). Both fully tested.
 - All 18 tests passed (iteration 134: 100% backend, 100% frontend)
 
+### Display Name Feature
+- **Display Name** — Employees can set a custom display name (cosmetic) from Profile tab. Shown on home greeting, profile header, and sales page. Official HR name unchanged. Backend audits every change via `display_name_changed` action. API: `PUT /api/users/{id}/display-name`.
+
 ### Out-Pass (Going Out) System — Verified & Bug Fixed
 - **Verified** "Going Out" button renders correctly on Attendance page after check-in (amber button with walk icon)
 - **Verified** "Return" button (green) replaces "Going Out" when out-pass is active, with warning banner about auto check-out
