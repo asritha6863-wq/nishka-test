@@ -37,6 +37,14 @@ DEFAULT_EVENTS = [
     {"event_type": "document_expiry_alert", "label": "Document Expiry Alert", "category": "HR"},
     {"event_type": "password_reset", "label": "Password Reset", "category": "System"},
     {"event_type": "target_achievement_alert", "label": "Target Achievement Alert", "category": "Sales"},
+    {"event_type": "task_assigned", "label": "New Task Assigned", "category": "Tasks"},
+    {"event_type": "task_overdue", "label": "Task Overdue", "category": "Tasks"},
+    {"event_type": "crm_lead_assigned", "label": "CRM Lead Assigned", "category": "CRM"},
+    {"event_type": "crm_followup_reminder", "label": "CRM Follow-up Reminder", "category": "CRM"},
+    {"event_type": "attendance_irregularity", "label": "Attendance Irregularity (Late/Absent)", "category": "Attendance"},
+    {"event_type": "profile_updated", "label": "Profile/Info Updated", "category": "HR"},
+    {"event_type": "form_response_submitted", "label": "Form Response Submitted", "category": "Performance"},
+    {"event_type": "announcement", "label": "Urgent Announcement", "category": "System"},
 ]
 
 # Pre-built default templates for all events (used when no custom template exists)
@@ -309,6 +317,122 @@ DEFAULT_TEMPLATES = {
         },
         "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, target update - Achieved: AED {{achieved_amount}} / AED {{target_amount}} ({{percentage}}%). Keep it up! - Nishka Jewellery"},
         "sms": {"subject": "", "body": "{{employee_name}}, target: {{percentage}}% achieved (AED {{achieved_amount}}/{{target_amount}}). - Nishka Jewellery"},
+        "push": {"title": "Target Update", "body": "{{percentage}}% achieved - AED {{achieved_amount}} / AED {{target_amount}}"},
+    },
+    "task_assigned": {
+        "email": {
+            "subject": "Nishka One - New Task Assigned: {{task_title}}",
+            "body": _tpl("New Task Assigned", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>A new task has been assigned to you:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Task</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{task_title}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Priority</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{priority}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Due Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{due_date}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Assigned By</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{assigned_by}}</td></tr>
+                </table>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Hi {{employee_name}}, new task: {{task_title}} ({{priority}}). Due: {{due_date}}. Assigned by {{assigned_by}}. - Nishka One"},
+        "push": {"title": "New Task: {{task_title}}", "body": "Priority: {{priority}} | Due: {{due_date}} | By: {{assigned_by}}"},
+    },
+    "task_overdue": {
+        "email": {
+            "subject": "Nishka One - OVERDUE Task: {{task_title}}",
+            "body": _tpl("Task Overdue", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p style="color:#C62828;font-weight:700">Your task is overdue!</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#FFF3E0"><td style="padding:8px 12px;border:1px solid #FFE0B2"><strong>Task</strong></td><td style="padding:8px 12px;border:1px solid #FFE0B2">{{task_title}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Due Date</strong></td><td style="padding:8px 12px;border:1px solid #eee;color:#C62828">{{due_date}}</td></tr>
+                  <tr style="background:#FFF3E0"><td style="padding:8px 12px;border:1px solid #FFE0B2"><strong>Overdue By</strong></td><td style="padding:8px 12px;border:1px solid #FFE0B2;color:#C62828;font-weight:700">{{overdue_days}} days</td></tr>
+                </table>
+                <p>Please complete this task as soon as possible.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "URGENT: {{employee_name}}, task '{{task_title}}' is overdue by {{overdue_days}} days! Please complete ASAP. - Nishka One"},
+        "push": {"title": "OVERDUE: {{task_title}}", "body": "Overdue by {{overdue_days}} days. Please complete ASAP."},
+    },
+    "crm_lead_assigned": {
+        "email": {
+            "subject": "Nishka One - New CRM Lead: {{lead_title}}",
+            "body": _tpl("New CRM Lead", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>A new CRM lead has been assigned to you:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Lead</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{lead_title}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Contact</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{contact_name}} ({{contact_phone}})</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Value</strong></td><td style="padding:8px 12px;border:1px solid #eee">AED {{estimated_value}}</td></tr>
+                </table>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "New CRM lead: {{lead_title}} - Contact: {{contact_name}} ({{contact_phone}}). Value: AED {{estimated_value}}. - Nishka One"},
+        "push": {"title": "New Lead: {{lead_title}}", "body": "Contact: {{contact_name}} | Value: AED {{estimated_value}}"},
+    },
+    "crm_followup_reminder": {
+        "email": {
+            "subject": "Nishka One - Follow-up Reminder: {{lead_title}}",
+            "body": _tpl("Follow-up Reminder", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>Reminder to follow up on your CRM lead:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Lead</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{lead_title}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Contact</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{contact_name}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Reminder Time</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{reminder_time}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Note</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{note}}</td></tr>
+                </table>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Reminder: Follow up with {{contact_name}} for '{{lead_title}}' at {{reminder_time}}. {{note}} - Nishka One"},
+        "push": {"title": "Follow-up: {{lead_title}}", "body": "Contact {{contact_name}} at {{reminder_time}}"},
+    },
+    "attendance_irregularity": {
+        "email": {
+            "subject": "Nishka One - Attendance Alert: {{irregularity_type}}",
+            "body": _tpl("Attendance Irregularity", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>An attendance irregularity has been detected:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#FFF3E0"><td style="padding:8px 12px;border:1px solid #FFE0B2"><strong>Type</strong></td><td style="padding:8px 12px;border:1px solid #FFE0B2;color:#E65100;font-weight:700">{{irregularity_type}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{date}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Details</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{details}}</td></tr>
+                </table>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "Attendance Alert for {{employee_name}}: {{irregularity_type}} on {{date}}. {{details}} - Nishka One"},
+        "push": {"title": "Attendance: {{irregularity_type}}", "body": "{{date}} - {{details}}"},
+    },
+    "profile_updated": {
+        "push": {"title": "Profile Updated", "body": "Your profile has been updated: {{changed_fields}}"},
+    },
+    "form_response_submitted": {
+        "email": {
+            "subject": "Nishka One - Form Response: {{form_title}}",
+            "body": _tpl("Form Response Submitted", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <p>A form response has been submitted:</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Form</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{form_title}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Submitted By</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{submitted_by}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Date</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{submitted_date}}</td></tr>
+                </table>
+            """),
+        },
+        "push": {"title": "Form Response: {{form_title}}", "body": "Submitted by {{submitted_by}}"},
+    },
+    "announcement": {
+        "email": {
+            "subject": "Nishka One - {{announcement_title}}",
+            "body": _tpl("Announcement", """
+                <p>Dear <strong>{{employee_name}}</strong>,</p>
+                <div style="background:#E3F2FD;border:1px solid #90CAF9;border-radius:8px;padding:16px;margin:16px 0">
+                  <h3 style="margin:0 0 8px;color:#1565C0">{{announcement_title}}</h3>
+                  <p style="margin:0">{{announcement_body}}</p>
+                </div>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "ANNOUNCEMENT: {{announcement_title}} - {{announcement_body}} - Nishka Jewellery"},
+        "push": {"title": "{{announcement_title}}", "body": "{{announcement_body}}"},
     },
 }
 
@@ -516,6 +640,7 @@ async def get_event_configs():
                 "sms": False,
                 "whatsapp": False,
                 "email": False,
+                "push": True,  # Push enabled by default (free)
             })
     return result
 
@@ -532,6 +657,7 @@ async def update_event_configs(configs: List[Dict[str, Any]] = Body(...)):
             "sms": bool(cfg.get("sms", False)),
             "whatsapp": bool(cfg.get("whatsapp", False)),
             "email": bool(cfg.get("email", False)),
+            "push": bool(cfg.get("push", True)),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         await db[EVENT_CONFIG_COL].update_one(
@@ -656,15 +782,21 @@ async def get_notification_log(limit: int = 50, channel: str = None):
 async def send_notification(event_type: str, recipients: Dict[str, List[str]], data: Dict[str, Any] = None):
     """
     Dispatch notification to enabled channels for a given event.
-    recipients = {"email": ["a@b.com"], "whatsapp": ["+971..."], "sms": ["+971..."]}
+    recipients = {
+        "email": ["a@b.com"],
+        "whatsapp": ["+971..."],
+        "push_employee_ids": ["007", "043"],
+    }
     Returns summary of send results.
     """
     # Check which channels are enabled for this event
     event_cfg = await db[EVENT_CONFIG_COL].find_one({"event_type": event_type}, {"_id": 0})
     if not event_cfg:
-        return {"sent": False, "reason": "Event not configured"}
+        # Use defaults: push enabled, email/whatsapp/sms disabled until admin configures
+        event_cfg = {"event_type": event_type, "push": True, "email": False, "whatsapp": False, "sms": False}
 
     results = {}
+    data = data or {}
 
     # Email
     if event_cfg.get("email") and recipients.get("email"):
@@ -672,7 +804,6 @@ async def send_notification(event_type: str, recipients: Dict[str, List[str]], d
             template = await db[TEMPLATE_COL].find_one(
                 {"event_type": event_type, "channel": "email"}, {"_id": 0}
             )
-            # Fall back to built-in defaults if no DB template
             if not template or (not template.get("subject") and not template.get("body")):
                 template = DEFAULT_TEMPLATES.get(event_type, {}).get("email", {})
             subject = (template or {}).get("subject", f"Nishka One - {event_type}")
@@ -685,15 +816,75 @@ async def send_notification(event_type: str, recipients: Dict[str, List[str]], d
             from routes.email_service import send_email
             result = await send_email(recipients["email"], subject, body)
             results["email"] = result
+            await db[NOTIF_LOG_COL].insert_one({
+                "channel": "email", "event_type": event_type,
+                "to": recipients["email"], "subject": subject,
+                "status": "sent" if result.get("success") else "failed",
+                "error": result.get("error"),
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+            })
         except Exception as e:
             results["email"] = {"success": False, "error": str(e)}
 
-    # WhatsApp (placeholder)
+    # WhatsApp (Meta Cloud API)
     if event_cfg.get("whatsapp") and recipients.get("whatsapp"):
-        results["whatsapp"] = {"success": False, "message": "WhatsApp integration pending provider setup"}
+        try:
+            from routes.whatsapp_service import send_whatsapp_text
+            template = await db[TEMPLATE_COL].find_one(
+                {"event_type": event_type, "channel": "whatsapp"}, {"_id": 0}
+            )
+            if not template or not template.get("body"):
+                template = DEFAULT_TEMPLATES.get(event_type, {}).get("whatsapp", {})
+            msg_body = (template or {}).get("body", f"Nishka One notification: {event_type}")
+            if msg_body and data:
+                for k, v in data.items():
+                    msg_body = msg_body.replace(f"{{{{{k}}}}}", str(v))
 
-    # SMS (placeholder)
-    if event_cfg.get("sms") and recipients.get("sms"):
-        results["sms"] = {"success": False, "message": "SMS integration pending provider setup"}
+            wa_results = []
+            for phone in recipients["whatsapp"]:
+                result = await send_whatsapp_text(phone, msg_body)
+                wa_results.append(result)
+                await db[NOTIF_LOG_COL].insert_one({
+                    "channel": "whatsapp", "event_type": event_type,
+                    "to": phone, "message": msg_body[:100],
+                    "status": "sent" if result.get("success") else "failed",
+                    "error": result.get("error"),
+                    "message_id": result.get("message_id"),
+                    "sent_at": datetime.now(timezone.utc).isoformat(),
+                })
+            results["whatsapp"] = {
+                "success": any(r.get("success") for r in wa_results),
+                "sent": sum(1 for r in wa_results if r.get("success")),
+                "total": len(wa_results),
+            }
+        except Exception as e:
+            results["whatsapp"] = {"success": False, "error": str(e)}
+
+    # Push Notifications (Expo)
+    if event_cfg.get("push") and recipients.get("push_employee_ids"):
+        try:
+            from routes.push_service import send_push_to_employees
+            push_template = DEFAULT_TEMPLATES.get(event_type, {}).get("push", {})
+            title = push_template.get("title", f"Nishka One - {event_type}")
+            body = push_template.get("body", "")
+            if data:
+                for k, v in data.items():
+                    title = title.replace(f"{{{{{k}}}}}", str(v))
+                    body = body.replace(f"{{{{{k}}}}}", str(v))
+
+            result = await send_push_to_employees(
+                recipients["push_employee_ids"], title, body, data
+            )
+            results["push"] = result
+            await db[NOTIF_LOG_COL].insert_one({
+                "channel": "push", "event_type": event_type,
+                "to": recipients["push_employee_ids"],
+                "title": title, "body": body[:100],
+                "status": "sent" if result.get("success") else "failed",
+                "sent": result.get("sent", 0),
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+            })
+        except Exception as e:
+            results["push"] = {"success": False, "error": str(e)}
 
     return results

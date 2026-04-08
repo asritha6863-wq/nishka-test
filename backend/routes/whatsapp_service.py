@@ -1,0 +1,137 @@
+"""
+WhatsApp Service - Meta Cloud API Integration for Nishka One.
+Sends template and text messages via WhatsApp Business API.
+"""
+import httpx
+import logging
+from typing import Optional, Dict, Any, List
+from database import db
+
+logger = logging.getLogger(__name__)
+
+GRAPH_API_VERSION = "v21.0"
+GRAPH_API_BASE = f"https://graph.facebook.com/{GRAPH_API_VERSION}"
+
+async def get_whatsapp_config() -> Optional[Dict[str, Any]]:
+    """Get WhatsApp channel credentials from DB."""
+    config = await db["notification_channels"].find_one({"channel": "whatsapp"}, {"_id": 0})
+    if not config:
+        return None
+    if not config.get("access_token") or config["access_token"] == "********":
+        return None
+    return config
+
+async def send_whatsapp_text(
+    recipient_phone: str,
+    message_text: str,
+    config: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Send a text message via WhatsApp Cloud API.
+    recipient_phone: International format without + (e.g., '971547047726')
+    """
+    if not config:
+        config = await get_whatsapp_config()
+    if not config:
+        return {"success": False, "error": "WhatsApp not configured"}
+
+    phone_number_id = config.get("bot_id") or config.get("phone_number_id", "")
+    access_token = config.get("access_token", "")
+
+    if not phone_number_id or not access_token:
+        return {"success": False, "error": "WhatsApp phone_number_id or access_token missing"}
+
+    url = f"{GRAPH_API_BASE}/{phone_number_id}/messages"
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": recipient_phone.replace("+", "").replace(" ", "").replace("-", ""),
+        "type": "text",
+        "text": {"body": message_text},
+    }
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, headers=headers, json=payload, timeout=15.0)
+
+        if response.status_code == 200:
+            result = response.json()
+            msg_id = result.get("messages", [{}])[0].get("id", "")
+            logger.info(f"WhatsApp text sent to {recipient_phone}, msg_id={msg_id}")
+            return {"success": True, "message_id": msg_id}
+        else:
+            error_data = response.json()
+            error_msg = error_data.get("error", {}).get("message", response.text)
+            error_code = error_data.get("error", {}).get("code", response.status_code)
+            logger.error(f"WhatsApp API error {error_code}: {error_msg}")
+            return {"success": False, "error": f"API error {error_code}: {error_msg}"}
+
+    except httpx.TimeoutException:
+        logger.error("WhatsApp API request timed out")
+        return {"success": False, "error": "Request timed out"}
+    except Exception as e:
+        logger.error(f"WhatsApp send error: {e}")
+        return {"success": False, "error": str(e)}
+
+async def send_whatsapp_template(
+    recipient_phone: str,
+    template_name: str,
+    template_language: str = "en",
+    template_parameters: Optional[List[str]] = None,
+    config: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Send a pre-approved template message via WhatsApp Cloud API.
+    """
+    if not config:
+        config = await get_whatsapp_config()
+    if not config:
+        return {"success": False, "error": "WhatsApp not configured"}
+
+    phone_number_id = config.get("bot_id") or config.get("phone_number_id", "")
+    access_token = config.get("access_token", "")
+
+    url = f"{GRAPH_API_BASE}/{phone_number_id}/messages"
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+    }
+
+    template_obj: Dict[str, Any] = {
+        "name": template_name,
+        "language": {"code": template_language},
+    }
+    if template_parameters:
+        template_obj["components"] = [{
+            "type": "body",
+            "parameters": [{"type": "text", "text": p} for p in template_parameters],
+        }]
+
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": recipient_phone.replace("+", "").replace(" ", "").replace("-", ""),
+        "type": "template",
+        "template": template_obj,
+    }
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, headers=headers, json=payload, timeout=15.0)
+
+        if response.status_code == 200:
+            result = response.json()
+            msg_id = result.get("messages", [{}])[0].get("id", "")
+            logger.info(f"WhatsApp template '{template_name}' sent to {recipient_phone}")
+            return {"success": True, "message_id": msg_id}
+        else:
+            error_data = response.json()
+            error_msg = error_data.get("error", {}).get("message", response.text)
+            logger.error(f"WhatsApp template error: {error_msg}")
+            return {"success": False, "error": error_msg}
+
+    except Exception as e:
+        logger.error(f"WhatsApp template send error: {e}")
+        return {"success": False, "error": str(e)}

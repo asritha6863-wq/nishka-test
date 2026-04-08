@@ -306,3 +306,63 @@ async def get_notification_report():
 
 
 # ============ Assessment Routing Helpers ============
+
+
+# ============ Push Token Registration ============
+
+class PushTokenRequest(BaseModel):
+    employee_id: str
+    push_token: str
+    device_info: Optional[Dict[str, Any]] = None
+
+@router.post("/push-tokens/register")
+async def register_push_token_endpoint(body: PushTokenRequest):
+    """Register a device push token for an employee."""
+    from routes.push_service import register_push_token
+    result = await register_push_token(body.employee_id, body.push_token, body.device_info)
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed"))
+    return {"message": "Push token registered", "success": True}
+
+@router.delete("/push-tokens/{push_token}")
+async def deactivate_push_token_endpoint(push_token: str):
+    """Deactivate a push token (e.g., on logout)."""
+    from routes.push_service import deactivate_push_token
+    await deactivate_push_token(push_token)
+    return {"message": "Push token deactivated", "success": True}
+
+@router.get("/push-tokens/{employee_id}")
+async def get_push_tokens_endpoint(employee_id: str):
+    """Get all active push tokens for an employee."""
+    from routes.push_service import get_employee_tokens
+    tokens = await get_employee_tokens(employee_id)
+    return {"employee_id": employee_id, "tokens": tokens, "count": len(tokens)}
+
+
+# ============ WhatsApp Test Endpoint ============
+
+class WhatsAppTestRequest(BaseModel):
+    recipient_phone: str
+    message: str
+
+@router.post("/whatsapp/test-send")
+async def whatsapp_test_send(body: WhatsAppTestRequest):
+    """Test WhatsApp message sending (admin only)."""
+    from routes.whatsapp_service import send_whatsapp_text
+    result = await send_whatsapp_text(body.recipient_phone, body.message)
+    return result
+
+
+# ============ Notification Dispatch (manual trigger) ============
+
+class NotificationDispatchRequest(BaseModel):
+    event_type: str
+    recipients: Dict[str, Any]
+    data: Optional[Dict[str, Any]] = None
+
+@router.post("/notification-center/dispatch")
+async def dispatch_notification(body: NotificationDispatchRequest):
+    """Manually dispatch a notification through the notification center."""
+    from routes.notification_center import send_notification
+    result = await send_notification(body.event_type, body.recipients, body.data)
+    return result

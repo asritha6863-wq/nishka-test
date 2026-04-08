@@ -132,41 +132,45 @@ function renderChannelForm(channel, config) {
   if (channel === 'whatsapp') {
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-        <h3 style="margin:0;color:#C04365;font-size:16px">WhatsApp</h3>
+        <h3 style="margin:0;color:#C04365;font-size:16px">WhatsApp (Meta Cloud API)</h3>
         <button class="btn btn-info btn-sm" data-testid="test-whatsapp-btn" onclick="testNotifChannel('whatsapp')">Send Test Message</button>
+      </div>
+      <div style="background:#E8F5E9;border:1px solid #C8E6C9;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#2E7D32">
+        <strong>Setup:</strong> Go to <a href="https://developers.facebook.com" target="_blank" style="color:#1565C0">developers.facebook.com</a> → Your App → WhatsApp → API Setup to find these values.
       </div>
       <div class="form-row">
         <div class="form-group">
           <label>Provider</label>
           <select id="notif-wa-provider" data-testid="notif-wa-provider" style="width:100%;padding:10px;border:1px solid #F0D4DB;border-radius:6px;font-size:14px">
             <option value="" ${!config.provider ? 'selected' : ''}>-- Select Provider --</option>
-            <option value="whatsapp_business" ${config.provider === 'whatsapp_business' ? 'selected' : ''}>WhatsApp Business API</option>
+            <option value="meta_cloud_api" ${(config.provider === 'meta_cloud_api' || config.provider === 'whatsapp_business') ? 'selected' : ''}>Meta Cloud API (Direct)</option>
             <option value="twilio" ${config.provider === 'twilio' ? 'selected' : ''}>Twilio</option>
-            <option value="msgifly" ${config.provider === 'msgifly' ? 'selected' : ''}>MsgiFly</option>
-            <option value="adlinks" ${config.provider === 'adlinks' ? 'selected' : ''}>AdLinks</option>
           </select>
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label>Account ID</label>
-          <input type="text" id="notif-wa-account" data-testid="notif-wa-account" value="${config.account_id || ''}" placeholder="Enter Account ID">
+          <label>WhatsApp Business Account ID</label>
+          <input type="text" id="notif-wa-account" data-testid="notif-wa-account" value="${config.account_id || ''}" placeholder="e.g., 123456789012345">
+          <small style="color:#888;font-size:11px">Meta Business Settings → WhatsApp Accounts</small>
         </div>
         <div class="form-group">
-          <label>Bot ID</label>
-          <input type="text" id="notif-wa-bot" data-testid="notif-wa-bot" value="${config.bot_id || ''}" placeholder="Enter Bot ID">
+          <label>Phone Number ID</label>
+          <input type="text" id="notif-wa-bot" data-testid="notif-wa-bot" value="${config.bot_id || ''}" placeholder="e.g., 987654321098765">
+          <small style="color:#888;font-size:11px">WhatsApp → API Setup → Phone Number ID</small>
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label>Access Token</label>
-          <input type="password" id="notif-wa-token" data-testid="notif-wa-token" value="${config.access_token || ''}" placeholder="Enter Access Token">
+          <label>Permanent Access Token</label>
+          <input type="password" id="notif-wa-token" data-testid="notif-wa-token" value="${config.access_token || ''}" placeholder="System User Access Token">
+          <small style="color:#888;font-size:11px">Business Settings → System Users → Generate Token</small>
         </div>
       </div>
       <div style="margin-bottom:16px">
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px">
           <input type="checkbox" id="notif-wa-sandbox" data-testid="notif-wa-sandbox" ${config.sandbox ? 'checked' : ''}>
-          Sandbox Mode
+          Sandbox Mode (Test with Meta test number)
         </label>
       </div>
       <div style="display:flex;gap:8px">
@@ -338,21 +342,23 @@ async function loadNotifEnableDisableTab() {
           <thead>
             <tr>
               <th style="min-width:250px">Event Type</th>
-              <th style="text-align:center;width:100px">SMS</th>
-              <th style="text-align:center;width:100px">WhatsApp</th>
-              <th style="text-align:center;width:100px">Email</th>
+              <th style="text-align:center;width:80px">Push</th>
+              <th style="text-align:center;width:80px">Email</th>
+              <th style="text-align:center;width:80px">WhatsApp</th>
+              <th style="text-align:center;width:80px">SMS</th>
             </tr>
           </thead>
           <tbody>`;
 
     Object.keys(categories).forEach(cat => {
-      html += `<tr style="background:#F8E8EC"><td colspan="4" style="padding:10px 12px;font-weight:700;color:#C04365;font-size:13px;letter-spacing:0.5px">${cat}</td></tr>`;
+      html += `<tr style="background:#F8E8EC"><td colspan="5" style="padding:10px 12px;font-weight:700;color:#C04365;font-size:13px;letter-spacing:0.5px">${cat}</td></tr>`;
       categories[cat].forEach(ev => {
         html += `<tr data-testid="event-row-${ev.event_type}">
           <td style="padding:10px 12px;padding-left:24px">${ev.label}</td>
-          <td style="text-align:center"><input type="checkbox" data-testid="ev-sms-${ev.event_type}" data-event="${ev.event_type}" data-channel="sms" ${ev.sms ? 'checked' : ''}></td>
-          <td style="text-align:center"><input type="checkbox" data-testid="ev-wa-${ev.event_type}" data-event="${ev.event_type}" data-channel="whatsapp" ${ev.whatsapp ? 'checked' : ''}></td>
+          <td style="text-align:center"><input type="checkbox" data-testid="ev-push-${ev.event_type}" data-event="${ev.event_type}" data-channel="push" ${ev.push ? 'checked' : ''}></td>
           <td style="text-align:center"><input type="checkbox" data-testid="ev-email-${ev.event_type}" data-event="${ev.event_type}" data-channel="email" ${ev.email ? 'checked' : ''}></td>
+          <td style="text-align:center"><input type="checkbox" data-testid="ev-wa-${ev.event_type}" data-event="${ev.event_type}" data-channel="whatsapp" ${ev.whatsapp ? 'checked' : ''}></td>
+          <td style="text-align:center"><input type="checkbox" data-testid="ev-sms-${ev.event_type}" data-event="${ev.event_type}" data-channel="sms" ${ev.sms ? 'checked' : ''}></td>
         </tr>`;
       });
     });
@@ -381,9 +387,10 @@ async function saveNotifGrid() {
       seen.add(evt);
       configs.push({
         event_type: evt,
-        sms: !!document.querySelector(`input[data-event="${evt}"][data-channel="sms"]`)?.checked,
-        whatsapp: !!document.querySelector(`input[data-event="${evt}"][data-channel="whatsapp"]`)?.checked,
+        push: !!document.querySelector(`input[data-event="${evt}"][data-channel="push"]`)?.checked,
         email: !!document.querySelector(`input[data-event="${evt}"][data-channel="email"]`)?.checked,
+        whatsapp: !!document.querySelector(`input[data-event="${evt}"][data-channel="whatsapp"]`)?.checked,
+        sms: !!document.querySelector(`input[data-event="${evt}"][data-channel="sms"]`)?.checked,
       });
     }
   });
