@@ -538,7 +538,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
     const totalItems = productDrill.products.reduce((s: number, p: any) => s + p.count, 0);
     return (
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setProductDrill(null)}>
-        <View style={{flex:1,backgroundColor:'#F8F3F3'}} data-testid="product-drill-fullscreen">
+        <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="product-drill-fullscreen">
           {/* Header */}
           <View style={{backgroundColor:'#1A1A2E',paddingTop:48,paddingBottom:16,paddingHorizontal:16}}>
             <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
@@ -576,11 +576,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
               {productDrill.products.map((p: any, i: number) => {
                 const wtPct = totalWt > 0 ? ((p.gross_wt / totalWt) * 100).toFixed(1) : '0';
                 const amtPct = totalAmt > 0 ? ((p.net_amount / totalAmt) * 100).toFixed(1) : '0';
+                const itemPct = totalItems > 0 ? ((p.count / totalItems) * 100).toFixed(1) : '0';
                 return (
                   <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8}} data-testid={`product-row-${i}`}>
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                       <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{p.product}</Text>
-                      <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{p.count} items</Text>
+                      <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{p.count} items ({itemPct}%)</Text>
                     </View>
                     <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8}}>
                       <View>
