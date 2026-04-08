@@ -527,84 +527,117 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
     setLoadingProducts(false);
   };
 
-  // Reset product drill when modal type changes
   React.useEffect(() => { setProductDrill(null); }, [activeType]);
 
   if (!activeType || !config) return null;
 
+  // Full-screen product drill view
+  if (productDrill) {
+    const totalWt = productDrill.products.reduce((s: number, p: any) => s + p.gross_wt, 0);
+    const totalAmt = productDrill.products.reduce((s: number, p: any) => s + p.net_amount, 0);
+    const totalItems = productDrill.products.reduce((s: number, p: any) => s + p.count, 0);
+    return (
+      <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setProductDrill(null)}>
+        <View style={{flex:1,backgroundColor:'#F8F3F3'}} data-testid="product-drill-fullscreen">
+          {/* Header */}
+          <View style={{backgroundColor:'#1A1A2E',paddingTop:48,paddingBottom:16,paddingHorizontal:16}}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <TouchableOpacity onPress={() => setProductDrill(null)} style={{flexDirection:'row',alignItems:'center'}} data-testid="drill-back">
+                <Text style={{color:'#D4A017',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
+                <Text style={{color:'#fff',fontSize:18,fontWeight:'700'}}>{productDrill.purity} Products</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
+                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600'}}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Summary Cards */}
+          <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
+              <Text style={{fontSize:16,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
+            </View>
+            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
+              <Text style={{fontSize:16,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+            </View>
+            <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
+              <Text style={{fontSize:16,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
+            </View>
+          </View>
+
+          {/* Product List */}
+          {loadingProducts ? (
+            <ActivityIndicator size="large" color={Colors.primary} style={{marginTop:40}}/>
+          ) : (
+            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
+              {productDrill.products.map((p: any, i: number) => {
+                const wtPct = totalWt > 0 ? ((p.gross_wt / totalWt) * 100).toFixed(1) : '0';
+                const amtPct = totalAmt > 0 ? ((p.net_amount / totalAmt) * 100).toFixed(1) : '0';
+                return (
+                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8}} data-testid={`product-row-${i}`}>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
+                      <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{p.product}</Text>
+                      <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{p.count} items</Text>
+                    </View>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8}}>
+                      <View>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#D4A017'}}>{p.gross_wt.toFixed(3)} gm</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{wtPct}% of weight</Text>
+                      </View>
+                      <View style={{alignItems:'flex-end'}}>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(p.net_amount)}</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+              {productDrill.products.length === 0 && <Text style={s.tapHint}>No products found</Text>}
+              <View style={{height:30}}/>
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+    );
+  }
+
+  // Standard bottom-sheet breakdown (Level 1)
   return (
     <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
       <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={onClose}>
         <View style={s.modalContent} onStartShouldSetResponder={() => true}>
           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
-            <View style={{flexDirection:'row',alignItems:'center',flex:1}}>
-              {productDrill && (
-                <TouchableOpacity onPress={() => setProductDrill(null)} style={{marginRight:10}} data-testid="drill-back">
-                  <Text style={{color:'#1565C0',fontSize:16,fontWeight:'700'}}>{'<'}</Text>
-                </TouchableOpacity>
-              )}
-              <Text style={s.modalTitle}>{productDrill ? `${productDrill.purity} Products` : config.title}</Text>
-            </View>
+            <Text style={s.modalTitle}>{config.title}</Text>
             <TouchableOpacity onPress={onClose} data-testid="breakdown-close"><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Close</Text></TouchableOpacity>
           </View>
-
-          {!productDrill ? (
-            <>
-              <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
-                <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
-                <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
-              </View>
-              <ScrollView style={{maxHeight:400}}>
-                {config.items.map((item: any) => (
-                  <TouchableOpacity
-                    key={item.name}
-                    activeOpacity={item.drillPurity ? 0.6 : 1}
-                    onPress={() => item.drillPurity ? handlePurityTap(item.drillPurity) : null}
-                    style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6', paddingLeft: item.indent ? 16 : 0, backgroundColor: item.indent ? '#FAFBFC' : 'transparent'}}
-                    data-testid={`drill-item-${item.name}`}
-                  >
-                    <View style={{flexDirection:'row',alignItems:'center'}}>
-                      <Text style={{fontSize: item.indent ? 12 : 13, fontWeight: item.indent ? '500' : '600', color: item.indent ? '#6B7280' : '#374151'}}>{item.name}</Text>
-                      {item.drillPurity && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
-                    </View>
-                    <View style={{alignItems:'flex-end'}}>
-                      <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>
-                      <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-                {config.items.length === 0 && <Text style={s.tapHint}>No data available</Text>}
-              </ScrollView>
-            </>
-          ) : (
-            <>
-              {loadingProducts ? (
-                <ActivityIndicator size="small" color={Colors.primary} style={{marginTop:20}}/>
-              ) : (
-                <ScrollView style={{maxHeight:450}}>
-                  <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
-                    <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{productDrill.purity} Total Weight</Text>
-                    <Text style={{fontSize:20,fontWeight:'800',color:'#D4A017',marginTop:4}}>
-                      {productDrill.products.reduce((s: number, p: any) => s + p.gross_wt, 0).toFixed(3)} gm
-                    </Text>
-                  </View>
-                  {productDrill.products.map((p: any, i: number) => (
-                    <View key={i} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:8,borderBottomWidth:1,borderBottomColor:'#F3F4F6'}}>
-                      <View style={{flex:1,marginRight:8}}>
-                        <Text style={{fontSize:12,fontWeight:'600',color:'#374151'}} numberOfLines={1}>{p.product}</Text>
-                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:2}}>{p.count} items</Text>
-                      </View>
-                      <View style={{alignItems:'flex-end'}}>
-                        <Text style={{fontSize:12,fontWeight:'700',color:'#D4A017'}}>{p.gross_wt.toFixed(3)} gm</Text>
-                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>AED {formatNum(p.net_amount)}</Text>
-                      </View>
-                    </View>
-                  ))}
-                  {productDrill.products.length === 0 && <Text style={s.tapHint}>No products found</Text>}
-                </ScrollView>
-              )}
-            </>
-          )}
+          <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
+            <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
+            <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
+          </View>
+          <ScrollView style={{maxHeight:400}}>
+            {config.items.map((item: any) => (
+              <TouchableOpacity
+                key={item.name}
+                activeOpacity={item.drillPurity ? 0.6 : 1}
+                onPress={() => item.drillPurity ? handlePurityTap(item.drillPurity) : null}
+                style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6', paddingLeft: item.indent ? 16 : 0, backgroundColor: item.indent ? '#FAFBFC' : 'transparent'}}
+                data-testid={`drill-item-${item.name}`}
+              >
+                <View style={{flexDirection:'row',alignItems:'center'}}>
+                  <Text style={{fontSize: item.indent ? 12 : 13, fontWeight: item.indent ? '500' : '600', color: item.indent ? '#6B7280' : '#374151'}}>{item.name}</Text>
+                  {item.drillPurity && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
+                </View>
+                <View style={{alignItems:'flex-end'}}>
+                  <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>
+                  <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+            {config.items.length === 0 && <Text style={s.tapHint}>No data available</Text>}
+          </ScrollView>
         </View>
       </TouchableOpacity>
     </Modal>
