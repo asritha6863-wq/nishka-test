@@ -130,7 +130,211 @@ const CrmPhoneInput = ({ value, onChange, label }: { value: string; onChange: (v
   );
 };
 
-const fmtDateDMY = (d: string) => { if (!d) return '-'; const p = d.split('T')[0].split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d; };
+const fmtDateDMY = (d: string) => { 
+  if (!d) return '-'; 
+  // Already in DD/MM/YYYY format
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(d)) return d;
+  // ISO format YYYY-MM-DD
+  const p = d.split('T')[0].split('-'); 
+  return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d; 
+};
+
+// CRM Date Picker Component (DD/MM/YYYY format)
+const CrmDatePicker = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => {
+  const [showPicker, setShowPicker] = React.useState(false);
+  const [selectedYear, setSelectedYear] = React.useState(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = React.useState(new Date().getMonth());
+
+  React.useEffect(() => {
+    if (value) {
+      // Try DD/MM/YYYY
+      let match = value.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (match) { setSelectedYear(parseInt(match[3])); setSelectedMonth(parseInt(match[2]) - 1); return; }
+      // Try YYYY-MM-DD
+      match = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (match) { setSelectedYear(parseInt(match[1])); setSelectedMonth(parseInt(match[2]) - 1); }
+    }
+  }, [value]);
+
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const getDaysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
+  const getFirstDayOfMonth = (y: number, m: number) => new Date(y, m, 1).getDay();
+
+  const handleDaySelect = (day: number) => {
+    const dd = String(day).padStart(2, '0');
+    const mm = String(selectedMonth + 1).padStart(2, '0');
+    onChange(`${dd}/${mm}/${selectedYear}`);
+    setShowPicker(false);
+  };
+
+  const days = getDaysInMonth(selectedYear, selectedMonth);
+  const firstDay = getFirstDayOfMonth(selectedYear, selectedMonth);
+  const daySlots: (number | null)[] = [];
+  for (let i = 0; i < firstDay; i++) daySlots.push(null);
+  for (let d = 1; d <= days; d++) daySlots.push(d);
+
+  // Parse current value to highlight selected day
+  let currentDay = 0;
+  if (value) {
+    let m = value.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (m && parseInt(m[3]) === selectedYear && parseInt(m[2]) - 1 === selectedMonth) currentDay = parseInt(m[1]);
+    if (!m) {
+      m = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (m && parseInt(m[1]) === selectedYear && parseInt(m[2]) - 1 === selectedMonth) currentDay = parseInt(m[3]);
+    }
+  }
+
+  // Display value in DD/MM/YYYY
+  let displayValue = value || '';
+  const isoMatch = value?.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) displayValue = `${isoMatch[3].padStart(2,'0')}/${isoMatch[2].padStart(2,'0')}/${isoMatch[1]}`;
+
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={styles.formLabel}>{label}</Text>
+      <TouchableOpacity
+        onPress={() => setShowPicker(!showPicker)}
+        style={[styles.formInput, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 0 }]}
+        data-testid={`crm-date-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
+      >
+        <Text style={{ fontSize: 14, color: displayValue ? '#111' : '#9ca3af' }}>{displayValue || 'DD/MM/YYYY'}</Text>
+        <Ionicons name="calendar-outline" size={18} color="#666" />
+      </TouchableOpacity>
+      {showPicker && (
+        <View style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, backgroundColor: '#fff', marginTop: 4, padding: 12, zIndex: 999 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <TouchableOpacity onPress={() => { if (selectedMonth === 0) { setSelectedMonth(11); setSelectedYear(selectedYear - 1); } else setSelectedMonth(selectedMonth - 1); }}>
+              <Ionicons name="chevron-back" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity onPress={() => setSelectedMonth((selectedMonth + 1) % 12)}>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary }}>{months[selectedMonth]}</Text>
+              </TouchableOpacity>
+              <TextInput
+                style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, textAlign: 'center', width: 60, borderBottomWidth: 1, borderBottomColor: '#e2e8f0', padding: 2 }}
+                value={String(selectedYear)}
+                onChangeText={t => { const y = parseInt(t); if (!isNaN(y)) setSelectedYear(y); }}
+                keyboardType="number-pad"
+                maxLength={4}
+              />
+            </View>
+            <TouchableOpacity onPress={() => { if (selectedMonth === 11) { setSelectedMonth(0); setSelectedYear(selectedYear + 1); } else setSelectedMonth(selectedMonth + 1); }}>
+              <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+          </View>
+          <View style={{ flexDirection: 'row' }}>
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(d => (
+              <Text key={d} style={{ flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '700', color: '#9ca3af', marginBottom: 4 }}>{d}</Text>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            {daySlots.map((d, i) => (
+              <TouchableOpacity
+                key={i}
+                onPress={() => d && handleDaySelect(d)}
+                disabled={!d}
+                style={{ width: `${100 / 7}%`, aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 20, backgroundColor: d === currentDay ? Colors.primary : 'transparent' }}
+              >
+                {d ? <Text style={{ fontSize: 13, fontWeight: d === currentDay ? '700' : '400', color: d === currentDay ? '#fff' : '#111' }}>{d}</Text> : null}
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 8 }}>
+            <TouchableOpacity onPress={() => { const t = new Date(); handleDaySelect(t.getDate()); setSelectedMonth(t.getMonth()); setSelectedYear(t.getFullYear()); }} style={{ paddingHorizontal: 16, paddingVertical: 6, borderRadius: 6, backgroundColor: Colors.primary + '15' }}>
+              <Text style={{ fontSize: 12, color: Colors.primary, fontWeight: '600' }}>Today</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => { onChange(''); setShowPicker(false); }} style={{ paddingHorizontal: 16, paddingVertical: 6, borderRadius: 6, backgroundColor: '#f1f5f9' }}>
+              <Text style={{ fontSize: 12, color: '#666' }}>Clear</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+};
+
+// CRM Time Picker Component
+const CrmTimePicker = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => {
+  const [showPicker, setShowPicker] = React.useState(false);
+  const [hour, setHour] = React.useState('09');
+  const [minute, setMinute] = React.useState('00');
+  const [period, setPeriod] = React.useState<'AM' | 'PM'>('AM');
+
+  React.useEffect(() => {
+    if (value) {
+      const match = value.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+      if (match) {
+        setHour(match[1].padStart(2, '0'));
+        setMinute(match[2]);
+        setPeriod(match[3].toUpperCase() as 'AM' | 'PM');
+      }
+    }
+  }, [value]);
+
+  const handleSet = () => {
+    onChange(`${hour}:${minute} ${period}`);
+    setShowPicker(false);
+  };
+
+  const hours = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
+  const minutes = ['00', '15', '30', '45'];
+
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={styles.formLabel}>{label}</Text>
+      <TouchableOpacity
+        onPress={() => setShowPicker(!showPicker)}
+        style={[styles.formInput, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 0 }]}
+        data-testid={`crm-time-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
+      >
+        <Text style={{ fontSize: 14, color: value ? '#111' : '#9ca3af' }}>{value || 'Select time'}</Text>
+        <Ionicons name="time-outline" size={18} color="#666" />
+      </TouchableOpacity>
+      {showPicker && (
+        <View style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, backgroundColor: '#fff', marginTop: 4, padding: 16, zIndex: 999 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            {/* Hour selector */}
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 11, color: '#888', marginBottom: 6, fontWeight: '600' }}>Hour</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', width: 120, gap: 4, justifyContent: 'center' }}>
+                {hours.map(h => (
+                  <TouchableOpacity key={h} onPress={() => setHour(h)} style={{ width: 34, height: 30, borderRadius: 6, backgroundColor: hour === h ? Colors.primary : '#f1f5f9', justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 13, fontWeight: hour === h ? '700' : '400', color: hour === h ? '#fff' : '#111' }}>{h}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+            {/* Minute selector */}
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 11, color: '#888', marginBottom: 6, fontWeight: '600' }}>Min</Text>
+              <View style={{ gap: 4 }}>
+                {minutes.map(m => (
+                  <TouchableOpacity key={m} onPress={() => setMinute(m)} style={{ width: 48, height: 30, borderRadius: 6, backgroundColor: minute === m ? Colors.primary : '#f1f5f9', justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 13, fontWeight: minute === m ? '700' : '400', color: minute === m ? '#fff' : '#111' }}>{m}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+            {/* AM/PM selector */}
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 11, color: '#888', marginBottom: 6, fontWeight: '600' }}>Period</Text>
+              <View style={{ gap: 4 }}>
+                {(['AM', 'PM'] as const).map(p => (
+                  <TouchableOpacity key={p} onPress={() => setPeriod(p)} style={{ width: 48, height: 30, borderRadius: 6, backgroundColor: period === p ? Colors.primary : '#f1f5f9', justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 13, fontWeight: period === p ? '700' : '400', color: period === p ? '#fff' : '#111' }}>{p}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          </View>
+          <TouchableOpacity onPress={handleSet} style={{ backgroundColor: Colors.primary, borderRadius: 8, padding: 10, alignItems: 'center' }}>
+            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Set Time</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+};
 
 export default function CRMPage() {
   const router = useRouter();
@@ -150,7 +354,7 @@ export default function CRMPage() {
   const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '' });
   const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
   const [stageFilter, setStageFilter] = useState('all');
-  const [followUpForm, setFollowUpForm] = useState({ lead_id: '', date: '', note: '' });
+  const [followUpForm, setFollowUpForm] = useState({ lead_id: '', date: '', time: '', note: '' });
   const [showFollowUpModal, setShowFollowUpModal] = useState(false);
 
   const load = useCallback(async () => {
@@ -218,12 +422,14 @@ export default function CRMPage() {
   const setFollowUp = async () => {
     if (!followUpForm.lead_id || !followUpForm.date) return;
     try {
-      await api.put(`/crm/leads/${followUpForm.lead_id}/follow-up`, {
+      const followUpData: any = {
         next_follow_up: followUpForm.date, note: followUpForm.note,
         done_by: user?.employee_id, done_by_name: user?.name,
-      });
+      };
+      if (followUpForm.time) followUpData.reminder_time = followUpForm.time;
+      await api.put(`/crm/leads/${followUpForm.lead_id}/follow-up`, followUpData);
       setShowFollowUpModal(false);
-      setFollowUpForm({ lead_id: '', date: '', note: '' });
+      setFollowUpForm({ lead_id: '', date: '', time: '', note: '' });
       load();
     } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
   };
@@ -354,7 +560,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'follow-ups' && <FollowUpsView data={followUps} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
+        {tab === 'follow-ups' && <FollowUpsView data={followUps} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
 
         <View style={{ height: 80 }} />
       </ScrollView>
@@ -396,8 +602,7 @@ export default function CRMPage() {
               <TextInput style={styles.formInput} value={leadForm.product_interest} onChangeText={v => setLeadForm({ ...leadForm, product_interest: v })} placeholder="e.g. 22K Gold, Diamond" />
               <Text style={styles.formLabel}>Estimated Value (AED)</Text>
               <TextInput style={styles.formInput} value={leadForm.estimated_value} onChangeText={v => setLeadForm({ ...leadForm, estimated_value: v })} keyboardType="numeric" />
-              <Text style={styles.formLabel}>Next Follow-up Date (DD/MM/YYYY)</Text>
-              <TextInput style={styles.formInput} value={leadForm.next_follow_up} onChangeText={v => setLeadForm({ ...leadForm, next_follow_up: v })} placeholder="2026-04-10" data-testid="lead-follow-up" />
+              <CrmDatePicker label="Next Follow-up Date" value={leadForm.next_follow_up} onChange={v => setLeadForm({ ...leadForm, next_follow_up: v })} />
               <Text style={styles.formLabel}>Notes</Text>
               <TextInput style={[styles.formInput, { height: 60 }]} value={leadForm.notes} onChangeText={v => setLeadForm({ ...leadForm, notes: v })} multiline />
             </ScrollView>
@@ -441,15 +646,17 @@ export default function CRMPage() {
       {/* Set Follow-up Modal */}
       <Modal visible={showFollowUpModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { maxHeight: 300 }]}>
+          <View style={[styles.modalContent, { maxHeight: 520 }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Set Follow-up</Text>
               <TouchableOpacity onPress={() => setShowFollowUpModal(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
-            <Text style={styles.formLabel}>Date (DD/MM/YYYY) *</Text>
-            <TextInput style={styles.formInput} value={followUpForm.date} onChangeText={v => setFollowUpForm({ ...followUpForm, date: v })} placeholder="2026-04-10" data-testid="followup-date" />
-            <Text style={styles.formLabel}>Note</Text>
-            <TextInput style={[styles.formInput, { height: 50 }]} value={followUpForm.note} onChangeText={v => setFollowUpForm({ ...followUpForm, note: v })} placeholder="Reminder note..." multiline />
+            <ScrollView style={{ maxHeight: 400 }} nestedScrollEnabled>
+              <CrmDatePicker label="Date *" value={followUpForm.date} onChange={v => setFollowUpForm({ ...followUpForm, date: v })} />
+              <CrmTimePicker label="Reminder Time" value={followUpForm.time} onChange={v => setFollowUpForm({ ...followUpForm, time: v })} />
+              <Text style={styles.formLabel}>Note</Text>
+              <TextInput style={[styles.formInput, { height: 50 }]} value={followUpForm.note} onChangeText={v => setFollowUpForm({ ...followUpForm, note: v })} placeholder="Reminder note..." multiline />
+            </ScrollView>
             <TouchableOpacity style={styles.submitBtn} onPress={setFollowUp} data-testid="submit-followup">
               <Text style={styles.submitBtnText}>Set Reminder</Text>
             </TouchableOpacity>
