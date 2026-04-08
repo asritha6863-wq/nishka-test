@@ -120,6 +120,8 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Background Color Fix**: Changed dark navy (#1A1A2E) headers on drill-down screens to white (#FFFFFF) with dark text and light border.
 - **Diamond Carat Added**: Product drill-down (Level 2) now shows diamond carat per product (purple, `ct`) and total Diamond Carat summary card. Backend `/v2/purity-products` endpoint now includes `diamond_carat` field in aggregation.
 - **Data Consistency Verified**: Mobile dashboard and admin portal produce identical numbers (turnover 45.39M, gold_wt 74,226.821 gm, studded 3.74M, bills 7702) when no article filter is active. User's mismatch was caused by "1 Article" filter being active on mobile.
+- **Employee Name Protection (043 fix)**: Restored employee 043's official `name` to "SAMEER KARAYIL MOHAMED RAFEEK" from first/middle/last parts. Protected all 3 user update endpoints (`update_user`, `update_employee_full`, `direct_profile_update`) to never allow direct `name` field override — official name is always auto-computed from first_name/middle_name/last_name. The `display_name` field remains cosmetic-only (affects only the user's own logged-in window display).
+- **Data Sync Verified**: Admin portal and mobile frontend both query the same MongoDB `branches` and `users` collections. Branch manager/director references resolve via `employee_id` → `name` lookup. Data is synchronized.
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications

@@ -975,7 +975,10 @@ async def update_employee_full(employee_id: str, update_data: dict):
         if middle:
             name_parts.append(middle)
         name_parts.append(last)
-        update_data["name"] = " ".join(name_parts)
+        update_data["name"] = " ".join(p for p in name_parts if p)
+    else:
+        # Never allow direct name override without changing name parts
+        update_data.pop("name", None)
     
     # Recalculate gross salary if any salary component changes
     salary_fields = ["basic_salary", "housing_allowance", "transport_allowance", 
@@ -1195,6 +1198,21 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     if not existing:
         raise HTTPException(status_code=404, detail="User not found")
 
+    # Protect official name: always compute from name parts, never allow direct override
+    if "name" in update_dict:
+        # If name is sent directly, treat it as display_name intent - ignore for official name
+        update_dict.pop("name", None)
+    # Auto-compute official name if any name part changes
+    if any(k in update_dict for k in ("first_name", "middle_name", "last_name")):
+        first = update_dict.get("first_name", existing.get("first_name", ""))
+        middle = update_dict.get("middle_name", existing.get("middle_name", ""))
+        last = update_dict.get("last_name", existing.get("last_name", ""))
+        parts = [first]
+        if middle:
+            parts.append(middle)
+        parts.append(last)
+        update_dict["name"] = " ".join(p for p in parts if p)
+
     # Validate hierarchy rules when hierarchy-related fields change
     merged = {**existing, **update_dict}
     # remove Mongo _id and password before validation
@@ -1287,12 +1305,23 @@ async def direct_profile_update(employee_id: str, changes: dict):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "phone", "address",
+    allowed_fields = ["first_name", "middle_name", "last_name", "email", "phone", "address",
                      "emergency_contact", "emergency_phone", "nationality", "date_of_birth",
                      "religion", "mother_tongue", "hobbies"]
     safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
     if not safe_changes:
         raise HTTPException(status_code=400, detail="No valid fields to update")
+    
+    # Auto-compute official name from name parts
+    if any(k in safe_changes for k in ("first_name", "middle_name", "last_name")):
+        first = safe_changes.get("first_name", user.get("first_name", ""))
+        middle = safe_changes.get("middle_name", user.get("middle_name", ""))
+        last = safe_changes.get("last_name", user.get("last_name", ""))
+        parts = [first]
+        if middle:
+            parts.append(middle)
+        parts.append(last)
+        safe_changes["name"] = " ".join(p for p in parts if p)
     
     # Validate phone numbers
     phone_errors = validate_all_phones(safe_changes)
