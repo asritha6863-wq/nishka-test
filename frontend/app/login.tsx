@@ -298,8 +298,6 @@ export default function Login() {
                 style={styles.logoImage}
                 resizeMode="contain"
               />
-              <Text style={styles.brandName}>Nishka One</Text>
-              <Text style={styles.brandTagline}>Simply Seamless</Text>
             </View>
             <Text style={styles.title}>{getGreeting()}</Text>
             <Text style={styles.subtitle}>Ready to shine?</Text>
