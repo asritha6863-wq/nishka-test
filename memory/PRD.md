@@ -142,6 +142,9 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **CRM Module Visibility Bug (FIXED)**: CRM tile was showing on frontend for employees even when CRM permissions were fully disabled in Permission Center Employee Overrides. Root cause: `"crm"` was missing from the `rbac_to_mod` sync mapping in `permissions.py` (4 locations). Added `"crm": "crm"` mapping. Also added direct RBAC-to-module visibility fallback check in `get_my_modules` endpoint.
 - **Role Dropdown Display Bug (FIXED)**: Edit Profile Role dropdown showed "-- Select --" despite role being stored correctly. Root cause: potential case mismatch between stored role (e.g., "COO") and dropdown option values ("coo"). Fixed by normalizing roles to lowercase in `update_user` backend endpoint and `toLowerCase()` in frontend `openEdit` function.
 
+## Completed Features
+- **Permission Audit Log**: Fully implemented with backend logging (`permission_audit_log` collection) and admin portal UI (Permission Center → Audit Log tab). Tracks all permission changes with timeline view, filters (target type, action type, employee/role ID), pagination, and expandable change details.
+
 ## Key Technical Notes
 - DB Name: `nishka_one` (production), `test_database` (local dev)
 - Expo build: Run `bash /app/build.sh` after modifying React Native files
