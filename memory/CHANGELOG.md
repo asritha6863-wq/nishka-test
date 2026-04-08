@@ -1,6 +1,13 @@
 # Nishka One - Changelog
 
 ## April 8, 2026
+### BioTime 9.5 Integration — All 3 Phases Complete
+- **Phase 1: Auto-Sync** — Connected to BioTime 9.5 at `nishkahq.dyndns.org:8081`. Background sync every 10 min pulls attendance transactions. 50 records synced on first run. Terminal→Branch mapping: Abudhabi→MUSAFFAH, Office/HO→HO, KARAMA SHOP→KARAMA, Abudhabi Hamdan→HAMDAN. Fixed punch_state string→int conversion bug.
+- **Phase 2: Mobile Check-in Toggle** — Per-employee `allow_mobile_checkin` flag (default: false). Mobile check-in returns 403 if disabled. Admin can enable via portal or API. Backend enforces BioTime-primary, mobile-secondary.
+- **Phase 3: Face Registration** — Verified existing face-register/face-approve flow works. Face-api.js CDN-based liveness detection with 3-blink requirement.
+- **Admin Portal** — Two new pages: "BioTime Integration" (sync status, terminal mapping, live transactions) and "Mobile Check-in Config" (per-employee toggle). Both fully tested.
+- All 18 tests passed (iteration 134: 100% backend, 100% frontend)
+
 ### Out-Pass (Going Out) System — Verified & Bug Fixed
 - **Verified** "Going Out" button renders correctly on Attendance page after check-in (amber button with walk icon)
 - **Verified** "Return" button (green) replaces "Going Out" when out-pass is active, with warning banner about auto check-out

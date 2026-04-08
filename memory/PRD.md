@@ -48,9 +48,13 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Backend: Added breakdown data** — gold_turnover, studded_turnover, gjw_weight, gcgb_weight, gold_bills, studded_bills, avg_studded, avg_bills, and all corresponding averages per data day
 
 ## Recent Changes (Apr 8, 2026)
+- **BioTime 9.5 Integration** — Connected to BioTime punching machines at `nishkahq.dyndns.org:8081`. Background sync runs every 10 minutes pulling attendance transactions. Terminal-to-branch mapping: Abudhabi=MUSAFFAH, Office/HO=HO, KARAMA SHOP=KARAMA, Abudhabi Hamdan=HAMDAN, BARSHA=BARSHA.
+- **Mobile Check-in Toggle** — Per-employee setting to allow/disallow mobile self check-in. Default: DISABLED (BioTime machine only). Admin can enable mobile for specific employees (e.g., field staff). Mobile requires GPS + Face verification.
+- **Admin Portal: BioTime Dashboard** — Shows connection status, synced records, live BioTime transactions, terminal mapping editor, and sync history.
+- **Admin Portal: Mobile Check-in Config** — Lists all 154 employees with enable/disable toggle for mobile check-in.
 - **Out-Pass (Going Out) System** — Employees can tap "Going Out" while checked in to create an out-pass. Heartbeat skips geofence validation during active out-pass. "Return" button closes the pass with duration tracking. Warning: auto check-out if outside geofence >1 hour without out-pass.
 - **Out-Pass Duration Bug Fix** — Fixed timezone mismatch in duration calculation. MongoDB stores datetimes as UTC; code now correctly marks retrieved timestamps as UTC before computing duration (was showing 240min offset).
-- **Backend APIs**: `POST /api/attendance/out-pass`, `POST /api/attendance/out-pass/return`, `GET /api/attendance/out-passes/{id}`, `POST /api/attendance/heartbeat`
+- **Backend APIs**: `POST /api/attendance/out-pass`, `POST /api/attendance/out-pass/return`, `GET /api/attendance/out-passes/{id}`, `POST /api/attendance/heartbeat`, `GET /api/biotime/status`, `POST /api/biotime/sync-now`, `GET/POST /api/biotime/terminal-mapping`, `GET /api/biotime/today-transactions`, `GET /api/biotime/employees`, `POST /api/biotime/mobile-checkin-toggle`, `GET /api/biotime/mobile-checkin-list`, `GET /api/biotime/sync-history`
 
 ## Recent Changes (Apr 7, 2026)
 - **Attendance Time Fix** — All attendance timestamps now use UAE timezone (UTC+4). Check-in/out times show correct local time instead of UTC.
