@@ -1595,3 +1595,80 @@ async def get_purity_products(
         })
 
     return {"purity": purity.upper(), "products": products}
+
+
+
+@router.get("/v2/product-categories")
+async def get_product_categories(
+    employee_id: str = Query(...),
+    product: str = Query(..., description="Product name e.g. '22 KARAT CHAIN'"),
+    purity: str = Query(..., description="e.g. 22K, 18K"),
+    article_type: Optional[str] = Query(None, description="Specific article type e.g. DJW, GJW."),
+    period: str = Query("year"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+):
+    """Return category breakdown for a given product+purity (drill-down level 3)."""
+    import calendar
+
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from, date_to = from_date, to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    if article_type:
+        at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+    else:
+        at_list = list(GOLD_WEIGHT_TYPES)
+
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "article_type": {"$in": at_list},
+        "purity": purity.upper(),
+        "product": product,
+    }
+    if branch:
+        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        expanded = set()
+        for cn in selected:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$category",
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_amount": {"$sum": "$net_amount"},
+            "diamond_carat": {"$sum": {"$ifNull": ["$diamond_carat", 0]}},
+            "count": {"$sum": 1},
+        }},
+        {"$sort": {"net_amount": -1}},
+    ]
+
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    categories = []
+    for r in rows:
+        cat_name = r["_id"] or "UNKNOWN CATEGORY"
+        categories.append({
+            "category": cat_name,
+            "gross_wt": round(r["gross_wt"], 3),
+            "net_amount": round(r["net_amount"], 2),
+            "diamond_carat": round(r.get("diamond_carat", 0), 3),
+            "count": r["count"],
+        })
+
+    return {"product": product, "purity": purity.upper(), "categories": categories}

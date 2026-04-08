@@ -296,6 +296,11 @@ async def upload_and_save(
             if pcs == 0:
                 pcs = 1
 
+            # Extract category (Gold: col M, Diamond: col H - header-based, not position-based)
+            category_raw = str(get_cell(row, col_map, "Category") or "").strip().upper()
+            if not category_raw:
+                category_raw = "UNKNOWN CATEGORY"
+
             diamond_carat = 0.0
             gemstone_carat = 0.0
             if file_type == "diamond_stone":
@@ -328,6 +333,7 @@ async def upload_and_save(
                 "article_raw": article_raw,
                 "article_type": article_type,
                 "product": product_name,
+                "category": category_raw,
                 "purity": purity,
                 "gross_wt": round(gross_wt, 3),
                 "net_wt": round(net_wt, 3),

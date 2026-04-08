@@ -512,8 +512,10 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
   const config = getBreakdownConfig(activeType||'', kpi);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
+  const [categoryDrill, setCategoryDrill] = useState<{product: string, purity: string, categories: any[], articleType?: string} | null>(null);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingPurity, setLoadingPurity] = useState(false);
+  const [loadingCategories, setLoadingCategories] = useState(false);
 
   const handlePurityTap = async (purity: string, articleType?: string) => {
     if (!filterParams) return;
@@ -546,9 +548,108 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
     setLoadingPurity(false);
   };
 
-  React.useEffect(() => { setProductDrill(null); setPurityDrill(null); }, [activeType]);
+  const handleProductTap = async (product: string, purity: string, articleType?: string) => {
+    if (!filterParams) return;
+    setLoadingCategories(true);
+    try {
+      let url = `/sales-dashboard/v2/product-categories?employee_id=${filterParams.employee_id}&product=${encodeURIComponent(product)}&purity=${purity}&period=${filterParams.period}&year=${filterParams.year}`;
+      if (articleType) url += `&article_type=${articleType}`;
+      if (filterParams.month) url += `&month=${filterParams.month}`;
+      if (filterParams.from_date) url += `&from_date=${filterParams.from_date}`;
+      if (filterParams.to_date) url += `&to_date=${filterParams.to_date}`;
+      if (filterParams.branch) url += `&branch=${encodeURIComponent(filterParams.branch)}`;
+      const res = await api.get(url);
+      setCategoryDrill({product, purity, categories: res.data.categories || [], articleType});
+    } catch { }
+    setLoadingCategories(false);
+  };
+
+  React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); }, [activeType]);
 
   if (!activeType || !config) return null;
+
+  // Full-screen category drill view (Level 3 - Categories)
+  if (categoryDrill) {
+    const totalWt = categoryDrill.categories.reduce((s: number, c: any) => s + c.gross_wt, 0);
+    const totalAmt = categoryDrill.categories.reduce((s: number, c: any) => s + c.net_amount, 0);
+    const totalItems = categoryDrill.categories.reduce((s: number, c: any) => s + c.count, 0);
+    const totalDmCarat = categoryDrill.categories.reduce((s: number, c: any) => s + (c.diamond_carat || 0), 0);
+    return (
+      <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setCategoryDrill(null)}>
+        <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="category-drill-fullscreen">
+          <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <TouchableOpacity onPress={() => setCategoryDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="category-drill-back">
+                <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
+                <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700'}} numberOfLines={2}>{categoryDrill.product}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
+                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          <View style={{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
+            </View>
+            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+            </View>
+            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
+            </View>
+            {totalDmCarat > 0 && (
+              <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
+                <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Diamond Carat</Text>
+                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}}>{totalDmCarat.toFixed(3)} ct</Text>
+              </View>
+            )}
+          </View>
+          {loadingCategories ? (
+            <ActivityIndicator size="large" color={Colors.primary} style={{marginTop:40}}/>
+          ) : (
+            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
+              {categoryDrill.categories.map((c: any, i: number) => {
+                const wtPct = totalWt > 0 ? ((c.gross_wt / totalWt) * 100).toFixed(1) : '0';
+                const amtPct = totalAmt > 0 ? ((c.net_amount / totalAmt) * 100).toFixed(1) : '0';
+                const itemPct = totalItems > 0 ? ((c.count / totalItems) * 100).toFixed(1) : '0';
+                const dmCarat = c.diamond_carat || 0;
+                return (
+                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`category-row-${i}`}>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
+                      <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={2}>{c.category}</Text>
+                      <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{c.count} items ({itemPct}%)</Text>
+                    </View>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8}}>
+                      <View>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#D4A017'}}>{c.gross_wt.toFixed(3)} gm</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{wtPct}% of weight</Text>
+                      </View>
+                      {dmCarat > 0 && (
+                        <View style={{alignItems:'center'}}>
+                          <Text style={{fontSize:12,fontWeight:'700',color:'#7C3AED'}}>{dmCarat.toFixed(3)} ct</Text>
+                          <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>diamond</Text>
+                        </View>
+                      )}
+                      <View style={{alignItems:'flex-end'}}>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(c.net_amount)}</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+              {categoryDrill.categories.length === 0 && <Text style={s.tapHint}>No categories found</Text>}
+              <View style={{height:30}}/>
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+    );
+  }
 
   // Full-screen product drill view (Level 2 - Products)
   if (productDrill) {
@@ -602,15 +703,19 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
             <ActivityIndicator size="large" color={Colors.primary} style={{marginTop:40}}/>
           ) : (
             <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
+              <Text style={{fontSize:12,color:'#94A3B8',marginBottom:8,textAlign:'center'}}>Tap a product to see categories</Text>
               {productDrill.products.map((p: any, i: number) => {
                 const wtPct = totalWt > 0 ? ((p.gross_wt / totalWt) * 100).toFixed(1) : '0';
                 const amtPct = totalAmt > 0 ? ((p.net_amount / totalAmt) * 100).toFixed(1) : '0';
                 const itemPct = totalItems > 0 ? ((p.count / totalItems) * 100).toFixed(1) : '0';
                 const dmCarat = p.diamond_carat || 0;
                 return (
-                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`product-row-${i}`}>
+                  <TouchableOpacity key={i} activeOpacity={0.6} onPress={() => handleProductTap(p.product, productDrill.purity, productDrill.articleType)} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`product-row-${i}`}>
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
-                      <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{p.product}</Text>
+                      <View style={{flexDirection:'row',alignItems:'center',flex:1}}>
+                        <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{p.product}</Text>
+                        <Text style={{fontSize:14,color:'#94A3B8',marginLeft:4}}>{'>'}</Text>
+                      </View>
                       <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{p.count} items ({itemPct}%)</Text>
                     </View>
                     <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8}}>
@@ -629,7 +734,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
                         <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
                       </View>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
               {productDrill.products.length === 0 && <Text style={s.tapHint}>No products found</Text>}
