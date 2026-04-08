@@ -99,8 +99,24 @@ class LeaveActionRequest(BaseModel):
 
 @router.post("/attendance/check-in")
 async def check_in(request: CheckInRequest):
-    """Employee check-in with MANDATORY GPS validation and face verification"""
+    """Employee check-in with MANDATORY GPS validation and face verification.
+    Mobile check-in requires allow_mobile_checkin=True on the user record.
+    BioTime machine check-ins are synced separately."""
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    
+    # Check if mobile check-in is allowed for this employee
+    user_doc = await db.users.find_one(
+        {"employee_id": request.employee_id},
+        {"_id": 0, "allow_mobile_checkin": 1, "assigned_branches": 1}
+    )
+    if not user_doc:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    
+    if not user_doc.get("allow_mobile_checkin", False):
+        raise HTTPException(
+            status_code=403,
+            detail="Mobile check-in is not enabled for your account. Please use the BioTime punching machine at your branch."
+        )
     
     # Check if already checked in today
     existing = await db.attendance.find_one({
@@ -115,8 +131,7 @@ async def check_in(request: CheckInRequest):
         raise HTTPException(status_code=400, detail="Location access is required for check-in. Please enable GPS.")
     
     # Find nearest branch and validate geofence
-    user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
-    assigned = (user or {}).get("assigned_branches", [])
+    assigned = (user_doc or {}).get("assigned_branches", [])
     nearest_dist = float('inf')
     matched_branch = None
     
@@ -173,6 +188,7 @@ async def check_in(request: CheckInRequest):
         "face_distance": face_distance_val,
         "selfie_image": request.selfie_image,
         "auto_checked_out": False,
+        "source": "mobile",
     }
     
     if existing:

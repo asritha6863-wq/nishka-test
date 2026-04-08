@@ -337,6 +337,8 @@ function renderSidebar() {
     html += '<div class="sub-item" onclick="navigate(\'leave-accrual-run\')">Leave Accrual Run</div>';
     html += '<div class="sub-item" onclick="navigate(\'branch-locations\')">Branch GPS Locations</div>';
     html += '<div class="sub-item" onclick="navigate(\'face-approvals\')">Face Registration Approvals</div>';
+    html += '<div class="sub-item" onclick="navigate(\'biotime-dashboard\')">BioTime Integration</div>';
+    html += '<div class="sub-item" onclick="navigate(\'mobile-checkin-config\')">Mobile Check-in Config</div>';
     html += '</div>';
     html += '<div class="nav-item" onclick="toggleMenu(\'payroll\')">Payroll <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-payroll">';
@@ -773,6 +775,8 @@ async function renderPage(page) {
     case 'roster-management': await renderRosterManagement(c); break;
     case 'branch-locations': await renderBranchLocations(c); break;
     case 'face-approvals': await renderFaceApprovals(c); break;
+    case 'biotime-dashboard': await renderBiotimeDashboard(c); break;
+    case 'mobile-checkin-config': await renderMobileCheckinConfig(c); break;
     case 'leave-accrual-run': await renderLeaveAccrualRun(c); break;
     case 'payroll-settings': await renderPayrollSettings(c); break;
     case 'salary-grades': await renderSalaryGrades(c); break;
@@ -1098,6 +1102,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/analytics-dashboard.js"></script>
 <script src="/api/portal-assets/alert-config.js"></script>
 <script src="/api/portal-assets/geo-face-admin.js"></script>
+<script src="/api/portal-assets/biotime-admin.js"></script>
 
 <script>
 // === DATA MIGRATION PAGE ===

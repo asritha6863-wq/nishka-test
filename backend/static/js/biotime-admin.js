@@ -1,0 +1,245 @@
+// BioTime Integration Admin Pages
+// Renders BioTime Dashboard and Mobile Check-in Configuration
+
+async function renderBiotimeDashboard(container) {
+  container.innerHTML = '<div style="padding:24px"><h2 style="margin-bottom:4px">BioTime Integration</h2><p style="color:#666;margin-bottom:24px">Sync attendance from BioTime 9.5 punching machines</p><div id="biotime-content"><p>Loading...</p></div></div>';
+
+  const c = document.getElementById('biotime-content');
+  try {
+    const [statusRes, historyRes] = await Promise.all([
+      fetch('/api/biotime/status'),
+      fetch('/api/biotime/sync-history')
+    ]);
+    const status = await statusRes.json();
+    const history = await historyRes.json();
+
+    let html = '';
+
+    // Status Cards
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px">';
+    html += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px">
+      <div style="font-size:12px;color:#15803d;text-transform:uppercase;font-weight:600">Connection</div>
+      <div style="font-size:24px;font-weight:700;color:#166534;margin-top:4px">${status.configured ? 'Active' : 'Not Configured'}</div>
+      <div style="font-size:11px;color:#666;margin-top:4px">${status.biotime_url || 'N/A'}</div>
+    </div>`;
+    html += `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px">
+      <div style="font-size:12px;color:#1d4ed8;text-transform:uppercase;font-weight:600">Today's BioTime Records</div>
+      <div style="font-size:24px;font-weight:700;color:#1e40af;margin-top:4px">${status.today_biotime_records}</div>
+      <div style="font-size:11px;color:#666;margin-top:4px">Synced from machines</div>
+    </div>`;
+    html += `<div style="background:#fefce8;border:1px solid #fde68a;border-radius:12px;padding:16px">
+      <div style="font-size:12px;color:#a16207;text-transform:uppercase;font-weight:600">Mobile Check-in Enabled</div>
+      <div style="font-size:24px;font-weight:700;color:#92400e;margin-top:4px">${status.mobile_checkin_enabled_employees}</div>
+      <div style="font-size:11px;color:#666;margin-top:4px">Employees</div>
+    </div>`;
+
+    const lastSync = status.last_sync;
+    const syncTime = lastSync ? new Date(lastSync.last_sync_time).toLocaleString('en-AE', {timeZone:'Asia/Dubai', hour:'2-digit', minute:'2-digit', second:'2-digit'}) : 'Never';
+    html += `<div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:12px;padding:16px">
+      <div style="font-size:12px;color:#7c3aed;text-transform:uppercase;font-weight:600">Last Sync</div>
+      <div style="font-size:18px;font-weight:700;color:#6b21a8;margin-top:4px">${syncTime}</div>
+      <div style="font-size:11px;color:#666;margin-top:4px">Synced: ${lastSync ? lastSync.records_synced : 0} | Skipped: ${lastSync ? lastSync.records_skipped : 0}</div>
+    </div>`;
+    html += '</div>';
+
+    // Sync Now + Live Transactions buttons
+    html += '<div style="display:flex;gap:12px;margin-bottom:24px">';
+    html += '<button onclick="biotimeSyncNow()" style="background:#1d4ed8;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">Sync Now</button>';
+    html += '<button onclick="biotimeFetchLive()" style="background:#059669;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">View Live Transactions</button>';
+    html += '</div>';
+
+    // Terminal Mapping
+    html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px">';
+    html += '<h3 style="margin-bottom:12px">Terminal to Branch Mapping</h3>';
+    html += '<table style="width:100%;border-collapse:collapse">';
+    html += '<thead><tr style="background:#f9fafb"><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">BioTime Terminal</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Nishka Branch</th><th style="padding:8px 12px;text-align:center;border-bottom:2px solid #e5e7eb">Action</th></tr></thead>';
+    html += '<tbody>';
+    const mapping = status.terminal_mapping || {};
+    for (const [alias, branch] of Object.entries(mapping)) {
+      html += `<tr><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6">${alias}</td><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;font-weight:600">${branch}</td><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;text-align:center"><button onclick="editTerminalMapping('${alias}','${branch}')" style="background:#f59e0b;color:#fff;border:none;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12px">Edit</button></td></tr>`;
+    }
+    html += '</tbody></table>';
+    html += '<div style="margin-top:12px"><button onclick="addTerminalMapping()" style="background:#6366f1;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-size:13px">+ Add Mapping</button></div>';
+    html += '</div>';
+
+    // Today's Synced Records
+    html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px">';
+    html += '<h3 style="margin-bottom:12px">Today\'s Synced Attendance (' + history.count + ' records)</h3>';
+    html += '<div id="biotime-live-area"></div>';
+    if (history.records.length > 0) {
+      html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
+      html += '<thead><tr style="background:#f9fafb"><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Employee</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check In</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check Out</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Terminal</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Hours</th></tr></thead>';
+      html += '<tbody>';
+      for (const rec of history.records) {
+        html += `<tr>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-weight:600">${rec.employee_id}</td>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.check_in || '--'}</td>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.check_out || '--'}</td>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.branch || '--'}</td>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-size:11px;color:#666">${rec.terminal || '--'}</td>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.hours != null ? rec.hours + 'h' : '--'}</td>
+        </tr>`;
+      }
+      html += '</tbody></table>';
+    } else {
+      html += '<p style="color:#666;text-align:center;padding:20px">No BioTime records synced today yet.</p>';
+    }
+    html += '</div>';
+
+    c.innerHTML = html;
+  } catch(e) {
+    c.innerHTML = '<p style="color:red">Error loading BioTime status: ' + e.message + '</p>';
+  }
+}
+
+async function biotimeSyncNow() {
+  try {
+    const btn = event.target;
+    btn.textContent = 'Syncing...';
+    btn.disabled = true;
+    const resp = await fetch('/api/biotime/sync-now', { method: 'POST' });
+    const data = await resp.json();
+    alert(`Sync complete!\nSynced: ${data.synced}\nSkipped: ${data.skipped}`);
+    navigate('biotime-dashboard');
+  } catch(e) {
+    alert('Sync error: ' + e.message);
+  }
+}
+
+async function biotimeFetchLive() {
+  const area = document.getElementById('biotime-live-area');
+  if (!area) return;
+  area.innerHTML = '<p style="color:#1d4ed8">Fetching live transactions from BioTime...</p>';
+  try {
+    const resp = await fetch('/api/biotime/today-transactions');
+    const data = await resp.json();
+    let html = '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:16px;margin-bottom:16px">';
+    html += `<h4 style="margin-bottom:8px;color:#1d4ed8">Live BioTime Transactions (${data.count} total)</h4>`;
+    html += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+    html += '<thead><tr><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Emp</th><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Time</th><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Type</th><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Terminal</th><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Branch</th><th style="padding:6px;text-align:left;border-bottom:1px solid #93c5fd">Verify</th></tr></thead>';
+    html += '<tbody>';
+    for (const t of data.transactions) {
+      const bg = t.punch_state === 'Check In' ? '#f0fdf4' : '#fef2f2';
+      html += `<tr style="background:${bg}"><td style="padding:4px 6px">${t.emp_code}</td><td style="padding:4px 6px">${t.name}</td><td style="padding:4px 6px">${t.punch_time}</td><td style="padding:4px 6px;font-weight:600">${t.punch_state}</td><td style="padding:4px 6px">${t.terminal}</td><td style="padding:4px 6px">${t.branch}</td><td style="padding:4px 6px">${t.verify_type}</td></tr>`;
+    }
+    html += '</tbody></table></div>';
+    area.innerHTML = html;
+  } catch(e) {
+    area.innerHTML = '<p style="color:red">Error: ' + e.message + '</p>';
+  }
+}
+
+async function editTerminalMapping(alias, currentBranch) {
+  const newBranch = prompt(`Edit mapping for "${alias}"\nCurrent branch: ${currentBranch}\nEnter new branch name:`, currentBranch);
+  if (!newBranch) return;
+  try {
+    await fetch('/api/biotime/terminal-mapping', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ terminal_alias: alias, branch_name: newBranch })
+    });
+    navigate('biotime-dashboard');
+  } catch(e) {
+    alert('Error: ' + e.message);
+  }
+}
+
+async function addTerminalMapping() {
+  const alias = prompt('Enter BioTime terminal alias (e.g., "New Branch"):');
+  if (!alias) return;
+  const branch = prompt('Enter Nishka branch name (e.g., "BARSHA"):');
+  if (!branch) return;
+  try {
+    await fetch('/api/biotime/terminal-mapping', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ terminal_alias: alias, branch_name: branch })
+    });
+    navigate('biotime-dashboard');
+  } catch(e) {
+    alert('Error: ' + e.message);
+  }
+}
+
+// ====== MOBILE CHECK-IN CONFIG ======
+
+async function renderMobileCheckinConfig(container) {
+  container.innerHTML = '<div style="padding:24px"><h2 style="margin-bottom:4px">Mobile Check-in Configuration</h2><p style="color:#666;margin-bottom:24px">Control which employees can use mobile self check-in (GPS + Face). Default: BioTime machine only.</p><div id="mobile-config-content"><p>Loading...</p></div></div>';
+
+  const c = document.getElementById('mobile-config-content');
+  try {
+    const resp = await fetch('/api/biotime/mobile-checkin-list');
+    const data = await resp.json();
+    const employees = data.employees || [];
+
+    const enabled = employees.filter(e => e.allow_mobile);
+    const disabled = employees.filter(e => !e.allow_mobile);
+
+    let html = '';
+
+    // Summary
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px">';
+    html += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px;text-align:center">
+      <div style="font-size:32px;font-weight:700;color:#166534">${enabled.length}</div>
+      <div style="font-size:13px;color:#15803d">Mobile Check-in Enabled</div>
+    </div>`;
+    html += `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:16px;text-align:center">
+      <div style="font-size:32px;font-weight:700;color:#991b1b">${disabled.length}</div>
+      <div style="font-size:13px;color:#dc2626">BioTime Machine Only</div>
+    </div>`;
+    html += '</div>';
+
+    // Search
+    html += '<div style="margin-bottom:16px"><input id="mobile-search" type="text" placeholder="Search by ID or name..." oninput="filterMobileList()" style="padding:8px 16px;border:1px solid #d1d5db;border-radius:8px;width:300px;font-size:14px"></div>';
+
+    // Employee Table
+    html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden">';
+    html += '<table style="width:100%;border-collapse:collapse" id="mobile-checkin-table">';
+    html += '<thead><tr style="background:#f9fafb"><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">ID</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Name</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Role</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:10px 16px;text-align:center;border-bottom:2px solid #e5e7eb">Mobile Check-in</th></tr></thead>';
+    html += '<tbody>';
+    for (const emp of employees) {
+      const isOn = emp.allow_mobile;
+      const toggleColor = isOn ? '#059669' : '#d1d5db';
+      const toggleBg = isOn ? '#d1fae5' : '#f3f4f6';
+      html += `<tr class="mobile-row" data-search="${(emp.employee_id + ' ' + emp.name).toLowerCase()}">
+        <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;font-weight:600">${emp.employee_id}</td>
+        <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6">${emp.name}</td>
+        <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;text-transform:capitalize">${emp.role || '--'}</td>
+        <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6">${emp.branch || '--'}</td>
+        <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;text-align:center">
+          <button onclick="toggleMobileCheckin('${emp.employee_id}', ${!isOn})" style="background:${toggleBg};color:${toggleColor};border:2px solid ${toggleColor};padding:4px 16px;border-radius:20px;cursor:pointer;font-weight:600;font-size:12px;min-width:80px">${isOn ? 'ENABLED' : 'DISABLED'}</button>
+        </td>
+      </tr>`;
+    }
+    html += '</tbody></table></div>';
+
+    c.innerHTML = html;
+  } catch(e) {
+    c.innerHTML = '<p style="color:red">Error: ' + e.message + '</p>';
+  }
+}
+
+function filterMobileList() {
+  const q = document.getElementById('mobile-search').value.toLowerCase().trim();
+  document.querySelectorAll('.mobile-row').forEach(row => {
+    row.style.display = row.dataset.search.includes(q) ? '' : 'none';
+  });
+}
+
+async function toggleMobileCheckin(employeeId, allowMobile) {
+  try {
+    const resp = await fetch('/api/biotime/mobile-checkin-toggle', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ employee_id: employeeId, allow_mobile: allowMobile })
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      navigate('mobile-checkin-config');
+    } else {
+      alert(data.detail || 'Error toggling');
+    }
+  } catch(e) {
+    alert('Error: ' + e.message);
+  }
+}

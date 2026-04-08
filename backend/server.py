@@ -10,6 +10,7 @@ from starlette.middleware.cors import CORSMiddleware
 import logging
 import os
 import traceback
+import asyncio
 
 from database import client
 
@@ -23,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync
 
 # API documentation metadata
 tags_metadata = [
@@ -106,6 +107,7 @@ app.include_router(crm.router)
 app.include_router(analytics_dashboard.router)
 app.include_router(alert_scheduler.router)
 app.include_router(analytics_pdf.router)
+app.include_router(biotime_sync.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -229,6 +231,10 @@ async def startup_db_client():
         # Start alert scheduler (overdue tasks & SLA breach notifications)
         from routes.alert_scheduler import start_alert_scheduler
         start_alert_scheduler()
+        
+        # Start BioTime sync scheduler (every 10 minutes)
+        from routes.biotime_sync import biotime_sync_loop
+        asyncio.create_task(biotime_sync_loop())
         
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
