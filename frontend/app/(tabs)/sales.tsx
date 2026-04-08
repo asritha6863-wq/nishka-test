@@ -383,15 +383,25 @@ function getBreakdownConfig(type: string, kpi: any) {
   if (!type || !kpi) return null;
   const pct = (val: number, total: number) => total > 0 ? ((val/total)*100).toFixed(1) : '0.0';
   switch(type) {
-    case 'turnover':
+    case 'turnover': {
+      const goldPurityItems = kpi.gold_purity_breakdown
+        ? Object.entries(kpi.gold_purity_breakdown)
+            .sort((a: any, b: any) => (b[1]?.net_amount||0) - (a[1]?.net_amount||0))
+            .filter(([k]: [string, any]) => k !== 'OTHER')
+            .map(([purityKey, val]: [string, any]) => ({
+              name: `  ${purityKey}`, display: `AED ${formatNum(val?.net_amount||0)}`, pct: pct(val?.net_amount||0, kpi.gold_turnover||0), indent: true
+            }))
+        : [];
       return {
         title: 'Turnover Breakdown', totalLabel: 'Total Turnover (Net)',
         totalDisplay: `AED ${formatNum(kpi.turnover_net||0)}`,
         items: [
           {name:'Gold Turnover', display:`AED ${formatNum(kpi.gold_turnover||0)}`, pct: pct(kpi.gold_turnover||0, kpi.turnover_net||0)},
+          ...goldPurityItems,
           {name:'Studded Turnover', display:`AED ${formatNum(kpi.studded_turnover||0)}`, pct: pct(kpi.studded_turnover||0, kpi.turnover_net||0)},
         ]
       };
+    }
     case 'avg_turnover':
       return {
         title: 'Avg Turnover/Day', totalLabel: 'Avg Turnover/Day',

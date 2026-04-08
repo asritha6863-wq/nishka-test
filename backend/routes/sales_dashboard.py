@@ -949,6 +949,16 @@ async def get_dashboard_v2(
             "studded_invoices": [
                 {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
                 {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
+            ],
+            "gold_by_purity": [
+                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$group": {
+                    "_id": "$purity",
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"net_amount": -1}}
             ]
         }}
     ]
@@ -1025,6 +1035,17 @@ async def get_dashboard_v2(
         label = ARTICLE_LABELS.get(sb["_id"], sb["_id"])
         studded_profit_breakdown[label] = round(sb.get("profit", 0), 2)
 
+    # Gold purity breakdown (22K, 18K, 24K, etc.)
+    gold_purity_data = facets.get("gold_by_purity", [])
+    gold_purity_breakdown = {}
+    for gp in gold_purity_data:
+        purity_label = gp["_id"] or "OTHER"
+        gold_purity_breakdown[purity_label] = {
+            "net_amount": round(gp.get("net_amount", 0), 2),
+            "gross_wt": round(gp.get("gross_wt", 0), 3),
+            "bills": len(gp.get("invoices", [])),
+        }
+
     # Averages per data day
     avg_studded = round(studded_value / num_data_days, 2) if num_data_days > 0 and studded_value > 0 else 0
     avg_bills = round(total_invoices / num_data_days, 1) if num_data_days > 0 and total_invoices > 0 else 0
@@ -1062,6 +1083,7 @@ async def get_dashboard_v2(
         "diamond_silver_value": studded_value,
         "studded_breakdown": studded_breakdown,
         "gold_turnover": gold_turnover,
+        "gold_purity_breakdown": gold_purity_breakdown,
         "studded_turnover": studded_turnover,
         "gjw_weight": gjw_weight,
         "gcgb_weight": gcgb_weight,
