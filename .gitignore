@@ -97,3 +97,11 @@ TEST_CREDENTIALS.md
 *.env
 *.env.*
 backend/pip.conf
+-e 
+# Environment files
+*.env
+*.env.*
+-e 
+# Environment files
+*.env
+*.env.*

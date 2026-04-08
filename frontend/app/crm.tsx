@@ -23,8 +23,113 @@ const PRIORITY_COLORS: Record<string, string> = { hot: '#EF4444', warm: '#F59E0B
 
 // Validation helpers
 const isNameValid = (n: string) => /^[A-Za-z\s\.\,\-\']+$/.test(n);
-const autoPhone = (p: string) => { let c = p.trim().replace(/\s/g, ''); if (c && !c.startsWith('+')) c = '+971' + c.replace(/^0+/, ''); return c; };
-const isPhoneValid = (p: string) => /^\+\d{1,4}\d{6,14}$/.test(p.replace(/\s/g, ''));
+
+// Phone country codes
+const CRM_COUNTRY_CODES = [
+  { code: '+971', name: 'UAE', digits: 9 },
+  { code: '+91', name: 'India', digits: 10 },
+  { code: '+966', name: 'Saudi', digits: 9 },
+  { code: '+968', name: 'Oman', digits: 8 },
+  { code: '+973', name: 'Bahrain', digits: 8 },
+  { code: '+974', name: 'Qatar', digits: 8 },
+  { code: '+965', name: 'Kuwait', digits: 8 },
+  { code: '+44', name: 'UK', digits: 10 },
+  { code: '+1', name: 'US/CA', digits: 10 },
+  { code: '+63', name: 'Philippines', digits: 10 },
+  { code: '+92', name: 'Pakistan', digits: 10 },
+  { code: '+880', name: 'Bangladesh', digits: 10 },
+];
+
+const extractCrmPhoneParts = (phone: string) => {
+  if (!phone) return { countryCode: '+971', number: '' };
+  const cleaned = phone.replace(/[\s\-]/g, '');
+  const sorted = [...CRM_COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length);
+  for (const cc of sorted) {
+    if (cleaned.startsWith(cc.code)) {
+      return { countryCode: cc.code, number: cleaned.slice(cc.code.length) };
+    }
+  }
+  // Auto-detect based on digit count
+  const digitsOnly = cleaned.replace(/[^0-9]/g, '');
+  if (digitsOnly.length === 10 && (digitsOnly.startsWith('9') || digitsOnly.startsWith('8') || digitsOnly.startsWith('7') || digitsOnly.startsWith('6'))) {
+    return { countryCode: '+91', number: digitsOnly };
+  }
+  if (digitsOnly.length === 9 && digitsOnly.startsWith('5')) {
+    return { countryCode: '+971', number: digitsOnly };
+  }
+  return { countryCode: '+971', number: digitsOnly };
+};
+
+// CRM Phone Input component
+const CrmPhoneInput = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => {
+  const parts = extractCrmPhoneParts(value);
+  const [selectedCode, setSelectedCode] = React.useState(parts.countryCode);
+  const [numberPart, setNumberPart] = React.useState(parts.number);
+  const [showDropdown, setShowDropdown] = React.useState(false);
+
+  React.useEffect(() => {
+    const p = extractCrmPhoneParts(value);
+    setSelectedCode(p.countryCode);
+    setNumberPart(p.number);
+  }, [value]);
+
+  const selectedCountry = CRM_COUNTRY_CODES.find(c => c.code === selectedCode) || CRM_COUNTRY_CODES[0];
+
+  const handleNumberChange = (text: string) => {
+    const digits = text.replace(/[^0-9]/g, '').substring(0, selectedCountry.digits);
+    setNumberPart(digits);
+    onChange(selectedCode + digits);
+  };
+
+  const handleCodeSelect = (code: string) => {
+    setSelectedCode(code);
+    const cc = CRM_COUNTRY_CODES.find(c => c.code === code) || CRM_COUNTRY_CODES[0];
+    const trimmed = numberPart.substring(0, cc.digits);
+    setNumberPart(trimmed);
+    onChange(code + trimmed);
+    setShowDropdown(false);
+  };
+
+  return (
+    <View>
+      <Text style={styles.formLabel}>{label}</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TouchableOpacity
+          onPress={() => setShowDropdown(!showDropdown)}
+          style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, backgroundColor: '#f8fafc', flexDirection: 'row', alignItems: 'center', minWidth: 95 }}
+          data-testid={`crm-phone-code-${label.toLowerCase().replace(/\s/g, '-')}`}
+        >
+          <Text style={{ fontSize: 14, color: '#111', fontWeight: '600' }}>{selectedCode}</Text>
+          <Ionicons name="chevron-down" size={14} color="#666" style={{ marginLeft: 4 }} />
+        </TouchableOpacity>
+        <TextInput
+          style={[styles.formInput, { flex: 1, marginBottom: 0 }]}
+          value={numberPart}
+          onChangeText={handleNumberChange}
+          keyboardType="phone-pad"
+          placeholder={`${'X'.repeat(selectedCountry.digits)}`}
+          maxLength={selectedCountry.digits}
+        />
+      </View>
+      {showDropdown && (
+        <View style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, backgroundColor: '#fff', marginTop: 4, maxHeight: 180, zIndex: 999 }}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 180 }}>
+            {CRM_COUNTRY_CODES.map(cc => (
+              <TouchableOpacity
+                key={cc.code}
+                onPress={() => handleCodeSelect(cc.code)}
+                style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 10, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', backgroundColor: cc.code === selectedCode ? '#eff6ff' : '#fff' }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: cc.code === selectedCode ? '700' : '400', color: '#111' }}>{cc.code} {cc.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+};
+
 const fmtDateDMY = (d: string) => { if (!d) return '-'; const p = d.split('T')[0].split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d; };
 
 export default function CRMPage() {
@@ -76,8 +181,7 @@ export default function CRMPage() {
   const createLead = async () => {
     if (!leadForm.title || !leadForm.contact_name) { Alert.alert('Error', 'Title and Contact Name required'); return; }
     if (!isNameValid(leadForm.contact_name)) { Alert.alert('Error', 'Contact Name must contain only letters (no numbers)'); return; }
-    let phone = leadForm.contact_phone;
-    if (phone) { phone = autoPhone(phone); if (!isPhoneValid(phone)) { Alert.alert('Error', 'Phone must be valid with country code (e.g. +971501234567)'); return; } }
+    const phone = leadForm.contact_phone || '';
     if (leadForm.estimated_value && isNaN(parseFloat(leadForm.estimated_value))) { Alert.alert('Error', 'Estimated Value must be a number'); return; }
     try {
       await api.post('/crm/leads', {
@@ -95,8 +199,7 @@ export default function CRMPage() {
   const createContact = async () => {
     if (!contactForm.name) { Alert.alert('Error', 'Name required'); return; }
     if (!isNameValid(contactForm.name)) { Alert.alert('Error', 'Name must contain only letters (no numbers)'); return; }
-    let phone = contactForm.phone;
-    if (phone) { phone = autoPhone(phone); if (!isPhoneValid(phone)) { Alert.alert('Error', 'Phone must be valid with country code (e.g. +971501234567)'); return; } }
+    const phone = contactForm.phone || '';
     try {
       await api.post('/crm/contacts', { ...contactForm, phone, branch: user?.branch_id || '', created_by: user?.employee_id });
       setShowContactModal(false);
@@ -272,8 +375,7 @@ export default function CRMPage() {
               <TextInput style={styles.formInput} value={leadForm.title} onChangeText={v => setLeadForm({ ...leadForm, title: v })} placeholder="e.g. Gold necklace inquiry" data-testid="lead-title" />
               <Text style={styles.formLabel}>Contact Name *</Text>
               <TextInput style={styles.formInput} value={leadForm.contact_name} onChangeText={v => setLeadForm({ ...leadForm, contact_name: v })} autoCapitalize="characters" data-testid="lead-contact-name" />
-              <Text style={styles.formLabel}>Contact Phone (+971)</Text>
-              <TextInput style={styles.formInput} value={leadForm.contact_phone} onChangeText={v => setLeadForm({ ...leadForm, contact_phone: v })} keyboardType="phone-pad" placeholder="+971501234567" />
+              <CrmPhoneInput label="Contact Phone" value={leadForm.contact_phone} onChange={v => setLeadForm({ ...leadForm, contact_phone: v })} />
               <Text style={styles.formLabel}>Source</Text>
               <View style={styles.chipRow}>
                 {(config?.lead_sources || []).map((s: string) => (
@@ -316,8 +418,7 @@ export default function CRMPage() {
             </View>
             <Text style={styles.formLabel}>Name *</Text>
             <TextInput style={styles.formInput} value={contactForm.name} onChangeText={v => setContactForm({ ...contactForm, name: v })} autoCapitalize="characters" data-testid="contact-name" />
-            <Text style={styles.formLabel}>Phone (+971)</Text>
-            <TextInput style={styles.formInput} value={contactForm.phone} onChangeText={v => setContactForm({ ...contactForm, phone: v })} keyboardType="phone-pad" placeholder="+971501234567" />
+            <CrmPhoneInput label="Phone" value={contactForm.phone} onChange={v => setContactForm({ ...contactForm, phone: v })} />
             <Text style={styles.formLabel}>Email</Text>
             <TextInput style={styles.formInput} value={contactForm.email} onChangeText={v => setContactForm({ ...contactForm, email: v })} keyboardType="email-address" />
             <Text style={styles.formLabel}>Category</Text>

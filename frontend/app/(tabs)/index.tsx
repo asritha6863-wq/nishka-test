@@ -32,11 +32,6 @@ const PLATFORM_MODULES = [
     color: '#C04365', route: '/modules/hr-hub', roles: ['all'], priority: 2
   },
   { 
-    key: 'branches', icon: 'business-outline', title: 'Branch Management', 
-    description: 'Manage branches & assign approvers',
-    color: '#795548', route: '/hr/branches', roles: ['hr', 'superadmin', 'coo'], priority: 3
-  },
-  { 
     key: 'tickets', icon: 'ticket-outline', title: 'Helpdesk', 
     description: 'Support tickets & requests',
     color: '#9C27B0', route: '/modules/tickets-hub', roles: ['all'], priority: 4
@@ -220,7 +215,7 @@ export default function Home() {
       'tasks': 'tasks', 'task-management': 'tasks', 'tickets': 'tickets',
       'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows',
       'reports': 'reports', 'incidents': 'incidents', 'crm': 'crm',
-      'branch-performance': 'branch-performance', 'branches': 'branches',
+      'branch-performance': 'branch-performance',
     };
     if (Object.keys(modulePermissions).length === 0) {
       return PLATFORM_MODULES.filter(m => m.roles.includes('all') || m.roles.includes(user?.role || ''));

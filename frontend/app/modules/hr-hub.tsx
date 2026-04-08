@@ -28,7 +28,7 @@ const HR_TABS_CONFIG = [
   { key: 'appraisals', label: 'Appraisals', icon: 'ribbon-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['appraisals', 'view'] as [string, string] },
   { key: 'roles', label: 'Roles', icon: 'shield-checkmark-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['roles_permissions', 'view'] as [string, string] },
   { key: 'branches', label: 'Branches', icon: 'storefront-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['branches', 'view'] as [string, string] },
-  { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], comingSoon: true },
+  { key: 'attendance', label: 'Attendance', icon: 'calendar-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'] },
   { key: 'departments', label: 'Depts', icon: 'business-outline', roles: ['hr', 'coo', 'superadmin', 'chairman'], perm: ['departments', 'view'] as [string, string] },
 ];
 
@@ -1417,22 +1417,35 @@ const BranchesContent: React.FC<{ router: any }> = ({ router }) => {
   );
 };
 
-// ==================== Attendance Content (Coming Soon) ====================
+// ==================== Attendance Content (Links to Attendance Module) ====================
 const AttendanceContent: React.FC = () => {
+  const router = useRouter();
+  const attendanceLinks = [
+    { title: 'Attendance Dashboard', desc: 'View daily check-ins, check-outs & reports', icon: 'calendar-outline' as const, route: '/attendance' },
+    { title: 'BioTime Management', desc: 'Hardware terminal sync & configuration', icon: 'hardware-chip-outline' as const, route: '/api/portal' },
+    { title: 'Leave Management', desc: 'Leave requests, balances & approvals', icon: 'airplane-outline' as const, route: '/attendance' },
+  ];
+
   return (
     <View style={styles.tabContent}>
-      <View style={styles.comingSoonCard}>
-        <View style={[styles.featureIcon, { backgroundColor: '#dbeafe' }]}>
-          <Ionicons name="calendar" size={48} color="#3B82F6" />
-        </View>
-        <Text style={styles.comingSoonTitle}>Attendance Module</Text>
-        <Text style={styles.comingSoonText}>
-          Time tracking, leave management, and attendance reporting will be available soon.
-        </Text>
-        <View style={styles.comingSoonBadge}>
-          <Text style={styles.comingSoonBadgeText}>COMING SOON</Text>
-        </View>
-      </View>
+      <Text style={{ fontSize: 16, fontWeight: '700', color: '#111', marginBottom: 16 }}>Attendance Management</Text>
+      {attendanceLinks.map((link, idx) => (
+        <TouchableOpacity
+          key={idx}
+          onPress={() => router.push(link.route as any)}
+          style={{ flexDirection: 'row', alignItems: 'center', padding: 16, backgroundColor: '#fff', borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#e2e8f0' }}
+          data-testid={`attendance-link-${idx}`}
+        >
+          <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: '#eff6ff', justifyContent: 'center', alignItems: 'center', marginRight: 14 }}>
+            <Ionicons name={link.icon} size={22} color="#3B82F6" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 15, fontWeight: '600', color: '#111' }}>{link.title}</Text>
+            <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{link.desc}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#ccc" />
+        </TouchableOpacity>
+      ))}
     </View>
   );
 };

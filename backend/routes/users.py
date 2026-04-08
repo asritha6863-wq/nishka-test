@@ -76,6 +76,7 @@ def validate_all_phones(data: dict) -> list:
         'mobile_number': 'Mobile Number',
         'alternate_phone': 'Alternate Phone',
         'emergency_contact_phone': 'Emergency Contact Phone',
+        'emergency_contact_number': 'Emergency Contact Number',
         'phone': 'Phone',
         'work_phone': 'Work Phone',
     }

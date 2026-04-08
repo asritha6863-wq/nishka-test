@@ -18,6 +18,231 @@ import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SearchableDropdown } from '../../components/SearchableDropdown';
+import { Platform } from 'react-native';
+
+// Phone country codes with digit limits
+const COUNTRY_CODES = [
+  { code: '+971', name: 'UAE', digits: 9 },
+  { code: '+91', name: 'India', digits: 10 },
+  { code: '+966', name: 'Saudi', digits: 9 },
+  { code: '+968', name: 'Oman', digits: 8 },
+  { code: '+973', name: 'Bahrain', digits: 8 },
+  { code: '+974', name: 'Qatar', digits: 8 },
+  { code: '+965', name: 'Kuwait', digits: 8 },
+  { code: '+44', name: 'UK', digits: 10 },
+  { code: '+1', name: 'US/CA', digits: 10 },
+  { code: '+63', name: 'Philippines', digits: 10 },
+  { code: '+92', name: 'Pakistan', digits: 10 },
+  { code: '+880', name: 'Bangladesh', digits: 10 },
+  { code: '+977', name: 'Nepal', digits: 10 },
+  { code: '+94', name: 'Sri Lanka', digits: 9 },
+  { code: '+62', name: 'Indonesia', digits: 12 },
+  { code: '+20', name: 'Egypt', digits: 10 },
+  { code: '+86', name: 'China', digits: 11 },
+  { code: '+962', name: 'Jordan', digits: 9 },
+  { code: '+961', name: 'Lebanon', digits: 8 },
+];
+
+// Extract country code from full phone number
+const extractPhoneParts = (phone: string) => {
+  if (!phone) return { countryCode: '+971', number: '' };
+  const cleaned = phone.replace(/[\s\-]/g, '');
+  // Try longest match first
+  const sorted = [...COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length);
+  for (const cc of sorted) {
+    if (cleaned.startsWith(cc.code)) {
+      return { countryCode: cc.code, number: cleaned.slice(cc.code.length) };
+    }
+  }
+  // No match - try to auto-detect based on digit count
+  const digitsOnly = cleaned.replace(/[^0-9]/g, '');
+  if (digitsOnly.length === 10 && (digitsOnly.startsWith('9') || digitsOnly.startsWith('8') || digitsOnly.startsWith('7') || digitsOnly.startsWith('6'))) {
+    return { countryCode: '+91', number: digitsOnly }; // Likely Indian
+  }
+  if (digitsOnly.length === 9 && digitsOnly.startsWith('5')) {
+    return { countryCode: '+971', number: digitsOnly }; // Likely UAE
+  }
+  return { countryCode: '+971', number: digitsOnly };
+};
+
+// Phone input component with country code dropdown
+const PhoneInput = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => {
+  const parts = extractPhoneParts(value);
+  const [selectedCode, setSelectedCode] = React.useState(parts.countryCode);
+  const [numberPart, setNumberPart] = React.useState(parts.number);
+  const [showDropdown, setShowDropdown] = React.useState(false);
+
+  React.useEffect(() => {
+    const p = extractPhoneParts(value);
+    setSelectedCode(p.countryCode);
+    setNumberPart(p.number);
+  }, [value]);
+
+  const selectedCountry = COUNTRY_CODES.find(c => c.code === selectedCode) || COUNTRY_CODES[0];
+
+  const handleNumberChange = (text: string) => {
+    const digits = text.replace(/[^0-9]/g, '').substring(0, selectedCountry.digits);
+    setNumberPart(digits);
+    onChange(selectedCode + digits);
+  };
+
+  const handleCodeSelect = (code: string) => {
+    setSelectedCode(code);
+    const cc = COUNTRY_CODES.find(c => c.code === code) || COUNTRY_CODES[0];
+    const trimmed = numberPart.substring(0, cc.digits);
+    setNumberPart(trimmed);
+    onChange(code + trimmed);
+    setShowDropdown(false);
+  };
+
+  return (
+    <View>
+      <Text style={{ fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6, marginTop: 12 }}>{label}</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TouchableOpacity
+          onPress={() => setShowDropdown(!showDropdown)}
+          style={{ borderWidth: 2, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, backgroundColor: '#f8fafc', flexDirection: 'row', alignItems: 'center', minWidth: 100 }}
+          data-testid={`phone-code-${label.toLowerCase().replace(/\s/g, '-')}`}
+        >
+          <Text style={{ fontSize: 14, color: '#111', fontWeight: '600' }}>{selectedCode}</Text>
+          <Ionicons name="chevron-down" size={14} color="#666" style={{ marginLeft: 4 }} />
+        </TouchableOpacity>
+        <TextInput
+          style={{ flex: 1, borderWidth: 2, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, fontSize: 14, color: '#111', backgroundColor: '#fff' }}
+          value={numberPart}
+          onChangeText={handleNumberChange}
+          keyboardType="phone-pad"
+          placeholder={`${'X'.repeat(selectedCountry.digits)}`}
+          maxLength={selectedCountry.digits}
+          data-testid={`phone-number-${label.toLowerCase().replace(/\s/g, '-')}`}
+        />
+      </View>
+      {showDropdown && (
+        <View style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, backgroundColor: '#fff', marginTop: 4, maxHeight: 200, ...Platform.select({ web: { overflowY: 'auto' as any }, default: {} }) }}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 200 }}>
+            {COUNTRY_CODES.map(cc => (
+              <TouchableOpacity
+                key={cc.code}
+                onPress={() => handleCodeSelect(cc.code)}
+                style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', backgroundColor: cc.code === selectedCode ? '#eff6ff' : '#fff' }}
+              >
+                <Text style={{ fontSize: 14, fontWeight: cc.code === selectedCode ? '700' : '400', color: '#111' }}>{cc.code} {cc.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+};
+
+// Date input with popup calendar picker
+const DatePickerInput = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => {
+  const [showPicker, setShowPicker] = React.useState(false);
+  const [selectedYear, setSelectedYear] = React.useState(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = React.useState(new Date().getMonth());
+
+  React.useEffect(() => {
+    if (value) {
+      const match = value.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (match) {
+        setSelectedYear(parseInt(match[3]));
+        setSelectedMonth(parseInt(match[2]) - 1);
+      }
+    }
+  }, [value]);
+
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const getDaysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
+  const getFirstDayOfMonth = (y: number, m: number) => new Date(y, m, 1).getDay();
+
+  const handleDaySelect = (day: number) => {
+    const dd = String(day).padStart(2, '0');
+    const mm = String(selectedMonth + 1).padStart(2, '0');
+    onChange(`${dd}/${mm}/${selectedYear}`);
+    setShowPicker(false);
+  };
+
+  const days = getDaysInMonth(selectedYear, selectedMonth);
+  const firstDay = getFirstDayOfMonth(selectedYear, selectedMonth);
+  const daySlots: (number | null)[] = [];
+  for (let i = 0; i < firstDay; i++) daySlots.push(null);
+  for (let d = 1; d <= days; d++) daySlots.push(d);
+
+  // Parse current value to highlight
+  let currentDay = 0;
+  if (value) {
+    const m = value.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (m && parseInt(m[3]) === selectedYear && parseInt(m[2]) - 1 === selectedMonth) {
+      currentDay = parseInt(m[1]);
+    }
+  }
+
+  const yearOptions: number[] = [];
+  for (let y = 1950; y <= new Date().getFullYear() + 10; y++) yearOptions.push(y);
+
+  return (
+    <View>
+      <Text style={{ fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6, marginTop: 12 }}>{label}</Text>
+      <TouchableOpacity
+        onPress={() => setShowPicker(!showPicker)}
+        style={{ borderWidth: 2, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, backgroundColor: '#fff', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+        data-testid={`date-picker-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
+      >
+        <Text style={{ fontSize: 14, color: value ? '#111' : '#9ca3af' }}>{value || 'DD/MM/YYYY'}</Text>
+        <Ionicons name="calendar-outline" size={18} color="#666" />
+      </TouchableOpacity>
+      {showPicker && (
+        <View style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, backgroundColor: '#fff', marginTop: 4, padding: 12 }}>
+          {/* Year & Month nav */}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <TouchableOpacity onPress={() => { if (selectedMonth === 0) { setSelectedMonth(11); setSelectedYear(selectedYear - 1); } else setSelectedMonth(selectedMonth - 1); }}>
+              <Ionicons name="chevron-back" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity onPress={() => setSelectedMonth((selectedMonth + 1) % 12)}>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary }}>{months[selectedMonth]}</Text>
+              </TouchableOpacity>
+              <TextInput
+                style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, textAlign: 'center', width: 60, borderBottomWidth: 1, borderBottomColor: '#e2e8f0', padding: 2 }}
+                value={String(selectedYear)}
+                onChangeText={t => { const y = parseInt(t); if (!isNaN(y)) setSelectedYear(y); }}
+                keyboardType="number-pad"
+                maxLength={4}
+              />
+            </View>
+            <TouchableOpacity onPress={() => { if (selectedMonth === 11) { setSelectedMonth(0); setSelectedYear(selectedYear + 1); } else setSelectedMonth(selectedMonth + 1); }}>
+              <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+          </View>
+          {/* Day headers */}
+          <View style={{ flexDirection: 'row' }}>
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(d => (
+              <Text key={d} style={{ flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '700', color: '#9ca3af', marginBottom: 4 }}>{d}</Text>
+            ))}
+          </View>
+          {/* Day grid */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            {daySlots.map((d, i) => (
+              <TouchableOpacity
+                key={i}
+                onPress={() => d && handleDaySelect(d)}
+                disabled={!d}
+                style={{ width: `${100 / 7}%`, aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 20, backgroundColor: d === currentDay ? Colors.primary : 'transparent' }}
+              >
+                {d ? <Text style={{ fontSize: 13, fontWeight: d === currentDay ? '700' : '400', color: d === currentDay ? '#fff' : '#111' }}>{d}</Text> : null}
+              </TouchableOpacity>
+            ))}
+          </View>
+          {/* Clear button */}
+          <TouchableOpacity onPress={() => { onChange(''); setShowPicker(false); }} style={{ alignSelf: 'center', marginTop: 8, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 6, backgroundColor: '#f1f5f9' }}>
+            <Text style={{ fontSize: 12, color: '#666' }}>Clear</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+};
 
 interface UserDetails {
   employee_id: string;
@@ -374,52 +599,38 @@ export default function UserDetailPage() {
               {/* Basic Info */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 12, marginBottom: 4 }}>Basic Information</Text>
               <Text style={styles.editLabel}>Full Name</Text>
-              <TextInput style={styles.editInput} value={editForm.name} onChangeText={v => setEditForm({...editForm, name: v.replace(/[^A-Za-z\s.'-]/g, '')})} />
+              <TextInput style={styles.editInput} value={editForm.name} onChangeText={v => setEditForm({...editForm, name: v.replace(/[^A-Za-z\s.'-]/g, '').toUpperCase()})} autoCapitalize="characters" />
               <Text style={styles.editLabel}>Email</Text>
               <TextInput style={styles.editInput} value={editForm.email} onChangeText={v => setEditForm({...editForm, email: v})} keyboardType="email-address" autoCapitalize="none" />
               {editForm.email.length > 0 && !editForm.email.includes('@') && (
                 <Text style={{fontSize: 11, color: '#D97706', marginBottom: 4}}>Email must contain @</Text>
               )}
               <SearchableDropdown label="Designation" options={(mastersData.designation || []).map(d => ({label: d, value: d}))} selectedValue={editForm.designation} onSelect={v => setEditForm({...editForm, designation: v})} placeholder="-- Select Designation --" testID="edit-designation" />
-              <Text style={styles.editLabel}>Mobile Number</Text>
-              <TextInput style={styles.editInput} value={editForm.mobile_number} onChangeText={v => {
-                let digits = v.replace(/[^0-9+]/g, '');
-                if (!digits.startsWith('+971')) digits = '+971' + digits.replace(/\+/g, '').replace(/^971/, '');
-                const numPart = digits.replace('+971', '').substring(0, 9);
-                setEditForm({...editForm, mobile_number: '+971' + numPart});
-              }} keyboardType="phone-pad" placeholder="+971XXXXXXXXX" />
+              <PhoneInput label="Mobile Number" value={editForm.mobile_number} onChange={v => setEditForm({...editForm, mobile_number: v})} />
 
               {/* Personal Details */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Personal Details</Text>
-              <Text style={styles.editLabel}>Date of Birth (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.date_of_birth} onChangeText={v => setEditForm({...editForm, date_of_birth: v})} placeholder="DD/MM/YYYY" />
+              <DatePickerInput label="Date of Birth" value={editForm.date_of_birth} onChange={v => setEditForm({...editForm, date_of_birth: v})} />
               <Text style={styles.editLabel}>Gender</Text>
               <SearchableDropdown label="" options={[{label:'Male',value:'male'},{label:'Female',value:'female'}]} selectedValue={editForm.gender} onSelect={v => setEditForm({...editForm, gender: v})} testID="edit-gender" />
               <SearchableDropdown label="Nationality" options={(mastersData.nationality || []).map(n => ({label: n, value: n}))} selectedValue={editForm.nationality} onSelect={v => setEditForm({...editForm, nationality: v})} placeholder="-- Select Nationality --" testID="edit-nationality" />
               <Text style={styles.editLabel}>Blood Group</Text>
               <SearchableDropdown label="" options={['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(b=>({label:b,value:b}))} selectedValue={editForm.blood_group} onSelect={v => setEditForm({...editForm, blood_group: v})} placeholder="-- Select --" testID="edit-blood" />
               <Text style={styles.editLabel}>Address</Text>
-              <TextInput style={[styles.editInput, {minHeight: 60}]} value={editForm.address} onChangeText={v => setEditForm({...editForm, address: v})} placeholder="Full address" multiline />
+              <TextInput style={[styles.editInput, {minHeight: 60}]} value={editForm.address} onChangeText={v => setEditForm({...editForm, address: v.toUpperCase()})} placeholder="Full address" multiline autoCapitalize="characters" />
 
               {/* Emergency Contact */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Emergency Contact</Text>
               <Text style={styles.editLabel}>Contact Name</Text>
-              <TextInput style={styles.editInput} value={editForm.emergency_contact_name} onChangeText={v => setEditForm({...editForm, emergency_contact_name: v.replace(/[^A-Za-z\s.'-]/g, '')})} />
-              <Text style={styles.editLabel}>Contact Number</Text>
-              <TextInput style={styles.editInput} value={editForm.emergency_contact_number} onChangeText={v => {
-                let digits = v.replace(/[^0-9+]/g, '');
-                if (!digits.startsWith('+971')) digits = '+971' + digits.replace(/\+/g, '').replace(/^971/, '');
-                const numPart = digits.replace('+971', '').substring(0, 9);
-                setEditForm({...editForm, emergency_contact_number: '+971' + numPart});
-              }} keyboardType="phone-pad" placeholder="+971XXXXXXXXX" />
+              <TextInput style={styles.editInput} value={editForm.emergency_contact_name} onChangeText={v => setEditForm({...editForm, emergency_contact_name: v.replace(/[^A-Za-z\s.'-]/g, '').toUpperCase()})} autoCapitalize="characters" />
+              <PhoneInput label="Contact Number" value={editForm.emergency_contact_number} onChange={v => setEditForm({...editForm, emergency_contact_number: v})} />
 
               {/* Employment */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Employment</Text>
               <SearchableDropdown label="Role" options={['employee','manager','hod','director','cluster_director','zonal_director','hr','coo','md','chairman','superadmin'].map(r => ({label: r.toUpperCase().replace(/_/g, ' '), value: r}))} selectedValue={editForm.role} onSelect={v => setEditForm({...editForm, role: v})} testID="edit-role" />
               <SearchableDropdown label="Department" options={departments.map(d => ({label: d, value: d}))} selectedValue={editForm.department} onSelect={v => setEditForm({...editForm, department: v})} placeholder="-- Select --" testID="edit-dept" />
               <SearchableDropdown label="Branch / Location" options={branches.map(b => ({label: b.name, value: b.branch_id}))} selectedValue={editForm.branch_id} onSelect={v => setEditForm({...editForm, branch_id: v})} placeholder="-- Select --" testID="edit-branch" />
-              <Text style={styles.editLabel}>Date of Joining (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.date_of_joining} onChangeText={v => setEditForm({...editForm, date_of_joining: v})} placeholder="DD/MM/YYYY" />
+              <DatePickerInput label="Date of Joining" value={editForm.date_of_joining} onChange={v => setEditForm({...editForm, date_of_joining: v})} />
 
               {/* Assigned Branches - for Director, Zonal, Cluster roles */}
               {['director', 'cluster_director', 'zonal_director'].includes(editForm.role) && (
@@ -453,23 +664,17 @@ export default function UserDetailPage() {
               {/* Documents */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Documents</Text>
               <Text style={styles.editLabel}>Passport Number</Text>
-              <TextInput style={styles.editInput} value={editForm.passport_number} onChangeText={v => setEditForm({...editForm, passport_number: v})} />
-              <Text style={styles.editLabel}>Passport Issue Date (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.passport_issue_date} onChangeText={v => setEditForm({...editForm, passport_issue_date: v})} placeholder="DD/MM/YYYY" />
-              <Text style={styles.editLabel}>Passport Expiry (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.passport_expiry} onChangeText={v => setEditForm({...editForm, passport_expiry: v})} placeholder="DD/MM/YYYY" />
+              <TextInput style={styles.editInput} value={editForm.passport_number} onChangeText={v => setEditForm({...editForm, passport_number: v.toUpperCase()})} autoCapitalize="characters" />
+              <DatePickerInput label="Passport Issue Date" value={editForm.passport_issue_date} onChange={v => setEditForm({...editForm, passport_issue_date: v})} />
+              <DatePickerInput label="Passport Expiry" value={editForm.passport_expiry} onChange={v => setEditForm({...editForm, passport_expiry: v})} />
               <Text style={styles.editLabel}>Visa Number</Text>
-              <TextInput style={styles.editInput} value={editForm.visa_number} onChangeText={v => setEditForm({...editForm, visa_number: v})} />
-              <Text style={styles.editLabel}>Visa Issue Date (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.visa_issue_date} onChangeText={v => setEditForm({...editForm, visa_issue_date: v})} placeholder="DD/MM/YYYY" />
-              <Text style={styles.editLabel}>Visa Expiry (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.visa_expiry} onChangeText={v => setEditForm({...editForm, visa_expiry: v})} placeholder="DD/MM/YYYY" />
+              <TextInput style={styles.editInput} value={editForm.visa_number} onChangeText={v => setEditForm({...editForm, visa_number: v.toUpperCase()})} autoCapitalize="characters" />
+              <DatePickerInput label="Visa Issue Date" value={editForm.visa_issue_date} onChange={v => setEditForm({...editForm, visa_issue_date: v})} />
+              <DatePickerInput label="Visa Expiry" value={editForm.visa_expiry} onChange={v => setEditForm({...editForm, visa_expiry: v})} />
               <Text style={styles.editLabel}>Emirates ID</Text>
               <TextInput style={styles.editInput} value={editForm.emirates_id} onChangeText={v => setEditForm({...editForm, emirates_id: v})} />
-              <Text style={styles.editLabel}>Emirates ID Issue Date (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.emirates_id_issue_date} onChangeText={v => setEditForm({...editForm, emirates_id_issue_date: v})} placeholder="DD/MM/YYYY" />
-              <Text style={styles.editLabel}>Emirates ID Expiry (DD/MM/YYYY)</Text>
-              <TextInput style={styles.editInput} value={editForm.emirates_id_expiry} onChangeText={v => setEditForm({...editForm, emirates_id_expiry: v})} placeholder="DD/MM/YYYY" />
+              <DatePickerInput label="Emirates ID Issue Date" value={editForm.emirates_id_issue_date} onChange={v => setEditForm({...editForm, emirates_id_issue_date: v})} />
+              <DatePickerInput label="Emirates ID Expiry" value={editForm.emirates_id_expiry} onChange={v => setEditForm({...editForm, emirates_id_expiry: v})} />
 
               {/* Reviewers */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Reviewers / Authority</Text>
