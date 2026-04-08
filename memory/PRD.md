@@ -104,10 +104,10 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Fixed Sales & Turnover for COO role** — Employee 007 (COO) couldn't see Sales module because `sales: false` was set in module permissions. Updated COO role to have all modules enabled.
 
 ## Recent Changes (Apr 8, 2026 — Gold Purity Drill-down)
-- **Gold Turnover Purity Drill-down** — Tapping the Turnover (Net) KPI card now shows a breakdown modal with Gold Turnover split by purity (22K, 24K, 18K) as indented sub-rows with amounts and percentages. "OTHER" purity (legacy records without purity data) is filtered from display.
-- **Backend**: Added `gold_by_purity` facet to the `/api/sales-dashboard/v2/dashboard` aggregation pipeline, grouping gold articles by `purity` field. Returns `gold_purity_breakdown` in KPI response with `{net_amount, gross_wt, bills}` per purity.
-- **Frontend**: Updated `getBreakdownConfig('turnover')` in `sales.tsx` to include purity sub-items under Gold Turnover row.
-- **Data note**: ~8,489 legacy gold records have "OTHER" purity (uploaded before purity parsing was added). User can re-upload Excel files to populate correct purity from column N.
+- **Gold Turnover Purity Drill-down** — Tapping the Turnover (Net) KPI card now shows a breakdown modal with Gold Turnover split by purity (22K, 24K, 18K) as indented sub-rows with amounts and percentages.
+- **Gold Weight Multi-Level Drill-down** — Tapping Gold Gross Wt KPI card shows Level 1: purity breakdown (22K, 24K, 18K) with weights. Tapping a purity shows Level 2: product list (22 KARAT CHAIN, 22 KARAT BANGLE, etc.) with weights and amounts. Back button returns to Level 1.
+- **Backend**: Added `gold_by_purity` facet to dashboard aggregation. New endpoint `/api/sales-dashboard/v2/purity-products` returns product-level data per purity.
+- **Fix**: `product` field was missing from `excel_upload.py` document storage — now saved correctly. Gold data re-uploaded with correct purity and product fields (9,809 records).
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
