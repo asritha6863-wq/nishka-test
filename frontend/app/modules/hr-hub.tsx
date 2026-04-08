@@ -328,13 +328,13 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
 
   return (
     <View style={styles.tabContent}>
-      {/* Organization Overview Stats - Now Clickable */}
+      {/* Organization Overview Stats - Platform Module Style */}
       <Text style={styles.sectionTitle}>Organization Overview</Text>
-      <View style={styles.statsGrid}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         {stats.map((stat, index) => (
           <TouchableOpacity 
             key={index} 
-            style={styles.statCard}
+            style={{ width: '48%' as any, backgroundColor: '#fff', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#e2e8f0', minHeight: 120, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 }}
             data-testid={`stat-card-${stat.label.toLowerCase()}`}
             onPress={() => {
               if (stat.tab) {
@@ -344,9 +344,11 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
               }
             }}
           >
-            <Ionicons name={stat.icon as any} size={24} color={stat.color} />
-            <Text style={styles.statValue}>{stat.value}</Text>
-            <Text style={styles.statLabel}>{stat.label}</Text>
+            <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: stat.color + '18', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
+              <Ionicons name={stat.icon as any} size={22} color={stat.color} />
+            </View>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: '#111', marginBottom: 4 }}>{stat.label}</Text>
+            <Text style={{ fontSize: 11, color: '#888' }}>{stat.value} {stat.label.toLowerCase()}</Text>
           </TouchableOpacity>
         ))}
       </View>

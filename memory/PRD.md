@@ -81,10 +81,14 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `POST /api/admin/face-approve` - Approve/reject face registration
 - `GET /api/attendance/geo-settings` - Get geo/face settings for frontend
 
-## Recent Changes (Apr 8, 2026 - Deployment Fix)
-- **Render Deployment Fix** — Cleaned `requirements.txt` to remove Emergent-exclusive packages (`emergentintegrations`, `litellm`, `tiktoken`, `jq`, `hf-xet`, `tokenizers`, `google-genai`, `google-generativeai`, `boto3`, `stripe`, etc.) that required a custom pip index URL and/or system build tools (Rust compiler, libjq-dev). Reduced from 139 to 74 packages. The `emergentintegrations` import is already wrapped in try/except so production deployment gracefully falls back.
-- **Cleaned .gitignore** — Removed ~48 duplicate corrupted lines (`-e` and repeated `# Environment files` entries).
-- **Removed pip.conf from git** — Custom pip index URL (`d33sy5i8bnduwe.cloudfront.net`) no longer needed in production since `emergentintegrations` is removed from requirements.
+## Recent Changes (Apr 8, 2026 - Bug Fixes & UI Improvements)
+- **Render Deployment Fix** — Cleaned `requirements.txt` to remove Emergent-exclusive packages (139 → 74 packages). Removed `pip.conf` from git. Cleaned `.gitignore` duplicates.
+- **Bug Fix: Edit Profile Save** — Fixed phone number validation that blocked saving profiles with numbers missing country codes. Backend now properly validates `emergency_contact_number` field.
+- **Bug Fix: Phone Number Country Code** — Replaced hardcoded `+971` phone input with country code dropdown selector (UAE, India, Saudi, Oman, Bahrain, Qatar, Kuwait, UK, US/CA, Philippines, Pakistan, Bangladesh, Nepal, Sri Lanka, Indonesia, Egypt, China, Jordan, Lebanon). Digit limit enforced silently per country (e.g., UAE 9, India 10). Applied to both Edit Profile and CRM forms.
+- **Bug Fix: Capital Letters & Calendar** — All name/address fields now auto-capitalize to uppercase. Date fields (DOB, Date of Joining, Passport/Visa/Emirates ID dates) now have interactive calendar popup with month/year navigation instead of plain text input.
+- **Bug Fix: Attendance "Coming Soon"** — Removed Coming Soon placeholder from HR Hub Attendance tab. Now shows real navigation links to Attendance Dashboard, BioTime Management, and Leave Management.
+- **Bug Fix: Branch Management Duplication** — Removed Branch Management from Platform Modules grid on home page (kept only inside HR Hub). HR Hub Overview now uses Platform Module-style square cards for Employees, Branches, Departments, Forms.
+- **Bug Fix: CRM Leads Form** — Fixed phone validation blocking lead creation. Added country code dropdown to CRM phone inputs. Contact names auto-capitalize.
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
