@@ -81,14 +81,23 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - `POST /api/admin/face-approve` - Approve/reject face registration
 - `GET /api/attendance/geo-settings` - Get geo/face settings for frontend
 
-## Recent Changes (Apr 8, 2026 - Bug Fixes & UI Improvements)
-- **Render Deployment Fix** — Cleaned `requirements.txt` to remove Emergent-exclusive packages (139 → 74 packages). Removed `pip.conf` from git. Cleaned `.gitignore` duplicates.
-- **Bug Fix: Edit Profile Save** — Fixed phone number validation that blocked saving profiles with numbers missing country codes. Backend now properly validates `emergency_contact_number` field.
-- **Bug Fix: Phone Number Country Code** — Replaced hardcoded `+971` phone input with country code dropdown selector (UAE, India, Saudi, Oman, Bahrain, Qatar, Kuwait, UK, US/CA, Philippines, Pakistan, Bangladesh, Nepal, Sri Lanka, Indonesia, Egypt, China, Jordan, Lebanon). Digit limit enforced silently per country (e.g., UAE 9, India 10). Applied to both Edit Profile and CRM forms.
-- **Bug Fix: Capital Letters & Calendar** — All name/address fields now auto-capitalize to uppercase. Date fields (DOB, Date of Joining, Passport/Visa/Emirates ID dates) now have interactive calendar popup with month/year navigation instead of plain text input.
-- **Bug Fix: Attendance "Coming Soon"** — Removed Coming Soon placeholder from HR Hub Attendance tab. Now shows real navigation links to Attendance Dashboard, BioTime Management, and Leave Management.
-- **Bug Fix: Branch Management Duplication** — Removed Branch Management from Platform Modules grid on home page (kept only inside HR Hub). HR Hub Overview now uses Platform Module-style square cards for Employees, Branches, Departments, Forms.
-- **Bug Fix: CRM Leads Form** — Fixed phone validation blocking lead creation. Added country code dropdown to CRM phone inputs. Contact names auto-capitalize.
+## Recent Changes (Apr 8, 2026 - Notification Engine + Bug Fixes)
+### Bug Fixes
+- **Render Deployment Fix** — Cleaned `requirements.txt` (139→74 packages), removed pip.conf from git, cleaned .gitignore.
+- **Edit Profile Save** — Fixed phone validation blocking saves for numbers without country codes.
+- **Phone Number Country Code Dropdown** — Both Edit Profile and CRM forms now have country code selector with silent digit-limit enforcement.
+- **Capital Letters & Calendar** — All name/address fields auto-uppercase. Date fields have interactive calendar popup.
+- **Attendance "Coming Soon" Removed** — HR Hub Attendance tab now shows navigation links.
+- **Branch Management Deduplication** — Removed from Platform Modules, HR Hub Overview uses square card tiles.
+- **CRM Leads Form** — Fixed phone validation, added country code dropdown, contact names auto-capitalize.
+- **CRM Date Format** — Replaced raw ISO date inputs with DD/MM/YYYY calendar picker. Added time picker for follow-up reminders.
+
+### Notification Engine (NEW)
+- **Push Notification Service** — Expo Push API integration for native mobile banners (Android/iOS). Token registration, batch sending, auto-deactivation of invalid tokens.
+- **WhatsApp Service** — Meta Cloud API v21.0 integration for text and template messages. Ready to connect with 3 credentials (Business Account ID, Phone Number ID, Access Token).
+- **Notification Center Dispatcher** — Routes notifications to push/email/whatsapp based on per-event config. 23 event types configured including tasks, CRM, attendance, HR, system.
+- **Admin Portal** — Updated notification events grid with Push column. WhatsApp config form updated with Meta Cloud API labels and setup instructions.
+- **API Endpoints**: POST /api/push-tokens/register, DELETE /api/push-tokens/{token}, GET /api/push-tokens/{employee_id}, POST /api/notification-center/dispatch, POST /api/whatsapp/test-send
 
 ## Upcoming Tasks
 - P1: WhatsApp/SMS Notifications
