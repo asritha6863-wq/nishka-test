@@ -40,6 +40,8 @@ export default function WalkInsScreen() {
   // Bill linking state
   const [billLinkData, setBillLinkData] = useState<any>(null);
   const [billLinkLoading, setBillLinkLoading] = useState(false);
+  // Rush hour state
+  const [rushStatus, setRushStatus] = useState<any>(null);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -53,7 +55,7 @@ export default function WalkInsScreen() {
 
   useEffect(() => { loadBranches(); }, []);
   useEffect(() => {
-    if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+    if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
     else if (view === 'billlink') { loadBillLinking(); }
     else loadAnalytics();
   }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
@@ -93,6 +95,14 @@ export default function WalkInsScreen() {
     setBillLinkLoading(false);
   };
 
+  const loadRushStatus = async () => {
+    if (!user?.employee_id) return;
+    try {
+      const res = await api.get(`/walk-ins/rush/status?employee_id=${user.employee_id}`);
+      setRushStatus(res.data);
+    } catch {}
+  };
+
   const recordEntry = async (category: 'purchase' | 'scheme') => {
     const size = parseInt(counterValue) || 1;
     setCounterSaving(true);
@@ -110,6 +120,7 @@ export default function WalkInsScreen() {
       setCounterValue('');
       loadLiveFeed();
       loadShiftSummary();
+      loadRushStatus();
     } catch (e: any) {
       Alert.alert('Error', e?.response?.data?.detail || 'Failed to record');
     }
@@ -269,9 +280,36 @@ export default function WalkInsScreen() {
   const renderEntryView = () => {
     const s = shiftSummary;
     const numpadKeys = ['1','2','3','4','5','6','7','8','9','C','0','<'];
+    const isRush = rushStatus?.is_rush;
+    const staff = rushStatus?.staff;
 
     return (
       <View style={{ flex: 1 }} data-testid="live-counter-view">
+        {/* Rush Hour Indicator */}
+        {isRush && (
+          <View style={liveStyles.rushBanner} data-testid="rush-indicator">
+            <Ionicons name="warning" size={18} color="#FFF" />
+            <Text style={liveStyles.rushText}>
+              {rushStatus.rush.label} — {rushStatus.rush.groups} groups in {rushStatus.rush.window} min
+            </Text>
+          </View>
+        )}
+
+        {/* Staff Status Bar */}
+        {staff && (
+          <View style={liveStyles.staffBar} data-testid="staff-bar">
+            <Ionicons name="people" size={14} color={Colors.primary} />
+            <Text style={liveStyles.staffText}>
+              Staff: <Text style={{ fontWeight: '800' }}>{staff.checked_in}</Text>/{staff.total_assigned} present
+            </Text>
+            {isRush && staff.checked_in < 3 && (
+              <View style={liveStyles.staffAlert}>
+                <Text style={liveStyles.staffAlertText}>Low staff!</Text>
+              </View>
+            )}
+          </View>
+        )}
+
         {/* Flash Confirmation */}
         {lastEntryFlash ? (
           <View style={liveStyles.flashBanner} data-testid="entry-flash">
@@ -939,7 +977,7 @@ export default function WalkInsScreen() {
         <Text style={styles.headerTitle}>Walk-In Tracker</Text>
         <TouchableOpacity onPress={() => {
           setRefreshing(true);
-          if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+          if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
           else if (view === 'billlink') { loadBillLinking(); }
           else loadAnalytics();
           setTimeout(() => setRefreshing(false), 500);
@@ -964,7 +1002,7 @@ export default function WalkInsScreen() {
       <ScrollView style={styles.content} refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={() => {
           setRefreshing(true);
-          if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+          if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
           else if (view === 'billlink') { loadBillLinking(); }
           else loadAnalytics();
           setTimeout(() => setRefreshing(false), 500);
@@ -1025,6 +1063,12 @@ export default function WalkInsScreen() {
 //  LIVE COUNTER STYLES
 // ═══════════════════════════════════════════════════════
 const liveStyles = StyleSheet.create({
+  rushBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#EF4444', paddingVertical: 10, borderRadius: 8, marginBottom: 8 },
+  rushText: { color: '#FFF', fontWeight: '800', fontSize: 13, marginLeft: 6, letterSpacing: 0.5 },
+  staffBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#EEF2FF', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, marginBottom: 8 },
+  staffText: { fontSize: 12, color: Colors.primary, marginLeft: 6, flex: 1 },
+  staffAlert: { backgroundColor: '#FEE2E2', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  staffAlertText: { fontSize: 10, fontWeight: '700', color: '#EF4444' },
   flashBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#10B981', paddingVertical: 8, borderRadius: 8, marginBottom: 8 },
   flashText: { color: '#FFF', fontWeight: '700', fontSize: 14, marginLeft: 6 },
   summaryBanner: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },

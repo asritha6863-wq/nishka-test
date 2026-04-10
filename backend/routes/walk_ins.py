@@ -37,6 +37,121 @@ class LiveWalkInEntry(BaseModel):
     group_size: int = Field(ge=1, le=99)
     category: str  # "purchase" or "scheme"
 
+# ── Rush Hour Alert Settings ───────────────────────────
+
+# Default tiered thresholds (configurable via API)
+DEFAULT_RUSH_SETTINGS = {
+    "tiers": [
+        {"level": 1, "groups": 3, "window_minutes": 10, "notify_roles": ["manager", "director"], "cooldown_minutes": 30, "label": "Rush Detected"},
+        {"level": 2, "groups": 5, "window_minutes": 15, "notify_roles": ["coo"], "cooldown_minutes": 30, "label": "High Rush"},
+        {"level": 3, "groups": 10, "window_minutes": 15, "notify_roles": ["chairman"], "cooldown_minutes": 60, "label": "Critical Rush"},
+    ]
+}
+
+async def get_rush_settings():
+    """Get rush alert settings from DB or return defaults."""
+    settings = await db.rush_alert_settings.find_one({}, {"_id": 0})
+    return settings or DEFAULT_RUSH_SETTINGS
+
+async def get_branch_staff_count(branch: str):
+    """Get count of staff currently checked in at a branch today."""
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today = now.strftime("%Y-%m-%d")
+    # Get employees assigned to this branch
+    branch_employees = await db.users.find(
+        {"branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
+        {"_id": 0, "employee_id": 1}
+    ).to_list(500)
+    emp_ids = [e["employee_id"] for e in branch_employees]
+    if not emp_ids:
+        return {"total_assigned": 0, "checked_in": 0, "employee_ids": []}
+    # Check attendance for today
+    checked_in = await db.attendance.find(
+        {"employee_id": {"$in": emp_ids}, "date": today, "status": {"$ne": "not_checked_in"}},
+        {"_id": 0, "employee_id": 1, "name": 1, "check_in_time": 1}
+    ).to_list(500)
+    return {
+        "total_assigned": len(emp_ids),
+        "checked_in": len(checked_in),
+        "employee_ids": [c["employee_id"] for c in checked_in],
+    }
+
+async def check_rush_and_alert(branch: str, employee_name: str):
+    """Check if rush thresholds are exceeded and send tiered alerts."""
+    from helpers.notifications import create_notification, create_bulk_notifications
+    settings = await get_rush_settings()
+    now = datetime.now(timezone.utc)
+    uae_now = now + timedelta(hours=4)
+    today = uae_now.strftime("%Y-%m-%d")
+    rush_triggered = None
+
+    for tier in settings.get("tiers", []):
+        window = timedelta(minutes=tier["window_minutes"])
+        cutoff = now - window
+        # Count groups in the time window for this branch
+        count = await db.walk_in_live_entries.count_documents({
+            "branch": branch,
+            "date": today,
+            "timestamp": {"$gte": cutoff.isoformat()},
+        })
+        if count < tier["groups"]:
+            continue
+        # Check cooldown
+        last_alert = await db.rush_alerts.find_one(
+            {"branch": branch, "level": tier["level"]},
+            sort=[("created_at", -1)]
+        )
+        if last_alert:
+            last_time = datetime.fromisoformat(last_alert["created_at"])
+            if (now - last_time).total_seconds() < tier["cooldown_minutes"] * 60:
+                continue
+        # Get staff info
+        staff = await get_branch_staff_count(branch)
+        time_str = uae_now.strftime("%I:%M %p")
+        msg = (
+            f"{tier['label']} at {branch} — {count} groups in last {tier['window_minutes']} min! "
+            f"Staff present: {staff['checked_in']}/{staff['total_assigned']}. Time: {time_str}"
+        )
+        # Find recipients by role for this branch
+        recipients = []
+        for role in tier["notify_roles"]:
+            if role in ["coo", "md", "chairman", "superadmin", "hr"]:
+                # These see all branches
+                role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
+                recipients.extend([u["employee_id"] for u in role_users])
+            else:
+                # Branch-specific roles
+                role_users = await db.users.find(
+                    {"role": role, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
+                    {"_id": 0, "employee_id": 1}
+                ).to_list(50)
+                recipients.extend([u["employee_id"] for u in role_users])
+        if recipients:
+            await create_bulk_notifications(
+                employee_ids=list(set(recipients)),
+                title=f"{tier['label']} — {branch}",
+                message=msg,
+                notification_type="rush_alert",
+                reference_type="walk_in_rush",
+                reference_id=f"{branch}_{today}_{tier['level']}"
+            )
+        # Log the alert
+        await db.rush_alerts.insert_one({
+            "branch": branch,
+            "level": tier["level"],
+            "label": tier["label"],
+            "groups_count": count,
+            "window_minutes": tier["window_minutes"],
+            "staff_present": staff["checked_in"],
+            "staff_total": staff["total_assigned"],
+            "recipients": recipients,
+            "triggered_by": employee_name,
+            "created_at": now.isoformat(),
+            "date": today,
+        })
+        rush_triggered = {"level": tier["level"], "label": tier["label"], "count": count, "staff": staff}
+    return rush_triggered
+
 # ── Helpers ─────────────────────────────────────────────
 
 async def get_user_branches(employee_id: str):
@@ -205,6 +320,13 @@ async def record_live_entry(entry: LiveWalkInEntry):
         upsert=True,
     )
 
+    # Check for rush hour (fire-and-forget, don't block the response)
+    rush = None
+    try:
+        rush = await check_rush_and_alert(branch, user.get("name", entry.employee_id))
+    except Exception as e:
+        logger.warning(f"Rush check failed: {e}")
+
     return {
         "id": entry_id,
         "branch": branch,
@@ -212,6 +334,7 @@ async def record_live_entry(entry: LiveWalkInEntry):
         "category": entry.category,
         "timestamp": uae_now.strftime("%I:%M %p"),
         "date": date_str,
+        "rush": rush,
     }
 
 
@@ -386,7 +509,93 @@ async def get_shift_summary(
     }
 
 
-# ── Analytics ───────────────────────────────────────────
+# ── Rush Hour Alerts ────────────────────────────────────
+
+@router.get("/rush/settings")
+async def get_rush_alert_settings():
+    """Get current rush alert tier settings."""
+    return await get_rush_settings()
+
+
+@router.put("/rush/settings")
+async def update_rush_alert_settings(settings: dict):
+    """Update rush alert tier settings. Expects {tiers: [...]}."""
+    if "tiers" not in settings:
+        raise HTTPException(400, "Missing 'tiers' array")
+    await db.rush_alert_settings.update_one({}, {"$set": settings}, upsert=True)
+    return {"message": "Rush settings updated", "tiers": len(settings["tiers"])}
+
+
+@router.get("/rush/status")
+async def get_rush_status(
+    employee_id: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """Get current rush status for a branch — is it rush hour right now?"""
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "branch_id": 1, "role": 1}
+    )
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    br = (branch or user.get("branch_id", "")).upper()
+    if not br:
+        return {"is_rush": False, "level": 0, "staff": None}
+
+    settings = await get_rush_settings()
+    now = datetime.now(timezone.utc)
+    uae_now = now + timedelta(hours=4)
+    today = uae_now.strftime("%Y-%m-%d")
+    active_rush = None
+
+    for tier in reversed(settings.get("tiers", [])):
+        window = timedelta(minutes=tier["window_minutes"])
+        cutoff = now - window
+        count = await db.walk_in_live_entries.count_documents({
+            "branch": br,
+            "date": today,
+            "timestamp": {"$gte": cutoff.isoformat()},
+        })
+        if count >= tier["groups"]:
+            active_rush = {"level": tier["level"], "label": tier["label"], "groups": count, "window": tier["window_minutes"]}
+            break
+
+    staff = await get_branch_staff_count(br)
+
+    # Recent alerts for this branch today
+    recent_alerts = await db.rush_alerts.find(
+        {"branch": br, "date": today},
+        {"_id": 0, "level": 1, "label": 1, "groups_count": 1, "created_at": 1, "staff_present": 1, "staff_total": 1}
+    ).sort("created_at", -1).limit(5).to_list(5)
+
+    return {
+        "branch": br,
+        "is_rush": active_rush is not None,
+        "rush": active_rush,
+        "staff": staff,
+        "recent_alerts": recent_alerts,
+    }
+
+
+@router.get("/rush/history")
+async def get_rush_history(
+    employee_id: str = Query(...),
+    date: Optional[str] = None,
+    branch: Optional[str] = None,
+    limit: int = Query(20, ge=1, le=100),
+):
+    """Get rush alert history."""
+    role, allowed = await get_user_branches(employee_id)
+    if role is None:
+        raise HTTPException(404, "User not found")
+
+    query = build_branch_filter(allowed, branch)
+    if date:
+        query["date"] = date
+
+    alerts = await db.rush_alerts.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+    return {"alerts": alerts, "count": len(alerts)}
 
 # ── Bill Linking ─────────────────────────────────────────
 

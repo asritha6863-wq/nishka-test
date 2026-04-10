@@ -298,8 +298,17 @@ async def upload_and_save(
 
             # Extract category (Gold: col M, Diamond: col H - header-based, not position-based)
             category_raw = str(get_cell(row, col_map, "Category") or "").strip().upper()
-            if not category_raw:
-                category_raw = "UNKNOWN CATEGORY"
+            if not category_raw or category_raw == "UNKNOWN CATEGORY":
+                # Fallback: derive category from article_type
+                ARTICLE_TO_CATEGORY = {
+                    "GJW": "GOLD JEWELLERY",
+                    "GCGB": "GOLD COINS & BARS",
+                    "DJW": "DIAMOND JEWELLERY",
+                    "PRJW": "PRECIOUS STONES",
+                    "UDJW": "UNCUT DIAMOND",
+                    "PTJW": "PLATINUM",
+                }
+                category_raw = ARTICLE_TO_CATEGORY.get(article_type, article_type or "UNCATEGORIZED")
 
             diamond_carat = 0.0
             gemstone_carat = 0.0
@@ -1267,3 +1276,84 @@ async def parse_excel(
     except Exception as e:
         logger.error(f"Excel parse error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to parse Excel file: {str(e)}")
+
+
+# ── Migration: Fix UNKNOWN CATEGORY ────────────────────
+
+ARTICLE_TO_CATEGORY = {
+    "GJW": "GOLD JEWELLERY",
+    "GCGB": "GOLD COINS & BARS",
+    "DJW": "DIAMOND JEWELLERY",
+    "PRJW": "PRECIOUS STONES",
+    "UDJW": "UNCUT DIAMOND",
+    "PTJW": "PLATINUM",
+}
+
+@router.post("/migrate-unknown-categories")
+async def migrate_unknown_categories():
+    """
+    One-time migration: Fix all records with 'UNKNOWN CATEGORY' or missing category
+    by deriving category from article_type field.
+    """
+    # Find records with UNKNOWN CATEGORY or empty/missing category
+    filter_query = {
+        "$or": [
+            {"category": {"$regex": "unknown", "$options": "i"}},
+            {"category": ""},
+            {"category": None},
+            {"category": {"$exists": False}},
+        ]
+    }
+
+    total = await db[SALES_COLLECTION].count_documents(filter_query)
+    if total == 0:
+        return {"message": "No UNKNOWN CATEGORY records found", "updated": 0}
+
+    # Update in batches
+    updated = 0
+    cursor = db[SALES_COLLECTION].find(filter_query, {"_id": 1, "article_type": 1})
+    async for doc in cursor:
+        article_type = (doc.get("article_type") or "").upper().strip()
+        new_category = ARTICLE_TO_CATEGORY.get(article_type, article_type or "UNCATEGORIZED")
+        await db[SALES_COLLECTION].update_one(
+            {"_id": doc["_id"]},
+            {"$set": {"category": new_category}}
+        )
+        updated += 1
+
+    # Verify
+    remaining = await db[SALES_COLLECTION].count_documents(filter_query)
+
+    return {
+        "message": f"Migration complete. Updated {updated} records.",
+        "total_found": total,
+        "updated": updated,
+        "remaining_unknown": remaining,
+    }
+
+
+@router.get("/category-audit")
+async def category_audit():
+    """Audit: Show current category distribution across all sales invoices."""
+    pipeline = [
+        {"$group": {
+            "_id": {"category": {"$ifNull": ["$category", "MISSING"]}, "article_type": "$article_type"},
+            "count": {"$sum": 1},
+        }},
+        {"$sort": {"count": -1}},
+    ]
+    results = await db[SALES_COLLECTION].aggregate(pipeline).to_list(100)
+
+    categories = {}
+    for r in results:
+        cat = r["_id"]["category"]
+        at = r["_id"]["article_type"]
+        if cat not in categories:
+            categories[cat] = {"total": 0, "article_types": {}}
+        categories[cat]["total"] += r["count"]
+        categories[cat]["article_types"][at] = r["count"]
+
+    return {
+        "total_invoices": await db[SALES_COLLECTION].count_documents({}),
+        "categories": categories,
+    }
