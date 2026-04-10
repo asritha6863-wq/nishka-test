@@ -153,6 +153,11 @@ Multi-level employee performance management system named "Nishka One" for Nishka
   - Frontend: `walk-ins.tsx` with Entry form (hourly slots), Daily/Weekly/Monthly/Yearly analytics views with bar charts (react-native-gifted-charts), Branch Comparison view, date navigation, branch filter
   - Permission: `walk_ins` module added to all roles (disabled for employees, enabled for managers+)
   - Home screen: "Walk-In Tracker" tile with orange (#FF6F00) footsteps icon
+- **Walk-In Heatmap + AI Insights (Apr 2026)**: 
+  - Heatmap: 7-day x 24-hour color-coded grid showing avg walk-ins per hour/day slot (blue intensity scale)
+  - AI Insights: GPT-5.2 analyzes walk-in patterns and generates structured staffing recommendations (categories: STAFFING/BREAKS/CONVERSION/PATTERN/ACTION, priorities: HIGH/MEDIUM/LOW)
+  - Top 5 peak slots and quietest slots identified
+  - Actionable insights: when to increase staff, optimal break windows, conversion coaching targets
 
 ## Key Technical Notes
 - DB Name: `nishka_one` (production), `test_database` (local dev)
