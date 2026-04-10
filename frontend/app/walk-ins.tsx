@@ -37,7 +37,7 @@ export default function WalkInsScreen() {
   const [showFilterBranch, setShowFilterBranch] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const canEntry = ['manager', 'employee', 'hod', 'superadmin'].includes(user?.role || '');
+  const canEntry = ['manager', 'employee', 'hod', 'superadmin', 'coo', 'md', 'chairman', 'director', 'cluster_director', 'zonal_director', 'hr'].includes(user?.role || '');
   const isOperational = ['coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user?.role || '');
 
   useEffect(() => { loadBranches(); }, []);
