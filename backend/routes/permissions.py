@@ -206,7 +206,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "walk_ins": "walk_ins",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():
@@ -333,7 +333,7 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
         "forms": "forms", "hr_team": "employees", "attendance": "attendance",
         "sales": "sales_dashboard", "incentives": "incentives", "sop": "sop",
         "tickets": "helpdesk", "appraisals": "appraisals", "tasks": "task_management",
-        "branches": "branches", "crm": "crm",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
     }
     current_rbac = await db.rbac_permissions.find_one({"role": role})
     if current_rbac and current_rbac.get("permissions"):
@@ -476,7 +476,7 @@ async def get_my_modules(employee_id: str):
             "forms": "forms", "employees": "hr_team", "attendance": "attendance",
             "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
             "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-            "branches": "branches", "crm": "crm",
+            "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
         }
         for rbac_key, mod_key in rbac_to_mod.items():
             if rbac_key in user_rbac["permissions"]:
@@ -658,7 +658,7 @@ async def save_all_permissions(data: PermissionsUpdate):
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
     }
     
     for role, perms in data.permissions.items():
@@ -720,7 +720,7 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]], 
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():

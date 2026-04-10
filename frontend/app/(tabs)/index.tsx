@@ -64,6 +64,12 @@ const PLATFORM_MODULES = [
     color: '#E91E63', route: '/crm', roles: ['all'], priority: 6.4
   },
   { 
+    key: 'walk-ins', icon: 'footsteps-outline', title: 'Walk-In Tracker', 
+    description: 'Foot traffic analytics & peak hours',
+    color: '#FF6F00', route: '/walk-ins', 
+    roles: ['manager', 'hod', 'director', 'cluster_director', 'zonal_director', 'hr', 'coo', 'md', 'chairman', 'superadmin'], priority: 6.45
+  },
+  { 
     key: 'branch-performance', icon: 'analytics-outline', title: 'Branch Performance', 
     description: 'Your branch scheme performance',
     color: '#00897B', route: '/director/scheme-performance', 
@@ -217,7 +223,7 @@ export default function Home() {
       'tasks': 'tasks', 'task-management': 'tasks', 'tickets': 'tickets',
       'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows',
       'reports': 'reports', 'incidents': 'incidents', 'crm': 'crm',
-      'branch-performance': 'branch-performance',
+      'walk-ins': 'walk_ins', 'branch-performance': 'branch-performance',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];
