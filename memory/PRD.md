@@ -143,8 +143,16 @@ Multi-level employee performance management system named "Nishka One" for Nishka
 - **Role Dropdown Display Bug (FIXED)**: Edit Profile Role dropdown showed "-- Select --" despite role being stored correctly. Root cause: potential case mismatch between stored role (e.g., "COO") and dropdown option values ("coo"). Fixed by normalizing roles to lowercase in `update_user` backend endpoint and `toLowerCase()` in frontend `openEdit` function.
 - **Module Flash on Login (FIXED)**: After login, ALL modules flashed briefly before being filtered to only permitted ones. Root cause: `getFilteredModules()` fell back to role-based defaults while `/api/my-modules/` API was still loading. Fixed by adding `permissionsLoaded` state flag and showing "Loading modules..." spinner until permissions API completes.
 
+## Key API Endpoints
+- Walk-Ins: POST `/api/walk-ins`, POST `/api/walk-ins/bulk`, GET `/api/walk-ins/entries`, GET `/api/walk-ins/analytics/daily`, GET `/api/walk-ins/analytics/weekly`, GET `/api/walk-ins/analytics/monthly`, GET `/api/walk-ins/analytics/yearly`, GET `/api/walk-ins/analytics/branch-comparison`, GET `/api/walk-ins/analytics/peak-hours`, GET `/api/walk-ins/branches`
+
 ## Completed Features
 - **Permission Audit Log**: Fully implemented with backend logging (`permission_audit_log` collection) and admin portal UI (Permission Center → Audit Log tab). Tracks all permission changes with timeline view, filters (target type, action type, employee/role ID), pagination, and expandable change details.
+- **Walk-In Analytics Module (Apr 2026)**: Full retail foot traffic tracking system.
+  - Backend: `walk_ins.py` with CRUD (single + bulk), 6 analytics endpoints (daily/weekly/monthly/yearly/branch-comparison/peak-hours), role-based branch filtering
+  - Frontend: `walk-ins.tsx` with Entry form (hourly slots), Daily/Weekly/Monthly/Yearly analytics views with bar charts (react-native-gifted-charts), Branch Comparison view, date navigation, branch filter
+  - Permission: `walk_ins` module added to all roles (disabled for employees, enabled for managers+)
+  - Home screen: "Walk-In Tracker" tile with orange (#FF6F00) footsteps icon
 
 ## Key Technical Notes
 - DB Name: `nishka_one` (production), `test_database` (local dev)
