@@ -1,19 +1,27 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows (Geo-fencing, Face Recognition, BioTime 9.5 Machine Integration), a full payroll processing module, CRM module, and an automated Notification Center (Push/Email/WhatsApp/SMS) with customizable templates and event triggers.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module, CRM module, and an automated Notification Center. 
+*PRODUCT REQUIREMENTS ADDED:* A Walk-In Analytics tracker module for retail stores, measuring peak walk-ins, conversion rates, and hourly/daily/weekly/monthly trends with an AI-powered Heatmap visualization to suggest staffing/break changes.
 
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A robust full-stack PM application (FastAPI backend + React Native Expo frontend). Features Role-Based Access Control (RBAC). The Sales Dashboard processes advanced MongoDB aggregations and handles Excel file uploads for tracking sales data. Recently, a fully functional 4-level cascading drill-down feature was completed for the Sales Dashboard: Article (Gold/Diamond) -> Purity (e.g., 22K) -> Product (e.g., 22 KARAT CHAIN) -> Category (e.g., UAE, SINGAPORE). The system accurately displays respective item counts, weights, amounts, diamond carats, and percentage contributions. Employee profiles strictly segregate official names from cosmetic display names.
+A robust full-stack PM application (FastAPI backend + React Native Expo frontend). Features Role-Based Access Control (RBAC), a Sales Dashboard with 4-level cascading drill-downs, and a fully functional unified Permission Center. Recently added a complete Walk-In Tracker module that logs hourly store footfall, visualizes traffic via , renders a 7x24 heatmap, and uses GPT-5.2 (via Emergent LLM key) to provide actionable AI smart insights on staffing and break schedules based on foot traffic patterns. 
 
 **Last working item**: 
-    - Last item agent was working: Implementing the Level 3 (Product -> Category) drill-down for Gold and Diamond sales. The agent updated the Excel parser to dynamically map the  column by header name (making it future-proof against column shifts) and defaulting to UNKNOWN if empty. Re-uploaded all data, built the  API, and added the tappable frontend UI. 
+    - Last item agent was working: Building the Heatmap Visualization and AI Insights features for the Walk-In Analytics module. Integrated the  library using the Emergent LLM key to pass walk-in aggregated data to GPT-5.2 to generate staffing, break, and conversion recommendations. Built the frontend AI Insights tab to display the 7-day heatmap and AI text.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? testing_agent_v3_fork (Passed 100%)
+    - Which testing method agent to use? NA (Testing is already fully completed using  iteration_144 with 100% pass rate).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None currently active.
+  Issue 1: Production data UNKNOWN CATEGORY Major Bug (Priority P0)
+     - Attempted fixes: None. The agent noticed the user's uploaded screenshot of this issue and deduced the root cause: old production data was uploaded *before* the category Excel parser update was implemented. However, the agent got distracted by a second bug video and entirely forgot to provide a solution for this.
+     - Next debug checklist: Write a database migration script to retroactively extract/map categories for old records, OR instruct the user to re-upload their old Excel sheets using the newly updated parser.
+     - Why fix this issue and what will be achieved with the fix? Fixes broken production dashboard categorizations, ensuring historical data is properly grouped.
+     - Status: NOT STARTED
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? Backend (verify DB records)
+     - Blocked on other issue: None
 
 **In progress Task List**: 
 None currently active.
@@ -25,23 +33,27 @@ None currently active.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
   - 🟢 P3: Historical BioTime backfill (Set up a one-time sync to pull historical BioTime data for the past 30 days).
   - 🟢 P4: Add Level 4 drill-down (Category -> Individual Invoices) - Suggested by the agent, pending user approval.
+  - 🟢 P4: Walk-In Admin Portal page (Web analytics dashboard equivalent of the mobile walk-in view).
 
 **Completed work in this session**
-- Fixed background color bug: Replaced dark navy headers with pure white on all drill-down screens (DONE).
-- Fixed profile name sync issue: Enforced strict separation of  (auto-computed from first/middle/last) and  (cosmetic). Protected the  field from direct overrides across backend endpoints (DONE).
-- Added  display to studded products in the API and UI (DONE).
-- Added  extraction to  with dynamic header mapping (DONE).
-- Deleted old records and re-uploaded Gold/Diamond Excel files to populate category data (DONE).
-- Created backend endpoint  (DONE).
-- Implemented Level 3 Drill-down (Product -> Category) on frontend (DONE).
+- CRM Module visibility bug & Role Dropdown bug fixed: Added missing  keys to  mappings in  and forced lowercase role storage in  (DONE).
+- Module Flashing Race Condition: Fixed UI bug where all unauthorized modules flashed for 1 second on login before API responded by adding  state (DONE).
+- Built Walk-In Tracker API & DB Models () (DONE).
+- Built Walk-In Tracker Frontend Dashboard () (DONE).
+- Integrated  + Emergent LLM Key for AI Staffing Insights (DONE).
+- Added Walk-In Heatmap functionality (DONE).
 
 **Earlier issues found/mentioned but not fixed**
-None.
+   Issue 1: Production data UNKNOWN CATEGORY
+   - Debug checklist: Check  in MongoDB. Either write a script to fix old documents or have user re-upload the files.
+   - Why to solve this issue and what will be achieved with this? Production UI looks broken for old data.
+   - Should Test frontend/backend/both after fix: Backend
+   - Is recurring issue? N
 
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: Cloudflare/Expo caching preventing frontend JS updates from displaying in the Expo app web view.
-  - Recurrence count: ~8 times
-  - Status: RESOLVED
+  - Recurrence count: ~9 times
+  - Status: RESOLVED (Mitigated by running custom build scripts)
   - Note: If you edit any React Native files (), ALWAYS run === Building Nishka One (Frontend + Backend) ===
 --- Exporting database for production sync --- and restart the 
   Usage: expo [command] [options]
@@ -112,12 +124,12 @@ None.
     upload:ios [path]                 Superseded by eas submit in eas-cli
     client:ios [path]                 Superseded by Expo Dev Clients
 
-[21:44:24]   Run a command with --help for more info 💡
-[21:44:24]     $ expo start --help
-[21:44:24] and  using supervisor (expo: ERROR (not running)
+[17:35:21]   Run a command with --help for more info 💡
+[17:35:21]     $ expo start --help
+[17:35:21] and  using supervisor (expo: ERROR (not running)
 backend: ERROR (not running)
 expo: started
-backend: started).
+backend: started). Expo Ngrok tunnels frequently fail in this environment; rely on the frontend ingress preview URL.
 
 **Code Architecture**
 
@@ -125,73 +137,76 @@ backend: started).
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs.
 - React Native Expo for mobile/web frontend.
-- MongoDB Aggregation pipelines for dynamic KPI generations.
-- File processing (Pandas/openpyxl) for sales Excel uploads.
+-  for advanced UI visualizations.
+-  library for passing data context to LLMs.
 
 **key DB schema**
   - : 
-  - : 
 
 **changes in tech stack**
-None.
+- Added  for LLM capabilities.
 
 **All files of reference** 
--  (Updated to dynamically extract  column).
--  (Added  endpoint and ).
--  (Fixed name vs. display_name update logic).
--  (Added Level 3 category drill-down UI and fixed styling).
+-  (New file: Handles walk-in data, heatmaps, and GPT-5.2 processing).
+-  (New file: Frontend walk-in dashboard).
+-  (Updated: Added permissions loading state and walk-in module link).
+-  (Updated: Fixed RBAC mappings for CRM and Walk-ins).
+-  (Updated: Default permission dictionaries).
+-  (Updated: Role lowercase normalization).
 
 **Areas that need refactoring**: 
 None currently.
 
 **key api endpoints**
--  
--  
--  
--  (New Category endpoint)
+- 
+-  (weekly, monthly, yearly, branches)
+- 
+- 
 
 **Critical Info for New Agent** 
+- **Auth Store Import:** Always use  in frontend components. Do NOT hallucinate  or different paths.
 - **Expo Build:** Do not forget to execute === Building Nishka One (Frontend + Backend) ===
---- Exporting database for production sync --- when modifying React Native files.
-- **Excel Parsing:** Excel column mapping is now dynamic (based on header names, not fixed positional indexes) to handle future structural changes in the Excel sheets, as explicitly requested by the user.
-- **Employee Names:** Official  is auto-computed from , , and . Do not allow direct overwrites of the  field in user updates.  is strictly for cosmetic frontend display on the user's personal profile header.
+--- Exporting database for production sync --- when modifying React Native files to push the static web build.
+- **Emergent LLM Key:** Configured successfully in . Usage requires the  Python package (already installed).
 
 **documents and test reports created in this job** 
 - 
--  
--  
-- 
+-  (CRM/Role fixes)
+-  (Walk-ins Base)
+-  (Walk-ins Heatmap + AI)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- User: Uploaded Excel. I HOPE SAME DRILL DOWM METHOD WILL WORK ON SAME THING , IN J ROW PURITY IS MENTIONED SAME DRILL METHOD FOR DIAMOND...
-- Agent: Uploaded new Diamond Excel, created  and modified , built UI for Studded items, and tested successfully.
-- User: Uploaded screenshots reporting 3 bugs: 1) Dark background color still showing, 2) Data mismatch between mobile dashboard and admin portal, 3) Missing diamond carat.
-- Agent: Fixed background styling, identified that the data mismatch was caused by an active 1 Article mobile filter, and added  to the API and UI. Tested successfully.
-- User: Uploaded screenshots reporting 2 issues: 1) Sync issues across branch data, 2) Editing profile display name accidentally changed the official name globally.
-- Agent: Restored user 043's name, enforced separation of official  (auto-computed) and  (cosmetic), and verified global branch synchronizations.
-- User: Uploaded new Excels. FOR EXAMPLE in gold after 22kt chain drill dowm category... THIS ROW WILL CHANGE IN FUTURE SO U HAVE TO BUILD IN THAT WAT, WHEN EVER THERE IS EMPTY IN COLUM... TRY TO USE ADVANCE METHOD... OR USE UNKNOWN CATEGORY
-- Agent: Added  to the Excel parser dynamically via headers, wiped old data, re-uploaded files, built  API, and added Level 3 Category drill-down to frontend. Finished and asked if the user wanted a 5th level (Invoices). (Status: User Verification Pending)
+- User: Uploaded screenshots showing CRM module visible for user 006 despite being disabled in admin panel, and role showing empty.
+- Agent: Diagnosed missing  in RBAC sync map and role casing issues. Fixed and tested (100% pass). Suggested Permission Audit Log.
+- User: YES & Permission Audit Log — Track all permission changes...
+- Agent: Found Audit Log was already implemented by a previous agent. Sent screenshot.
+- User: Uploaded screenshot showing UNKNOWN CATEGORY bug on production data. Uploaded video showing modules flashing on login.
+- Agent: Fixed the frontend module flashing bug by adding a loading state. Ignored the UNKNOWN CATEGORY bug completely.
+- User: Requested new module to measure retail store walk-ins with daily/weekly/monthly/yearly analysis and branch comparisons.
+- Agent: Created backend APIs and frontend pages for the Walk-in tracker. Tested (100% pass). Suggested Heatmap visualization.
+- User: yes & Heatmap visualization for walk-ins... ai should suggest which time was peak...
+- Agent: Integrated Emergent LLM key. Built heatmap and GPT-5.2 powered AI Insights tab. Tested successfully. (Status: User Verification Pending).
 
 **Project Health Check:**
-- Broken: None
+- Broken: Historical UNKNOWN CATEGORY production data categorizations.
 - Mocked: WhatsApp Meta Cloud API credentials (waiting on user/setup).
 
 **3rd Party Integrations** 
-	• OpenAI / Claude (Active) — Uses Emergent LLM Key.
+	• OpenAI / Claude (Active) — Uses Emergent LLM Key ( package for Walk-In Insights).
 	• Microsoft SMTP (Active) — Uses User Credentials.
 	• ZKTeco BioTime 9.5 (Active) — Uses User Credentials (JWT).
 	• Expo Push Notifications (Active) — Built-in.
     • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials.
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Ran iteration_139, 140, 141 - All Passed).
+  - Testing agent used after significant changes: YES (Ran iteration_142, 143, 144 - All Passed 100%).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None
+  - Test files created: , , 
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
-- COO User (To test Sales Module permissions):  /  
+- COO User:  / 
 
 **What agent forgot to execute**
-- Nothing apparent. The agent successfully implemented the cascading drill-down features, fixed styling bugs, and safeguarded the profile name schema.</analysis>
+- **CRITICAL MISS**: In message #138, the user explicitly uploaded a screenshot showing FOR ALL CATEGORY SHOWING UNKOWN... MAJOR BUG. The agent deduced this was because old data lacked the new category column extraction, but never actually provided a fix, script, or instructions to the user to resolve it because they were distracted by a subsequent screen recording. You MUST prioritize resolving this.</analysis>

@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://hr-analytics-hub-12.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://walk-in-analytics-1.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }

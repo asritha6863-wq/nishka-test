@@ -158,7 +158,7 @@ Save to `frontend/assets/images/`:
 
 Your production backend URL is already configured:
 ```
-EXPO_PUBLIC_BACKEND_URL=https://hr-analytics-hub-12.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://walk-in-analytics-1.preview.emergentagent.com
 ```
 
 **Important**: Once you deploy the backend to production, update this URL in:
