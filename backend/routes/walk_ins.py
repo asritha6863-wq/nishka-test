@@ -388,6 +388,246 @@ async def get_shift_summary(
 
 # ── Analytics ───────────────────────────────────────────
 
+# ── Bill Linking ─────────────────────────────────────────
+
+@router.get("/bill-linking/daily")
+async def bill_linking_daily(
+    employee_id: str = Query(...),
+    date: Optional[str] = None,
+    branch: Optional[str] = None,
+):
+    """Compare walk-in purchase entries vs actual sales invoices for a date."""
+    role, allowed = await get_user_branches(employee_id)
+    if role is None:
+        raise HTTPException(404, "User not found")
+
+    if not date:
+        now = datetime.now(timezone.utc) + timedelta(hours=4)
+        date = now.strftime("%Y-%m-%d")
+
+    # ── Walk-in purchase entries by branch ──
+    wi_match = build_branch_filter(allowed, branch)
+    wi_match["date"] = date
+    wi_match["category"] = "purchase"
+
+    wi_pipeline = [
+        {"$match": wi_match},
+        {"$group": {
+            "_id": {"branch": "$branch"},
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+        }},
+    ]
+    wi_results = await db.walk_in_live_entries.aggregate(wi_pipeline).to_list(100)
+    wi_by_branch = {}
+    for r in wi_results:
+        br = r["_id"]["branch"]
+        wi_by_branch[br] = {"groups": r["groups"], "customers": r["customers"]}
+
+    # ── Sales invoices by branch ──
+    inv_match = build_branch_filter(allowed, branch)
+    inv_match["date"] = date
+    inv_match["is_return"] = {"$ne": True}
+
+    inv_pipeline = [
+        {"$match": inv_match},
+        {"$group": {
+            "_id": {"branch": "$branch"},
+            "total_bills": {"$sum": 1},
+            "unique_invoices": {"$addToSet": "$invoice_no"},
+            "total_amount": {"$sum": "$sales_amount"},
+        }},
+    ]
+    inv_results = await db.sales_invoices.aggregate(inv_pipeline).to_list(100)
+    inv_by_branch = {}
+    for r in inv_results:
+        br = r["_id"]["branch"]
+        inv_by_branch[br] = {
+            "total_bills": len(r["unique_invoices"]),
+            "total_line_items": r["total_bills"],
+            "total_amount": round(r["total_amount"], 2),
+        }
+
+    # ── Combine by branch ──
+    all_branches = set(list(wi_by_branch.keys()) + list(inv_by_branch.keys()))
+    branch_comparison = []
+    total_wi_groups = 0
+    total_wi_customers = 0
+    total_bills = 0
+    total_amount = 0
+
+    for br in sorted(all_branches):
+        wi = wi_by_branch.get(br, {"groups": 0, "customers": 0})
+        inv = inv_by_branch.get(br, {"total_bills": 0, "total_line_items": 0, "total_amount": 0})
+        gap = wi["groups"] - inv["total_bills"]
+        match_rate = round((inv["total_bills"] / wi["groups"] * 100), 1) if wi["groups"] > 0 else 0
+        total_wi_groups += wi["groups"]
+        total_wi_customers += wi["customers"]
+        total_bills += inv["total_bills"]
+        total_amount += inv["total_amount"]
+
+        branch_comparison.append({
+            "branch": br,
+            "walk_in_groups": wi["groups"],
+            "walk_in_customers": wi["customers"],
+            "bills": inv["total_bills"],
+            "bill_amount": round(inv["total_amount"], 2),
+            "gap": gap,
+            "match_rate": match_rate,
+        })
+
+    # ── Employee breakdown ──
+    emp_wi_pipeline = [
+        {"$match": wi_match},
+        {"$group": {
+            "_id": {"emp_id": "$employee_id", "emp_name": "$employee_name"},
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+        }},
+        {"$sort": {"customers": -1}},
+    ]
+    emp_wi_results = await db.walk_in_live_entries.aggregate(emp_wi_pipeline).to_list(100)
+
+    # Get sales person invoices
+    emp_inv_pipeline = [
+        {"$match": inv_match},
+        {"$group": {
+            "_id": "$sales_person",
+            "unique_invoices": {"$addToSet": "$invoice_no"},
+            "total_amount": {"$sum": "$sales_amount"},
+        }},
+    ]
+    emp_inv_results = await db.sales_invoices.aggregate(emp_inv_pipeline).to_list(100)
+    sales_by_person = {}
+    for r in emp_inv_results:
+        name = (r["_id"] or "").upper().strip()
+        sales_by_person[name] = {
+            "bills": len(r["unique_invoices"]),
+            "amount": round(r["total_amount"], 2),
+        }
+
+    # Map employee names to sales
+    employees = []
+    for e in emp_wi_results:
+        emp_name = (e["_id"]["emp_name"] or "").upper().strip()
+        # Try matching by name in sales data
+        sale = sales_by_person.get(emp_name, {"bills": 0, "amount": 0})
+        emp_gap = e["groups"] - sale["bills"]
+        employees.append({
+            "employee_id": e["_id"]["emp_id"],
+            "employee_name": e["_id"]["emp_name"],
+            "walk_in_groups": e["groups"],
+            "walk_in_customers": e["customers"],
+            "bills": sale["bills"],
+            "bill_amount": sale["amount"],
+            "gap": emp_gap,
+        })
+
+    overall_gap = total_wi_groups - total_bills
+    overall_match = round((total_bills / total_wi_groups * 100), 1) if total_wi_groups > 0 else 0
+
+    return {
+        "date": date,
+        "summary": {
+            "walk_in_groups": total_wi_groups,
+            "walk_in_customers": total_wi_customers,
+            "total_bills": total_bills,
+            "total_bill_amount": round(total_amount, 2),
+            "gap": overall_gap,
+            "match_rate": overall_match,
+        },
+        "branches": branch_comparison,
+        "employees": employees,
+    }
+
+
+@router.get("/bill-linking/range")
+async def bill_linking_range(
+    employee_id: str = Query(...),
+    date_from: str = Query(...),
+    date_to: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """Compare walk-in purchase entries vs invoices over a date range, by date."""
+    role, allowed = await get_user_branches(employee_id)
+    if role is None:
+        raise HTTPException(404, "User not found")
+
+    # Walk-in groups by date
+    wi_match = build_branch_filter(allowed, branch)
+    wi_match["category"] = "purchase"
+    wi_match["date"] = {"$gte": date_from, "$lte": date_to}
+
+    wi_pipeline = [
+        {"$match": wi_match},
+        {"$group": {
+            "_id": "$date",
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+        }},
+        {"$sort": {"_id": 1}},
+    ]
+    wi_results = await db.walk_in_live_entries.aggregate(wi_pipeline).to_list(400)
+
+    # Invoice bills by date
+    inv_match = build_branch_filter(allowed, branch)
+    inv_match["date"] = {"$gte": date_from, "$lte": date_to}
+    inv_match["is_return"] = {"$ne": True}
+
+    inv_pipeline = [
+        {"$match": inv_match},
+        {"$group": {
+            "_id": "$date",
+            "unique_invoices": {"$addToSet": "$invoice_no"},
+            "total_amount": {"$sum": "$sales_amount"},
+        }},
+        {"$sort": {"_id": 1}},
+    ]
+    inv_results = await db.sales_invoices.aggregate(inv_pipeline).to_list(400)
+
+    wi_by_date = {r["_id"]: {"groups": r["groups"], "customers": r["customers"]} for r in wi_results}
+    inv_by_date = {r["_id"]: {"bills": len(r["unique_invoices"]), "amount": round(r["total_amount"], 2)} for r in inv_results}
+
+    all_dates = sorted(set(list(wi_by_date.keys()) + list(inv_by_date.keys())))
+    daily = []
+    total_groups = 0
+    total_bills = 0
+    total_amount = 0
+
+    for d in all_dates:
+        wi = wi_by_date.get(d, {"groups": 0, "customers": 0})
+        inv = inv_by_date.get(d, {"bills": 0, "amount": 0})
+        gap = wi["groups"] - inv["bills"]
+        match_rate = round((inv["bills"] / wi["groups"] * 100), 1) if wi["groups"] > 0 else 0
+        total_groups += wi["groups"]
+        total_bills += inv["bills"]
+        total_amount += inv["amount"]
+        daily.append({
+            "date": d,
+            "walk_in_groups": wi["groups"],
+            "walk_in_customers": wi["customers"],
+            "bills": inv["bills"],
+            "bill_amount": inv["amount"],
+            "gap": gap,
+            "match_rate": match_rate,
+        })
+
+    overall_match = round((total_bills / total_groups * 100), 1) if total_groups > 0 else 0
+
+    return {
+        "date_from": date_from,
+        "date_to": date_to,
+        "summary": {
+            "total_groups": total_groups,
+            "total_bills": total_bills,
+            "total_amount": round(total_amount, 2),
+            "gap": total_groups - total_bills,
+            "match_rate": overall_match,
+        },
+        "daily": daily,
+    }
+
+
 @router.get("/analytics/daily")
 async def daily_analytics(
     employee_id: str = Query(...),

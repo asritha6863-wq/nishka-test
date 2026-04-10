@@ -11,7 +11,7 @@ import { BarChart } from 'react-native-gifted-charts';
 
 const Colors = { primary: '#1B2B5A', accent: '#C5A572', bg: '#F5F5F7', white: '#FFFFFF', text: '#1A1A2E', textLight: '#6B7280', success: '#10B981', danger: '#EF4444', warning: '#F59E0B', info: '#3B82F6' };
 
-type ViewMode = 'entry' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches' | 'insights';
+type ViewMode = 'entry' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches' | 'insights' | 'billlink';
 
 export default function WalkInsScreen() {
   const user = useAuthStore((state) => state.user);
@@ -37,6 +37,9 @@ export default function WalkInsScreen() {
   const [heatmapData, setHeatmapData] = useState<any>(null);
   const [aiInsights, setAiInsights] = useState<any>(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
+  // Bill linking state
+  const [billLinkData, setBillLinkData] = useState<any>(null);
+  const [billLinkLoading, setBillLinkLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -51,6 +54,7 @@ export default function WalkInsScreen() {
   useEffect(() => { loadBranches(); }, []);
   useEffect(() => {
     if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+    else if (view === 'billlink') { loadBillLinking(); }
     else loadAnalytics();
   }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
 
@@ -76,6 +80,17 @@ export default function WalkInsScreen() {
       const res = await api.get(`/walk-ins/shift-summary?employee_id=${user.employee_id}`);
       setShiftSummary(res.data);
     } catch {}
+  };
+
+  const loadBillLinking = async () => {
+    if (!user?.employee_id) return;
+    setBillLinkLoading(true);
+    try {
+      const branchParam = filterBranch ? `&branch=${filterBranch}` : '';
+      const res = await api.get(`/walk-ins/bill-linking/daily?employee_id=${user.employee_id}&date=${selectedDate}${branchParam}`);
+      setBillLinkData(res.data);
+    } catch { setBillLinkData(null); }
+    setBillLinkLoading(false);
   };
 
   const recordEntry = async (category: 'purchase' | 'scheme') => {
@@ -202,6 +217,7 @@ export default function WalkInsScreen() {
     { key: 'monthly', label: 'Monthly', icon: 'bar-chart-outline' },
     { key: 'yearly', label: 'Yearly', icon: 'stats-chart-outline' },
     ...(isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
+    ...(isManager ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
     { key: 'insights', label: 'AI Insights', icon: 'sparkles-outline' },
   ];
 
@@ -730,10 +746,153 @@ export default function WalkInsScreen() {
     );
   };
 
+  // ═══════════════════════════════════════════════════════
+  //  BILL LINKING VIEW
+  // ═══════════════════════════════════════════════════════
+  const renderBillLinkView = () => {
+    if (billLinkLoading) return <View style={styles.loader}><ActivityIndicator size="large" color={Colors.primary} /></View>;
+    const d = billLinkData;
+    if (!d) return <Text style={styles.noData}>No data available for this date</Text>;
+    const s = d.summary;
+    const matchColor = s.match_rate >= 80 ? '#10B981' : s.match_rate >= 50 ? '#F59E0B' : '#EF4444';
+    const gapColor = s.gap > 0 ? '#EF4444' : s.gap < 0 ? '#3B82F6' : '#10B981';
+
+    return (
+      <View data-testid="bill-link-view">
+        {/* Overall Summary */}
+        <View style={[styles.chartContainer, { borderLeftWidth: 3, borderLeftColor: matchColor }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+            <Ionicons name="link" size={16} color={Colors.primary} />
+            <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0 }]}>Walk-In vs Bills</Text>
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginBottom: 8 }}>
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 28, fontWeight: '800', color: Colors.primary }}>{s.walk_in_groups}</Text>
+              <Text style={{ fontSize: 10, color: Colors.textLight }}>Purchase Groups</Text>
+            </View>
+            <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="arrow-forward" size={20} color={Colors.textLight} />
+            </View>
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 28, fontWeight: '800', color: '#10B981' }}>{s.total_bills}</Text>
+              <Text style={{ fontSize: 10, color: Colors.textLight }}>Actual Bills</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F3F4F6' }}>
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '700', color: matchColor }}>{s.match_rate}%</Text>
+              <Text style={{ fontSize: 10, color: Colors.textLight }}>Match Rate</Text>
+            </View>
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '700', color: gapColor }}>
+                {s.gap > 0 ? `+${s.gap}` : s.gap}
+              </Text>
+              <Text style={{ fontSize: 10, color: Colors.textLight }}>
+                {s.gap > 0 ? 'Unmatched' : s.gap < 0 ? 'Extra Bills' : 'Perfect'}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '700', color: Colors.accent }}>
+                {s.total_bill_amount > 1000 ? `${(s.total_bill_amount / 1000).toFixed(0)}K` : s.total_bill_amount}
+              </Text>
+              <Text style={{ fontSize: 10, color: Colors.textLight }}>Bill Amount</Text>
+            </View>
+          </View>
+          {s.walk_in_groups === 0 && s.total_bills > 0 && (
+            <View style={{ marginTop: 10, padding: 8, backgroundColor: '#EEF2FF', borderRadius: 6 }}>
+              <Text style={{ fontSize: 11, color: Colors.primary, textAlign: 'center' }}>
+                No walk-in entries for this date. Bills exist from uploaded sales data.
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Branch Breakdown */}
+        {d.branches?.length > 0 && (
+          <View style={styles.chartContainer}>
+            <Text style={styles.chartTitle}>Branch Breakdown</Text>
+            {d.branches.map((b: any) => {
+              const bMatchColor = b.match_rate >= 80 ? '#10B981' : b.match_rate >= 50 ? '#F59E0B' : '#EF4444';
+              return (
+                <View key={b.branch} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 0.5, borderBottomColor: '#F3F4F6' }}>
+                  <View style={{ flex: 1.5 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.primary }}>{b.branch}</Text>
+                  </View>
+                  <View style={{ flex: 1, alignItems: 'center' }}>
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: Colors.text }}>{b.walk_in_groups}</Text>
+                    <Text style={{ fontSize: 9, color: Colors.textLight }}>Groups</Text>
+                  </View>
+                  <View style={{ flex: 1, alignItems: 'center' }}>
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: '#10B981' }}>{b.bills}</Text>
+                    <Text style={{ fontSize: 9, color: Colors.textLight }}>Bills</Text>
+                  </View>
+                  <View style={{ flex: 1, alignItems: 'center' }}>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: bMatchColor }}>{b.match_rate}%</Text>
+                    <Text style={{ fontSize: 9, color: Colors.textLight }}>Match</Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Employee Breakdown */}
+        {d.employees?.length > 0 && (
+          <View style={styles.chartContainer}>
+            <Text style={styles.chartTitle}>Employee Walk-In vs Bills</Text>
+            {d.employees.map((e: any, i: number) => {
+              const eGap = e.gap;
+              const eGapColor = eGap > 0 ? '#EF4444' : eGap < 0 ? '#3B82F6' : '#10B981';
+              return (
+                <View key={e.employee_id} style={{ paddingVertical: 10, borderBottomWidth: 0.5, borderBottomColor: '#F3F4F6' }}>
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.text, marginBottom: 4 }}>{e.employee_name}</Text>
+                  <View style={{ flexDirection: 'row' }}>
+                    <View style={{ flex: 1, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.primary }}>{e.walk_in_groups}</Text>
+                      <Text style={{ fontSize: 9, color: Colors.textLight }}>Groups</Text>
+                    </View>
+                    <View style={{ flex: 1, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.info }}>{e.walk_in_customers}</Text>
+                      <Text style={{ fontSize: 9, color: Colors.textLight }}>People</Text>
+                    </View>
+                    <View style={{ flex: 1, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: '#10B981' }}>{e.bills}</Text>
+                      <Text style={{ fontSize: 9, color: Colors.textLight }}>Bills</Text>
+                    </View>
+                    <View style={{ flex: 1, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: eGapColor }}>
+                        {eGap > 0 ? `+${eGap}` : eGap}
+                      </Text>
+                      <Text style={{ fontSize: 9, color: Colors.textLight }}>
+                        {eGap > 0 ? 'Gap' : eGap < 0 ? 'Extra' : 'Match'}
+                      </Text>
+                    </View>
+                  </View>
+                  {e.bill_amount > 0 && (
+                    <Text style={{ fontSize: 10, color: Colors.accent, marginTop: 2 }}>
+                      Bill amount: AED {e.bill_amount.toLocaleString()}
+                    </Text>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Info note */}
+        <View style={{ padding: 12, backgroundColor: '#F0FDF4', borderRadius: 8, marginTop: 4 }}>
+          <Text style={{ fontSize: 11, color: '#166534', lineHeight: 16 }}>
+            Bill Linking matches walk-in purchase groups logged by employees against actual sales invoices from uploaded Excel data. A positive gap means more walk-ins were logged than bills generated.
+          </Text>
+        </View>
+      </View>
+    );
+  };
+
   const renderDateNav = () => {
     if (view === 'entry') return null;
     const changeDate = (delta: number) => {
-      if (view === 'daily' || view === 'weekly') {
+      if (view === 'daily' || view === 'weekly' || view === 'billlink') {
         const d = new Date(selectedDate);
         d.setDate(d.getDate() + (view === 'weekly' ? delta * 7 : delta));
         setSelectedDate(d.toISOString().split('T')[0]);
@@ -752,7 +911,7 @@ export default function WalkInsScreen() {
           <Ionicons name="chevron-back" size={20} color={Colors.primary} />
         </TouchableOpacity>
         <Text style={styles.dateNavText} data-testid="date-display">
-          {view === 'daily' ? selectedDate : view === 'weekly' ? `Week of ${selectedDate}` :
+          {(view === 'daily' || view === 'billlink') ? selectedDate : view === 'weekly' ? `Week of ${selectedDate}` :
            view === 'yearly' ? `${selectedYear}` : 
            `${['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][selectedMonth]} ${selectedYear}`}
         </Text>
@@ -781,6 +940,7 @@ export default function WalkInsScreen() {
         <TouchableOpacity onPress={() => {
           setRefreshing(true);
           if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+          else if (view === 'billlink') { loadBillLinking(); }
           else loadAnalytics();
           setTimeout(() => setRefreshing(false), 500);
         }} data-testid="walk-ins-refresh">
@@ -805,11 +965,12 @@ export default function WalkInsScreen() {
         <RefreshControl refreshing={refreshing} onRefresh={() => {
           setRefreshing(true);
           if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+          else if (view === 'billlink') { loadBillLinking(); }
           else loadAnalytics();
           setTimeout(() => setRefreshing(false), 500);
         }} />
       }>
-        {loading && view !== 'entry' ? (
+        {loading && view !== 'entry' && view !== 'billlink' ? (
           <View style={styles.loader}><ActivityIndicator size="large" color={Colors.primary} /></View>
         ) : (
           <>
@@ -819,6 +980,7 @@ export default function WalkInsScreen() {
             {view === 'monthly' && renderMonthlyView()}
             {view === 'yearly' && renderYearlyView()}
             {view === 'branches' && renderBranchView()}
+            {view === 'billlink' && renderBillLinkView()}
             {view === 'insights' && renderInsightsView()}
           </>
         )}
