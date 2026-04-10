@@ -11,7 +11,7 @@ import { BarChart } from 'react-native-gifted-charts';
 
 const Colors = { primary: '#1B2B5A', accent: '#C5A572', bg: '#F5F5F7', white: '#FFFFFF', text: '#1A1A2E', textLight: '#6B7280', success: '#10B981', danger: '#EF4444', warning: '#F59E0B', info: '#3B82F6' };
 
-type ViewMode = 'entry' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches';
+type ViewMode = 'entry' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches' | 'insights';
 
 export default function WalkInsScreen() {
   const user = useAuthStore((state) => state.user);
@@ -27,6 +27,9 @@ export default function WalkInsScreen() {
   const [showBranchPicker, setShowBranchPicker] = useState(false);
   // Analytics state
   const [analyticsData, setAnalyticsData] = useState<any>(null);
+  const [heatmapData, setHeatmapData] = useState<any>(null);
+  const [aiInsights, setAiInsights] = useState<any>(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -67,6 +70,19 @@ export default function WalkInsScreen() {
         const today = new Date().toISOString().split('T')[0];
         const from = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
         res = await api.get(`/walk-ins/analytics/branch-comparison?employee_id=${eid}&date_from=${from}&date_to=${today}`);
+      } else if (view === 'insights') {
+        const today = new Date().toISOString().split('T')[0];
+        const from = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
+        // Load heatmap
+        const heatRes = await api.get(`/walk-ins/analytics/heatmap?employee_id=${eid}&date_from=${from}&date_to=${today}${branchParam}`);
+        setHeatmapData(heatRes.data);
+        res = { data: heatRes.data };
+        // Load AI insights in background
+        setInsightsLoading(true);
+        api.get(`/walk-ins/analytics/ai-insights?employee_id=${eid}&date_from=${from}&date_to=${today}${branchParam}`)
+          .then(r => setAiInsights(r.data))
+          .catch(() => setAiInsights(null))
+          .finally(() => setInsightsLoading(false));
       }
       setAnalyticsData(res?.data || null);
     } catch { setAnalyticsData(null); }
@@ -117,6 +133,7 @@ export default function WalkInsScreen() {
     { key: 'monthly', label: 'Monthly', icon: 'bar-chart-outline' },
     { key: 'yearly', label: 'Yearly', icon: 'stats-chart-outline' },
     ...(isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
+    { key: 'insights', label: 'AI Insights', icon: 'sparkles-outline' },
   ];
 
   const renderKPI = (label: string, value: string | number, icon: string, color: string) => (
@@ -333,6 +350,133 @@ export default function WalkInsScreen() {
     );
   };
 
+  const renderInsightsView = () => {
+    const categoryColors: Record<string, string> = {
+      STAFFING: '#3B82F6', BREAKS: '#10B981', CONVERSION: '#F59E0B',
+      PATTERN: '#8B5CF6', ACTION: '#EF4444', ANALYSIS: '#6B7280',
+    };
+    const priorityColors: Record<string, string> = { HIGH: '#EF4444', MEDIUM: '#F59E0B', LOW: '#10B981' };
+    const STORE_HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+
+    return (
+      <View>
+        {/* Heatmap Section */}
+        <View style={styles.chartContainer}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+            <Ionicons name="grid-outline" size={16} color={Colors.primary} />
+            <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0 }]}>Peak Hours Heatmap</Text>
+          </View>
+          <Text style={{ fontSize: 10, color: Colors.textLight, marginBottom: 10 }}>Average walk-ins by day & hour (darker = busier)</Text>
+          
+          {heatmapData?.grid ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View>
+                {/* Hour headers */}
+                <View style={{ flexDirection: 'row', marginLeft: 40 }}>
+                  {STORE_HOURS.map(h => (
+                    <Text key={h} style={{ width: 32, fontSize: 8, textAlign: 'center', color: Colors.textLight }}>
+                      {h > 12 ? `${h-12}P` : h === 12 ? '12P' : `${h}A`}
+                    </Text>
+                  ))}
+                </View>
+                {/* Grid rows */}
+                {heatmapData.grid.map((row: any) => (
+                  <View key={row.day} style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 1 }}>
+                    <Text style={{ width: 38, fontSize: 10, fontWeight: '600', color: Colors.text }}>{row.day}</Text>
+                    {STORE_HOURS.map((h: number) => {
+                      const cell = row.hours[h];
+                      const avg = cell?.avg_walk_ins || 0;
+                      const intensity = heatmapData.max_avg > 0 ? avg / heatmapData.max_avg : 0;
+                      const bg = intensity === 0 ? '#F3F4F6' : 
+                        intensity < 0.25 ? '#DBEAFE' : 
+                        intensity < 0.5 ? '#93C5FD' : 
+                        intensity < 0.75 ? '#3B82F6' : '#1E3A8A';
+                      const txtColor = intensity > 0.5 ? '#FFF' : Colors.text;
+                      return (
+                        <View key={h} style={{
+                          width: 30, height: 24, margin: 1, borderRadius: 3,
+                          backgroundColor: bg, justifyContent: 'center', alignItems: 'center',
+                        }}>
+                          <Text style={{ fontSize: 7, color: txtColor, fontWeight: intensity > 0.5 ? '700' : '400' }}>
+                            {avg > 0 ? Math.round(avg) : ''}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ))}
+                {/* Legend */}
+                <View style={{ flexDirection: 'row', marginTop: 8, marginLeft: 40, alignItems: 'center' }}>
+                  <Text style={{ fontSize: 9, color: Colors.textLight, marginRight: 6 }}>Low</Text>
+                  {['#F3F4F6', '#DBEAFE', '#93C5FD', '#3B82F6', '#1E3A8A'].map((c, i) => (
+                    <View key={i} style={{ width: 20, height: 10, backgroundColor: c, borderRadius: 2, marginRight: 2 }} />
+                  ))}
+                  <Text style={{ fontSize: 9, color: Colors.textLight, marginLeft: 4 }}>High</Text>
+                </View>
+              </View>
+            </ScrollView>
+          ) : (
+            <ActivityIndicator size="small" color={Colors.primary} />
+          )}
+
+          {/* Top Peaks */}
+          {heatmapData?.top_peaks?.length > 0 && (
+            <View style={{ marginTop: 12 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: Colors.text, marginBottom: 4 }}>Top Peak Slots</Text>
+              {heatmapData.top_peaks.map((p: any, i: number) => (
+                <View key={i} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 3 }}>
+                  <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: i === 0 ? '#EF4444' : i === 1 ? '#F59E0B' : '#3B82F6', justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ color: '#FFF', fontSize: 9, fontWeight: '700' }}>{i + 1}</Text>
+                  </View>
+                  <Text style={{ fontSize: 12, marginLeft: 8, color: Colors.text }}>
+                    <Text style={{ fontWeight: '700' }}>{p.day} {p.hour}</Text> — avg {p.avg} walk-ins
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+
+        {/* AI Insights Section */}
+        <View style={[styles.chartContainer, { borderLeftWidth: 3, borderLeftColor: '#8B5CF6' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+            <Ionicons name="sparkles" size={16} color="#8B5CF6" />
+            <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0, color: '#8B5CF6' }]}>AI Staffing Insights</Text>
+          </View>
+          
+          {insightsLoading ? (
+            <View style={{ padding: 20, alignItems: 'center' }}>
+              <ActivityIndicator size="small" color="#8B5CF6" />
+              <Text style={{ fontSize: 11, color: Colors.textLight, marginTop: 6 }}>Analyzing patterns with AI...</Text>
+            </View>
+          ) : aiInsights?.insights?.length > 0 ? (
+            aiInsights.insights.map((ins: any, i: number) => (
+              <View key={i} style={{ paddingVertical: 8, borderBottomWidth: i < aiInsights.insights.length - 1 ? 0.5 : 0, borderBottomColor: '#E5E7EB' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                  <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: (categoryColors[ins.category] || '#6B7280') + '20', marginRight: 6 }}>
+                    <Text style={{ fontSize: 9, fontWeight: '700', color: categoryColors[ins.category] || '#6B7280' }}>{ins.category}</Text>
+                  </View>
+                  <View style={{ paddingHorizontal: 5, paddingVertical: 1, borderRadius: 3, backgroundColor: (priorityColors[ins.priority] || '#6B7280') + '20' }}>
+                    <Text style={{ fontSize: 8, fontWeight: '700', color: priorityColors[ins.priority] || '#6B7280' }}>{ins.priority}</Text>
+                  </View>
+                </View>
+                <Text style={{ fontSize: 12, color: Colors.text, lineHeight: 18 }}>{ins.recommendation}</Text>
+                {ins.time_context && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3 }}>
+                    <Ionicons name="time-outline" size={11} color={Colors.textLight} />
+                    <Text style={{ fontSize: 10, color: Colors.textLight, marginLeft: 4 }}>{ins.time_context}</Text>
+                  </View>
+                )}
+              </View>
+            ))
+          ) : (
+            <Text style={styles.noData}>No insights available. Add more walk-in data for AI analysis.</Text>
+          )}
+        </View>
+      </View>
+    );
+  };
+
   const renderDateNav = () => {
     if (view === 'entry') return null;
     const changeDate = (delta: number) => {
@@ -340,7 +484,7 @@ export default function WalkInsScreen() {
         const d = new Date(selectedDate);
         d.setDate(d.getDate() + (view === 'weekly' ? delta * 7 : delta));
         setSelectedDate(d.toISOString().split('T')[0]);
-      } else if (view === 'monthly' || view === 'branches') {
+      } else if (view === 'monthly' || view === 'branches' || view === 'insights') {
         let m = selectedMonth + delta;
         let y = selectedYear;
         if (m > 12) { m = 1; y++; } else if (m < 1) { m = 12; y--; }
@@ -416,6 +560,7 @@ export default function WalkInsScreen() {
             {view === 'monthly' && renderMonthlyView()}
             {view === 'yearly' && renderYearlyView()}
             {view === 'branches' && renderBranchView()}
+            {view === 'insights' && renderInsightsView()}
           </>
         )}
         <View style={{ height: 40 }} />

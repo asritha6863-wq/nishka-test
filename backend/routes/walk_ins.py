@@ -9,6 +9,10 @@ from typing import Optional, List
 from datetime import datetime, timezone, timedelta
 from database import db
 import math
+import os
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/walk-ins", tags=["Walk-Ins"])
 
@@ -517,3 +521,233 @@ async def get_walk_in_branches(employee_id: str = Query(...)):
     all_branch_names = sorted(set([b["name"].upper() for b in all_branches]))
 
     return {"data_branches": sorted(branches), "all_branches": all_branch_names}
+
+
+@router.get("/analytics/heatmap")
+async def heatmap_analytics(
+    employee_id: str = Query(...),
+    date_from: str = Query(...),
+    date_to: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """
+    Heatmap data: average walk-ins per hour-slot per day-of-week.
+    Returns a 7x24 grid (days x hours) with intensity values.
+    """
+    role, allowed = await get_user_branches(employee_id)
+    if role is None:
+        raise HTTPException(404, "User not found")
+
+    match = build_branch_filter(allowed, branch)
+    match["date"] = {"$gte": date_from, "$lte": date_to}
+
+    pipeline = [
+        {"$match": match},
+        {"$addFields": {
+            "parsed_date": {"$dateFromString": {"dateString": "$date", "format": "%Y-%m-%d"}},
+        }},
+        {"$addFields": {
+            "day_of_week": {"$dayOfWeek": "$parsed_date"},  # 1=Sun, 2=Mon...7=Sat
+        }},
+        {"$group": {
+            "_id": {"dow": "$day_of_week", "hour": "$hour_slot"},
+            "total_walk_ins": {"$sum": "$walk_in_count"},
+            "total_conversions": {"$sum": "$conversion_count"},
+            "count": {"$sum": 1},
+        }},
+    ]
+    results = await db.walk_ins.aggregate(pipeline).to_list(168)  # 7*24
+
+    # Build the 7x24 grid
+    day_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    grid = []
+    max_avg = 0
+    all_cells = []
+
+    for dow in range(1, 8):  # 1=Sun...7=Sat
+        day_data = []
+        for hour in range(24):
+            match_item = next((r for r in results if r["_id"]["dow"] == dow and r["_id"]["hour"] == hour), None)
+            if match_item:
+                avg = round(match_item["total_walk_ins"] / match_item["count"], 1)
+                conv_avg = round(match_item["total_conversions"] / match_item["count"], 1)
+            else:
+                avg = 0
+                conv_avg = 0
+            max_avg = max(max_avg, avg)
+            cell = {"hour": hour, "avg_walk_ins": avg, "avg_conversions": conv_avg}
+            day_data.append(cell)
+            all_cells.append({"day": day_names[dow - 1], "hour": hour, "avg": avg, "conv_avg": conv_avg})
+        grid.append({"day": day_names[dow - 1], "day_index": dow, "hours": day_data})
+
+    # Find top 5 peak slots
+    sorted_cells = sorted(all_cells, key=lambda c: c["avg"], reverse=True)
+    top_peaks = sorted_cells[:5]
+
+    # Find quietest slots (non-zero)
+    non_zero = [c for c in sorted_cells if c["avg"] > 0]
+    quietest = sorted(non_zero, key=lambda c: c["avg"])[:5] if non_zero else []
+
+    return {
+        "date_from": date_from, "date_to": date_to,
+        "grid": grid,
+        "max_avg": max_avg,
+        "top_peaks": [{"day": p["day"], "hour": f"{p['hour']:02d}:00", "avg": p["avg"]} for p in top_peaks],
+        "quietest": [{"day": q["day"], "hour": f"{q['hour']:02d}:00", "avg": q["avg"]} for q in quietest],
+    }
+
+
+@router.get("/analytics/ai-insights")
+async def ai_insights(
+    employee_id: str = Query(...),
+    date_from: str = Query(...),
+    date_to: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """
+    AI-powered staffing insights based on walk-in patterns.
+    Uses LLM to analyze heatmap data and generate actionable recommendations.
+    """
+    from dotenv import load_dotenv
+    load_dotenv()
+
+    role, allowed = await get_user_branches(employee_id)
+    if role is None:
+        raise HTTPException(404, "User not found")
+
+    # Gather heatmap data
+    match = build_branch_filter(allowed, branch)
+    match["date"] = {"$gte": date_from, "$lte": date_to}
+
+    pipeline = [
+        {"$match": match},
+        {"$addFields": {
+            "parsed_date": {"$dateFromString": {"dateString": "$date", "format": "%Y-%m-%d"}},
+        }},
+        {"$addFields": {
+            "day_of_week": {"$dayOfWeek": "$parsed_date"},
+        }},
+        {"$group": {
+            "_id": {"dow": "$day_of_week", "hour": "$hour_slot"},
+            "total_walk_ins": {"$sum": "$walk_in_count"},
+            "total_conversions": {"$sum": "$conversion_count"},
+            "count": {"$sum": 1},
+        }},
+    ]
+    results = await db.walk_ins.aggregate(pipeline).to_list(168)
+
+    if not results:
+        return {"insights": [], "summary": "No walk-in data available for analysis."}
+
+    # Build readable data summary for the LLM
+    day_names = {1: "Sunday", 2: "Monday", 3: "Tuesday", 4: "Wednesday", 5: "Thursday", 6: "Friday", 7: "Saturday"}
+    data_lines = []
+    for r in sorted(results, key=lambda x: (x["_id"]["dow"], x["_id"]["hour"])):
+        dow = r["_id"]["dow"]
+        hour = r["_id"]["hour"]
+        avg_walk = round(r["total_walk_ins"] / r["count"], 1)
+        avg_conv = round(r["total_conversions"] / r["count"], 1)
+        conv_rate = round(avg_conv / avg_walk * 100, 1) if avg_walk > 0 else 0
+        data_lines.append(f"{day_names[dow]} {hour:02d}:00 - Avg Walk-Ins: {avg_walk}, Avg Conversions: {avg_conv}, Conv Rate: {conv_rate}%")
+
+    # Also get branch totals
+    branch_pipeline = [
+        {"$match": {"date": {"$gte": date_from, "$lte": date_to}} | ({"branch": {"$in": allowed}} if allowed else {})},
+        {"$group": {"_id": "$branch", "total": {"$sum": "$walk_in_count"}, "conversions": {"$sum": "$conversion_count"}}},
+        {"$sort": {"total": -1}},
+    ]
+    branch_data = await db.walk_ins.aggregate(branch_pipeline).to_list(50)
+    branch_summary = ", ".join([f"{b['_id']}: {b['total']} walk-ins ({round(b['conversions']/b['total']*100,1) if b['total']>0 else 0}% conversion)" for b in branch_data])
+
+    branch_context = f"for branch {branch}" if branch else f"across branches: {branch_summary}"
+    data_summary = "\n".join(data_lines)
+
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+        api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+
+        chat = LlmChat(
+            api_key=api_key,
+            session_id=f"walk-in-insights-{employee_id}-{date_from}",
+            system_message="""You are an expert retail operations analyst for Nishka Jewellery stores in the UAE. 
+You analyze walk-in foot traffic data and provide actionable staffing and operational recommendations.
+Your tone is professional but practical. Give specific, numbered recommendations.
+Focus on: peak staffing, break scheduling, conversion optimization, and operational efficiency.
+Keep responses concise - max 6 recommendations. Each should be 1-2 sentences with specific times and days."""
+        ).with_model("openai", "gpt-5.2")
+
+        prompt = f"""Analyze this walk-in foot traffic data {branch_context} for the period {date_from} to {date_to}:
+
+{data_summary}
+
+Based on this data, provide:
+1. PEAK HOURS ANALYSIS: When are the busiest times? Which days and hours have the highest traffic?
+2. STAFFING RECOMMENDATIONS: When should we increase staff? When can we reduce?
+3. BREAK SCHEDULING: When should staff NOT take breaks? What are the optimal break windows?
+4. CONVERSION INSIGHTS: Which time slots have low conversion rates that need attention?
+5. OPERATIONAL TIPS: Any patterns that suggest specific actions (e.g., weekend vs weekday differences)?
+
+Format each recommendation as a JSON array of objects with keys: "category" (one of: STAFFING, BREAKS, CONVERSION, PATTERN, ACTION), "priority" (HIGH/MEDIUM/LOW), "recommendation" (the actionable insight), "time_context" (specific days/hours involved).
+Return ONLY the JSON array, no other text."""
+
+        user_msg = UserMessage(text=prompt)
+        response = await chat.send_message(user_msg)
+
+        # Parse the LLM response
+        import json
+        try:
+            # Try to extract JSON from the response
+            response_text = response.strip()
+            if response_text.startswith("```"):
+                response_text = response_text.split("```")[1]
+                if response_text.startswith("json"):
+                    response_text = response_text[4:]
+            insights = json.loads(response_text)
+        except json.JSONDecodeError:
+            # If JSON parsing fails, return as raw text
+            insights = [{"category": "ANALYSIS", "priority": "HIGH", "recommendation": response, "time_context": f"{date_from} to {date_to}"}]
+
+        return {
+            "insights": insights,
+            "branch": branch or "All Branches",
+            "period": f"{date_from} to {date_to}",
+            "data_points": len(results),
+        }
+
+    except Exception as e:
+        logger.error(f"AI insights error: {e}")
+        # Fallback: Generate basic rule-based insights
+        sorted_by_walk = sorted(results, key=lambda x: x["total_walk_ins"] / x["count"], reverse=True)
+        top3 = sorted_by_walk[:3]
+        bottom3 = sorted([r for r in results if r["total_walk_ins"] > 0], key=lambda x: x["total_walk_ins"] / x["count"])[:3]
+
+        insights = []
+        for r in top3:
+            day = day_names[r["_id"]["dow"]]
+            hour = r["_id"]["hour"]
+            avg = round(r["total_walk_ins"] / r["count"], 1)
+            insights.append({
+                "category": "STAFFING",
+                "priority": "HIGH",
+                "recommendation": f"Ensure maximum staff coverage on {day}s at {hour:02d}:00 (avg {avg} walk-ins). Do not schedule breaks during this time.",
+                "time_context": f"{day} {hour:02d}:00"
+            })
+        for r in bottom3:
+            day = day_names[r["_id"]["dow"]]
+            hour = r["_id"]["hour"]
+            avg = round(r["total_walk_ins"] / r["count"], 1)
+            insights.append({
+                "category": "BREAKS",
+                "priority": "MEDIUM",
+                "recommendation": f"{day}s at {hour:02d}:00 is a low-traffic window (avg {avg} walk-ins). This is an ideal time for staff breaks or restocking.",
+                "time_context": f"{day} {hour:02d}:00"
+            })
+
+        return {
+            "insights": insights,
+            "branch": branch or "All Branches",
+            "period": f"{date_from} to {date_to}",
+            "data_points": len(results),
+            "ai_powered": False,
+            "note": "Rule-based insights (AI unavailable)"
+        }
