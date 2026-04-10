@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, RefreshControl, Modal, Alert, Platform
+  ActivityIndicator, RefreshControl, Modal, Alert, Platform, Vibration
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -16,10 +16,17 @@ type ViewMode = 'entry' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches'
 export default function WalkInsScreen() {
   const user = useAuthStore((state) => state.user);
   const router = useRouter();
-  const [view, setView] = useState<ViewMode>('daily');
+  const [view, setView] = useState<ViewMode>('entry');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  // Entry form state
+  // Live counter state
+  const [counterValue, setCounterValue] = useState('');
+  const [liveFeed, setLiveFeed] = useState<any[]>([]);
+  const [shiftSummary, setShiftSummary] = useState<any>(null);
+  const [counterSaving, setCounterSaving] = useState(false);
+  const [lastEntryFlash, setLastEntryFlash] = useState('');
+  // Bulk entry state (manager only)
+  const [showBulkEntry, setShowBulkEntry] = useState(false);
   const [entryBranch, setEntryBranch] = useState('');
   const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
   const [hourEntries, setHourEntries] = useState<{hour: number; walkIns: string; conversions: string}[]>([]);
@@ -39,9 +46,13 @@ export default function WalkInsScreen() {
 
   const canEntry = ['manager', 'employee', 'hod', 'superadmin', 'coo', 'md', 'chairman', 'director', 'cluster_director', 'zonal_director', 'hr'].includes(user?.role || '');
   const isOperational = ['coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user?.role || '');
+  const isManager = ['manager', 'hod', 'superadmin', 'hr', 'coo', 'md', 'chairman', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '');
 
   useEffect(() => { loadBranches(); }, []);
-  useEffect(() => { if (view !== 'entry') loadAnalytics(); }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
+  useEffect(() => {
+    if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+    else loadAnalytics();
+  }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
 
   const loadBranches = async () => {
     try {
@@ -49,6 +60,62 @@ export default function WalkInsScreen() {
       setBranches(res.data.all_branches || []);
       if (!entryBranch && res.data.all_branches?.length) setEntryBranch(res.data.all_branches[0]);
     } catch {}
+  };
+
+  const loadLiveFeed = async () => {
+    if (!user?.employee_id) return;
+    try {
+      const res = await api.get(`/walk-ins/live-feed?employee_id=${user.employee_id}&limit=15`);
+      setLiveFeed(res.data.entries || []);
+    } catch {}
+  };
+
+  const loadShiftSummary = async () => {
+    if (!user?.employee_id) return;
+    try {
+      const res = await api.get(`/walk-ins/shift-summary?employee_id=${user.employee_id}`);
+      setShiftSummary(res.data);
+    } catch {}
+  };
+
+  const recordEntry = async (category: 'purchase' | 'scheme') => {
+    const size = parseInt(counterValue) || 1;
+    setCounterSaving(true);
+    try {
+      const res = await api.post('/walk-ins/live-entry', {
+        employee_id: user?.employee_id,
+        group_size: size,
+        category,
+      });
+      // Vibration feedback
+      if (Platform.OS !== 'web') { try { Vibration.vibrate(50); } catch {} }
+      // Flash confirmation
+      setLastEntryFlash(`${size} ${category === 'purchase' ? 'Purchase' : 'Scheme'}`);
+      setTimeout(() => setLastEntryFlash(''), 1500);
+      setCounterValue('');
+      loadLiveFeed();
+      loadShiftSummary();
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.detail || 'Failed to record');
+    }
+    setCounterSaving(false);
+  };
+
+  const undoLastEntry = async () => {
+    if (!liveFeed.length) return;
+    const last = liveFeed[0];
+    if (last.employee_id !== user?.employee_id) {
+      Alert.alert('Cannot Undo', 'You can only undo your own entries');
+      return;
+    }
+    try {
+      await api.delete(`/walk-ins/live-entry/${last.id}?employee_id=${user?.employee_id}`);
+      if (Platform.OS !== 'web') { try { Vibration.vibrate(30); } catch {} }
+      loadLiveFeed();
+      loadShiftSummary();
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.detail || 'Failed to undo');
+    }
   };
 
   const loadAnalytics = useCallback(async () => {
@@ -73,11 +140,9 @@ export default function WalkInsScreen() {
       } else if (view === 'insights') {
         const today = new Date().toISOString().split('T')[0];
         const from = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
-        // Load heatmap
         const heatRes = await api.get(`/walk-ins/analytics/heatmap?employee_id=${eid}&date_from=${from}&date_to=${today}${branchParam}`);
         setHeatmapData(heatRes.data);
         res = { data: heatRes.data };
-        // Load AI insights in background
         setInsightsLoading(true);
         api.get(`/walk-ins/analytics/ai-insights?employee_id=${eid}&date_from=${from}&date_to=${today}${branchParam}`)
           .then(r => setAiInsights(r.data))
@@ -91,15 +156,11 @@ export default function WalkInsScreen() {
 
   const initHourEntries = () => {
     const storeHours: {hour: number; walkIns: string; conversions: string}[] = [];
-    for (let h = 9; h <= 22; h++) {
-      storeHours.push({ hour: h, walkIns: '', conversions: '' });
-    }
+    for (let h = 9; h <= 22; h++) storeHours.push({ hour: h, walkIns: '', conversions: '' });
     setHourEntries(storeHours);
   };
 
-  useEffect(() => { if (view === 'entry') initHourEntries(); }, [view]);
-
-  const saveEntries = async () => {
+  const saveBulkEntries = async () => {
     if (!entryBranch) { Alert.alert('Error', 'Select a branch'); return; }
     setSaving(true);
     try {
@@ -116,6 +177,7 @@ export default function WalkInsScreen() {
       });
       Alert.alert('Saved', `${entries.length} entries recorded for ${entryBranch}`);
       initHourEntries();
+      setShowBulkEntry(false);
     } catch (e: any) { Alert.alert('Error', e.message || 'Failed to save'); }
     setSaving(false);
   };
@@ -126,8 +188,15 @@ export default function WalkInsScreen() {
     return `${hour12}:00 ${suffix}`;
   };
 
+  const formatTimestamp = (ts: string) => {
+    try {
+      const d = new Date(ts);
+      return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Dubai' });
+    } catch { return ts; }
+  };
+
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
-    ...(canEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'add-circle-outline' }] : []),
+    ...(canEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
     { key: 'daily', label: 'Daily', icon: 'today-outline' },
     { key: 'weekly', label: 'Weekly', icon: 'calendar-outline' },
     { key: 'monthly', label: 'Monthly', icon: 'bar-chart-outline' },
@@ -178,70 +247,272 @@ export default function WalkInsScreen() {
     );
   };
 
-  const renderEntryView = () => (
-    <View>
-      <View style={styles.entryHeader}>
-        <Text style={styles.sectionTitle}>Record Walk-Ins</Text>
-        <Text style={styles.sectionSub}>Enter hourly foot traffic for your store</Text>
-      </View>
-      <View style={styles.fieldRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.fieldLabel}>Branch</Text>
-          <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowBranchPicker(true)} data-testid="entry-branch-picker">
-            <Text style={styles.pickerText}>{entryBranch || 'Select Branch'}</Text>
-            <Ionicons name="chevron-down" size={16} color={Colors.textLight} />
+  // ═══════════════════════════════════════════════════════
+  //  LIVE COUNTER ENTRY VIEW
+  // ═══════════════════════════════════════════════════════
+  const renderEntryView = () => {
+    const s = shiftSummary;
+    const numpadKeys = ['1','2','3','4','5','6','7','8','9','C','0','<'];
+
+    return (
+      <View style={{ flex: 1 }} data-testid="live-counter-view">
+        {/* Flash Confirmation */}
+        {lastEntryFlash ? (
+          <View style={liveStyles.flashBanner} data-testid="entry-flash">
+            <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+            <Text style={liveStyles.flashText}>{lastEntryFlash} recorded</Text>
+          </View>
+        ) : null}
+
+        {/* Today Summary Banner */}
+        <View style={liveStyles.summaryBanner} data-testid="shift-summary-banner">
+          <Text style={liveStyles.summaryTitle}>Today</Text>
+          <View style={liveStyles.summaryRow}>
+            <View style={liveStyles.summaryItem}>
+              <Text style={liveStyles.summaryVal}>{s?.total_groups || 0}</Text>
+              <Text style={liveStyles.summaryLabel}>Groups</Text>
+            </View>
+            <View style={liveStyles.summaryDivider} />
+            <View style={liveStyles.summaryItem}>
+              <Text style={liveStyles.summaryVal}>{s?.total_customers || 0}</Text>
+              <Text style={liveStyles.summaryLabel}>People</Text>
+            </View>
+            <View style={liveStyles.summaryDivider} />
+            <View style={liveStyles.summaryItem}>
+              <Text style={[liveStyles.summaryVal, { color: '#10B981' }]}>{s?.purchase?.customers || 0}</Text>
+              <Text style={liveStyles.summaryLabel}>Purchase</Text>
+            </View>
+            <View style={liveStyles.summaryDivider} />
+            <View style={liveStyles.summaryItem}>
+              <Text style={[liveStyles.summaryVal, { color: '#3B82F6' }]}>{s?.scheme?.customers || 0}</Text>
+              <Text style={liveStyles.summaryLabel}>Scheme</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Number Display */}
+        <View style={liveStyles.displayArea} data-testid="counter-display">
+          <Text style={liveStyles.displayHint}>
+            {counterValue ? `${counterValue} ${parseInt(counterValue) === 1 ? 'person' : 'people'}` : 'Tap number or tap category for 1'}
+          </Text>
+          <Text style={liveStyles.displayNumber} data-testid="counter-value">
+            {counterValue || '0'}
+          </Text>
+        </View>
+
+        {/* Category Buttons */}
+        <View style={liveStyles.categoryRow}>
+          <TouchableOpacity
+            style={[liveStyles.categoryBtn, { backgroundColor: '#10B981' }]}
+            onPress={() => recordEntry('purchase')}
+            disabled={counterSaving}
+            activeOpacity={0.7}
+            data-testid="btn-purchase"
+          >
+            {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
+              <>
+                <Ionicons name="cart" size={22} color="#FFF" />
+                <Text style={liveStyles.categoryBtnText}>PURCHASE</Text>
+                <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
+              </>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[liveStyles.categoryBtn, { backgroundColor: '#3B82F6' }]}
+            onPress={() => recordEntry('scheme')}
+            disabled={counterSaving}
+            activeOpacity={0.7}
+            data-testid="btn-scheme"
+          >
+            {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
+              <>
+                <Ionicons name="wallet" size={22} color="#FFF" />
+                <Text style={liveStyles.categoryBtnText}>SCHEME</Text>
+                <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
+              </>
+            )}
           </TouchableOpacity>
         </View>
-        <View style={{ flex: 1, marginLeft: 10 }}>
-          <Text style={styles.fieldLabel}>Date</Text>
-          <TextInput style={styles.input} value={entryDate} onChangeText={setEntryDate} placeholder="YYYY-MM-DD" data-testid="entry-date" />
-        </View>
-      </View>
-      <View style={styles.hourGrid}>
-        <View style={styles.hourHeader}>
-          <Text style={[styles.hourHeaderText, { flex: 1.2 }]}>Time</Text>
-          <Text style={[styles.hourHeaderText, { flex: 1 }]}>Walk-Ins</Text>
-          <Text style={[styles.hourHeaderText, { flex: 1 }]}>Purchases</Text>
-        </View>
-        {hourEntries.map((entry, idx) => (
-          <View style={[styles.hourRow, idx % 2 === 0 && { backgroundColor: '#F9FAFB' }]} key={entry.hour}>
-            <Text style={[styles.hourLabel, { flex: 1.2 }]}>{formatHour(entry.hour)}</Text>
-            <TextInput
-              style={[styles.hourInput, { flex: 1 }]}
-              value={entry.walkIns}
-              onChangeText={(v) => {
-                const updated = [...hourEntries];
-                updated[idx].walkIns = v.replace(/[^0-9]/g, '');
-                setHourEntries(updated);
+
+        {/* Number Pad */}
+        <View style={liveStyles.numpad} data-testid="numpad">
+          {numpadKeys.map((key) => (
+            <TouchableOpacity
+              key={key}
+              style={[
+                liveStyles.numKey,
+                key === 'C' && { backgroundColor: '#FEE2E2' },
+                key === '<' && { backgroundColor: '#FEF3C7' },
+              ]}
+              activeOpacity={0.6}
+              onPress={() => {
+                if (key === 'C') setCounterValue('');
+                else if (key === '<') setCounterValue(prev => prev.slice(0, -1));
+                else {
+                  const newVal = counterValue + key;
+                  if (parseInt(newVal) <= 99) setCounterValue(newVal);
+                }
               }}
-              keyboardType="numeric"
-              placeholder="0"
-              data-testid={`entry-walkins-${entry.hour}`}
-            />
-            <TextInput
-              style={[styles.hourInput, { flex: 1 }]}
-              value={entry.conversions}
-              onChangeText={(v) => {
-                const updated = [...hourEntries];
-                updated[idx].conversions = v.replace(/[^0-9]/g, '');
-                setHourEntries(updated);
-              }}
-              keyboardType="numeric"
-              placeholder="0"
-              data-testid={`entry-conversions-${entry.hour}`}
-            />
+              data-testid={`numkey-${key === '<' ? 'back' : key}`}
+            >
+              <Text style={[
+                liveStyles.numKeyText,
+                key === 'C' && { color: Colors.danger },
+                key === '<' && { color: Colors.warning },
+              ]}>
+                {key === '<' ? '\u232B' : key}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Undo + Bulk Entry Row */}
+        <View style={liveStyles.actionRow}>
+          <TouchableOpacity
+            style={liveStyles.undoBtn}
+            onPress={undoLastEntry}
+            disabled={!liveFeed.length}
+            data-testid="btn-undo"
+          >
+            <Ionicons name="arrow-undo" size={16} color={liveFeed.length ? Colors.danger : '#D1D5DB'} />
+            <Text style={[liveStyles.undoBtnText, { color: liveFeed.length ? Colors.danger : '#D1D5DB' }]}>Undo Last</Text>
+          </TouchableOpacity>
+          {isManager && (
+            <TouchableOpacity
+              style={liveStyles.bulkBtn}
+              onPress={() => { initHourEntries(); setShowBulkEntry(true); }}
+              data-testid="btn-bulk-entry"
+            >
+              <Ionicons name="grid-outline" size={16} color={Colors.primary} />
+              <Text style={liveStyles.bulkBtnText}>Bulk Entry</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Live Feed */}
+        <View style={liveStyles.feedSection}>
+          <Text style={liveStyles.feedTitle}>Recent Entries</Text>
+          {liveFeed.length === 0 ? (
+            <Text style={liveStyles.feedEmpty}>No entries yet today. Tap a category to start.</Text>
+          ) : (
+            liveFeed.map((entry, i) => (
+              <View style={[liveStyles.feedItem, i === 0 && liveStyles.feedItemLatest]} key={entry.id} data-testid={`feed-item-${i}`}>
+                <View style={[liveStyles.feedDot, { backgroundColor: entry.category === 'purchase' ? '#10B981' : '#3B82F6' }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={liveStyles.feedItemText}>
+                    <Text style={{ fontWeight: '700' }}>{entry.group_size}</Text>
+                    {' '}{entry.category === 'purchase' ? 'Purchase' : 'Scheme'}
+                    {entry.employee_id !== user?.employee_id && (
+                      <Text style={{ color: Colors.textLight }}>{' - '}{entry.employee_name?.split(' ')[0]}</Text>
+                    )}
+                  </Text>
+                </View>
+                <Text style={liveStyles.feedTime}>{formatTimestamp(entry.timestamp)}</Text>
+              </View>
+            ))
+          )}
+        </View>
+
+        {/* Employee Leaderboard (managers only) */}
+        {isManager && s?.employees?.length > 0 && (
+          <View style={liveStyles.leaderboard} data-testid="employee-leaderboard">
+            <Text style={liveStyles.feedTitle}>Employee Stats Today</Text>
+            {s.employees.map((emp: any, i: number) => (
+              <View style={liveStyles.leaderRow} key={emp.employee_id}>
+                <View style={liveStyles.leaderRank}>
+                  <Text style={liveStyles.leaderRankText}>{i + 1}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={liveStyles.leaderName}>{emp.employee_name}</Text>
+                  <Text style={liveStyles.leaderDetail}>
+                    {emp.groups} groups, {emp.customers} people
+                    {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} purchase</Text>}
+                    {emp.scheme_customers > 0 && <Text style={{ color: '#3B82F6' }}>{' | '}{emp.scheme_customers} scheme</Text>}
+                  </Text>
+                </View>
+              </View>
+            ))}
           </View>
-        ))}
-      </View>
-      <TouchableOpacity style={styles.saveBtn} onPress={saveEntries} disabled={saving} data-testid="save-walkins-btn">
-        {saving ? <ActivityIndicator color="#FFF" /> : (
-          <>
-            <Ionicons name="checkmark-circle" size={18} color="#FFF" />
-            <Text style={styles.saveBtnText}>Save Walk-In Data</Text>
-          </>
         )}
-      </TouchableOpacity>
-    </View>
+      </View>
+    );
+  };
+
+  // ═══════════════════════════════════════════════════════
+  //  BULK ENTRY MODAL (for managers to backfill data)
+  // ═══════════════════════════════════════════════════════
+  const renderBulkEntryModal = () => (
+    <Modal visible={showBulkEntry} transparent animationType="slide">
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalContent, { maxHeight: '85%' }]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <Text style={styles.modalTitle}>Bulk Entry (Historical)</Text>
+            <TouchableOpacity onPress={() => setShowBulkEntry(false)} data-testid="close-bulk">
+              <Ionicons name="close" size={24} color={Colors.textLight} />
+            </TouchableOpacity>
+          </View>
+          <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.text, marginBottom: 4 }}>Branch</Text>
+              <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowBranchPicker(true)}>
+                <Text style={{ fontSize: 13, color: Colors.text }}>{entryBranch || 'Select'}</Text>
+                <Ionicons name="chevron-down" size={16} color={Colors.textLight} />
+              </TouchableOpacity>
+            </View>
+            <View style={{ flex: 1, marginLeft: 10 }}>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.text, marginBottom: 4 }}>Date</Text>
+              <TextInput style={styles.input} value={entryDate} onChangeText={setEntryDate} placeholder="YYYY-MM-DD" />
+            </View>
+          </View>
+          <ScrollView style={{ flex: 1 }}>
+            <View style={{ backgroundColor: Colors.primary, flexDirection: 'row', padding: 10, borderRadius: 8 }}>
+              <Text style={{ flex: 1.2, fontSize: 11, fontWeight: '700', color: '#FFF', textAlign: 'center' }}>Time</Text>
+              <Text style={{ flex: 1, fontSize: 11, fontWeight: '700', color: '#FFF', textAlign: 'center' }}>Walk-Ins</Text>
+              <Text style={{ flex: 1, fontSize: 11, fontWeight: '700', color: '#FFF', textAlign: 'center' }}>Purchases</Text>
+            </View>
+            {hourEntries.map((entry, idx) => (
+              <View style={{ flexDirection: 'row', alignItems: 'center', padding: 8, borderBottomWidth: 0.5, borderBottomColor: '#E5E7EB', backgroundColor: idx % 2 === 0 ? '#F9FAFB' : '#FFF' }} key={entry.hour}>
+                <Text style={{ flex: 1.2, fontSize: 12, fontWeight: '600', color: Colors.text }}>{formatHour(entry.hour)}</Text>
+                <TextInput
+                  style={{ flex: 1, backgroundColor: '#F9FAFB', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 8, textAlign: 'center', fontSize: 13, marginHorizontal: 4 }}
+                  value={entry.walkIns}
+                  onChangeText={(v) => {
+                    const updated = [...hourEntries];
+                    updated[idx].walkIns = v.replace(/[^0-9]/g, '');
+                    setHourEntries(updated);
+                  }}
+                  keyboardType="numeric"
+                  placeholder="0"
+                />
+                <TextInput
+                  style={{ flex: 1, backgroundColor: '#F9FAFB', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 8, textAlign: 'center', fontSize: 13, marginHorizontal: 4 }}
+                  value={entry.conversions}
+                  onChangeText={(v) => {
+                    const updated = [...hourEntries];
+                    updated[idx].conversions = v.replace(/[^0-9]/g, '');
+                    setHourEntries(updated);
+                  }}
+                  keyboardType="numeric"
+                  placeholder="0"
+                />
+              </View>
+            ))}
+          </ScrollView>
+          <TouchableOpacity
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.success, padding: 14, borderRadius: 10, marginTop: 12 }}
+            onPress={saveBulkEntries}
+            disabled={saving}
+          >
+            {saving ? <ActivityIndicator color="#FFF" /> : (
+              <>
+                <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+                <Text style={{ color: '#FFF', fontSize: 14, fontWeight: '700', marginLeft: 6 }}>Save Bulk Data</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
   );
 
   const renderDailyView = () => {
@@ -360,18 +631,15 @@ export default function WalkInsScreen() {
 
     return (
       <View>
-        {/* Heatmap Section */}
         <View style={styles.chartContainer}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
             <Ionicons name="grid-outline" size={16} color={Colors.primary} />
             <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0 }]}>Peak Hours Heatmap</Text>
           </View>
           <Text style={{ fontSize: 10, color: Colors.textLight, marginBottom: 10 }}>Average walk-ins by day & hour (darker = busier)</Text>
-          
           {heatmapData?.grid ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View>
-                {/* Hour headers */}
                 <View style={{ flexDirection: 'row', marginLeft: 40 }}>
                   {STORE_HOURS.map(h => (
                     <Text key={h} style={{ width: 32, fontSize: 8, textAlign: 'center', color: Colors.textLight }}>
@@ -379,7 +647,6 @@ export default function WalkInsScreen() {
                     </Text>
                   ))}
                 </View>
-                {/* Grid rows */}
                 {heatmapData.grid.map((row: any) => (
                   <View key={row.day} style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 1 }}>
                     <Text style={{ width: 38, fontSize: 10, fontWeight: '600', color: Colors.text }}>{row.day}</Text>
@@ -387,25 +654,16 @@ export default function WalkInsScreen() {
                       const cell = row.hours[h];
                       const avg = cell?.avg_walk_ins || 0;
                       const intensity = heatmapData.max_avg > 0 ? avg / heatmapData.max_avg : 0;
-                      const bg = intensity === 0 ? '#F3F4F6' : 
-                        intensity < 0.25 ? '#DBEAFE' : 
-                        intensity < 0.5 ? '#93C5FD' : 
-                        intensity < 0.75 ? '#3B82F6' : '#1E3A8A';
+                      const bg = intensity === 0 ? '#F3F4F6' : intensity < 0.25 ? '#DBEAFE' : intensity < 0.5 ? '#93C5FD' : intensity < 0.75 ? '#3B82F6' : '#1E3A8A';
                       const txtColor = intensity > 0.5 ? '#FFF' : Colors.text;
                       return (
-                        <View key={h} style={{
-                          width: 30, height: 24, margin: 1, borderRadius: 3,
-                          backgroundColor: bg, justifyContent: 'center', alignItems: 'center',
-                        }}>
-                          <Text style={{ fontSize: 7, color: txtColor, fontWeight: intensity > 0.5 ? '700' : '400' }}>
-                            {avg > 0 ? Math.round(avg) : ''}
-                          </Text>
+                        <View key={h} style={{ width: 30, height: 24, margin: 1, borderRadius: 3, backgroundColor: bg, justifyContent: 'center', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 7, color: txtColor, fontWeight: intensity > 0.5 ? '700' : '400' }}>{avg > 0 ? Math.round(avg) : ''}</Text>
                         </View>
                       );
                     })}
                   </View>
                 ))}
-                {/* Legend */}
                 <View style={{ flexDirection: 'row', marginTop: 8, marginLeft: 40, alignItems: 'center' }}>
                   <Text style={{ fontSize: 9, color: Colors.textLight, marginRight: 6 }}>Low</Text>
                   {['#F3F4F6', '#DBEAFE', '#93C5FD', '#3B82F6', '#1E3A8A'].map((c, i) => (
@@ -418,8 +676,6 @@ export default function WalkInsScreen() {
           ) : (
             <ActivityIndicator size="small" color={Colors.primary} />
           )}
-
-          {/* Top Peaks */}
           {heatmapData?.top_peaks?.length > 0 && (
             <View style={{ marginTop: 12 }}>
               <Text style={{ fontSize: 11, fontWeight: '700', color: Colors.text, marginBottom: 4 }}>Top Peak Slots</Text>
@@ -436,14 +692,11 @@ export default function WalkInsScreen() {
             </View>
           )}
         </View>
-
-        {/* AI Insights Section */}
         <View style={[styles.chartContainer, { borderLeftWidth: 3, borderLeftColor: '#8B5CF6' }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
             <Ionicons name="sparkles" size={16} color="#8B5CF6" />
             <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0, color: '#8B5CF6' }]}>AI Staffing Insights</Text>
           </View>
-          
           {insightsLoading ? (
             <View style={{ padding: 20, alignItems: 'center' }}>
               <ActivityIndicator size="small" color="#8B5CF6" />
@@ -520,18 +773,21 @@ export default function WalkInsScreen() {
 
   return (
     <View style={styles.container} data-testid="walk-ins-screen">
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} data-testid="walk-ins-back">
           <Ionicons name="arrow-back" size={24} color={Colors.primary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Walk-In Tracker</Text>
-        <TouchableOpacity onPress={() => { setRefreshing(true); loadAnalytics().finally(() => setRefreshing(false)); }} data-testid="walk-ins-refresh">
+        <TouchableOpacity onPress={() => {
+          setRefreshing(true);
+          if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+          else loadAnalytics();
+          setTimeout(() => setRefreshing(false), 500);
+        }} data-testid="walk-ins-refresh">
           <Ionicons name="refresh" size={22} color={Colors.primary} />
         </TouchableOpacity>
       </View>
 
-      {/* Tabs */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabBar}>
         {tabs.map(t => (
           <TouchableOpacity
@@ -543,14 +799,17 @@ export default function WalkInsScreen() {
         ))}
       </ScrollView>
 
-      {/* Date Navigation */}
       {renderDateNav()}
 
-      {/* Content */}
       <ScrollView style={styles.content} refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadAnalytics().finally(() => setRefreshing(false)); }} />
+        <RefreshControl refreshing={refreshing} onRefresh={() => {
+          setRefreshing(true);
+          if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); }
+          else loadAnalytics();
+          setTimeout(() => setRefreshing(false), 500);
+        }} />
       }>
-        {loading ? (
+        {loading && view !== 'entry' ? (
           <View style={styles.loader}><ActivityIndicator size="large" color={Colors.primary} /></View>
         ) : (
           <>
@@ -565,6 +824,9 @@ export default function WalkInsScreen() {
         )}
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Bulk Entry Modal */}
+      {renderBulkEntryModal()}
 
       {/* Branch Picker Modal */}
       <Modal visible={showBranchPicker || showFilterBranch} transparent animationType="slide">
@@ -597,6 +859,50 @@ export default function WalkInsScreen() {
   );
 }
 
+// ═══════════════════════════════════════════════════════
+//  LIVE COUNTER STYLES
+// ═══════════════════════════════════════════════════════
+const liveStyles = StyleSheet.create({
+  flashBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#10B981', paddingVertical: 8, borderRadius: 8, marginBottom: 8 },
+  flashText: { color: '#FFF', fontWeight: '700', fontSize: 14, marginLeft: 6 },
+  summaryBanner: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
+  summaryTitle: { fontSize: 11, fontWeight: '700', color: Colors.textLight, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
+  summaryItem: { alignItems: 'center', flex: 1 },
+  summaryVal: { fontSize: 22, fontWeight: '800', color: Colors.text },
+  summaryLabel: { fontSize: 10, color: Colors.textLight, marginTop: 2 },
+  summaryDivider: { width: 1, height: 30, backgroundColor: '#E5E7EB' },
+  displayArea: { alignItems: 'center', paddingVertical: 12, backgroundColor: Colors.white, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
+  displayHint: { fontSize: 11, color: Colors.textLight, marginBottom: 4 },
+  displayNumber: { fontSize: 52, fontWeight: '800', color: Colors.primary, fontVariant: ['tabular-nums'] },
+  categoryRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
+  categoryBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 16, borderRadius: 14, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4 },
+  categoryBtnText: { color: '#FFF', fontSize: 15, fontWeight: '800', marginTop: 4, letterSpacing: 1 },
+  categoryBtnSub: { color: 'rgba(255,255,255,0.8)', fontSize: 11, marginTop: 2 },
+  numpad: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10, justifyContent: 'center' },
+  numKey: { width: '30%', height: 52, backgroundColor: Colors.white, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#E5E7EB' },
+  numKeyText: { fontSize: 22, fontWeight: '700', color: Colors.text },
+  actionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+  undoBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#FEE2E2' },
+  undoBtnText: { fontSize: 12, fontWeight: '600', marginLeft: 4 },
+  bulkBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#EEF2FF' },
+  bulkBtnText: { fontSize: 12, fontWeight: '600', marginLeft: 4, color: Colors.primary },
+  feedSection: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: '#E5E7EB' },
+  feedTitle: { fontSize: 13, fontWeight: '700', color: Colors.text, marginBottom: 10 },
+  feedEmpty: { textAlign: 'center', color: Colors.textLight, fontSize: 12, padding: 20 },
+  feedItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: '#F3F4F6' },
+  feedItemLatest: { backgroundColor: '#F0FDF4', marginHorizontal: -14, paddingHorizontal: 14, borderRadius: 6 },
+  feedDot: { width: 8, height: 8, borderRadius: 4, marginRight: 10 },
+  feedItemText: { fontSize: 13, color: Colors.text },
+  feedTime: { fontSize: 11, color: Colors.textLight, marginLeft: 8 },
+  leaderboard: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: '#E5E7EB' },
+  leaderRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: '#F3F4F6' },
+  leaderRank: { width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  leaderRankText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
+  leaderName: { fontSize: 13, fontWeight: '600', color: Colors.text },
+  leaderDetail: { fontSize: 11, color: Colors.textLight, marginTop: 2 },
+});
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.bg },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, paddingTop: 50, backgroundColor: Colors.white },
@@ -621,24 +927,8 @@ const styles = StyleSheet.create({
   chartContainer: { backgroundColor: Colors.white, borderRadius: 10, padding: 12, marginBottom: 12 },
   chartTitle: { fontSize: 13, fontWeight: '700', color: Colors.text, marginBottom: 8 },
   dateRange: { textAlign: 'center', color: Colors.textLight, fontSize: 12, marginBottom: 8 },
-  // Entry view
-  entryHeader: { marginBottom: 12 },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: Colors.primary },
-  sectionSub: { fontSize: 12, color: Colors.textLight, marginTop: 2 },
-  fieldRow: { flexDirection: 'row', marginBottom: 12 },
-  fieldLabel: { fontSize: 11, fontWeight: '600', color: Colors.text, marginBottom: 4 },
   pickerBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: Colors.white, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, padding: 10 },
-  pickerText: { fontSize: 13, color: Colors.text },
   input: { backgroundColor: Colors.white, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, padding: 10, fontSize: 13 },
-  hourGrid: { backgroundColor: Colors.white, borderRadius: 10, overflow: 'hidden', marginBottom: 12 },
-  hourHeader: { flexDirection: 'row', backgroundColor: Colors.primary, padding: 10 },
-  hourHeaderText: { fontSize: 11, fontWeight: '700', color: Colors.white, textAlign: 'center' },
-  hourRow: { flexDirection: 'row', alignItems: 'center', padding: 8, borderBottomWidth: 0.5, borderBottomColor: '#E5E7EB' },
-  hourLabel: { fontSize: 12, fontWeight: '600', color: Colors.text },
-  hourInput: { backgroundColor: '#F9FAFB', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 8, textAlign: 'center', fontSize: 13, marginHorizontal: 4 },
-  saveBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.success, padding: 14, borderRadius: 10 },
-  saveBtnText: { color: Colors.white, fontSize: 14, fontWeight: '700', marginLeft: 6 },
-  // Branch comparison
   branchCard: { backgroundColor: Colors.white, borderRadius: 10, padding: 14, marginBottom: 10, borderLeftWidth: 4, borderLeftColor: Colors.info },
   branchHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   branchName: { fontSize: 14, fontWeight: '700', color: Colors.primary },
@@ -647,7 +937,6 @@ const styles = StyleSheet.create({
   branchStat: { alignItems: 'center', flex: 1 },
   branchStatVal: { fontSize: 14, fontWeight: '700', color: Colors.text },
   branchStatLabel: { fontSize: 9, color: Colors.textLight, marginTop: 2 },
-  // Modal
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalContent: { backgroundColor: Colors.white, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 20, maxHeight: '60%' },
   modalTitle: { fontSize: 16, fontWeight: '700', color: Colors.primary, marginBottom: 12 },

@@ -1,6 +1,6 @@
 """
 Walk-In Analytics Module
-Tracks retail store foot traffic with hourly granularity.
+Tracks retail store foot traffic with hourly granularity + real-time live counter.
 Supports daily/weekly/monthly/yearly analysis and branch comparison.
 """
 from fastapi import APIRouter, HTTPException, Query
@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timezone, timedelta
 from database import db
+from bson import ObjectId
 import math
 import os
 import logging
@@ -29,6 +30,12 @@ class BulkWalkInEntry(BaseModel):
     branch: str
     date: str  # YYYY-MM-DD
     entries: List[dict]  # [{hour_slot, walk_in_count, conversion_count}]
+
+class LiveWalkInEntry(BaseModel):
+    employee_id: str
+    branch: Optional[str] = None  # auto from profile if not provided
+    group_size: int = Field(ge=1, le=99)
+    category: str  # "purchase" or "scheme"
 
 # ── Helpers ─────────────────────────────────────────────
 
@@ -142,6 +149,242 @@ async def delete_entry(branch: str, date: str, hour_slot: int):
     if result.deleted_count == 0:
         raise HTTPException(404, "Entry not found")
     return {"message": "Deleted"}
+
+# ── Live Counter ────────────────────────────────────────
+
+@router.post("/live-entry", status_code=201)
+async def record_live_entry(entry: LiveWalkInEntry):
+    """Record a real-time walk-in group entry from the calculator UI."""
+    if entry.category not in ("purchase", "scheme"):
+        raise HTTPException(400, "Category must be 'purchase' or 'scheme'")
+
+    # Get employee info
+    user = await db.users.find_one(
+        {"employee_id": entry.employee_id},
+        {"_id": 0, "name": 1, "branch_id": 1, "role": 1}
+    )
+    if not user:
+        raise HTTPException(404, "Employee not found")
+
+    branch = (entry.branch or user.get("branch_id", "")).upper()
+    if not branch:
+        raise HTTPException(400, "Branch not determined")
+
+    now = datetime.now(timezone.utc)
+    # UAE time for date/hour
+    uae_now = now + timedelta(hours=4)
+    date_str = uae_now.strftime("%Y-%m-%d")
+    hour_slot = uae_now.hour
+
+    doc = {
+        "employee_id": entry.employee_id,
+        "employee_name": user.get("name", entry.employee_id),
+        "branch": branch,
+        "group_size": entry.group_size,
+        "category": entry.category,
+        "timestamp": now.isoformat(),
+        "date": date_str,
+        "hour_slot": hour_slot,
+        "created_at": now.isoformat(),
+    }
+    result = await db.walk_in_live_entries.insert_one(doc)
+    entry_id = str(result.inserted_id)
+
+    # Also upsert hourly aggregate in walk_ins for backward compat with analytics
+    conversion_inc = entry.group_size if entry.category == "purchase" else 0
+    await db.walk_ins.update_one(
+        {"branch": branch, "date": date_str, "hour_slot": hour_slot},
+        {
+            "$inc": {
+                "walk_in_count": entry.group_size,
+                "conversion_count": conversion_inc,
+            },
+            "$set": {"updated_at": now.isoformat()},
+            "$setOnInsert": {"created_at": now.isoformat(), "entered_by": entry.employee_id},
+        },
+        upsert=True,
+    )
+
+    return {
+        "id": entry_id,
+        "branch": branch,
+        "group_size": entry.group_size,
+        "category": entry.category,
+        "timestamp": uae_now.strftime("%I:%M %p"),
+        "date": date_str,
+    }
+
+
+@router.delete("/live-entry/{entry_id}")
+async def undo_live_entry(entry_id: str, employee_id: str = Query(...)):
+    """Undo (delete) a live entry. Also decrements the hourly aggregate."""
+    try:
+        oid = ObjectId(entry_id)
+    except Exception:
+        raise HTTPException(400, "Invalid entry ID")
+
+    doc = await db.walk_in_live_entries.find_one({"_id": oid})
+    if not doc:
+        raise HTTPException(404, "Entry not found")
+    if doc.get("employee_id") != employee_id:
+        raise HTTPException(403, "Can only undo your own entries")
+
+    # Delete the live entry
+    await db.walk_in_live_entries.delete_one({"_id": oid})
+
+    # Decrement hourly aggregate
+    conversion_dec = doc["group_size"] if doc["category"] == "purchase" else 0
+    await db.walk_ins.update_one(
+        {"branch": doc["branch"], "date": doc["date"], "hour_slot": doc["hour_slot"]},
+        {"$inc": {
+            "walk_in_count": -doc["group_size"],
+            "conversion_count": -conversion_dec,
+        }},
+    )
+
+    return {"message": "Entry undone", "id": entry_id}
+
+
+@router.get("/live-feed")
+async def get_live_feed(
+    employee_id: str = Query(...),
+    limit: int = Query(15, ge=1, le=50),
+):
+    """Get recent live entries for the feed display. Shows entries for the employee's branch today."""
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "branch_id": 1, "role": 1}
+    )
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today = now.strftime("%Y-%m-%d")
+
+    role = user.get("role", "")
+    query = {"date": today}
+    # Regular employees see their own entries; managers see branch; COO sees all
+    if role in ["superadmin", "hr", "coo", "md", "chairman"]:
+        pass  # all branches
+    elif role in ["manager", "hod", "director", "cluster_director", "zonal_director"]:
+        branch = (user.get("branch_id") or "").upper()
+        if branch:
+            query["branch"] = branch
+    else:
+        query["employee_id"] = employee_id
+
+    entries = await db.walk_in_live_entries.find(query).sort("timestamp", -1).limit(limit).to_list(limit)
+
+    feed = []
+    for e in entries:
+        feed.append({
+            "id": str(e["_id"]),
+            "employee_id": e.get("employee_id", ""),
+            "employee_name": e.get("employee_name", ""),
+            "branch": e.get("branch", ""),
+            "group_size": e.get("group_size", 0),
+            "category": e.get("category", ""),
+            "timestamp": e.get("timestamp", ""),
+            "hour_slot": e.get("hour_slot", 0),
+        })
+
+    return {"entries": feed, "date": today}
+
+
+@router.get("/shift-summary")
+async def get_shift_summary(
+    employee_id: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """Get today's shift summary: total groups, total customers, by category."""
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "branch_id": 1, "role": 1}
+    )
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today = now.strftime("%Y-%m-%d")
+
+    role = user.get("role", "")
+    query = {"date": today}
+
+    if branch:
+        query["branch"] = branch.upper()
+    elif role in ["superadmin", "hr", "coo", "md", "chairman"]:
+        pass  # all
+    else:
+        emp_branch = (user.get("branch_id") or "").upper()
+        if emp_branch:
+            query["branch"] = emp_branch
+
+    pipeline = [
+        {"$match": query},
+        {"$group": {
+            "_id": {"category": "$category"},
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+        }},
+    ]
+    results = await db.walk_in_live_entries.aggregate(pipeline).to_list(10)
+
+    total_groups = 0
+    total_customers = 0
+    purchase_groups = 0
+    purchase_customers = 0
+    scheme_groups = 0
+    scheme_customers = 0
+
+    for r in results:
+        cat = r["_id"]["category"]
+        total_groups += r["groups"]
+        total_customers += r["customers"]
+        if cat == "purchase":
+            purchase_groups = r["groups"]
+            purchase_customers = r["customers"]
+        elif cat == "scheme":
+            scheme_groups = r["groups"]
+            scheme_customers = r["customers"]
+
+    # Employee breakdown
+    emp_pipeline = [
+        {"$match": query},
+        {"$group": {
+            "_id": {"emp_id": "$employee_id", "emp_name": "$employee_name"},
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+            "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}},
+            "purchase_customers": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, "$group_size", 0]}},
+            "scheme_groups": {"$sum": {"$cond": [{"$eq": ["$category", "scheme"]}, 1, 0]}},
+            "scheme_customers": {"$sum": {"$cond": [{"$eq": ["$category", "scheme"]}, "$group_size", 0]}},
+        }},
+        {"$sort": {"customers": -1}},
+    ]
+    emp_results = await db.walk_in_live_entries.aggregate(emp_pipeline).to_list(100)
+
+    employees = []
+    for e in emp_results:
+        employees.append({
+            "employee_id": e["_id"]["emp_id"],
+            "employee_name": e["_id"]["emp_name"],
+            "groups": e["groups"],
+            "customers": e["customers"],
+            "purchase_groups": e["purchase_groups"],
+            "purchase_customers": e["purchase_customers"],
+            "scheme_groups": e["scheme_groups"],
+            "scheme_customers": e["scheme_customers"],
+        })
+
+    return {
+        "date": today,
+        "total_groups": total_groups,
+        "total_customers": total_customers,
+        "purchase": {"groups": purchase_groups, "customers": purchase_customers},
+        "scheme": {"groups": scheme_groups, "customers": scheme_customers},
+        "employees": employees,
+    }
+
 
 # ── Analytics ───────────────────────────────────────────
 
