@@ -25,6 +25,7 @@ export default function WalkInsScreen() {
   const [shiftSummary, setShiftSummary] = useState<any>(null);
   const [counterSaving, setCounterSaving] = useState(false);
   const [lastEntryFlash, setLastEntryFlash] = useState('');
+  const [hasUndone, setHasUndone] = useState(false);
   // Bulk entry state (manager only)
   const [showBulkEntry, setShowBulkEntry] = useState(false);
   const [entryBranch, setEntryBranch] = useState('');
@@ -64,6 +65,9 @@ export default function WalkInsScreen() {
   const canEntry = ['manager', 'employee', 'hod', 'superadmin', 'coo', 'md', 'chairman', 'director', 'cluster_director', 'zonal_director', 'hr'].includes(user?.role || '');
   const isOperational = ['coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user?.role || '');
   const isManager = ['manager', 'hod', 'superadmin', 'hr', 'coo', 'md', 'chairman', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '');
+  const isBranchMgmt = ['manager', 'hod', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '');
+  const isDirector = ['director', 'cluster_director', 'zonal_director'].includes(user?.role || '');
+  const isManagerLevel = ['manager', 'hod'].includes(user?.role || '');
 
   useEffect(() => { loadBranches(); checkLoggerStatus(); }, []);
   useEffect(() => {
@@ -170,9 +174,10 @@ export default function WalkInsScreen() {
       // Vibration feedback
       if (Platform.OS !== 'web') { try { Vibration.vibrate(50); } catch {} }
       // Flash confirmation
-      setLastEntryFlash(`${size} ${category === 'purchase' ? 'Purchase' : 'Scheme'}`);
+      setLastEntryFlash(`${size} ${category === 'purchase' ? 'Sales' : 'Scheme'}`);
       setTimeout(() => setLastEntryFlash(''), 1500);
       setCounterValue('');
+      setHasUndone(false);
       loadLiveFeed();
       loadShiftSummary();
       loadRushStatus();
@@ -183,7 +188,7 @@ export default function WalkInsScreen() {
   };
 
   const undoLastEntry = async () => {
-    if (!liveFeed.length) return;
+    if (!liveFeed.length || hasUndone) return;
     const last = liveFeed[0];
     if (last.employee_id !== user?.employee_id) {
       Alert.alert('Cannot Undo', 'You can only undo your own entries');
@@ -192,6 +197,7 @@ export default function WalkInsScreen() {
     try {
       await api.delete(`/walk-ins/live-entry/${last.id}?employee_id=${user?.employee_id}`);
       if (Platform.OS !== 'web') { try { Vibration.vibrate(30); } catch {} }
+      setHasUndone(true);
       loadLiveFeed();
       loadShiftSummary();
     } catch (e: any) {
@@ -278,13 +284,13 @@ export default function WalkInsScreen() {
 
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...((isLogger && !loggerLoading) ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
-    { key: 'daily', label: 'Daily', icon: 'today-outline' },
-    { key: 'weekly', label: 'Weekly', icon: 'calendar-outline' },
-    { key: 'monthly', label: 'Monthly', icon: 'bar-chart-outline' },
-    { key: 'yearly', label: 'Yearly', icon: 'stats-chart-outline' },
+    ...((isManagerLevel || isDirector || isOperational) ? [{ key: 'daily' as ViewMode, label: 'Daily', icon: 'today-outline' }] : []),
+    ...((isDirector || isOperational) ? [{ key: 'weekly' as ViewMode, label: 'Weekly', icon: 'calendar-outline' }] : []),
+    ...((isDirector || isOperational) ? [{ key: 'monthly' as ViewMode, label: 'Monthly', icon: 'bar-chart-outline' }] : []),
+    ...((isDirector || isOperational) ? [{ key: 'yearly' as ViewMode, label: 'Yearly', icon: 'stats-chart-outline' }] : []),
     ...(isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
-    ...(isManager ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
-    { key: 'insights', label: 'AI Insights', icon: 'sparkles-outline' },
+    ...((isManagerLevel || isDirector || isOperational) ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
+    ...((isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
   ];
 
   const renderKPI = (label: string, value: string | number, icon: string, color: string) => (
@@ -388,12 +394,12 @@ export default function WalkInsScreen() {
             </View>
             <View style={liveStyles.summaryDivider} />
             <View style={liveStyles.summaryItem}>
-              <Text style={[liveStyles.summaryVal, { color: '#10B981' }]}>{s?.purchase?.customers || 0}</Text>
-              <Text style={liveStyles.summaryLabel}>Purchase</Text>
+              <Text style={[liveStyles.summaryVal, { color: '#10B981' }]}>{s?.purchase?.groups || 0}/{s?.purchase?.customers || 0}</Text>
+              <Text style={liveStyles.summaryLabel}>Sales</Text>
             </View>
             <View style={liveStyles.summaryDivider} />
             <View style={liveStyles.summaryItem}>
-              <Text style={[liveStyles.summaryVal, { color: '#3B82F6' }]}>{s?.scheme?.customers || 0}</Text>
+              <Text style={[liveStyles.summaryVal, { color: '#3B82F6' }]}>{s?.scheme?.groups || 0}/{s?.scheme?.customers || 0}</Text>
               <Text style={liveStyles.summaryLabel}>Scheme</Text>
             </View>
           </View>
@@ -420,8 +426,8 @@ export default function WalkInsScreen() {
           >
             {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
               <>
-                <Ionicons name="cart" size={22} color="#FFF" />
-                <Text style={liveStyles.categoryBtnText}>PURCHASE</Text>
+                <Ionicons name="cart" size={26} color="#FFF" />
+                <Text style={liveStyles.categoryBtnText}>SALES</Text>
                 <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
               </>
             )}
@@ -435,7 +441,7 @@ export default function WalkInsScreen() {
           >
             {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
               <>
-                <Ionicons name="wallet" size={22} color="#FFF" />
+                <Ionicons name="wallet" size={26} color="#FFF" />
                 <Text style={liveStyles.categoryBtnText}>SCHEME</Text>
                 <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
               </>
@@ -478,15 +484,17 @@ export default function WalkInsScreen() {
         {/* Undo + Bulk Entry Row */}
         <View style={liveStyles.actionRow}>
           <TouchableOpacity
-            style={liveStyles.undoBtn}
+            style={[liveStyles.undoBtn, (hasUndone || !liveFeed.length) && { opacity: 0.4 }]}
             onPress={undoLastEntry}
-            disabled={!liveFeed.length}
+            disabled={!liveFeed.length || hasUndone}
             data-testid="btn-undo"
           >
-            <Ionicons name="arrow-undo" size={16} color={liveFeed.length ? Colors.danger : '#D1D5DB'} />
-            <Text style={[liveStyles.undoBtnText, { color: liveFeed.length ? Colors.danger : '#D1D5DB' }]}>Undo Last</Text>
+            <Ionicons name="arrow-undo" size={16} color={(!liveFeed.length || hasUndone) ? '#D1D5DB' : Colors.danger} />
+            <Text style={[liveStyles.undoBtnText, { color: (!liveFeed.length || hasUndone) ? '#D1D5DB' : Colors.danger }]}>
+              {hasUndone ? 'Undo Used' : 'Undo Last'}
+            </Text>
           </TouchableOpacity>
-          {isManager && (
+          {isBranchMgmt && (
             <TouchableOpacity
               style={liveStyles.bulkBtn}
               onPress={() => { initHourEntries(); setShowBulkEntry(true); }}
@@ -496,7 +504,7 @@ export default function WalkInsScreen() {
               <Text style={liveStyles.bulkBtnText}>Bulk Entry</Text>
             </TouchableOpacity>
           )}
-          {isManager && (
+          {isBranchMgmt && (
             <TouchableOpacity
               style={[liveStyles.bulkBtn, { backgroundColor: '#FEF3C7' }]}
               onPress={() => { loadTodayLoggers(); setShowAssignLogger(true); }}
@@ -530,7 +538,7 @@ export default function WalkInsScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={liveStyles.feedItemText}>
                     <Text style={{ fontWeight: '700' }}>{entry.group_size}</Text>
-                    {' '}{entry.category === 'purchase' ? 'Purchase' : 'Scheme'}
+                    {' '}{entry.category === 'purchase' ? 'Sales' : 'Scheme'}
                     {entry.employee_id !== user?.employee_id && (
                       <Text style={{ color: Colors.textLight }}>{' - '}{entry.employee_name?.split(' ')[0]}</Text>
                     )}
@@ -555,12 +563,42 @@ export default function WalkInsScreen() {
                   <Text style={liveStyles.leaderName}>{emp.employee_name}</Text>
                   <Text style={liveStyles.leaderDetail}>
                     {emp.groups} groups, {emp.customers} people
-                    {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} purchase</Text>}
+                    {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} sales</Text>}
                     {emp.scheme_customers > 0 && <Text style={{ color: '#3B82F6' }}>{' | '}{emp.scheme_customers} scheme</Text>}
                   </Text>
                 </View>
               </View>
             ))}
+          </View>
+        )}
+
+        {/* Hourly Groups Bar Chart */}
+        {s?.hourly && s.hourly.some((h: any) => h.groups > 0) && (
+          <View style={[liveStyles.feedSection, { marginBottom: 12 }]} data-testid="hourly-chart">
+            <Text style={liveStyles.feedTitle}>Hourly Groups</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <BarChart
+                data={s.hourly.filter((h: any) => h.groups > 0).map((h: any) => ({
+                  value: h.groups,
+                  label: h.label,
+                  frontColor: '#3B82F6',
+                  topLabelComponent: () => (
+                    <Text style={{ fontSize: 10, color: Colors.text, marginBottom: 2, fontWeight: '700' }}>{h.groups}</Text>
+                  ),
+                }))}
+                barWidth={32}
+                spacing={14}
+                noOfSections={4}
+                maxValue={Math.ceil(Math.max(...s.hourly.map((h: any) => h.groups), 1) * 1.3)}
+                yAxisThickness={1}
+                xAxisThickness={1}
+                xAxisLabelTextStyle={{ fontSize: 10, color: Colors.textLight }}
+                yAxisTextStyle={{ fontSize: 10, color: Colors.textLight }}
+                isAnimated
+                barBorderRadius={4}
+                height={140}
+              />
+            </ScrollView>
           </View>
         )}
       </View>
@@ -1235,16 +1273,16 @@ const liveStyles = StyleSheet.create({
   summaryVal: { fontSize: 22, fontWeight: '800', color: Colors.text },
   summaryLabel: { fontSize: 10, color: Colors.textLight, marginTop: 2 },
   summaryDivider: { width: 1, height: 30, backgroundColor: '#E5E7EB' },
-  displayArea: { alignItems: 'center', paddingVertical: 12, backgroundColor: Colors.white, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
-  displayHint: { fontSize: 11, color: Colors.textLight, marginBottom: 4 },
-  displayNumber: { fontSize: 52, fontWeight: '800', color: Colors.primary, fontVariant: ['tabular-nums'] },
+  displayArea: { alignItems: 'center', paddingVertical: 16, backgroundColor: Colors.white, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
+  displayHint: { fontSize: 12, color: Colors.textLight, marginBottom: 4 },
+  displayNumber: { fontSize: 72, fontWeight: '800', color: Colors.primary, fontVariant: ['tabular-nums'] },
   categoryRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
-  categoryBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 16, borderRadius: 14, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4 },
-  categoryBtnText: { color: '#FFF', fontSize: 15, fontWeight: '800', marginTop: 4, letterSpacing: 1 },
+  categoryBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 20, borderRadius: 14, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4 },
+  categoryBtnText: { color: '#FFF', fontSize: 17, fontWeight: '800', marginTop: 4, letterSpacing: 1 },
   categoryBtnSub: { color: 'rgba(255,255,255,0.8)', fontSize: 11, marginTop: 2 },
-  numpad: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10, justifyContent: 'center' },
-  numKey: { width: '30%', height: 52, backgroundColor: Colors.white, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#E5E7EB' },
-  numKeyText: { fontSize: 22, fontWeight: '700', color: Colors.text },
+  numpad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 10, justifyContent: 'center' },
+  numKey: { width: '30%', height: 72, backgroundColor: Colors.white, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#E5E7EB' },
+  numKeyText: { fontSize: 36, fontWeight: '700', color: Colors.text },
   actionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
   undoBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#FEE2E2' },
   undoBtnText: { fontSize: 12, fontWeight: '600', marginLeft: 4 },

@@ -634,6 +634,38 @@ async def get_shift_summary(
             "scheme_customers": e["scheme_customers"],
         })
 
+    # Hourly breakdown for bar chart
+    hourly_pipeline = [
+        {"$match": query},
+        {"$group": {
+            "_id": "$hour_slot",
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+        }},
+        {"$sort": {"_id": 1}},
+    ]
+    hourly_results = await db.walk_in_live_entries.aggregate(hourly_pipeline).to_list(24)
+    hourly_map = {r["_id"]: r for r in hourly_results}
+
+    hourly = []
+    for h in range(9, 23):  # Store hours 9 AM to 10 PM
+        data = hourly_map.get(h)
+        g = data["groups"] if data else 0
+        c = data["customers"] if data else 0
+        # Format label as compact range
+        if h < 12:
+            label = f"{h}-{h+1}"
+        elif h == 12:
+            label = "12-1"
+        else:
+            label = f"{h-12}-{h-11}"
+        hourly.append({
+            "hour": h,
+            "label": label,
+            "groups": g,
+            "customers": c,
+        })
+
     return {
         "date": today,
         "total_groups": total_groups,
@@ -641,6 +673,7 @@ async def get_shift_summary(
         "purchase": {"groups": purchase_groups, "customers": purchase_customers},
         "scheme": {"groups": scheme_groups, "customers": scheme_customers},
         "employees": employees,
+        "hourly": hourly,
     }
 
 
