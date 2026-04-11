@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://walk-in-analytics-1.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-walkins.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }
