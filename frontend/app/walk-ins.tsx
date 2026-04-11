@@ -55,6 +55,8 @@ export default function WalkInsScreen() {
   const [branchEmployees, setBranchEmployees] = useState<any[]>([]);
   const [selectedLoggers, setSelectedLoggers] = useState<string[]>([]);
   const [todayLoggers, setTodayLoggers] = useState<any[]>([]);
+  const [showSetTarget, setShowSetTarget] = useState(false);
+  const [targetInput, setTargetInput] = useState('');
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -159,6 +161,25 @@ export default function WalkInsScreen() {
       checkLoggerStatus();
     } catch (e: any) {
       Alert.alert('Error', e?.response?.data?.detail || 'Failed to assign');
+    }
+  };
+
+  const saveTarget = async () => {
+    const val = parseInt(targetInput);
+    if (!val || val < 1) { Alert.alert('Error', 'Enter a valid target (min 1)'); return; }
+    try {
+      const branchRes = await api.get(`/walk-ins/branch-employees?employee_id=${user?.employee_id}`);
+      const branch = branchRes.data.branch || user?.branch_id || 'HO';
+      await api.post(`/walk-ins/target?employee_id=${user?.employee_id}`, {
+        branch,
+        daily_target: val,
+      });
+      Alert.alert('Target Set', `Daily target: ${val} groups for ${branch}`);
+      setShowSetTarget(false);
+      setTargetInput('');
+      loadShiftSummary();
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.detail || 'Failed to set target');
     }
   };
 
@@ -404,6 +425,36 @@ export default function WalkInsScreen() {
             </View>
           </View>
         </View>
+
+        {/* Target Progress Bar */}
+        {s?.target ? (
+          <View style={liveStyles.targetBar} data-testid="target-progress">
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.text }}>
+                Daily Target: {s.target.current}/{s.target.daily_target} groups
+              </Text>
+              <Text style={{ fontSize: 22, fontWeight: '800', color: s.target.percentage >= 100 ? '#10B981' : s.target.percentage >= 70 ? Colors.accent : Colors.primary }}>
+                {Math.min(s.target.percentage, 100).toFixed(0)}%
+              </Text>
+            </View>
+            <View style={liveStyles.progressTrack}>
+              <View style={[liveStyles.progressFill, {
+                width: `${Math.min(s.target.percentage, 100)}%`,
+                backgroundColor: s.target.percentage >= 100 ? '#10B981' : s.target.percentage >= 70 ? Colors.accent : Colors.primary,
+              }]} />
+            </View>
+            {(isBranchMgmt || isOperational) && (
+              <TouchableOpacity onPress={() => { setTargetInput(String(s.target.daily_target)); setShowSetTarget(true); }} style={{ marginTop: 4 }} data-testid="btn-edit-target">
+                <Text style={{ fontSize: 11, color: Colors.info, fontWeight: '600' }}>Edit Target</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : (isBranchMgmt || isOperational) ? (
+          <TouchableOpacity style={liveStyles.setTargetBtn} onPress={() => setShowSetTarget(true)} data-testid="btn-set-target">
+            <Ionicons name="flag-outline" size={16} color={Colors.primary} />
+            <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.primary, marginLeft: 6 }}>Set Daily Target</Text>
+          </TouchableOpacity>
+        ) : null}
 
         {/* Number Display */}
         <View style={liveStyles.displayArea} data-testid="counter-display">
@@ -1248,6 +1299,49 @@ export default function WalkInsScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Set Target Modal */}
+      <Modal visible={showSetTarget} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: 280 }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <Text style={styles.modalTitle}>Set Daily Target</Text>
+              <TouchableOpacity onPress={() => setShowSetTarget(false)} data-testid="close-target">
+                <Ionicons name="close" size={24} color={Colors.textLight} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 12, color: Colors.textLight, marginBottom: 12 }}>
+              Set the daily walk-in groups target for your branch. Progress resets each day.
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1.5, borderColor: '#E5E7EB', borderRadius: 10, fontSize: 28,
+                fontWeight: '700', textAlign: 'center', paddingVertical: 14, marginBottom: 16,
+                color: Colors.primary,
+              }}
+              value={targetInput}
+              onChangeText={(v) => setTargetInput(v.replace(/[^0-9]/g, ''))}
+              keyboardType="numeric"
+              placeholder="50"
+              placeholderTextColor="#D1D5DB"
+              data-testid="target-input"
+            />
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+                backgroundColor: targetInput ? Colors.primary : '#D1D5DB',
+                padding: 14, borderRadius: 10,
+              }}
+              onPress={saveTarget}
+              disabled={!targetInput}
+              data-testid="btn-save-target"
+            >
+              <Ionicons name="flag" size={18} color="#FFF" />
+              <Text style={{ color: '#FFF', fontSize: 14, fontWeight: '700', marginLeft: 6 }}>Save Target</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1302,6 +1396,10 @@ const liveStyles = StyleSheet.create({
   leaderRankText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   leaderName: { fontSize: 13, fontWeight: '600', color: Colors.text },
   leaderDetail: { fontSize: 11, color: Colors.textLight, marginTop: 2 },
+  targetBar: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1.5, borderColor: '#C5A572' },
+  progressTrack: { height: 10, backgroundColor: '#F3F4F6', borderRadius: 5, overflow: 'hidden' as const },
+  progressFill: { height: 10, borderRadius: 5 },
+  setTargetBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEF2FF', paddingVertical: 10, borderRadius: 10, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB', borderStyle: 'dashed' as const },
 });
 
 const styles = StyleSheet.create({

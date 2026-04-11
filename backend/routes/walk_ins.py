@@ -37,6 +37,10 @@ class LiveWalkInEntry(BaseModel):
     group_size: int = Field(ge=1, le=99)
     category: str  # "purchase" or "scheme"
 
+class WalkInTarget(BaseModel):
+    branch: str
+    daily_target: int = Field(ge=1, le=9999)  # groups per day
+
 # ── Rush Hour Alert Settings ───────────────────────────
 
 # Default tiered thresholds (configurable via API)
@@ -666,6 +670,27 @@ async def get_shift_summary(
             "customers": c,
         })
 
+    # Get target for this branch
+    target_branch = query.get("branch") or (user.get("branch_id") or "").upper() or None
+    target_info = None
+    if target_branch:
+        target_doc = await db.walk_in_targets.find_one(
+            {"branch": target_branch},
+            {"_id": 0}
+        )
+        if target_doc and target_doc.get("daily_target", 0) > 0:
+            # Count groups only for this specific branch if user sees all
+            if "branch" not in query and target_branch:
+                branch_groups = await db.walk_in_live_entries.count_documents({"date": today, "branch": target_branch})
+            else:
+                branch_groups = total_groups
+            target_info = {
+                "daily_target": target_doc["daily_target"],
+                "current": branch_groups,
+                "percentage": round((branch_groups / target_doc["daily_target"]) * 100, 1) if target_doc["daily_target"] > 0 else 0,
+                "branch": target_branch,
+            }
+
     return {
         "date": today,
         "total_groups": total_groups,
@@ -674,7 +699,66 @@ async def get_shift_summary(
         "scheme": {"groups": scheme_groups, "customers": scheme_customers},
         "employees": employees,
         "hourly": hourly,
+        "target": target_info,
     }
+
+
+# ── Daily Target ────────────────────────────────────────
+
+@router.get("/target")
+async def get_walk_in_target(
+    branch: str = Query(...),
+):
+    """Get daily walk-in target for a branch."""
+    target = await db.walk_in_targets.find_one(
+        {"branch": branch.upper()},
+        {"_id": 0}
+    )
+    return target or {"branch": branch.upper(), "daily_target": 0, "set_by": None, "updated_at": None}
+
+
+@router.post("/target")
+async def set_walk_in_target(
+    body: WalkInTarget,
+    employee_id: str = Query(...),
+):
+    """Set/update daily walk-in target for a branch. Manager sets own branch, COO+ sets any."""
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "branch_id": 1, "role": 1, "name": 1}
+    )
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    role = user.get("role", "")
+    branch_upper = body.branch.upper()
+
+    # Permission check: branch mgmt for own branch, operational for any
+    operational_roles = ["coo", "md", "chairman", "superadmin", "hr"]
+    branch_mgmt_roles = ["manager", "hod", "director", "cluster_director", "zonal_director"]
+
+    if role in operational_roles:
+        pass  # can set any branch
+    elif role in branch_mgmt_roles:
+        emp_branch = (user.get("branch_id") or "").upper()
+        if emp_branch != branch_upper:
+            raise HTTPException(403, "You can only set target for your own branch")
+    else:
+        raise HTTPException(403, "Insufficient permissions")
+
+    now = datetime.now(timezone.utc)
+    await db.walk_in_targets.update_one(
+        {"branch": branch_upper},
+        {"$set": {
+            "branch": branch_upper,
+            "daily_target": body.daily_target,
+            "set_by": employee_id,
+            "set_by_name": user.get("name", ""),
+            "updated_at": now.isoformat(),
+        }},
+        upsert=True,
+    )
+    return {"message": f"Target set to {body.daily_target} groups/day for {branch_upper}", "daily_target": body.daily_target}
 
 
 # ── Rush Hour Alerts ────────────────────────────────────
