@@ -187,6 +187,141 @@ def build_branch_filter(allowed_branches, requested_branch=None):
         return {"branch": {"$in": allowed_branches}}
     return {}
 
+# ── Logger Assignment ────────────────────────────────────
+
+class LoggerAssignment(BaseModel):
+    branch: str
+    date: Optional[str] = None  # YYYY-MM-DD, defaults to today
+    employee_ids: List[str] = Field(min_length=1, max_length=3)
+
+@router.post("/logger-assignment")
+async def assign_loggers(body: LoggerAssignment, assigned_by: str = Query(...)):
+    """Manager assigns 1-3 employees as walk-in loggers for a branch/date."""
+    # Verify assigner is manager+
+    assigner = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0, "role": 1})
+    if not assigner or assigner.get("role") not in ["manager", "hod", "director", "cluster_director", "zonal_director", "hr", "coo", "md", "chairman", "superadmin"]:
+        raise HTTPException(403, "Only managers and above can assign loggers")
+
+    now = datetime.now(timezone.utc)
+    uae_now = now + timedelta(hours=4)
+    date_str = body.date or uae_now.strftime("%Y-%m-%d")
+    branch = body.branch.upper()
+
+    # Look up employee names
+    employees = []
+    for eid in body.employee_ids:
+        emp = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1})
+        if emp:
+            employees.append({"employee_id": emp["employee_id"], "name": emp.get("name", eid)})
+        else:
+            employees.append({"employee_id": eid, "name": eid})
+
+    await db.walk_in_logger_assignments.update_one(
+        {"branch": branch, "date": date_str},
+        {"$set": {
+            "assigned_employees": employees,
+            "assigned_by": assigned_by,
+            "updated_at": now.isoformat(),
+        }, "$setOnInsert": {"created_at": now.isoformat()}},
+        upsert=True,
+    )
+
+    return {"message": f"{len(employees)} logger(s) assigned for {branch} on {date_str}", "loggers": employees}
+
+
+@router.get("/logger-assignment")
+async def get_logger_assignment(
+    branch: str = Query(...),
+    date: Optional[str] = None,
+):
+    """Get assigned loggers for a branch/date."""
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    date_str = date or now.strftime("%Y-%m-%d")
+
+    doc = await db.walk_in_logger_assignments.find_one(
+        {"branch": branch.upper(), "date": date_str},
+        {"_id": 0}
+    )
+    return doc or {"branch": branch.upper(), "date": date_str, "assigned_employees": [], "assigned_by": None}
+
+
+@router.delete("/logger-assignment/{employee_id}")
+async def remove_logger(
+    employee_id: str,
+    branch: str = Query(...),
+    date: Optional[str] = None,
+    removed_by: str = Query(...),
+):
+    """Remove a single logger from the assignment."""
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    date_str = date or now.strftime("%Y-%m-%d")
+
+    result = await db.walk_in_logger_assignments.update_one(
+        {"branch": branch.upper(), "date": date_str},
+        {"$pull": {"assigned_employees": {"employee_id": employee_id}}}
+    )
+    return {"message": f"Logger {employee_id} removed", "modified": result.modified_count > 0}
+
+
+@router.get("/is-logger")
+async def check_is_logger(employee_id: str = Query(...)):
+    """Check if current employee is an assigned logger today. Managers+ always return true."""
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "role": 1, "branch_id": 1}
+    )
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    role = user.get("role", "")
+    # Managers and above can always enter
+    if role in ["manager", "hod", "director", "cluster_director", "zonal_director", "hr", "coo", "md", "chairman", "superadmin"]:
+        return {"is_logger": True, "reason": "management_role", "branch": user.get("branch_id", "")}
+
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today = now.strftime("%Y-%m-%d")
+    branch = (user.get("branch_id") or "").upper()
+
+    if not branch:
+        return {"is_logger": False, "reason": "no_branch"}
+
+    assignment = await db.walk_in_logger_assignments.find_one(
+        {"branch": branch, "date": today},
+        {"_id": 0, "assigned_employees": 1}
+    )
+    if assignment:
+        assigned_ids = [e["employee_id"] for e in assignment.get("assigned_employees", [])]
+        if employee_id in assigned_ids:
+            return {"is_logger": True, "reason": "assigned", "branch": branch}
+
+    return {"is_logger": False, "reason": "not_assigned", "branch": branch}
+
+
+@router.get("/branch-employees")
+async def get_branch_employees_for_assignment(
+    employee_id: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """Get list of employees in a branch for logger assignment dropdown."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "branch_id": 1})
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    br = (branch or user.get("branch_id", "")).upper()
+    if not br:
+        return {"employees": []}
+
+    employees = await db.users.find(
+        {"branch_id": {"$regex": f"^{br}$", "$options": "i"}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1}
+    ).to_list(500)
+
+    return {"branch": br, "employees": [
+        {"employee_id": e["employee_id"], "name": e.get("name", e["employee_id"]), "role": e.get("role", "")}
+        for e in employees
+    ]}
+
+
 # ── CRUD ────────────────────────────────────────────────
 
 @router.post("", status_code=201)

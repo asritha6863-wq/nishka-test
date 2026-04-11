@@ -16,7 +16,7 @@ type ViewMode = 'entry' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches'
 export default function WalkInsScreen() {
   const user = useAuthStore((state) => state.user);
   const router = useRouter();
-  const [view, setView] = useState<ViewMode>('entry');
+  const [view, setView] = useState<ViewMode>('daily');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   // Live counter state
@@ -42,6 +42,18 @@ export default function WalkInsScreen() {
   const [billLinkLoading, setBillLinkLoading] = useState(false);
   // Rush hour state
   const [rushStatus, setRushStatus] = useState<any>(null);
+  // Logger assignment state
+  const [isLogger, setIsLogger] = useState<boolean | null>(null);
+  const [loggerLoading, setLoggerLoading] = useState(true);
+  const [showAssignLogger, setShowAssignLogger] = useState(false);
+
+  // Set default view after logger check - must be after state declarations
+  useEffect(() => {
+    if (!loggerLoading && isLogger) setView('entry');
+  }, [loggerLoading, isLogger]);
+  const [branchEmployees, setBranchEmployees] = useState<any[]>([]);
+  const [selectedLoggers, setSelectedLoggers] = useState<string[]>([]);
+  const [todayLoggers, setTodayLoggers] = useState<any[]>([]);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -53,9 +65,9 @@ export default function WalkInsScreen() {
   const isOperational = ['coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user?.role || '');
   const isManager = ['manager', 'hod', 'superadmin', 'hr', 'coo', 'md', 'chairman', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '');
 
-  useEffect(() => { loadBranches(); }, []);
+  useEffect(() => { loadBranches(); checkLoggerStatus(); }, []);
   useEffect(() => {
-    if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
+    if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); loadTodayLoggers(); }
     else if (view === 'billlink') { loadBillLinking(); }
     else loadAnalytics();
   }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
@@ -101,6 +113,49 @@ export default function WalkInsScreen() {
       const res = await api.get(`/walk-ins/rush/status?employee_id=${user.employee_id}`);
       setRushStatus(res.data);
     } catch {}
+  };
+
+  const checkLoggerStatus = async () => {
+    if (!user?.employee_id) return;
+    setLoggerLoading(true);
+    try {
+      const res = await api.get(`/walk-ins/is-logger?employee_id=${user.employee_id}`);
+      setIsLogger(res.data.is_logger);
+    } catch { setIsLogger(false); }
+    setLoggerLoading(false);
+  };
+
+  const loadTodayLoggers = async () => {
+    if (!user?.employee_id) return;
+    try {
+      const branchRes = await api.get(`/walk-ins/branch-employees?employee_id=${user.employee_id}`);
+      const branch = branchRes.data.branch;
+      if (branch) {
+        const logRes = await api.get(`/walk-ins/logger-assignment?branch=${branch}`);
+        setTodayLoggers(logRes.data.assigned_employees || []);
+      }
+      setBranchEmployees(branchRes.data.employees || []);
+    } catch {}
+  };
+
+  const assignLoggers = async () => {
+    if (!selectedLoggers.length) { Alert.alert('Error', 'Select at least 1 employee'); return; }
+    if (selectedLoggers.length > 3) { Alert.alert('Error', 'Maximum 3 loggers allowed'); return; }
+    try {
+      const branchRes = await api.get(`/walk-ins/branch-employees?employee_id=${user?.employee_id}`);
+      const branch = branchRes.data.branch;
+      await api.post(`/walk-ins/logger-assignment?assigned_by=${user?.employee_id}`, {
+        branch,
+        employee_ids: selectedLoggers,
+      });
+      Alert.alert('Assigned', `${selectedLoggers.length} logger(s) assigned for today`);
+      setShowAssignLogger(false);
+      setSelectedLoggers([]);
+      loadTodayLoggers();
+      checkLoggerStatus();
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.detail || 'Failed to assign');
+    }
   };
 
   const recordEntry = async (category: 'purchase' | 'scheme') => {
@@ -222,7 +277,7 @@ export default function WalkInsScreen() {
   };
 
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
-    ...(canEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
+    ...((isLogger && !loggerLoading) ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
     { key: 'daily', label: 'Daily', icon: 'today-outline' },
     { key: 'weekly', label: 'Weekly', icon: 'calendar-outline' },
     { key: 'monthly', label: 'Monthly', icon: 'bar-chart-outline' },
@@ -441,7 +496,27 @@ export default function WalkInsScreen() {
               <Text style={liveStyles.bulkBtnText}>Bulk Entry</Text>
             </TouchableOpacity>
           )}
+          {isManager && (
+            <TouchableOpacity
+              style={[liveStyles.bulkBtn, { backgroundColor: '#FEF3C7' }]}
+              onPress={() => { loadTodayLoggers(); setShowAssignLogger(true); }}
+              data-testid="btn-assign-logger"
+            >
+              <Ionicons name="person-add-outline" size={16} color="#B45309" />
+              <Text style={[liveStyles.bulkBtnText, { color: '#B45309' }]}>Assign Logger</Text>
+            </TouchableOpacity>
+          )}
         </View>
+
+        {/* Today's Assigned Loggers */}
+        {todayLoggers.length > 0 && (
+          <View style={liveStyles.loggerBar} data-testid="today-loggers">
+            <Ionicons name="person-circle-outline" size={14} color={Colors.accent} />
+            <Text style={liveStyles.loggerBarText}>
+              Today's loggers: {todayLoggers.map(l => l.name?.split(' ')[0]).join(', ')}
+            </Text>
+          </View>
+        )}
 
         {/* Live Feed */}
         <View style={liveStyles.feedSection}>
@@ -1055,6 +1130,86 @@ export default function WalkInsScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Assign Logger Modal */}
+      <Modal visible={showAssignLogger} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '70%' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={styles.modalTitle}>Assign Walk-In Loggers</Text>
+              <TouchableOpacity onPress={() => setShowAssignLogger(false)} data-testid="close-assign">
+                <Ionicons name="close" size={24} color={Colors.textLight} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 11, color: Colors.textLight, marginBottom: 10 }}>
+              Select 1-3 employees to log walk-ins today. Only assigned loggers can enter data.
+            </Text>
+            {todayLoggers.length > 0 && (
+              <View style={{ backgroundColor: '#F0FDF4', padding: 8, borderRadius: 6, marginBottom: 10 }}>
+                <Text style={{ fontSize: 11, fontWeight: '600', color: '#166534' }}>
+                  Current: {todayLoggers.map(l => l.name).join(', ')}
+                </Text>
+              </View>
+            )}
+            <ScrollView style={{ flex: 1, marginBottom: 12 }}>
+              {branchEmployees
+                .filter(e => !['chairman', 'md', 'coo', 'superadmin', 'hr'].includes(e.role))
+                .map(emp => {
+                  const isSelected = selectedLoggers.includes(emp.employee_id);
+                  return (
+                    <TouchableOpacity
+                      key={emp.employee_id}
+                      style={{
+                        flexDirection: 'row', alignItems: 'center', paddingVertical: 10,
+                        borderBottomWidth: 0.5, borderBottomColor: '#F3F4F6',
+                        backgroundColor: isSelected ? '#EEF2FF' : 'transparent',
+                        paddingHorizontal: 8, borderRadius: 6, marginBottom: 2,
+                      }}
+                      onPress={() => {
+                        if (isSelected) {
+                          setSelectedLoggers(prev => prev.filter(id => id !== emp.employee_id));
+                        } else if (selectedLoggers.length < 3) {
+                          setSelectedLoggers(prev => [...prev, emp.employee_id]);
+                        } else {
+                          Alert.alert('Limit', 'Maximum 3 loggers per day');
+                        }
+                      }}
+                    >
+                      <View style={{
+                        width: 22, height: 22, borderRadius: 11, marginRight: 10,
+                        backgroundColor: isSelected ? Colors.primary : '#E5E7EB',
+                        alignItems: 'center', justifyContent: 'center',
+                      }}>
+                        {isSelected && <Ionicons name="checkmark" size={14} color="#FFF" />}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.text }}>{emp.name}</Text>
+                        <Text style={{ fontSize: 10, color: Colors.textLight }}>{emp.employee_id} - {emp.role}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+            </ScrollView>
+            <Text style={{ fontSize: 10, color: Colors.textLight, textAlign: 'center', marginBottom: 8 }}>
+              {selectedLoggers.length}/3 selected
+            </Text>
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+                backgroundColor: selectedLoggers.length > 0 ? Colors.primary : '#D1D5DB',
+                padding: 14, borderRadius: 10,
+              }}
+              onPress={assignLoggers}
+              disabled={!selectedLoggers.length}
+            >
+              <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+              <Text style={{ color: '#FFF', fontSize: 14, fontWeight: '700', marginLeft: 6 }}>
+                Assign {selectedLoggers.length} Logger{selectedLoggers.length !== 1 ? 's' : ''}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1069,6 +1224,8 @@ const liveStyles = StyleSheet.create({
   staffText: { fontSize: 12, color: Colors.primary, marginLeft: 6, flex: 1 },
   staffAlert: { backgroundColor: '#FEE2E2', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
   staffAlertText: { fontSize: 10, fontWeight: '700', color: '#EF4444' },
+  loggerBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFBEB', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, marginBottom: 8 },
+  loggerBarText: { fontSize: 11, color: '#92400E', marginLeft: 6 },
   flashBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#10B981', paddingVertical: 8, borderRadius: 8, marginBottom: 8 },
   flashText: { color: '#FFF', fontWeight: '700', fontSize: 14, marginLeft: 6 },
   summaryBanner: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
