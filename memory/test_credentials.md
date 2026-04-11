@@ -5,6 +5,7 @@
 |------|------------|----------|--------|
 | SuperAdmin | superadmin | 1 | ALL |
 | COO | 006 | 1 | HO |
+| Manager | 012 | 1 | Branch |
 
 ## API Testing
 - Base URL: Check REACT_APP_BACKEND_URL in /app/frontend/.env

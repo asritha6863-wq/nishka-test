@@ -12,11 +12,16 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 ## Implemented Features
 
 ### Walk-In Analytics Module (Complete)
-- **Live Walk-In Counter**: Calculator numpad, Purchase/Scheme categories, auto-timestamp/branch
-- **Logger Assignment**: Manager assigns 1-3 daily loggers per branch. Only assigned loggers see Entry tab. Managers+ always have access.
+- **Live Walk-In Counter**: Calculator numpad (larger buttons), Sales/Scheme categories, auto-timestamp/branch
+- **Logger Assignment**: Manager/Director assigns 1-3 daily loggers per branch. Only assigned loggers see Entry tab. Managers+ always have access.
 - **Bill Linking**: Walk-in groups vs sales invoices comparison with gap detection
-- **Rush Hour Alerts**: Tiered escalation (3/10min→Manager, 5/15min→COO, 10→Chairman) + attendance staff count
+- **Rush Hour Alerts**: Tiered escalation (3/10min->Manager, 5/15min->COO, 10->Chairman) + attendance staff count
 - **Analytics**: Daily/Weekly/Monthly/Yearly, Branch comparison, Heatmap, AI Insights (GPT-5.2)
+- **Hourly Groups Bar Chart**: Entry view shows bar chart of groups by hour (10-11, 11-12, etc.)
+- **Single Undo**: Only one undo allowed per entry session (resets on new entry)
+- **Role-Based Tabs**: Employee=Entry, Manager=Entry+Daily+BillLink, Director=all analytics, Operational=everything
+- **Permission Refinement**: Bulk Entry & Assign Logger restricted to branch Manager/Director only (not COO/Chairman)
+- **Renamed "Purchase" to "Sales"** across all UI labels
 
 ### UNKNOWN CATEGORY Fix
 - Parser derives category from article_type when empty
@@ -31,6 +36,7 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - POST/GET/DELETE `/api/walk-ins/logger-assignment` — Manage daily loggers
 - GET `/api/walk-ins/is-logger` — Check if user is assigned logger
 - GET `/api/walk-ins/branch-employees` — Employees for assignment dropdown
+- GET `/api/walk-ins/shift-summary` — Today stats with hourly breakdown
 ### Rush, Bill Linking, Analytics
 - GET `/api/walk-ins/rush/settings|status|history`
 - GET `/api/walk-ins/bill-linking/daily|range`
@@ -46,3 +52,4 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - P2: Scheme Management Module
 - P3: Workflow Builder, Password Policy, BioTime backfill
 - P4: Level 4 drill-down, Walk-In Admin Portal
+- Refactoring: Break walk-ins.tsx into smaller components
