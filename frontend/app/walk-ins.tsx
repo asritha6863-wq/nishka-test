@@ -364,21 +364,30 @@ export default function WalkInsScreen() {
     const numpadKeys = ['1','2','3','4','5','6','7','8','9','C','0','<'];
     const isRush = rushStatus?.is_rush;
     const staff = rushStatus?.staff;
+    const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
+
+    // 1-minute undo check
+    const canUndoTime = liveFeed.length > 0 && liveFeed[0].employee_id === user?.employee_id && !hasUndone && (() => {
+      try {
+        const entryTime = new Date(liveFeed[0].timestamp).getTime();
+        return (Date.now() - entryTime) < 60000;
+      } catch { return false; }
+    })();
 
     return (
       <View style={{ flex: 1 }} data-testid="live-counter-view">
         {/* Rush Hour Indicator */}
         {isRush && (
           <View style={liveStyles.rushBanner} data-testid="rush-indicator">
-            <Ionicons name="warning" size={18} color="#FFF" />
+            <Ionicons name="warning" size={16} color="#FFF" />
             <Text style={liveStyles.rushText}>
               {rushStatus.rush.label} — {rushStatus.rush.groups} groups in {rushStatus.rush.window} min
             </Text>
           </View>
         )}
 
-        {/* Staff Status Bar */}
-        {staff && (
+        {/* Staff Status Bar - managers only */}
+        {!isBasicEmployee && staff && (
           <View style={liveStyles.staffBar} data-testid="staff-bar">
             <Ionicons name="people" size={14} color={Colors.primary} />
             <Text style={liveStyles.staffText}>
@@ -395,14 +404,13 @@ export default function WalkInsScreen() {
         {/* Flash Confirmation */}
         {lastEntryFlash ? (
           <View style={liveStyles.flashBanner} data-testid="entry-flash">
-            <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+            <Ionicons name="checkmark-circle" size={16} color="#FFF" />
             <Text style={liveStyles.flashText}>{lastEntryFlash} recorded</Text>
           </View>
         ) : null}
 
         {/* Today Summary Banner */}
         <View style={liveStyles.summaryBanner} data-testid="shift-summary-banner">
-          <Text style={liveStyles.summaryTitle}>Today</Text>
           <View style={liveStyles.summaryRow}>
             <View style={liveStyles.summaryItem}>
               <Text style={liveStyles.summaryVal}>{s?.total_groups || 0}</Text>
@@ -426,8 +434,8 @@ export default function WalkInsScreen() {
           </View>
         </View>
 
-        {/* Target Progress Bar */}
-        {s?.target ? (
+        {/* Target Progress Bar - managers only */}
+        {!isBasicEmployee && s?.target ? (
           <View style={liveStyles.targetBar} data-testid="target-progress">
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.text }}>
@@ -449,7 +457,7 @@ export default function WalkInsScreen() {
               </TouchableOpacity>
             )}
           </View>
-        ) : (isBranchMgmt || isOperational) ? (
+        ) : !isBasicEmployee && (isBranchMgmt || isOperational) ? (
           <TouchableOpacity style={liveStyles.setTargetBtn} onPress={() => setShowSetTarget(true)} data-testid="btn-set-target">
             <Ionicons name="flag-outline" size={16} color={Colors.primary} />
             <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.primary, marginLeft: 6 }}>Set Daily Target</Text>
@@ -458,9 +466,6 @@ export default function WalkInsScreen() {
 
         {/* Number Display */}
         <View style={liveStyles.displayArea} data-testid="counter-display">
-          <Text style={liveStyles.displayHint}>
-            {counterValue ? `${counterValue} ${parseInt(counterValue) === 1 ? 'person' : 'people'}` : 'Tap number or tap category for 1'}
-          </Text>
           <Text style={liveStyles.displayNumber} data-testid="counter-value">
             {counterValue || '0'}
           </Text>
@@ -477,7 +482,7 @@ export default function WalkInsScreen() {
           >
             {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
               <>
-                <Ionicons name="cart" size={26} color="#FFF" />
+                <Ionicons name="cart" size={20} color="#FFF" />
                 <Text style={liveStyles.categoryBtnText}>SALES</Text>
                 <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
               </>
@@ -492,7 +497,7 @@ export default function WalkInsScreen() {
           >
             {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
               <>
-                <Ionicons name="wallet" size={26} color="#FFF" />
+                <Ionicons name="wallet" size={20} color="#FFF" />
                 <Text style={liveStyles.categoryBtnText}>SCHEME</Text>
                 <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
               </>
@@ -532,43 +537,53 @@ export default function WalkInsScreen() {
           ))}
         </View>
 
-        {/* Undo + Bulk Entry Row */}
+        {/* Undo + Last 2 Entries Row */}
         <View style={liveStyles.actionRow}>
           <TouchableOpacity
-            style={[liveStyles.undoBtn, (hasUndone || !liveFeed.length) && { opacity: 0.4 }]}
+            style={[liveStyles.undoBtn, (!canUndoTime) && { opacity: 0.4 }]}
             onPress={undoLastEntry}
-            disabled={!liveFeed.length || hasUndone}
+            disabled={!canUndoTime}
             data-testid="btn-undo"
           >
-            <Ionicons name="arrow-undo" size={16} color={(!liveFeed.length || hasUndone) ? '#D1D5DB' : Colors.danger} />
-            <Text style={[liveStyles.undoBtnText, { color: (!liveFeed.length || hasUndone) ? '#D1D5DB' : Colors.danger }]}>
-              {hasUndone ? 'Undo Used' : 'Undo Last'}
+            <Ionicons name="arrow-undo" size={16} color={canUndoTime ? Colors.danger : '#D1D5DB'} />
+            <Text style={[liveStyles.undoBtnText, { color: canUndoTime ? Colors.danger : '#D1D5DB' }]}>
+              {hasUndone ? 'Undone' : 'Undo'}
             </Text>
           </TouchableOpacity>
+          {/* Inline last 2 entries */}
+          <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 6 }}>
+            {liveFeed.slice(0, 2).map((entry, i) => (
+              <View key={entry.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: i === 0 ? '#F0FDF4' : '#F9FAFB', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                <View style={[liveStyles.feedDot, { backgroundColor: entry.category === 'purchase' ? '#10B981' : '#3B82F6', marginRight: 4, width: 6, height: 6, borderRadius: 3 }]} />
+                <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.text }}>{entry.group_size}</Text>
+                <Text style={{ fontSize: 10, color: Colors.textLight, marginLeft: 3 }}>{formatTimestamp(entry.timestamp)}</Text>
+              </View>
+            ))}
+          </View>
           {isBranchMgmt && (
             <TouchableOpacity
-              style={liveStyles.bulkBtn}
+              style={[liveStyles.bulkBtn, { marginLeft: 6 }]}
               onPress={() => { initHourEntries(); setShowBulkEntry(true); }}
               data-testid="btn-bulk-entry"
             >
-              <Ionicons name="grid-outline" size={16} color={Colors.primary} />
-              <Text style={liveStyles.bulkBtnText}>Bulk Entry</Text>
+              <Ionicons name="grid-outline" size={14} color={Colors.primary} />
+              <Text style={[liveStyles.bulkBtnText, { fontSize: 10 }]}>Bulk</Text>
             </TouchableOpacity>
           )}
           {isBranchMgmt && (
             <TouchableOpacity
-              style={[liveStyles.bulkBtn, { backgroundColor: '#FEF3C7' }]}
+              style={[liveStyles.bulkBtn, { backgroundColor: '#FEF3C7', marginLeft: 4 }]}
               onPress={() => { loadTodayLoggers(); setShowAssignLogger(true); }}
               data-testid="btn-assign-logger"
             >
-              <Ionicons name="person-add-outline" size={16} color="#B45309" />
-              <Text style={[liveStyles.bulkBtnText, { color: '#B45309' }]}>Assign Logger</Text>
+              <Ionicons name="person-add-outline" size={14} color="#B45309" />
+              <Text style={[liveStyles.bulkBtnText, { color: '#B45309', fontSize: 10 }]}>Assign</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        {/* Today's Assigned Loggers */}
-        {todayLoggers.length > 0 && (
+        {/* Today's Assigned Loggers - managers only */}
+        {!isBasicEmployee && todayLoggers.length > 0 && (
           <View style={liveStyles.loggerBar} data-testid="today-loggers">
             <Ionicons name="person-circle-outline" size={14} color={Colors.accent} />
             <Text style={liveStyles.loggerBarText}>
@@ -577,32 +592,8 @@ export default function WalkInsScreen() {
           </View>
         )}
 
-        {/* Live Feed */}
-        <View style={liveStyles.feedSection}>
-          <Text style={liveStyles.feedTitle}>Recent Entries</Text>
-          {liveFeed.length === 0 ? (
-            <Text style={liveStyles.feedEmpty}>No entries yet today. Tap a category to start.</Text>
-          ) : (
-            liveFeed.map((entry, i) => (
-              <View style={[liveStyles.feedItem, i === 0 && liveStyles.feedItemLatest]} key={entry.id} data-testid={`feed-item-${i}`}>
-                <View style={[liveStyles.feedDot, { backgroundColor: entry.category === 'purchase' ? '#10B981' : '#3B82F6' }]} />
-                <View style={{ flex: 1 }}>
-                  <Text style={liveStyles.feedItemText}>
-                    <Text style={{ fontWeight: '700' }}>{entry.group_size}</Text>
-                    {' '}{entry.category === 'purchase' ? 'Sales' : 'Scheme'}
-                    {entry.employee_id !== user?.employee_id && (
-                      <Text style={{ color: Colors.textLight }}>{' - '}{entry.employee_name?.split(' ')[0]}</Text>
-                    )}
-                  </Text>
-                </View>
-                <Text style={liveStyles.feedTime}>{formatTimestamp(entry.timestamp)}</Text>
-              </View>
-            ))
-          )}
-        </View>
-
-        {/* Employee Leaderboard (managers only) */}
-        {isManager && s?.employees?.length > 0 && (
+        {/* Employee Leaderboard - managers only */}
+        {!isBasicEmployee && isManager && s?.employees?.length > 0 && (
           <View style={liveStyles.leaderboard} data-testid="employee-leaderboard">
             <Text style={liveStyles.feedTitle}>Employee Stats Today</Text>
             {s.employees.map((emp: any, i: number) => (
@@ -623,8 +614,8 @@ export default function WalkInsScreen() {
           </View>
         )}
 
-        {/* Hourly Groups Bar Chart */}
-        {s?.hourly && s.hourly.some((h: any) => h.groups > 0) && (
+        {/* Hourly Groups Bar Chart - managers only */}
+        {!isBasicEmployee && s?.hourly && s.hourly.some((h: any) => h.groups > 0) && (
           <View style={[liveStyles.feedSection, { marginBottom: 12 }]} data-testid="hourly-chart">
             <Text style={liveStyles.feedTitle}>Hourly Groups</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -1360,24 +1351,24 @@ const liveStyles = StyleSheet.create({
   loggerBarText: { fontSize: 11, color: '#92400E', marginLeft: 6 },
   flashBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#10B981', paddingVertical: 8, borderRadius: 8, marginBottom: 8 },
   flashText: { color: '#FFF', fontWeight: '700', fontSize: 14, marginLeft: 6 },
-  summaryBanner: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
-  summaryTitle: { fontSize: 11, fontWeight: '700', color: Colors.textLight, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
+  summaryBanner: { backgroundColor: Colors.white, borderRadius: 10, padding: 10, marginBottom: 6, borderWidth: 1, borderColor: '#E5E7EB' },
+  summaryTitle: { fontSize: 10, fontWeight: '700', color: Colors.textLight, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 },
   summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
   summaryItem: { alignItems: 'center', flex: 1 },
-  summaryVal: { fontSize: 22, fontWeight: '800', color: Colors.text },
-  summaryLabel: { fontSize: 10, color: Colors.textLight, marginTop: 2 },
-  summaryDivider: { width: 1, height: 30, backgroundColor: '#E5E7EB' },
-  displayArea: { alignItems: 'center', paddingVertical: 16, backgroundColor: Colors.white, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
-  displayHint: { fontSize: 12, color: Colors.textLight, marginBottom: 4 },
-  displayNumber: { fontSize: 72, fontWeight: '800', color: Colors.primary, fontVariant: ['tabular-nums'] },
-  categoryRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
-  categoryBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 20, borderRadius: 14, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4 },
-  categoryBtnText: { color: '#FFF', fontSize: 17, fontWeight: '800', marginTop: 4, letterSpacing: 1 },
+  summaryVal: { fontSize: 18, fontWeight: '800', color: Colors.text },
+  summaryLabel: { fontSize: 9, color: Colors.textLight, marginTop: 1 },
+  summaryDivider: { width: 1, height: 24, backgroundColor: '#E5E7EB' },
+  displayArea: { alignItems: 'center', paddingVertical: 8, backgroundColor: Colors.white, borderRadius: 10, marginBottom: 6, borderWidth: 1, borderColor: '#E5E7EB' },
+  displayHint: { fontSize: 11, color: Colors.textLight, marginBottom: 2 },
+  displayNumber: { fontSize: 48, fontWeight: '800', color: Colors.primary, fontVariant: ['tabular-nums'] },
+  categoryRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
+  categoryBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 12, borderRadius: 12, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4 },
+  categoryBtnText: { color: '#FFF', fontSize: 15, fontWeight: '800', marginTop: 2, letterSpacing: 1 },
   categoryBtnSub: { color: 'rgba(255,255,255,0.8)', fontSize: 11, marginTop: 2 },
-  numpad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 10, justifyContent: 'center' },
-  numKey: { width: '30%', height: 72, backgroundColor: Colors.white, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#E5E7EB' },
-  numKeyText: { fontSize: 36, fontWeight: '700', color: Colors.text },
-  actionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+  numpad: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6, justifyContent: 'center' },
+  numKey: { width: '30%', height: 52, backgroundColor: Colors.white, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#E5E7EB' },
+  numKeyText: { fontSize: 26, fontWeight: '700', color: Colors.text },
+  actionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   undoBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#FEE2E2' },
   undoBtnText: { fontSize: 12, fontWeight: '600', marginLeft: 4 },
   bulkBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#EEF2FF' },
@@ -1396,10 +1387,10 @@ const liveStyles = StyleSheet.create({
   leaderRankText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   leaderName: { fontSize: 13, fontWeight: '600', color: Colors.text },
   leaderDetail: { fontSize: 11, color: Colors.textLight, marginTop: 2 },
-  targetBar: { backgroundColor: Colors.white, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1.5, borderColor: '#C5A572' },
-  progressTrack: { height: 10, backgroundColor: '#F3F4F6', borderRadius: 5, overflow: 'hidden' as const },
-  progressFill: { height: 10, borderRadius: 5 },
-  setTargetBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEF2FF', paddingVertical: 10, borderRadius: 10, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB', borderStyle: 'dashed' as const },
+  targetBar: { backgroundColor: Colors.white, borderRadius: 10, padding: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C5A572' },
+  progressTrack: { height: 8, backgroundColor: '#F3F4F6', borderRadius: 4, overflow: 'hidden' as const },
+  progressFill: { height: 8, borderRadius: 4 },
+  setTargetBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEF2FF', paddingVertical: 8, borderRadius: 8, marginBottom: 6, borderWidth: 1, borderColor: '#E5E7EB', borderStyle: 'dashed' as const },
 });
 
 const styles = StyleSheet.create({
