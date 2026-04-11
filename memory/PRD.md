@@ -12,7 +12,8 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 ## Implemented Features
 
 ### Walk-In Analytics Module (Complete)
-- **Live Walk-In Counter**: Calculator numpad (larger buttons), Sales/Scheme categories, auto-timestamp/branch
+- **Live Walk-In Counter**: Calculator numpad (larger buttons fontSize 36, height 72), Sales/Scheme categories, auto-timestamp/branch
+- **Daily Target Tracker**: Manager/Director sets daily groups target per branch, COO+ can set any branch. Progress bar with percentage on Entry view. Target persists, progress auto-resets daily.
 - **Logger Assignment**: Manager/Director assigns 1-3 daily loggers per branch. Only assigned loggers see Entry tab. Managers+ always have access.
 - **Bill Linking**: Walk-in groups vs sales invoices comparison with gap detection
 - **Rush Hour Alerts**: Tiered escalation (3/10min->Manager, 5/15min->COO, 10->Chairman) + attendance staff count
@@ -22,10 +23,7 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **Role-Based Tabs**: Employee=Entry, Manager=Entry+Daily+BillLink, Director=all analytics, Operational=everything
 - **Permission Refinement**: Bulk Entry & Assign Logger restricted to branch Manager/Director only (not COO/Chairman)
 - **Renamed "Purchase" to "Sales"** across all UI labels
-
-### UNKNOWN CATEGORY Fix
-- Parser derives category from article_type when empty
-- Migration endpoint fixes old production data
+- **Summary shows groups/people**: Format "6/17 Sales" (groups/customers)
 
 ### Phase 1 - Core Platform (Complete)
 - RBAC, Permission Center, Employee profiles, Helpdesk, SOP, Forms, Sales dashboard, CRM, Attendance, Payroll, Notifications
@@ -36,16 +34,17 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - POST/GET/DELETE `/api/walk-ins/logger-assignment` — Manage daily loggers
 - GET `/api/walk-ins/is-logger` — Check if user is assigned logger
 - GET `/api/walk-ins/branch-employees` — Employees for assignment dropdown
-- GET `/api/walk-ins/shift-summary` — Today stats with hourly breakdown
+- GET `/api/walk-ins/shift-summary` — Today stats with hourly breakdown + target
+### Target
+- GET `/api/walk-ins/target?branch=X` — Get daily target for branch
+- POST `/api/walk-ins/target?employee_id=X` — Set/update daily target
 ### Rush, Bill Linking, Analytics
 - GET `/api/walk-ins/rush/settings|status|history`
 - GET `/api/walk-ins/bill-linking/daily|range`
 - GET `/api/walk-ins/analytics/*`
-### Category Fix
-- POST `/api/excel-upload/migrate-unknown-categories`
 
 ## Database Collections
-- `walk_in_live_entries`, `walk_ins`, `walk_in_logger_assignments`, `rush_alerts`, `rush_alert_settings`
+- `walk_in_live_entries`, `walk_ins`, `walk_in_logger_assignments`, `walk_in_targets`, `rush_alerts`, `rush_alert_settings`
 
 ## Backlog
 - P1: WhatsApp/SMS Notifications (pending API keys)
