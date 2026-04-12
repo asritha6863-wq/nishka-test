@@ -91,6 +91,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": ["view", "add"],
         "task_all": ["view"],
+        "crm": ["view", "add", "update", "delete", "export"],
+        "walk_ins": ["view", "add", "update", "export"],
     },
     "hr": {
         "user_management": ["view", "add", "update"],
@@ -132,6 +134,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": ["view", "add"],
         "task_all": ["view"],
+        "crm": ["view", "add", "update", "delete", "export"],
+        "walk_ins": ["view", "add", "update", "export"],
     },
     "coo": {
         "user_management": ["view"],
@@ -173,6 +177,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view"],
         "task_assign": [],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "export"],
     },
     "md": {
         "user_management": ["view"],
@@ -214,6 +220,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view"],
         "task_assign": [],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "export"],
     },
     "chairman": {
         "user_management": ["view"],
@@ -255,6 +263,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view"],
         "task_assign": [],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "export"],
     },
     "hod": {
         "user_management": ["view"],
@@ -295,6 +305,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": [],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "add", "update", "export"],
     },
     "director": {
         "employees": ["view"],
@@ -328,6 +340,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": [],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "add", "update", "export"],
     },
     "cluster_director": {
         "employees": ["view"],
@@ -361,6 +375,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": ["view", "add"],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "add", "update", "export"],
     },
     "zonal_director": {
         "employees": ["view"],
@@ -394,6 +410,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": ["view", "add"],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "add", "update", "export"],
     },
     "manager": {
         "employees": ["view"],
@@ -418,6 +436,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": [],
         "task_all": [],
+        "crm": ["view"],
+        "walk_ins": ["view", "add", "update"],
     },
     "employee": {
         "helpdesk": ["view", "add"],
@@ -434,6 +454,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": [],
         "task_all": [],
+        "walk_ins": ["view", "add"],
     },
 }
 
