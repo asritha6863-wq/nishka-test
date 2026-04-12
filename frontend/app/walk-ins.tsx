@@ -55,7 +55,8 @@ export default function WalkInsScreen() {
 
   const { isOperational, isManager, isBranchMgmt, isDirector, isManagerLevel } = getRoleFlags(user?.role);
   const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
-  const hasViewPermission = useAuthStore((state) => state.hasPermission)('walk_ins', 'view');
+  const walkInsPerms = useAuthStore((state) => state.permissions?.walk_ins || []);
+  const hasViewPermission = walkInsPerms.includes('view');
 
   // Set default view based on role: employees start on Entry, managers+ start on Daily
   useEffect(() => {
