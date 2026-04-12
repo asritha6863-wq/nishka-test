@@ -265,10 +265,21 @@ _portal_js_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stati
 
 @app.get("/api/portal-assets/{filename}", include_in_schema=False)
 async def serve_portal_js(filename: str):
-    """Serve portal JS module files"""
+    """Serve portal JS module files with no-cache headers"""
     file_path = os.path.join(_portal_js_dir, filename)
     if os.path.exists(file_path) and filename.endswith('.js'):
-        return FileResponse(file_path, media_type="application/javascript")
+        from starlette.responses import Response
+        import pathlib
+        content = pathlib.Path(file_path).read_bytes()
+        return Response(
+            content=content,
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            }
+        )
     raise HTTPException(status_code=404, detail="File not found")
 
     @app.get("/favicon.ico", include_in_schema=False)
