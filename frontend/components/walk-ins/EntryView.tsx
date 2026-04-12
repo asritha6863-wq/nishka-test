@@ -53,29 +53,6 @@ export const EntryView: React.FC<EntryViewProps> = ({
 
   return (
     <View style={{ flex: 1 }} data-testid="live-counter-view">
-      {isRush && (
-        <View style={liveStyles.rushBanner} data-testid="rush-indicator">
-          <Ionicons name="warning" size={16} color="#FFF" />
-          <Text style={liveStyles.rushText}>
-            {rushStatus.rush.label} — {rushStatus.rush.groups} groups in {rushStatus.rush.window} min
-          </Text>
-        </View>
-      )}
-
-      {!isBasicEmployee && staff && (
-        <View style={liveStyles.staffBar} data-testid="staff-bar">
-          <Ionicons name="people" size={14} color={WColors.primary} />
-          <Text style={liveStyles.staffText}>
-            Staff: <Text style={{ fontWeight: '800' }}>{staff.checked_in}</Text>/{staff.total_assigned} present
-          </Text>
-          {isRush && staff.checked_in < 3 && (
-            <View style={liveStyles.staffAlert}>
-              <Text style={liveStyles.staffAlertText}>Low staff!</Text>
-            </View>
-          )}
-        </View>
-      )}
-
       {lastEntryFlash ? (
         <View style={liveStyles.flashBanner} data-testid="entry-flash">
           <Ionicons name="checkmark-circle" size={16} color="#FFF" />
@@ -84,6 +61,16 @@ export const EntryView: React.FC<EntryViewProps> = ({
       ) : null}
 
       <View style={liveStyles.summaryBanner} data-testid="shift-summary-banner">
+        {isRush && (
+          <View style={liveStyles.rushStrip} data-testid="rush-indicator">
+            <Ionicons name="warning" size={12} color="#EF4444" />
+            <Text style={liveStyles.rushStripText}>
+              {rushStatus.rush.label} — {rushStatus.rush.groups} groups in {rushStatus.rush.window} min
+              {!isBasicEmployee && staff ? ` | Staff: ${staff.checked_in}/${staff.total_assigned}` : ''}
+              {isRush && !isBasicEmployee && staff && staff.checked_in < 3 ? ' (Low!)' : ''}
+            </Text>
+          </View>
+        )}
         <View style={liveStyles.summaryRow}>
           <View style={liveStyles.summaryItem}>
             <Text style={liveStyles.summaryVal}>{s?.total_groups || 0}</Text>
