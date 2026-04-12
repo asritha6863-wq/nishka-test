@@ -2,23 +2,23 @@
 // Replaces: Roles & Permissions + Module Permissions + User Permission Control
 
 const UPC_MODULES = [
-  {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','export'],icon:'chart-line'},
-  {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','approve','publish'],icon:'file-alt'},
-  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export'],icon:'users'},
-  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export'],icon:'clipboard-list'},
-  {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','approve','export'],icon:'coins'},
-  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','export'],icon:'clock'},
-  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','assign','export'],icon:'tasks'},
-  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','assign','export'],icon:'headset'},
-  {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','approve'],icon:'star'},
-  {key:'quarterly',label:'Quarterly Reviews',rbac:'quarterly',actions:['view','approve'],icon:'calendar-alt'},
-  {key:'workflows',label:'Workflows',rbac:'workflows',actions:['view','add','update'],icon:'project-diagram'},
-  {key:'reports',label:'Reports',rbac:'sales_reports',actions:['view','export'],icon:'file-export'},
-  {key:'incidents',label:'Incidents',rbac:'incidents',actions:['view','add','update'],icon:'exclamation-triangle'},
-  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export'],icon:'address-book'},
-  {key:'walk_ins',label:'Walk-Ins',rbac:'walk_ins',actions:['view','add','update','export'],icon:'walking'},
-  {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete'],icon:'user-cog'},
-  {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','update'],icon:'shield-alt'},
+  {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'chart-line'},
+  {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt'},
+  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users'},
+  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list'},
+  {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins'},
+  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clock'},
+  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'tasks'},
+  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'headset'},
+  {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'star'},
+  {key:'quarterly',label:'Quarterly Reviews',rbac:'quarterly',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'calendar-alt'},
+  {key:'workflows',label:'Workflows',rbac:'workflows',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'project-diagram'},
+  {key:'reports',label:'Reports',rbac:'sales_reports',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-export'},
+  {key:'incidents',label:'Incidents',rbac:'incidents',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'exclamation-triangle'},
+  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'address-book'},
+  {key:'walk_ins',label:'Walk-Ins',rbac:'walk_ins',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'walking'},
+  {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'user-cog'},
+  {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'shield-alt'},
 ];
 
 const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign'};
@@ -351,22 +351,15 @@ function _renderEmployeeOverrides() {
   window._upcSubModuleMap = subModuleMap;
 
   // Use same module definitions as Role Permissions tab for consistency
-  const empModules = UPC_MODULES.map(m => ({key: m.rbac, label: m.label, actions: m.actions}));
-  // Add sub-modules that exist in RBAC but not in the main matrix
-  const extraModules = [
-    {key:'departments',label:'Departments',actions:['view','add','update','delete']},
-    {key:'branches',label:'Branches',actions:['view','add','update','delete']},
-    {key:'form_assignments',label:'Form Assignments',actions:['view','add','update','delete']},
-    {key:'responses',label:'Responses',actions:['view','export']},
-  ];
-  const allEmpModules = [...empModules, ...extraModules];
+  // All 8 actions shown for every module as requested
   const allActions = ['view','add','update','delete','export','approve','publish','assign'];
-  window._upcAllModules = allEmpModules.map(m => m.key);
-  window._upcAllActions = allActions;
-  window._upcEmpModuleDefs = {};
-  allEmpModules.forEach(m => { window._upcEmpModuleDefs[m.key] = {label: m.label, actions: m.actions}; });
+  const allActionLabels = {view:'View',add:'Add',update:'Update',delete:'Delete',export:'Export',approve:'Approve',publish:'Publish',assign:'Assign'};
+  // Build module list from UPC_MODULES (same as Role Permissions)
+  const allModules = UPC_MODULES.map(m => m.rbac);
   const moduleLabels = {};
-  allEmpModules.forEach(m => { moduleLabels[m.key] = m.label; });
+  UPC_MODULES.forEach(m => { moduleLabels[m.rbac] = m.label; });
+  window._upcAllModules = allModules;
+  window._upcAllActions = allActions;
   window._upcModuleLabels = moduleLabels;
 
   let html = '<div class="card" data-testid="employee-overrides-card" style="padding:20px">';
@@ -442,46 +435,36 @@ async function _upcLoadEmpPerms(eid) {
     html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
     html += '</div>';
 
-    // Permission table - show only relevant actions per module
+    // Permission table - all 8 actions as columns for all modules (matching Role Permissions modules)
     html += '<div style="overflow-x:auto"><table data-testid="emp-perm-table" style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0">';
     html += '<thead><tr><th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:200px">Module</th>';
-    html += '<th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB">Actions</th>';
+    allActions.forEach(a => {
+      html += '<th style="text-align:center;padding:8px 4px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:60px;font-size:11px;text-transform:capitalize">'+(allActionLabels[a]||a)+'</th>';
+    });
     html += '</tr></thead><tbody>';
 
     allModules.forEach((mod, i) => {
       const effective = data.effective_permissions[mod] || [];
       window._upcEmpPermState[mod] = [...effective];
       const bg = i % 2 === 0 ? '#fff' : '#FAFBFC';
-      const modDef = window._upcEmpModuleDefs[mod];
-      const modActions = modDef ? modDef.actions : allActions;
       html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+'</td>';
-      html += '<td style="padding:6px 10px;border-bottom:1px solid #F0F0F0;display:flex;flex-wrap:wrap;gap:8px">';
-      modActions.forEach(act => {
+      allActions.forEach(act => {
         const checked = effective.includes(act);
-        const actLabel = UPC_ACT_LABELS[act] || act;
-        html += '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;color:#374151">';
-        html += '<input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:15px;height:15px;cursor:pointer;accent-color:#C04365">';
-        html += actLabel + '</label>';
+        html += '<td style="text-align:center;padding:6px;border-bottom:1px solid #F0F0F0"><input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:16px;height:16px;cursor:pointer;accent-color:#C04365"></td>';
       });
-      html += '</td></tr>';
+      html += '</tr>';
 
       const subs = subModuleMap[mod];
       if (subs) {
         subs.forEach(sub => {
           const subEff = data.effective_permissions[sub.key] || [];
           window._upcEmpPermState[sub.key] = [...subEff];
-          const subDef = window._upcEmpModuleDefs[sub.key];
-          const subActions = subDef ? subDef.actions : modActions;
           html += '<tr style="background:#FEFCFD"><td style="padding:6px 10px 6px 30px;color:#6B7280;font-size:11px;border-bottom:1px solid #F8F0F2"><i class="fas fa-level-up-alt fa-rotate-90" style="font-size:9px;color:#D1D5DB;margin-right:4px"></i>'+sub.label+'</td>';
-          html += '<td style="padding:4px 10px;border-bottom:1px solid #F8F0F2;display:flex;flex-wrap:wrap;gap:8px">';
-          subActions.forEach(act => {
+          allActions.forEach(act => {
             const checked = subEff.includes(act);
-            const actLabel = UPC_ACT_LABELS[act] || act;
-            html += '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:11px;color:#6B7280">';
-            html += '<input type="checkbox" data-testid="emp-perm-'+sub.key+'-'+act+'" id="emp-p-'+sub.key+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+sub.key+'\',\''+act+'\',this.checked)" style="width:14px;height:14px;cursor:pointer;accent-color:#C04365">';
-            html += actLabel + '</label>';
+            html += '<td style="text-align:center;padding:4px;border-bottom:1px solid #F8F0F2"><input type="checkbox" data-testid="emp-perm-'+sub.key+'-'+act+'" id="emp-p-'+sub.key+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+sub.key+'\',\''+act+'\',this.checked)" style="width:14px;height:14px;cursor:pointer;accent-color:#C04365"></td>';
           });
-          html += '</td></tr>';
+          html += '</tr>';
         });
       }
     });
@@ -536,22 +519,20 @@ async function _upcResetEmpPerms(eid) {
 function _upcEmpFullAccess() {
   const allMods = [...window._upcAllModules];
   Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
+  const allActs = window._upcAllActions;
   allMods.forEach(mod => {
-    const modDef = window._upcEmpModuleDefs[mod];
-    const modActions = modDef ? modDef.actions : window._upcAllActions;
-    window._upcEmpPermState[mod] = [...modActions];
-    modActions.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = true; });
+    window._upcEmpPermState[mod] = [...allActs];
+    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = true; });
   });
 }
 
 function _upcEmpViewOnly() {
   const allMods = [...window._upcAllModules];
   Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
+  const allActs = window._upcAllActions;
   allMods.forEach(mod => {
-    const modDef = window._upcEmpModuleDefs[mod];
-    const modActions = modDef ? modDef.actions : window._upcAllActions;
-    window._upcEmpPermState[mod] = modActions.includes('view') ? ['view'] : [];
-    modActions.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
+    window._upcEmpPermState[mod] = ['view'];
+    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
   });
 }
 
