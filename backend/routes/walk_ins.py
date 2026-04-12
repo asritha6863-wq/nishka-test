@@ -46,16 +46,44 @@ class WalkInTarget(BaseModel):
 # Default tiered thresholds (configurable via API)
 DEFAULT_RUSH_SETTINGS = {
     "tiers": [
-        {"level": 1, "groups": 3, "window_minutes": 10, "notify_roles": ["manager", "director"], "cooldown_minutes": 30, "label": "Rush Detected"},
-        {"level": 2, "groups": 5, "window_minutes": 15, "notify_roles": ["coo"], "cooldown_minutes": 30, "label": "High Rush"},
-        {"level": 3, "groups": 10, "window_minutes": 15, "notify_roles": ["chairman"], "cooldown_minutes": 60, "label": "Critical Rush"},
+        {"level": 1, "groups": 3, "window_minutes": 10, "notify_roles": ["manager", "director"], "cooldown_minutes": 30, "label": "Rush Detected", "enabled": True},
+        {"level": 2, "groups": 5, "window_minutes": 15, "notify_roles": ["coo"], "cooldown_minutes": 30, "label": "High Rush", "enabled": True},
+        {"level": 3, "groups": 10, "window_minutes": 15, "notify_roles": ["chairman"], "cooldown_minutes": 60, "label": "Critical Rush", "enabled": True},
     ]
 }
 
+DEFAULT_ESCALATION_SETTINGS = {
+    "rush_tiers": DEFAULT_RUSH_SETTINGS["tiers"],
+    "auto_escalation": {
+        "enabled": True,
+        "persist_minutes": 15,  # If rush persists for this long, escalate to next tier
+    },
+    "unattended_sla": {
+        "enabled": True,
+        "threshold_minutes": 5,  # If groups enter but no purchase/scheme within X min
+        "notify_roles": ["manager"],
+        "cooldown_minutes": 15,
+    },
+    "editable_by_roles": ["superadmin", "coo"],
+}
+
+
+async def get_escalation_settings():
+    """Get full escalation settings from DB or return defaults."""
+    settings = await db.escalation_settings.find_one({}, {"_id": 0})
+    if settings:
+        return settings
+    # Migrate from old rush_alert_settings if exists
+    old = await db.rush_alert_settings.find_one({}, {"_id": 0})
+    if old and "tiers" in old:
+        merged = {**DEFAULT_ESCALATION_SETTINGS, "rush_tiers": old["tiers"]}
+        return merged
+    return DEFAULT_ESCALATION_SETTINGS
+
 async def get_rush_settings():
-    """Get rush alert settings from DB or return defaults."""
-    settings = await db.rush_alert_settings.find_one({}, {"_id": 0})
-    return settings or DEFAULT_RUSH_SETTINGS
+    """Get rush alert settings — pulls from escalation_settings or legacy."""
+    esc = await get_escalation_settings()
+    return {"tiers": esc.get("rush_tiers", DEFAULT_RUSH_SETTINGS["tiers"])}
 
 async def get_branch_staff_count(branch: str):
     """Get count of staff currently checked in at a branch today."""
@@ -466,6 +494,16 @@ async def record_live_entry(entry: LiveWalkInEntry):
     except Exception as e:
         logger.warning(f"Rush check failed: {e}")
 
+    # Fire-and-forget: auto-escalation + unattended SLA checks
+    try:
+        await check_auto_escalation(branch)
+    except Exception as e:
+        logger.warning(f"Auto-escalation check failed: {e}")
+    try:
+        await check_unattended_sla(branch)
+    except Exception as e:
+        logger.warning(f"Unattended SLA check failed: {e}")
+
     return {
         "id": entry_id,
         "branch": branch,
@@ -849,7 +887,308 @@ async def get_rush_history(
     alerts = await db.rush_alerts.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
     return {"alerts": alerts, "count": len(alerts)}
 
-# ── Bill Linking ─────────────────────────────────────────
+
+# ── Escalation Settings ──────────────────────────────────
+
+VALID_ESCALATION_ROLES = ["superadmin", "coo", "md", "chairman", "hr", "director", "cluster_director", "zonal_director", "manager", "hod"]
+
+async def _check_escalation_access(employee_id: str):
+    """Check if user has permission to edit escalation settings."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(404, "User not found")
+    esc = await get_escalation_settings()
+    allowed_roles = esc.get("editable_by_roles", ["superadmin", "coo"])
+    if user["role"] not in allowed_roles:
+        raise HTTPException(403, f"Only {', '.join(allowed_roles)} can edit escalation settings")
+    return user
+
+
+@router.get("/escalation/settings")
+async def get_escalation_config(employee_id: str = Query(...)):
+    """Get full escalation settings (rush tiers + auto-escalation + SLA)."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(404, "User not found")
+    settings = await get_escalation_settings()
+    settings["can_edit"] = user["role"] in settings.get("editable_by_roles", ["superadmin", "coo"])
+    return settings
+
+
+@router.put("/escalation/settings")
+async def update_escalation_config(body: dict, employee_id: str = Query(...)):
+    """Update escalation settings. RBAC-gated."""
+    await _check_escalation_access(employee_id)
+
+    # Validate rush_tiers
+    if "rush_tiers" in body:
+        for tier in body["rush_tiers"]:
+            if not all(k in tier for k in ["level", "groups", "window_minutes", "notify_roles", "cooldown_minutes", "label"]):
+                raise HTTPException(400, f"Invalid tier: missing required fields")
+            tier.setdefault("enabled", True)
+
+    # Validate auto_escalation
+    if "auto_escalation" in body:
+        ae = body["auto_escalation"]
+        if "persist_minutes" not in ae or "enabled" not in ae:
+            raise HTTPException(400, "auto_escalation requires 'enabled' and 'persist_minutes'")
+
+    # Validate unattended_sla
+    if "unattended_sla" in body:
+        sla = body["unattended_sla"]
+        if not all(k in sla for k in ["enabled", "threshold_minutes", "notify_roles", "cooldown_minutes"]):
+            raise HTTPException(400, "unattended_sla missing required fields")
+
+    # Validate editable_by_roles
+    if "editable_by_roles" in body:
+        for role in body["editable_by_roles"]:
+            if role not in VALID_ESCALATION_ROLES:
+                raise HTTPException(400, f"Invalid role: {role}")
+        if "superadmin" not in body["editable_by_roles"]:
+            body["editable_by_roles"].append("superadmin")  # superadmin always has access
+
+    # Merge with existing
+    current = await get_escalation_settings()
+    updated = {**current, **body}
+    updated.pop("can_edit", None)
+
+    await db.escalation_settings.update_one({}, {"$set": updated}, upsert=True)
+
+    # Also sync to legacy rush_alert_settings for backward compat
+    if "rush_tiers" in body:
+        await db.rush_alert_settings.update_one(
+            {}, {"$set": {"tiers": body["rush_tiers"]}}, upsert=True
+        )
+
+    return {"message": "Escalation settings updated", "settings": updated}
+
+
+@router.put("/escalation/settings/tier")
+async def upsert_escalation_tier(body: dict, employee_id: str = Query(...)):
+    """Add or update a single rush tier."""
+    await _check_escalation_access(employee_id)
+    required = ["level", "groups", "window_minutes", "notify_roles", "cooldown_minutes", "label"]
+    if not all(k in body for k in required):
+        raise HTTPException(400, f"Missing fields: {required}")
+
+    body.setdefault("enabled", True)
+    settings = await get_escalation_settings()
+    tiers = settings.get("rush_tiers", [])
+
+    # Update existing or append
+    found = False
+    for i, t in enumerate(tiers):
+        if t["level"] == body["level"]:
+            tiers[i] = body
+            found = True
+            break
+    if not found:
+        tiers.append(body)
+    tiers.sort(key=lambda x: x["level"])
+
+    settings["rush_tiers"] = tiers
+    settings.pop("can_edit", None)
+    await db.escalation_settings.update_one({}, {"$set": settings}, upsert=True)
+    await db.rush_alert_settings.update_one({}, {"$set": {"tiers": tiers}}, upsert=True)
+    return {"message": f"Tier {body['level']} {'updated' if found else 'added'}", "tiers": tiers}
+
+
+@router.delete("/escalation/settings/tier/{level}")
+async def delete_escalation_tier(level: int, employee_id: str = Query(...)):
+    """Delete a rush tier by level."""
+    await _check_escalation_access(employee_id)
+    settings = await get_escalation_settings()
+    tiers = [t for t in settings.get("rush_tiers", []) if t["level"] != level]
+    if len(tiers) == len(settings.get("rush_tiers", [])):
+        raise HTTPException(404, f"Tier level {level} not found")
+
+    settings["rush_tiers"] = tiers
+    settings.pop("can_edit", None)
+    await db.escalation_settings.update_one({}, {"$set": settings}, upsert=True)
+    await db.rush_alert_settings.update_one({}, {"$set": {"tiers": tiers}}, upsert=True)
+    return {"message": f"Tier {level} deleted", "remaining_tiers": len(tiers)}
+
+
+async def check_unattended_sla(branch: str):
+    """Check if walk-in groups have gone unattended beyond the SLA threshold."""
+    from helpers.notifications import create_bulk_notifications
+    esc = await get_escalation_settings()
+    sla = esc.get("unattended_sla", {})
+    if not sla.get("enabled"):
+        return
+
+    threshold = sla.get("threshold_minutes", 5)
+    cooldown = sla.get("cooldown_minutes", 15)
+    notify_roles = sla.get("notify_roles", ["manager"])
+    now = datetime.now(timezone.utc)
+    uae_now = now + timedelta(hours=4)
+    today = uae_now.strftime("%Y-%m-%d")
+    cutoff = now - timedelta(minutes=threshold)
+
+    # Find entries older than threshold that have NO purchase/scheme follow-up
+    old_entries = await db.walk_in_live_entries.find({
+        "branch": branch,
+        "date": today,
+        "timestamp": {"$lte": cutoff.isoformat()},
+        "category": {"$exists": True},
+    }, {"_id": 0, "timestamp": 1, "group_size": 1}).sort("timestamp", -1).limit(20).to_list(20)
+
+    if not old_entries:
+        return
+
+    # Check cooldown — don't re-alert within cooldown period
+    last_sla_alert = await db.rush_alerts.find_one(
+        {"branch": branch, "level": "sla_unattended", "date": today},
+        sort=[("created_at", -1)]
+    )
+    if last_sla_alert:
+        last_time = datetime.fromisoformat(last_sla_alert["created_at"])
+        if (now - last_time).total_seconds() < cooldown * 60:
+            return
+
+    # Find recipients
+    recipients = []
+    for role in notify_roles:
+        if role in ["coo", "md", "chairman", "superadmin", "hr"]:
+            role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
+        else:
+            role_users = await db.users.find(
+                {"role": role, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
+                {"_id": 0, "employee_id": 1}
+            ).to_list(50)
+        recipients.extend([u["employee_id"] for u in role_users])
+
+    if recipients:
+        total_groups = len(old_entries)
+        msg = f"SLA Alert: {total_groups} walk-in groups at {branch} may be unattended (>{threshold} min without follow-up)"
+        await create_bulk_notifications(
+            employee_ids=list(set(recipients)),
+            title=f"Unattended Walk-Ins — {branch}",
+            message=msg,
+            notification_type="sla_alert",
+            reference_type="walk_in_sla",
+            reference_id=f"{branch}_{today}_sla"
+        )
+        await db.rush_alerts.insert_one({
+            "branch": branch,
+            "level": "sla_unattended",
+            "label": "Unattended SLA",
+            "groups_count": total_groups,
+            "window_minutes": threshold,
+            "staff_present": 0,
+            "staff_total": 0,
+            "recipients": list(set(recipients)),
+            "triggered_by": "system_auto",
+            "created_at": now.isoformat(),
+            "date": today,
+        })
+
+
+async def check_auto_escalation(branch: str):
+    """If rush persists beyond auto_escalation.persist_minutes, escalate to next tier."""
+    from helpers.notifications import create_bulk_notifications
+    esc = await get_escalation_settings()
+    ae = esc.get("auto_escalation", {})
+    if not ae.get("enabled"):
+        return
+
+    persist_minutes = ae.get("persist_minutes", 15)
+    tiers = [t for t in esc.get("rush_tiers", []) if t.get("enabled", True)]
+    tiers.sort(key=lambda x: x["level"])
+    if len(tiers) < 2:
+        return
+
+    now = datetime.now(timezone.utc)
+    uae_now = now + timedelta(hours=4)
+    today = uae_now.strftime("%Y-%m-%d")
+
+    # Find the most recent rush alert for this branch today
+    last_alert = await db.rush_alerts.find_one(
+        {"branch": branch, "date": today, "level": {"$type": "int"}},
+        sort=[("created_at", -1)]
+    )
+    if not last_alert:
+        return
+
+    last_level = last_alert["level"]
+    last_time = datetime.fromisoformat(last_alert["created_at"])
+    elapsed = (now - last_time).total_seconds() / 60
+
+    if elapsed < persist_minutes:
+        return
+
+    # Check if rush is still active at the current level
+    current_tier = next((t for t in tiers if t["level"] == last_level), None)
+    if not current_tier:
+        return
+
+    window = timedelta(minutes=current_tier["window_minutes"])
+    cutoff = now - window
+    count = await db.walk_in_live_entries.count_documents({
+        "branch": branch,
+        "date": today,
+        "timestamp": {"$gte": cutoff.isoformat()},
+    })
+    if count < current_tier["groups"]:
+        return  # Rush has subsided
+
+    # Find next tier to escalate to
+    next_tier = next((t for t in tiers if t["level"] > last_level), None)
+    if not next_tier:
+        return  # Already at highest tier
+
+    # Check cooldown for auto-escalation
+    auto_alert = await db.rush_alerts.find_one(
+        {"branch": branch, "date": today, "level": next_tier["level"], "triggered_by": "auto_escalation"},
+        sort=[("created_at", -1)]
+    )
+    if auto_alert:
+        auto_time = datetime.fromisoformat(auto_alert["created_at"])
+        if (now - auto_time).total_seconds() < next_tier["cooldown_minutes"] * 60:
+            return
+
+    # Escalate: notify next tier's roles
+    recipients = []
+    for role in next_tier["notify_roles"]:
+        if role in ["coo", "md", "chairman", "superadmin", "hr"]:
+            role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
+        else:
+            role_users = await db.users.find(
+                {"role": role, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
+                {"_id": 0, "employee_id": 1}
+            ).to_list(50)
+        recipients.extend([u["employee_id"] for u in role_users])
+
+    if recipients:
+        staff = await get_branch_staff_count(branch)
+        time_str = uae_now.strftime("%I:%M %p")
+        msg = (
+            f"AUTO-ESCALATION: {next_tier['label']} at {branch}! "
+            f"Rush has persisted for {int(elapsed)} min. {count} groups active. "
+            f"Staff: {staff['checked_in']}/{staff['total_assigned']}. Time: {time_str}"
+        )
+        await create_bulk_notifications(
+            employee_ids=list(set(recipients)),
+            title=f"Auto-Escalation: {next_tier['label']} — {branch}",
+            message=msg,
+            notification_type="rush_alert",
+            reference_type="walk_in_rush_auto",
+            reference_id=f"{branch}_{today}_auto_{next_tier['level']}"
+        )
+        await db.rush_alerts.insert_one({
+            "branch": branch,
+            "level": next_tier["level"],
+            "label": f"Auto: {next_tier['label']}",
+            "groups_count": count,
+            "window_minutes": current_tier["window_minutes"],
+            "staff_present": staff["checked_in"],
+            "staff_total": staff["total_assigned"],
+            "recipients": list(set(recipients)),
+            "triggered_by": "auto_escalation",
+            "created_at": now.isoformat(),
+            "date": today,
+        })
+        logger.info(f"Auto-escalated {branch} from level {last_level} to {next_tier['level']}")
 
 @router.get("/bill-linking/daily")
 async def bill_linking_daily(

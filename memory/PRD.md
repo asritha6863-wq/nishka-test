@@ -18,6 +18,7 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **Logger Assignment**: Manager/Director assigns 1-3 daily loggers per branch.
 - **Bill Linking**: Walk-in groups vs sales invoices comparison with gap detection
 - **Rush Hour Alerts**: Tiered escalation + attendance staff count
+- **Escalation Settings** (Apr 2026): Full backend + frontend for managing rush tiers, auto-escalation (rush persists → next tier), unattended walk-in SLA (groups unattended > X min → alert manager), RBAC-gated editing (superadmin/COO configurable). Settings tab in Walk-Ins for COO+.
 - **Analytics**: Daily/Weekly/Monthly/Yearly, Branch comparison, Heatmap, AI Insights (GPT-5.2)
 - **Hourly Groups Bar Chart**: Managers+ see bar chart of groups by hour (managers only)
 - **Single Undo with 1-min limit**: Only undo entries within last 60 seconds, resets on new entry

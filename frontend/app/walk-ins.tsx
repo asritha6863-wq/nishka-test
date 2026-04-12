@@ -11,6 +11,7 @@ import { DailyView, WeeklyView, MonthlyView, YearlyView, BranchView } from '../c
 import { InsightsView } from '../components/walk-ins/InsightsView';
 import { BillLinkView } from '../components/walk-ins/BillLinkView';
 import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } from '../components/walk-ins/Modals';
+import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
 
 export default function WalkInsScreen() {
   const user = useAuthStore((state) => state.user);
@@ -172,6 +173,7 @@ export default function WalkInsScreen() {
     ...(canSeeAnalytics && isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
     ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
+    ...((isOperational) ? [{ key: 'settings' as ViewMode, label: 'Settings', icon: 'settings-outline' }] : []),
   ];
 
   // ─── Date Navigation ──────────────────────────────────
@@ -208,7 +210,7 @@ export default function WalkInsScreen() {
         ))}
       </ScrollView>
 
-      {view !== 'entry' && (
+      {view !== 'entry' && view !== 'settings' && (
         <View style={styles.dateNav}>
           <TouchableOpacity onPress={() => changeDate(-1)} style={styles.dateNavBtn} data-testid="date-prev"><Ionicons name="chevron-back" size={20} color={WColors.primary} /></TouchableOpacity>
           <Text style={styles.dateNavText} data-testid="date-display">
@@ -237,6 +239,7 @@ export default function WalkInsScreen() {
             {view === 'branches' && <BranchView data={analyticsData} />}
             {view === 'billlink' && <BillLinkView data={billLinkData} loading={billLinkLoading} />}
             {view === 'insights' && <InsightsView heatmapData={heatmapData} aiInsights={aiInsights} insightsLoading={insightsLoading} />}
+            {view === 'settings' && <EscalationSettings user={user} />}
           </>
         )}
         <View style={{ height: 40 }} />
