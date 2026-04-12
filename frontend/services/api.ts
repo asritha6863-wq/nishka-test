@@ -3,6 +3,10 @@ import Constants from 'expo-constants';
 
 // Get backend URL from multiple sources for compatibility
 const getBackendUrl = () => {
+  // Production detection: if running on nishka-frontend.onrender.com, use production backend
+  if (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com') {
+    return 'https://nishka-backend.onrender.com';
+  }
   // Prioritize process.env (from .env file) — always the most current in dev/preview
   if (process.env.EXPO_PUBLIC_BACKEND_URL) {
     return process.env.EXPO_PUBLIC_BACKEND_URL;
