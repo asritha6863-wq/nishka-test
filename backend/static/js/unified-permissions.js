@@ -350,11 +350,23 @@ function _renderEmployeeOverrides() {
   };
   window._upcSubModuleMap = subModuleMap;
 
-  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','incentives','helpdesk','sop','sales_dashboard','sales_reports','task_management','crm','walk_ins'];
+  // Use same module definitions as Role Permissions tab for consistency
+  const empModules = UPC_MODULES.map(m => ({key: m.rbac, label: m.label, actions: m.actions}));
+  // Add sub-modules that exist in RBAC but not in the main matrix
+  const extraModules = [
+    {key:'departments',label:'Departments',actions:['view','add','update','delete']},
+    {key:'branches',label:'Branches',actions:['view','add','update','delete']},
+    {key:'form_assignments',label:'Form Assignments',actions:['view','add','update','delete']},
+    {key:'responses',label:'Responses',actions:['view','export']},
+  ];
+  const allEmpModules = [...empModules, ...extraModules];
   const allActions = ['view','add','update','delete','export','approve','publish','assign'];
-  const moduleLabels = {user_management:'User Management',employees:'Employees',departments:'Departments',branches:'Branches',forms:'Forms',form_assignments:'Form Assignments',responses:'Responses',appraisals:'Appraisals',incentives:'Incentives',helpdesk:'Helpdesk',sop:'SOPs',sales_dashboard:'Sales Dashboard',sales_reports:'Sales Reports',attendance:'Attendance',roles_permissions:'Roles & Permissions',task_management:'Task Management',crm:'CRM',walk_ins:'Walk-Ins'};
-  window._upcAllModules = allModules;
+  window._upcAllModules = allEmpModules.map(m => m.key);
   window._upcAllActions = allActions;
+  window._upcEmpModuleDefs = {};
+  allEmpModules.forEach(m => { window._upcEmpModuleDefs[m.key] = {label: m.label, actions: m.actions}; });
+  const moduleLabels = {};
+  allEmpModules.forEach(m => { moduleLabels[m.key] = m.label; });
   window._upcModuleLabels = moduleLabels;
 
   let html = '<div class="card" data-testid="employee-overrides-card" style="padding:20px">';
@@ -430,36 +442,46 @@ async function _upcLoadEmpPerms(eid) {
     html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
     html += '</div>';
 
-    // Permission table
+    // Permission table - show only relevant actions per module
     html += '<div style="overflow-x:auto"><table data-testid="emp-perm-table" style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0">';
     html += '<thead><tr><th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:200px">Module</th>';
-    allActions.forEach(a => {
-      html += '<th style="text-align:center;padding:8px 4px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:60px;font-size:11px;text-transform:capitalize">'+a+'</th>';
-    });
+    html += '<th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB">Actions</th>';
     html += '</tr></thead><tbody>';
 
     allModules.forEach((mod, i) => {
       const effective = data.effective_permissions[mod] || [];
       window._upcEmpPermState[mod] = [...effective];
       const bg = i % 2 === 0 ? '#fff' : '#FAFBFC';
+      const modDef = window._upcEmpModuleDefs[mod];
+      const modActions = modDef ? modDef.actions : allActions;
       html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+'</td>';
-      allActions.forEach(act => {
+      html += '<td style="padding:6px 10px;border-bottom:1px solid #F0F0F0;display:flex;flex-wrap:wrap;gap:8px">';
+      modActions.forEach(act => {
         const checked = effective.includes(act);
-        html += '<td style="text-align:center;padding:6px;border-bottom:1px solid #F0F0F0"><input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:16px;height:16px;cursor:pointer;accent-color:#C04365"></td>';
+        const actLabel = UPC_ACT_LABELS[act] || act;
+        html += '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;color:#374151">';
+        html += '<input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:15px;height:15px;cursor:pointer;accent-color:#C04365">';
+        html += actLabel + '</label>';
       });
-      html += '</tr>';
+      html += '</td></tr>';
 
       const subs = subModuleMap[mod];
       if (subs) {
         subs.forEach(sub => {
           const subEff = data.effective_permissions[sub.key] || [];
           window._upcEmpPermState[sub.key] = [...subEff];
+          const subDef = window._upcEmpModuleDefs[sub.key];
+          const subActions = subDef ? subDef.actions : modActions;
           html += '<tr style="background:#FEFCFD"><td style="padding:6px 10px 6px 30px;color:#6B7280;font-size:11px;border-bottom:1px solid #F8F0F2"><i class="fas fa-level-up-alt fa-rotate-90" style="font-size:9px;color:#D1D5DB;margin-right:4px"></i>'+sub.label+'</td>';
-          allActions.forEach(act => {
+          html += '<td style="padding:4px 10px;border-bottom:1px solid #F8F0F2;display:flex;flex-wrap:wrap;gap:8px">';
+          subActions.forEach(act => {
             const checked = subEff.includes(act);
-            html += '<td style="text-align:center;padding:4px;border-bottom:1px solid #F8F0F2"><input type="checkbox" data-testid="emp-perm-'+sub.key+'-'+act+'" id="emp-p-'+sub.key+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+sub.key+'\',\''+act+'\',this.checked)" style="width:14px;height:14px;cursor:pointer;accent-color:#C04365"></td>';
+            const actLabel = UPC_ACT_LABELS[act] || act;
+            html += '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:11px;color:#6B7280">';
+            html += '<input type="checkbox" data-testid="emp-perm-'+sub.key+'-'+act+'" id="emp-p-'+sub.key+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+sub.key+'\',\''+act+'\',this.checked)" style="width:14px;height:14px;cursor:pointer;accent-color:#C04365">';
+            html += actLabel + '</label>';
           });
-          html += '</tr>';
+          html += '</td></tr>';
         });
       }
     });
@@ -514,20 +536,22 @@ async function _upcResetEmpPerms(eid) {
 function _upcEmpFullAccess() {
   const allMods = [...window._upcAllModules];
   Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
-  const allActs = window._upcAllActions;
   allMods.forEach(mod => {
-    window._upcEmpPermState[mod] = [...allActs];
-    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = true; });
+    const modDef = window._upcEmpModuleDefs[mod];
+    const modActions = modDef ? modDef.actions : window._upcAllActions;
+    window._upcEmpPermState[mod] = [...modActions];
+    modActions.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = true; });
   });
 }
 
 function _upcEmpViewOnly() {
   const allMods = [...window._upcAllModules];
   Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
-  const allActs = window._upcAllActions;
   allMods.forEach(mod => {
-    window._upcEmpPermState[mod] = ['view'];
-    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
+    const modDef = window._upcEmpModuleDefs[mod];
+    const modActions = modDef ? modDef.actions : window._upcAllActions;
+    window._upcEmpPermState[mod] = modActions.includes('view') ? ['view'] : [];
+    modActions.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
   });
 }
 
