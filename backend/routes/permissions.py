@@ -211,7 +211,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():
         if rbac_key in update.permissions:
-            sync_modules[mod_key] = "view" in update.permissions[rbac_key]
+            sync_modules[mod_key] = len(update.permissions[rbac_key]) > 0
     if sync_modules:
         existing = await db.employee_module_overrides.find_one({"employee_id": employee_id})
         current = existing.get("modules", {}) if existing else {}
@@ -480,9 +480,9 @@ async def get_my_modules(employee_id: str):
         }
         for rbac_key, mod_key in rbac_to_mod.items():
             if rbac_key in user_rbac["permissions"]:
-                has_view = "view" in user_rbac["permissions"][rbac_key]
-                # RBAC override takes priority over role defaults for tile visibility
-                modules[mod_key] = has_view
+                has_any = len(user_rbac["permissions"][rbac_key]) > 0
+                # Any permission (view, add, update, etc.) enables the module tile
+                modules[mod_key] = has_any
     
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") == False:

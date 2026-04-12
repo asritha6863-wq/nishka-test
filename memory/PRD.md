@@ -41,10 +41,16 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - `walk_in_live_entries`, `walk_ins`, `walk_in_logger_assignments`, `walk_in_targets`, `rush_alerts`, `rush_alert_settings`
 
 ## Backlog
+- P1: WhatsApp/SMS Notifications (pending API keys)
+- P2: Scheme Management Module
+- P3: Workflow Builder, Password Policy
 - P3: Historical BioTime Backfill (one-time 30-day sync)
 - P4: Level 4 drill-down (Category -> Individual Invoices)
 - P4: Walk-In Admin Portal (web analytics dashboard)
 - Refactor: Break walk-ins.tsx into smaller components
-- P1: WhatsApp/SMS Notifications (pending API keys)
-- P2: Scheme Management Module
-- P3: Workflow Builder, Password Policy
+
+## Recent Changes (April 12, 2026)
+- **BUG FIX**: Added `walk_ins` and `crm` to `DEFAULT_RBAC_PERMISSIONS` for all 11 roles in `helpers/permissions.py` — was missing, causing Walk-Ins to show no data in Permission Center Role Matrix
+- **BUG FIX**: Fixed module tile visibility logic — now any RBAC permission (add/update/etc.) enables the module tile, not just "view". Fixed in both `/api/my-modules` endpoint and user-RBAC sync in `routes/permissions.py`
+- **IMPROVEMENT**: Added cache-busting timestamps to all portal JS script tags in `routes/portal.py` (prevents stale browser cache)
+- **IMPROVEMENT**: Added no-cache headers to portal HTML and JS file responses in `server.py`
