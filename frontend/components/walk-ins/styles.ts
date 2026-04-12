@@ -3,7 +3,7 @@ import { WColors } from './constants';
 
 export const liveStyles = StyleSheet.create({
   rushBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#EF4444', paddingVertical: 10, borderRadius: 8, marginBottom: 8 },
-  rushText: { color: '#FFF', fontWeight: '800', fontSize: 13, marginLeft: 6, letterSpacing: 0.5 },
+  rushText: { color: '#FFF', fontWeight: '800', fontSize: 15, marginLeft: 6, letterSpacing: 0.5 },
   rushStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF2F2', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, marginBottom: 6, borderWidth: 1, borderColor: '#FECACA' },
   rushStripText: { fontSize: 13, fontWeight: '800', color: '#DC2626', marginLeft: 5 },
   staffBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#EEF2FF', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, marginBottom: 8 },
