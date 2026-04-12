@@ -18,6 +18,7 @@ import { api } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
+import { WalkInWidget } from '../../components/walk-ins/WalkInWidget';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -324,6 +325,11 @@ export default function Home() {
               <Text style={styles.quickStatLabel}>Active Forms</Text>
             </TouchableOpacity>
           </View>
+        )}
+
+        {/* Walk-In Widget - shows when user has walk_ins access */}
+        {permissionsLoaded && modulePermissions.walk_ins && user?.employee_id && (
+          <WalkInWidget employeeId={user.employee_id} role={user.role || 'employee'} />
         )}
 
         {/* Platform Modules Grid */}

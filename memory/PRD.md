@@ -54,7 +54,11 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **BUG FIX**: Fixed module tile visibility logic — any RBAC permission (add/update/etc.) enables the module tile, not just "view"
 - **IMPROVEMENT**: Added cache-busting timestamps to all portal JS script tags in `routes/portal.py`
 - **IMPROVEMENT**: Added no-cache headers to portal HTML and JS file responses in `server.py`
-- **REFACTOR**: Broke `walk-ins.tsx` (1438 lines) into 8 modular files under `components/walk-ins/`:
+- **FEATURE**: Walk-In Dashboard Widget on home screen (`components/walk-ins/WalkInWidget.tsx`):
+  - Employees/Managers: Daily groups, people, sales/scheme split + target progress
+  - Directors+: Extended row with This Week, This Month, This Year, Conv. Rate
+  - Only shows when user has walk_ins module access
+  - Tappable — navigates to full Walk-In Tracker
   - `constants.ts` (32 lines) — Colors, types, role helpers, formatters
   - `styles.ts` (91 lines) — All StyleSheet objects
   - `EntryView.tsx` (270 lines) — Live counter entry view
