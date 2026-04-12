@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Platform, Vibration } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Platform, Vibration } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart } from 'react-native-gifted-charts';
 import { WColors, formatTimestamp } from './constants';
@@ -128,23 +128,15 @@ export const EntryView: React.FC<EntryViewProps> = ({
       </View>
 
       <View style={liveStyles.categoryRow}>
-        <TouchableOpacity style={[liveStyles.categoryBtn, { backgroundColor: '#10B981' }]} onPress={() => recordEntry('purchase')} disabled={counterSaving} activeOpacity={0.7} data-testid="btn-purchase">
-          {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
-            <>
-              <Ionicons name="cart" size={20} color="#FFF" />
-              <Text style={liveStyles.categoryBtnText}>SALES</Text>
-              <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
-            </>
-          )}
+        <TouchableOpacity style={[liveStyles.categoryBtn, { backgroundColor: '#10B981' }, counterSaving && { opacity: 0.6 }]} onPress={() => recordEntry('purchase')} disabled={counterSaving} activeOpacity={0.7} data-testid="btn-purchase">
+          <Ionicons name="cart" size={18} color="#FFF" />
+          <Text style={liveStyles.categoryBtnText}>SALES</Text>
+          <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[liveStyles.categoryBtn, { backgroundColor: '#3B82F6' }]} onPress={() => recordEntry('scheme')} disabled={counterSaving} activeOpacity={0.7} data-testid="btn-scheme">
-          {counterSaving ? <ActivityIndicator color="#FFF" size="small" /> : (
-            <>
-              <Ionicons name="wallet" size={20} color="#FFF" />
-              <Text style={liveStyles.categoryBtnText}>SCHEME</Text>
-              <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
-            </>
-          )}
+        <TouchableOpacity style={[liveStyles.categoryBtn, { backgroundColor: '#3B82F6' }, counterSaving && { opacity: 0.6 }]} onPress={() => recordEntry('scheme')} disabled={counterSaving} activeOpacity={0.7} data-testid="btn-scheme">
+          <Ionicons name="wallet" size={18} color="#FFF" />
+          <Text style={liveStyles.categoryBtnText}>SCHEME</Text>
+          <Text style={liveStyles.categoryBtnSub}>{counterValue || '1'} {parseInt(counterValue || '1') === 1 ? 'person' : 'people'}</Text>
         </TouchableOpacity>
       </View>
 
