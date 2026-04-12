@@ -1,0 +1,127 @@
+import React from 'react';
+import { View, Text, ScrollView } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { BarChart } from 'react-native-gifted-charts';
+import { WColors } from './constants';
+import { styles } from './styles';
+
+const renderKPI = (label: string, value: string | number, icon: string, color: string) => (
+  <View style={[styles.kpiCard, { borderLeftColor: color }]} key={label}>
+    <Ionicons name={icon as any} size={18} color={color} />
+    <Text style={styles.kpiValue}>{value}</Text>
+    <Text style={styles.kpiLabel}>{label}</Text>
+  </View>
+);
+
+const renderChart = (data: any[], valueKey: string, labelKey: string, color: string, title: string) => {
+  if (!data?.length) return <Text style={styles.noData}>No data available</Text>;
+  const barData = data.map(d => ({
+    value: d[valueKey] || 0, label: d[labelKey] || '', frontColor: color,
+    topLabelComponent: () => <Text style={{ fontSize: 9, color: WColors.text, marginBottom: 2 }}>{d[valueKey] || 0}</Text>,
+  }));
+  const maxVal = Math.max(...data.map(d => d[valueKey] || 0), 10);
+  return (
+    <View style={styles.chartContainer}>
+      <Text style={styles.chartTitle}>{title}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <BarChart
+          data={barData} barWidth={data.length > 12 ? 18 : 28} spacing={data.length > 12 ? 10 : 16}
+          noOfSections={4} maxValue={Math.ceil(maxVal * 1.2)}
+          yAxisThickness={1} xAxisThickness={1}
+          xAxisLabelTextStyle={{ fontSize: 8, color: WColors.textLight, transform: [{ rotate: '-45deg' }] }}
+          yAxisTextStyle={{ fontSize: 9, color: WColors.textLight }}
+          isAnimated barBorderRadius={3} height={160}
+        />
+      </ScrollView>
+    </View>
+  );
+};
+
+export const DailyView: React.FC<{ data: any }> = ({ data }) => {
+  if (!data) return <Text style={styles.noData}>No data for this date</Text>;
+  return (
+    <View>
+      <View style={styles.kpiRow}>
+        {renderKPI('Total Walk-Ins', data.total_walk_ins, 'people-outline', WColors.info)}
+        {renderKPI('Conversions', data.total_conversions, 'cart-outline', WColors.success)}
+        {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.accent)}
+        {renderKPI('Peak Hour', data.peak_hour, 'time-outline', WColors.warning)}
+      </View>
+      {renderChart(data.hourly?.filter((h: any) => h.walk_ins > 0), 'walk_ins', 'label', '#3B82F6', 'Hourly Walk-Ins')}
+    </View>
+  );
+};
+
+export const WeeklyView: React.FC<{ data: any }> = ({ data }) => {
+  if (!data) return <Text style={styles.noData}>No data for this week</Text>;
+  return (
+    <View>
+      <Text style={styles.dateRange}>{data.week_start} to {data.week_end}</Text>
+      <View style={styles.kpiRow}>
+        {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
+        {renderKPI('Avg/Day', data.avg_daily, 'analytics-outline', WColors.accent)}
+        {renderKPI('Peak Day', data.peak_day, 'star-outline', WColors.warning)}
+        {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.success)}
+      </View>
+      {renderChart(data.daily, 'walk_ins', 'day', '#10B981', 'Day-wise Walk-Ins')}
+    </View>
+  );
+};
+
+export const MonthlyView: React.FC<{ data: any }> = ({ data }) => {
+  if (!data) return <Text style={styles.noData}>No data for this month</Text>;
+  const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return (
+    <View>
+      <Text style={styles.dateRange}>{months[data.month]} {data.year}</Text>
+      <View style={styles.kpiRow}>
+        {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
+        {renderKPI('Avg/Day', data.avg_daily, 'analytics-outline', WColors.accent)}
+        {renderKPI('Peak Date', data.peak_date?.split('-')[2] || '-', 'star-outline', WColors.warning)}
+        {renderKPI('Active Days', data.active_days, 'calendar-outline', WColors.success)}
+      </View>
+      {renderChart(data.weekly_summary, 'walk_ins', 'label', '#F59E0B', 'Weekly Summary')}
+      {renderChart(data.daily?.slice(0, 15), 'walk_ins', 'date', '#8B5CF6', 'Daily Breakdown (1-15)')}
+      {data.daily?.length > 15 && renderChart(data.daily?.slice(15), 'walk_ins', 'date', '#8B5CF6', 'Daily Breakdown (16+)')}
+    </View>
+  );
+};
+
+export const YearlyView: React.FC<{ data: any }> = ({ data }) => {
+  if (!data) return <Text style={styles.noData}>No data for this year</Text>;
+  return (
+    <View>
+      <Text style={styles.dateRange}>Year {data.year}</Text>
+      <View style={styles.kpiRow}>
+        {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
+        {renderKPI('Avg/Month', data.avg_monthly, 'analytics-outline', WColors.accent)}
+        {renderKPI('Peak Month', data.peak_month, 'star-outline', WColors.warning)}
+        {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.success)}
+      </View>
+      {renderChart(data.monthly, 'walk_ins', 'label', '#EC4899', 'Monthly Walk-Ins')}
+    </View>
+  );
+};
+
+export const BranchView: React.FC<{ data: any }> = ({ data }) => {
+  if (!data) return <Text style={styles.noData}>No branch data</Text>;
+  return (
+    <View>
+      <Text style={styles.dateRange}>Grand Total: {data.grand_total} walk-ins</Text>
+      {data.branches?.map((b: any, i: number) => (
+        <View style={[styles.branchCard, i === 0 && { borderLeftColor: WColors.success }]} key={b.branch}>
+          <View style={styles.branchHeader}>
+            <Text style={styles.branchName}>{b.branch}</Text>
+            <Text style={styles.branchShare}>{b.share_pct}%</Text>
+          </View>
+          <View style={styles.branchStats}>
+            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.walk_ins}</Text><Text style={styles.branchStatLabel}>Walk-Ins</Text></View>
+            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.conversions}</Text><Text style={styles.branchStatLabel}>Conversions</Text></View>
+            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.conversion_rate}%</Text><Text style={styles.branchStatLabel}>Conv. Rate</Text></View>
+            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.avg_daily}</Text><Text style={styles.branchStatLabel}>Avg/Day</Text></View>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+};

@@ -50,7 +50,16 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Refactor: Break walk-ins.tsx into smaller components
 
 ## Recent Changes (April 12, 2026)
-- **BUG FIX**: Added `walk_ins` and `crm` to `DEFAULT_RBAC_PERMISSIONS` for all 11 roles in `helpers/permissions.py` — was missing, causing Walk-Ins to show no data in Permission Center Role Matrix
-- **BUG FIX**: Fixed module tile visibility logic — now any RBAC permission (add/update/etc.) enables the module tile, not just "view". Fixed in both `/api/my-modules` endpoint and user-RBAC sync in `routes/permissions.py`
-- **IMPROVEMENT**: Added cache-busting timestamps to all portal JS script tags in `routes/portal.py` (prevents stale browser cache)
+- **BUG FIX**: Added `walk_ins` and `crm` to `DEFAULT_RBAC_PERMISSIONS` for all 11 roles in `helpers/permissions.py`
+- **BUG FIX**: Fixed module tile visibility logic — any RBAC permission (add/update/etc.) enables the module tile, not just "view"
+- **IMPROVEMENT**: Added cache-busting timestamps to all portal JS script tags in `routes/portal.py`
 - **IMPROVEMENT**: Added no-cache headers to portal HTML and JS file responses in `server.py`
+- **REFACTOR**: Broke `walk-ins.tsx` (1438 lines) into 8 modular files under `components/walk-ins/`:
+  - `constants.ts` (32 lines) — Colors, types, role helpers, formatters
+  - `styles.ts` (91 lines) — All StyleSheet objects
+  - `EntryView.tsx` (270 lines) — Live counter entry view
+  - `AnalyticsViews.tsx` (127 lines) — Daily/Weekly/Monthly/Yearly/Branch views
+  - `InsightsView.tsx` (112 lines) — Heatmap + AI insights
+  - `BillLinkView.tsx` (110 lines) — Bill linking view
+  - `Modals.tsx` (198 lines) — Bulk entry, branch picker, logger, target modals
+  - Main `walk-ins.tsx` (240 lines) — Slim orchestrator with state + API calls
