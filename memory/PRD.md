@@ -24,6 +24,7 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **Role-Based Tabs**: Employee=Entry, Manager=Entry+Daily+BillLink, Director=all analytics, Operational=everything
 - **Permission Refinement**: Bulk Entry & Assign Logger restricted to branch Manager/Director only
 - **Renamed "Purchase" to "Sales"** across all UI labels
+- **Entry UI Sizing Adjustments** (Apr 2026): Enlarged numpad buttons (h52→62, font 26→30), reduced display number (font 48→36), compacted SALES/SCHEME buttons (padding 12→8, font 15→13)
 
 ### Phase 1 - Core Platform (Complete)
 - RBAC, Permission Center, Employee profiles, Helpdesk, SOP, Forms, Sales dashboard, CRM, Attendance, Payroll, Notifications
