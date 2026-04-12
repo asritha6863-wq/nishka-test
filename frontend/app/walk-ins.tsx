@@ -54,6 +54,7 @@ export default function WalkInsScreen() {
 
   const { isOperational, isManager, isBranchMgmt, isDirector, isManagerLevel } = getRoleFlags(user?.role);
   const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
+  const hasViewPermission = useAuthStore((state) => state.hasPermission)('walk_ins', 'view');
 
   // Set default view based on role: employees start on Entry, managers+ start on Daily
   useEffect(() => {
@@ -159,17 +160,18 @@ export default function WalkInsScreen() {
   };
 
   // ─── Tab Definitions ──────────────────────────────────
-  // Employee: Entry only | Manager/HOD: Entry+Daily+BillLink | Director+: all tabs
+  // Permission-aware: "add" = Entry only | "view" = analytics tabs (gated by role)
+  const canSeeAnalytics = hasViewPermission;
   const showEntry = isLogger || isBasicEmployee || isManagerLevel || isDirector || isOperational;
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
-    ...((isManagerLevel || isDirector || isOperational) ? [{ key: 'daily' as ViewMode, label: 'Daily', icon: 'today-outline' }] : []),
-    ...((isDirector || isOperational) ? [{ key: 'weekly' as ViewMode, label: 'Weekly', icon: 'calendar-outline' }] : []),
-    ...((isDirector || isOperational) ? [{ key: 'monthly' as ViewMode, label: 'Monthly', icon: 'bar-chart-outline' }] : []),
-    ...((isDirector || isOperational) ? [{ key: 'yearly' as ViewMode, label: 'Yearly', icon: 'stats-chart-outline' }] : []),
-    ...(isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
-    ...((isManagerLevel || isDirector || isOperational) ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
-    ...((isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
+    ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'daily' as ViewMode, label: 'Daily', icon: 'today-outline' }] : []),
+    ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'weekly' as ViewMode, label: 'Weekly', icon: 'calendar-outline' }] : []),
+    ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'monthly' as ViewMode, label: 'Monthly', icon: 'bar-chart-outline' }] : []),
+    ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'yearly' as ViewMode, label: 'Yearly', icon: 'stats-chart-outline' }] : []),
+    ...(canSeeAnalytics && isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
+    ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
+    ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
   ];
 
   // ─── Date Navigation ──────────────────────────────────
