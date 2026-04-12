@@ -454,7 +454,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_my_tasks": ["view", "add"],
         "task_assign": [],
         "task_all": [],
-        "walk_ins": ["view", "add"],
+        "walk_ins": ["add"],
     },
 }
 

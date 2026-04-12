@@ -135,6 +135,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         } catch (refreshErr) {
           // Silently fail — cached data is still available
         }
+        // Also refresh RBAC permissions on every app load
+        try {
+          const rbacRes = await api.get(`/user-rbac/${cachedUser.employee_id}`);
+          if (rbacRes.data?.effective_permissions) {
+            set({ permissions: rbacRes.data.effective_permissions });
+          }
+        } catch (rbacErr) {
+          // Silently fail — cached permissions still available
+        }
       } else {
         set({ user: null, isLoading: false });
       }
