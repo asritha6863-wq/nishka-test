@@ -16,6 +16,7 @@ const UPC_MODULES = [
   {key:'reports',label:'Reports',rbac:'sales_reports',actions:['view','export'],icon:'file-export'},
   {key:'incidents',label:'Incidents',rbac:'incidents',actions:['view','add','update'],icon:'exclamation-triangle'},
   {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export'],icon:'address-book'},
+  {key:'walk_ins',label:'Walk-Ins',rbac:'walk_ins',actions:['view','add','update','export'],icon:'walking'},
   {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete'],icon:'user-cog'},
   {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','update'],icon:'shield-alt'},
 ];
@@ -349,9 +350,9 @@ function _renderEmployeeOverrides() {
   };
   window._upcSubModuleMap = subModuleMap;
 
-  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','incentives','helpdesk','sop','sales_dashboard','sales_reports','task_management','crm'];
+  const allModules = ['user_management','roles_permissions','employees','departments','branches','attendance','forms','form_assignments','responses','appraisals','incentives','helpdesk','sop','sales_dashboard','sales_reports','task_management','crm','walk_ins'];
   const allActions = ['view','add','update','delete','export','approve','publish','assign'];
-  const moduleLabels = {user_management:'User Management',employees:'Employees',departments:'Departments',branches:'Branches',forms:'Forms',form_assignments:'Form Assignments',responses:'Responses',appraisals:'Appraisals',incentives:'Incentives',helpdesk:'Helpdesk',sop:'SOPs',sales_dashboard:'Sales Dashboard',sales_reports:'Sales Reports',attendance:'Attendance',roles_permissions:'Roles & Permissions',task_management:'Task Management',crm:'CRM'};
+  const moduleLabels = {user_management:'User Management',employees:'Employees',departments:'Departments',branches:'Branches',forms:'Forms',form_assignments:'Form Assignments',responses:'Responses',appraisals:'Appraisals',incentives:'Incentives',helpdesk:'Helpdesk',sop:'SOPs',sales_dashboard:'Sales Dashboard',sales_reports:'Sales Reports',attendance:'Attendance',roles_permissions:'Roles & Permissions',task_management:'Task Management',crm:'CRM',walk_ins:'Walk-Ins'};
   window._upcAllModules = allModules;
   window._upcAllActions = allActions;
   window._upcModuleLabels = moduleLabels;

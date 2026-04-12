@@ -19,6 +19,7 @@ async function renderRBAC(c) {
     {key:'sales_reports',label:'Sales Reports'},
     {key:'task_management',label:'Task Management'},
     {key:'crm',label:'CRM'},
+    {key:'walk_ins',label:'Walk-Ins'},
   ];
   const allActions = ['view','add','update','delete','publish','export','assign'];
   const roles = ['superadmin','hr','coo','chairman','director','hod','manager','employee'];
