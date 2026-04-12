@@ -443,7 +443,7 @@ async function _upcLoadEmpPerms(eid) {
     html += '<div style="overflow-x:auto"><table data-testid="emp-perm-table" style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0">';
     html += '<thead><tr><th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:200px">Module</th>';
     allActions.forEach(a => {
-      html += '<th style="text-align:center;padding:8px 4px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:60px;font-size:11px;text-transform:capitalize">'+(allActionLabels[a]||a)+'</th>';
+      html += '<th style="text-align:center;padding:8px 4px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:60px;font-size:11px;text-transform:capitalize">'+(UPC_ACT_LABELS[a]||a)+'</th>';
     });
     html += '</tr></thead><tbody>';
 
