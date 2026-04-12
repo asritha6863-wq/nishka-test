@@ -51,7 +51,12 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - P4: Walk-In Admin Portal (web analytics dashboard)
 - Refactor: Break walk-ins.tsx into smaller components
 
-## Recent Changes (April 12, 2026)
+## Recent Changes (April 13, 2026)
+- **BUG FIX**: Employee default walk_ins permissions changed from `["view", "add"]` to `["add"]` only — employees no longer get analytics "view" permission
+- **BUG FIX**: Added RBAC permission auto-refresh on app load in `authStore.ts` (no re-login needed)
+- **IMPROVEMENT**: Unified Permission Center — both Role Permissions and Employee Overrides now show same 21 modules with all 8 actions
+- **IMPROVEMENT**: Added 4 missing modules to Role Permissions matrix: Form Assignments, Responses, Departments, Branches
+- **UI**: Rush Detected banner font size increased from 13 → 15
 - **BUG FIX**: Added `walk_ins` and `crm` to `DEFAULT_RBAC_PERMISSIONS` for all 11 roles in `helpers/permissions.py`
 - **BUG FIX**: Fixed module tile visibility logic — any RBAC permission (add/update/etc.) enables the module tile, not just "view"
 - **IMPROVEMENT**: Added cache-busting timestamps to all portal JS script tags in `routes/portal.py`

@@ -4,7 +4,11 @@
 const UPC_MODULES = [
   {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'chart-line'},
   {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt'},
+  {key:'form_assignments',label:'Form Assignments',rbac:'form_assignments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-signature'},
+  {key:'responses',label:'Responses',rbac:'responses',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'reply-all'},
   {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users'},
+  {key:'departments',label:'Departments',rbac:'departments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'sitemap'},
+  {key:'branches',label:'Branches',rbac:'branches',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'code-branch'},
   {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list'},
   {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins'},
   {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clock'},
