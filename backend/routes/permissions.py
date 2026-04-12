@@ -328,38 +328,9 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
         upsert=True
     )
     
-    # ---- Sync Module Permissions → RBAC ----
-    mod_to_rbac = {
-        "forms": "forms", "hr_team": "employees", "attendance": "attendance",
-        "sales": "sales_dashboard", "incentives": "incentives", "sop": "sop",
-        "tickets": "helpdesk", "appraisals": "appraisals", "tasks": "task_management",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
-    }
-    current_rbac = await db.rbac_permissions.find_one({"role": role})
-    if current_rbac and current_rbac.get("permissions"):
-        rbac_perms = dict(current_rbac["permissions"])
-    else:
-        rbac_perms = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
-    changed = False
-    for mod_key, rbac_key in mod_to_rbac.items():
-        if mod_key in update.modules:
-            if update.modules[mod_key]:
-                if rbac_key not in rbac_perms:
-                    rbac_perms[rbac_key] = ["view"]
-                    changed = True
-                elif "view" not in rbac_perms[rbac_key]:
-                    rbac_perms[rbac_key].append("view")
-                    changed = True
-            else:
-                if rbac_key in rbac_perms and "view" in rbac_perms[rbac_key]:
-                    rbac_perms[rbac_key].remove("view")
-                    changed = True
-    if changed:
-        await db.rbac_permissions.update_one(
-            {"role": role},
-            {"$set": {"role": role, "permissions": rbac_perms, "updated_at": datetime.utcnow().isoformat()}},
-            upsert=True
-        )
+    # Note: Module visibility is synced FROM RBAC permissions (one-way).
+    # We do NOT sync back from module visibility to RBAC to avoid 
+    # auto-adding "view" permission when a module is turned on.
     
     # Clear per-employee overrides for this role — portal settings take precedence
     users_of_role = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(10000)
