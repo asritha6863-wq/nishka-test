@@ -15,7 +15,7 @@ import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } 
 export default function WalkInsScreen() {
   const user = useAuthStore((state) => state.user);
   const router = useRouter();
-  const [view, setView] = useState<ViewMode>('daily');
+  const [view, setView] = useState<ViewMode>('entry');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [counterValue, setCounterValue] = useState('');
@@ -53,8 +53,16 @@ export default function WalkInsScreen() {
   const [saving, setSaving] = useState(false);
 
   const { isOperational, isManager, isBranchMgmt, isDirector, isManagerLevel } = getRoleFlags(user?.role);
+  const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
 
-  useEffect(() => { if (!loggerLoading && isLogger) setView('entry'); }, [loggerLoading, isLogger]);
+  // Set default view based on role: employees start on Entry, managers+ start on Daily
+  useEffect(() => {
+    if (!loggerLoading) {
+      if (isBasicEmployee) setView('entry');
+      else if (isManagerLevel && !isDirector && !isOperational) setView('entry');
+      else setView('daily');
+    }
+  }, [loggerLoading, isBasicEmployee, isManagerLevel, isDirector, isOperational]);
   useEffect(() => { loadBranches(); checkLoggerStatus(); }, []);
   useEffect(() => {
     if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); loadTodayLoggers(); }
@@ -151,8 +159,10 @@ export default function WalkInsScreen() {
   };
 
   // ─── Tab Definitions ──────────────────────────────────
+  // Employee: Entry only | Manager/HOD: Entry+Daily+BillLink | Director+: all tabs
+  const showEntry = isLogger || isBasicEmployee || isManagerLevel || isDirector || isOperational;
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
-    ...((isLogger && !loggerLoading) ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
+    ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
     ...((isManagerLevel || isDirector || isOperational) ? [{ key: 'daily' as ViewMode, label: 'Daily', icon: 'today-outline' }] : []),
     ...((isDirector || isOperational) ? [{ key: 'weekly' as ViewMode, label: 'Weekly', icon: 'calendar-outline' }] : []),
     ...((isDirector || isOperational) ? [{ key: 'monthly' as ViewMode, label: 'Monthly', icon: 'bar-chart-outline' }] : []),
