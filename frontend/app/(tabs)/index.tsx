@@ -67,7 +67,7 @@ const PLATFORM_MODULES = [
     key: 'walk-ins', icon: 'footsteps-outline', title: 'Walk-In Tracker', 
     description: 'Foot traffic analytics & peak hours',
     color: '#FF6F00', route: '/walk-ins', 
-    roles: ['manager', 'hod', 'director', 'cluster_director', 'zonal_director', 'hr', 'coo', 'md', 'chairman', 'superadmin'], priority: 6.45
+    roles: ['all'], priority: 6.45
   },
   { 
     key: 'branch-performance', icon: 'analytics-outline', title: 'Branch Performance', 
