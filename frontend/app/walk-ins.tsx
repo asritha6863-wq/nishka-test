@@ -64,6 +64,9 @@ export default function WalkInsScreen() {
     shallow
   );
   const hasViewPermission = walkInsPerms.includes('view');
+  const hasAddPermission = walkInsPerms.includes('add');
+  const hasUpdatePermission = walkInsPerms.includes('update');
+  const hasExportPermission = walkInsPerms.includes('export');
 
   // Set default view based on role: employees start on Entry, managers+ start on Daily
   useEffect(() => {
@@ -203,9 +206,10 @@ export default function WalkInsScreen() {
   };
 
   // ─── Tab Definitions ──────────────────────────────────
-  // Permission-aware: "add" = Entry only | "view" = analytics tabs (gated by role)
+  // Permission-aware: "add" = Entry tab | "view" = analytics tabs | "update"/"export" = Settings
   const canSeeAnalytics = hasViewPermission;
-  const showEntry = isLogger || isBasicEmployee || isManagerLevel || isDirector || isOperational;
+  const showEntry = hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isDirector || isOperational);
+  const showSettings = isOperational || ((isDirector || isManagerLevel) && (hasUpdatePermission || hasExportPermission));
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
     ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'daily' as ViewMode, label: 'Daily', icon: 'today-outline' }] : []),
@@ -215,7 +219,7 @@ export default function WalkInsScreen() {
     ...(canSeeAnalytics && isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
     ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
-    ...((isOperational) ? [{ key: 'settings' as ViewMode, label: 'Settings', icon: 'settings-outline' }] : []),
+    ...(showSettings ? [{ key: 'settings' as ViewMode, label: 'Settings', icon: 'settings-outline' }] : []),
   ];
 
   // ─── Date Navigation ──────────────────────────────────
