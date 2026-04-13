@@ -172,13 +172,28 @@ export default function Home() {
     loadNotificationCount();
     loadModulePermissions();
     loadCelebrations();
-    // Web: refresh on visibility change
+    // Web: refresh modules + notifications on visibility change (handles real-time permission updates)
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      const h = () => { if (document.visibilityState === 'visible') loadNotificationCount(); };
+      const h = () => {
+        if (document.visibilityState === 'visible') {
+          loadNotificationCount();
+          loadModulePermissions();
+          // Also refresh RBAC permissions from backend
+          if (user?.employee_id) {
+            api.get(`/user-rbac/${user.employee_id}`).then(res => {
+              if (res.data?.effective_permissions) {
+                useAuthStore.getState().setPermissions(res.data.effective_permissions);
+              }
+            }).catch(() => {});
+          }
+        }
+      };
       document.addEventListener('visibilitychange', h);
-      return () => document.removeEventListener('visibilitychange', h);
+      // Periodic refresh every 60s to pick up permission changes while app is active
+      const interval = setInterval(() => { loadModulePermissions(); }, 60000);
+      return () => { document.removeEventListener('visibilitychange', h); clearInterval(interval); };
     }
-  }, [loadNotificationCount, loadModulePermissions, loadCelebrations]);
+  }, [loadNotificationCount, loadModulePermissions, loadCelebrations, user?.employee_id]);
 
   // Load HR dashboard stats for admin roles
   useEffect(() => {

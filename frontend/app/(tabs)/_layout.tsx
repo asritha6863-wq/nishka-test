@@ -149,34 +149,38 @@ export default function TabsLayout() {
 
   useEffect(() => { loadModulePerms(); }, [loadModulePerms]);
 
-  // Background polling for notification count every 30 seconds
+  // Background polling for notification count every 30 seconds + module permission refresh
   useEffect(() => {
     if (!user?.employee_id) return;
 
     // Initial fetch
     fetchUnreadCount(user.employee_id);
 
-    // Poll every 30 seconds
+    // Poll every 30 seconds for notifications, every 60s for module permissions
     pollingRef.current = setInterval(() => {
       fetchUnreadCount(user.employee_id);
     }, 30000);
+    const modInterval = setInterval(() => { loadModulePerms(); }, 60000);
 
     // Web: also refresh on visibility change
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const handleVisibility = () => {
         if (document.visibilityState === 'visible' && user?.employee_id) {
           fetchUnreadCount(user.employee_id);
+          loadModulePerms();
         }
       };
       document.addEventListener('visibilitychange', handleVisibility);
       return () => {
         if (pollingRef.current) clearInterval(pollingRef.current);
+        clearInterval(modInterval);
         document.removeEventListener('visibilitychange', handleVisibility);
       };
     }
 
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current);
+      clearInterval(modInterval);
     };
   }, [user?.employee_id]);
 
