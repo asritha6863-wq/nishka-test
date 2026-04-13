@@ -1,6 +1,18 @@
 # Nishka One - Changelog
 
 ## April 13, 2026
+
+### CRITICAL Bug Fix - RBAC ↔ Module Visibility Desync
+- **Root Cause**: `my-modules` endpoint used 3 desynced data sources (code defaults, saved module_permissions, employee overrides). When RBAC permissions were changed/reset, module_permissions data wasn't always synced, causing stale module tiles to appear despite empty RBAC.
+- **Fix**: Made RBAC the authoritative source for module visibility in `/api/my-modules/{employee_id}`. After building the initial modules dict, RBAC permissions (role defaults → saved role RBAC → user RBAC overrides) are cross-checked and override the module visibility for ALL mapped modules.
+- **Also fixed**: `reset_role_permissions` endpoint now syncs `module_permissions` when resetting RBAC to defaults (was previously a fire-and-forget delete).
+- **Impact**: Modules like Sales & Turnover and CRM no longer appear when their RBAC permissions are empty, regardless of stale DB data.
+
+### UI Fix - Rush Detected Banner Pinned to Top
+- Moved the "Rush Detected" alert from inside scrollable EntryView to a fixed position in walk-ins.tsx between tab bar and ScrollView
+- Now stays visible at top when scrolling through numpad/content
+- Removed duplicate rush strip from EntryView.tsx
+
 ### Bug Fix - Walk-In "New Day" Data Not Refreshing
 - **Root Cause**: Frontend date initialization used UTC (`new Date().toISOString()`) while backend uses UAE time (UTC+4). No mechanism existed to refresh data on screen/tab focus.
 - **Fixed**: Added `getUAEDate()`, `getUAEYear()`, `getUAEMonth()` utilities in `constants.ts` — all dates now UAE-aligned

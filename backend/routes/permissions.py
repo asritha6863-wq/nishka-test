@@ -433,37 +433,48 @@ async def get_my_modules(employee_id: str):
         defaults.update(saved)  # DB overrides defaults, but new keys survive
     modules = defaults
     
-    # Apply employee-specific module overrides (these take priority)
-    emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
-    if emp_override and emp_override.get("modules"):
-        for mod_key, enabled in emp_override["modules"].items():
-            modules[mod_key] = enabled
+    # ── RBAC as source of truth for module visibility ──
+    # Build effective RBAC permissions: role defaults → saved role perms → user overrides
+    rbac_to_mod = {
+        "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+        "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+        "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
+    }
     
-    # Also check user RBAC overrides directly for module visibility
-    # This handles modules (e.g. CRM) that may not have been synced yet
+    # Layer 1: Role RBAC defaults from code
+    effective_rbac = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    
+    # Layer 2: Saved role RBAC from DB (admin-configured role permissions override code defaults)
+    saved_role_rbac = await db.rbac_permissions.find_one({"role": role})
+    if saved_role_rbac and saved_role_rbac.get("permissions"):
+        effective_rbac.update(saved_role_rbac["permissions"])
+    
+    # Layer 3: Per-user RBAC overrides (highest priority)
     user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
     if user_rbac and user_rbac.get("permissions"):
-        rbac_to_mod = {
-            "forms": "forms", "employees": "hr_team", "attendance": "attendance",
-            "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
-            "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-            "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
-        }
-        for rbac_key, mod_key in rbac_to_mod.items():
-            if rbac_key in user_rbac["permissions"]:
-                has_any = len(user_rbac["permissions"][rbac_key]) > 0
-                # Any permission (view, add, update, etc.) enables the module tile
-                modules[mod_key] = has_any
+        effective_rbac.update(user_rbac["permissions"])
+    
+    # Apply RBAC as the authoritative source for module visibility
+    # If RBAC says no actions for a module, force it to False regardless of stale module_permissions
+    for rbac_key, mod_key in rbac_to_mod.items():
+        rbac_actions = effective_rbac.get(rbac_key, [])
+        if isinstance(rbac_actions, list):
+            modules[mod_key] = len(rbac_actions) > 0
+        else:
+            modules[mod_key] = False
     
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") == False:
         modules["form-scores"] = False
     
+    emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
+    
     return {
         "employee_id": employee_id,
         "role": role,
         "modules": modules,
-        "has_overrides": bool(emp_override and emp_override.get("modules"))
+        "has_overrides": bool(user_rbac and user_rbac.get("permissions")) or bool(emp_override and emp_override.get("modules"))
     }
 
 @router.post("/module-permissions/reset/{role}")
@@ -737,7 +748,31 @@ async def reset_role_permissions(role: str, reset_by: str = "system"):
     # Delete saved permissions (will fall back to defaults)
     await db.rbac_permissions.delete_one({"role": role})
     
+    # Also sync module_permissions to match the code defaults
+    # This prevents stale module visibility data
     default_perms = DEFAULT_RBAC_PERMISSIONS.get(role, {})
+    rbac_to_mod = {
+        "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+        "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+        "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
+    }
+    sync_modules = {}
+    for rbac_key, mod_key in rbac_to_mod.items():
+        sync_modules[mod_key] = "view" in default_perms.get(rbac_key, [])
+    
+    current_mod_perm = await db.module_permissions.find_one({"role": role})
+    if current_mod_perm:
+        current_modules = current_mod_perm.get("modules", {})
+    else:
+        current_modules = dict(DEFAULT_MODULE_PERMISSIONS.get(role, {}))
+    current_modules.update(sync_modules)
+    await db.module_permissions.update_one(
+        {"role": role},
+        {"$set": {"role": role, "modules": current_modules, "updated_at": datetime.utcnow()}},
+        upsert=True
+    )
+    
     await log_permission_change("role_rbac_reset", "role", role, reset_by,
         {"action": f"Reset {role} RBAC to defaults"}, after=default_perms)
     
