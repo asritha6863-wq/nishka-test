@@ -107,8 +107,6 @@ export default function WalkInsScreen() {
       return () => document.removeEventListener('visibilitychange', handler);
     }
   }, [user?.employee_id]);
-    }
-  }, [user?.employee_id]);
 
   useEffect(() => {
     if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); loadTodayLoggers(); }

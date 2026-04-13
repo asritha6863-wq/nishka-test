@@ -1,6 +1,15 @@
 # Nishka One - Changelog
 
-## April 8, 2026
+## April 13, 2026
+### Bug Fix - Walk-In "New Day" Data Not Refreshing
+- **Root Cause**: Frontend date initialization used UTC (`new Date().toISOString()`) while backend uses UAE time (UTC+4). No mechanism existed to refresh data on screen/tab focus.
+- **Fixed**: Added `getUAEDate()`, `getUAEYear()`, `getUAEMonth()` utilities in `constants.ts` — all dates now UAE-aligned
+- **Fixed**: Added web `visibilitychange` listener in `walk-ins.tsx` for auto-refresh when browser tab regains focus
+- **Fixed**: Zustand infinite re-render loop by adding `shallow` comparison to `useAuthStore` selectors
+- **Fixed**: `WalkInWidget.tsx` home screen widget with UAE dates + visibility listener
+- Backend 13/13 tests passed (iteration 152), frontend verified working
+
+## April 13, 2026 (Earlier Session)
 ### BioTime 9.5 Integration — All 3 Phases Complete
 - **Phase 1: Auto-Sync** — Connected to BioTime 9.5 at `nishkahq.dyndns.org:8081`. Background sync every 10 min pulls attendance transactions. 50 records synced on first run. Terminal→Branch mapping: Abudhabi→MUSAFFAH, Office/HO→HO, KARAMA SHOP→KARAMA, Abudhabi Hamdan→HAMDAN. Fixed punch_state string→int conversion bug.
 - **Phase 2: Mobile Check-in Toggle** — Per-employee `allow_mobile_checkin` flag (default: false). Mobile check-in returns 403 if disabled. Admin can enable via portal or API. Backend enforces BioTime-primary, mobile-secondary.

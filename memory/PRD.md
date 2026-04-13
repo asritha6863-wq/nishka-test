@@ -52,6 +52,13 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Refactor: Break walk-ins.tsx into smaller components
 
 ## Recent Changes (April 13, 2026)
+- **BUG FIX**: Walk-In "new day" data not refreshing — All date initialization changed from UTC (`new Date().toISOString()`) to UAE timezone (UTC+4) via new `getUAEDate()`, `getUAEYear()`, `getUAEMonth()` utility functions in `constants.ts`
+- **BUG FIX**: Added web visibility change listener to `walk-ins.tsx` — When browser tab regains focus (e.g., opening app next morning), dates auto-update and live/shift data re-fetches
+- **BUG FIX**: Fixed Zustand infinite re-render loop — `useAuthStore` selectors now use `shallow` comparison from `zustand/shallow` to prevent new object references on every render
+- **BUG FIX**: WalkInWidget on home screen now uses UAE dates and has visibility change listener for web
+- **VERIFIED**: Previous session fixes (Walk-Ins RBAC, Permission Center, Zustand selector, home tile visibility) confirmed working by user
+
+## Recent Changes (April 13, 2026 - Earlier Session)
 - **BUG FIX**: Employee default walk_ins permissions changed from `["view", "add"]` to `["add"]` only — employees no longer get analytics "view" permission
 - **BUG FIX**: Added RBAC permission auto-refresh on app load in `authStore.ts` (no re-login needed)
 - **IMPROVEMENT**: Unified Permission Center — both Role Permissions and Employee Overrides now show same 21 modules with all 8 actions
