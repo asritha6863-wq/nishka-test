@@ -30,3 +30,25 @@ export const formatTimestamp = (ts: string) => {
     return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Dubai' });
   } catch { return ts; }
 };
+
+/** Returns current date string (YYYY-MM-DD) in UAE timezone (UTC+4) */
+export const getUAEDate = (): string => {
+  const now = new Date();
+  const uaeMs = now.getTime() + (4 * 60 * 60 * 1000);
+  const uae = new Date(uaeMs);
+  return `${uae.getUTCFullYear()}-${String(uae.getUTCMonth() + 1).padStart(2, '0')}-${String(uae.getUTCDate()).padStart(2, '0')}`;
+};
+
+/** Returns current year in UAE timezone */
+export const getUAEYear = (): number => {
+  const now = new Date();
+  const uae = new Date(now.getTime() + (4 * 60 * 60 * 1000));
+  return uae.getUTCFullYear();
+};
+
+/** Returns current month (1-12) in UAE timezone */
+export const getUAEMonth = (): number => {
+  const now = new Date();
+  const uae = new Date(now.getTime() + (4 * 60 * 60 * 1000));
+  return uae.getUTCMonth() + 1;
+};

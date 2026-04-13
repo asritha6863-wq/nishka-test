@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, Platform, Vibration } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
-import { ViewMode, WColors, getRoleFlags } from '../components/walk-ins/constants';
+import { ViewMode, WColors, getRoleFlags, getUAEDate, getUAEYear, getUAEMonth } from '../components/walk-ins/constants';
 import { styles } from '../components/walk-ins/styles';
 import { EntryView } from '../components/walk-ins/EntryView';
 import { DailyView, WeeklyView, MonthlyView, YearlyView, BranchView } from '../components/walk-ins/AnalyticsViews';
@@ -12,9 +12,11 @@ import { InsightsView } from '../components/walk-ins/InsightsView';
 import { BillLinkView } from '../components/walk-ins/BillLinkView';
 import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } from '../components/walk-ins/Modals';
 import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
+import { shallow } from 'zustand/shallow';
 
 export default function WalkInsScreen() {
-  const user = useAuthStore((state) => state.user);
+  // Use stable selectors to prevent infinite re-renders
+  const user = useAuthStore((state) => state.user, shallow);
   const router = useRouter();
   const [view, setView] = useState<ViewMode>('entry');
   const [loading, setLoading] = useState(false);
@@ -27,7 +29,7 @@ export default function WalkInsScreen() {
   const [hasUndone, setHasUndone] = useState(false);
   const [showBulkEntry, setShowBulkEntry] = useState(false);
   const [entryBranch, setEntryBranch] = useState('');
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
+  const [entryDate, setEntryDate] = useState(getUAEDate());
   const [hourEntries, setHourEntries] = useState<{hour: number; walkIns: string; conversions: string}[]>([]);
   const [branches, setBranches] = useState<string[]>([]);
   const [showBranchPicker, setShowBranchPicker] = useState(false);
@@ -46,16 +48,21 @@ export default function WalkInsScreen() {
   const [todayLoggers, setTodayLoggers] = useState<any[]>([]);
   const [showSetTarget, setShowSetTarget] = useState(false);
   const [targetInput, setTargetInput] = useState('');
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const [selectedDate, setSelectedDate] = useState(getUAEDate());
+  const [selectedYear, setSelectedYear] = useState(getUAEYear());
+  const [selectedMonth, setSelectedMonth] = useState(getUAEMonth());
   const [filterBranch, setFilterBranch] = useState('');
   const [showFilterBranch, setShowFilterBranch] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const { isOperational, isManager, isBranchMgmt, isDirector, isManagerLevel } = getRoleFlags(user?.role);
   const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
-  const walkInsPerms = useAuthStore((state) => state.permissions?.walk_ins || []);
+  
+  // Use shallow comparison to prevent infinite re-renders from Zustand store updates
+  const walkInsPerms = useAuthStore(
+    (state) => state.permissions?.walk_ins || [],
+    shallow
+  );
   const hasViewPermission = walkInsPerms.includes('view');
 
   // Set default view based on role: employees start on Entry, managers+ start on Daily
@@ -66,7 +73,43 @@ export default function WalkInsScreen() {
       else setView('daily');
     }
   }, [loggerLoading, isBasicEmployee, isManagerLevel, isDirector, isOperational]);
-  useEffect(() => { loadBranches(); checkLoggerStatus(); }, []);
+
+  // Initial data load on mount
+  useEffect(() => {
+    if (user?.employee_id) {
+      loadBranches();
+      checkLoggerStatus();
+      loadLiveFeed();
+      loadShiftSummary();
+      loadRushStatus();
+      loadTodayLoggers();
+    }
+  }, [user?.employee_id]);
+
+  // Web: auto-refresh when browser tab becomes visible (handles overnight/background)
+  // This fixes the "new day" stale data issue for web users
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const handler = () => {
+        if (document.visibilityState === 'visible' && user?.employee_id) {
+          const uaeToday = getUAEDate();
+          const uaeYear = getUAEYear();
+          const uaeMonth = getUAEMonth();
+          // Only update if values changed to prevent infinite loops
+          setSelectedDate(prev => prev !== uaeToday ? uaeToday : prev);
+          setSelectedYear(prev => prev !== uaeYear ? uaeYear : prev);
+          setSelectedMonth(prev => prev !== uaeMonth ? uaeMonth : prev);
+          setEntryDate(prev => prev !== uaeToday ? uaeToday : prev);
+          loadLiveFeed(); loadShiftSummary(); loadRushStatus();
+        }
+      };
+      document.addEventListener('visibilitychange', handler);
+      return () => document.removeEventListener('visibilitychange', handler);
+    }
+  }, [user?.employee_id]);
+    }
+  }, [user?.employee_id]);
+
   useEffect(() => {
     if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); loadTodayLoggers(); }
     else if (view === 'billlink') { loadBillLinking(); }
@@ -93,9 +136,9 @@ export default function WalkInsScreen() {
       else if (view === 'weekly') res = await api.get(`/walk-ins/analytics/weekly?employee_id=${eid}&date=${selectedDate}${bp}`);
       else if (view === 'monthly') res = await api.get(`/walk-ins/analytics/monthly?employee_id=${eid}&year=${selectedYear}&month=${selectedMonth}${bp}`);
       else if (view === 'yearly') res = await api.get(`/walk-ins/analytics/yearly?employee_id=${eid}&year=${selectedYear}${bp}`);
-      else if (view === 'branches') { const t = new Date().toISOString().split('T')[0]; const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`; res = await api.get(`/walk-ins/analytics/branch-comparison?employee_id=${eid}&date_from=${f}&date_to=${t}`); }
+      else if (view === 'branches') { const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`; res = await api.get(`/walk-ins/analytics/branch-comparison?employee_id=${eid}&date_from=${f}&date_to=${t}`); }
       else if (view === 'insights') {
-        const t = new Date().toISOString().split('T')[0]; const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
+        const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
         const hr = await api.get(`/walk-ins/analytics/heatmap?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`); setHeatmapData(hr.data); res = { data: hr.data };
         setInsightsLoading(true);
         api.get(`/walk-ins/analytics/ai-insights?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`).then(r => setAiInsights(r.data)).catch(() => setAiInsights(null)).finally(() => setInsightsLoading(false));

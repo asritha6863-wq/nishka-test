@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
-import { WColors } from './constants';
+import { WColors, getUAEDate } from './constants';
 
 interface WalkInWidgetProps {
   employeeId: string;
@@ -23,14 +23,20 @@ export const WalkInWidget: React.FC<WalkInWidgetProps> = ({ employeeId, role }) 
 
   useEffect(() => {
     loadData();
+    // Web: refresh data when tab/window becomes visible again
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const handler = () => { if (document.visibilityState === 'visible') loadData(); };
+      document.addEventListener('visibilitychange', handler);
+      return () => document.removeEventListener('visibilitychange', handler);
+    }
   }, [employeeId]);
 
   const loadData = async () => {
     setLoading(true);
-    const today = new Date().toISOString().split('T')[0];
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
+    const today = getUAEDate();
+    const uaeNow = new Date(Date.now() + 4 * 60 * 60 * 1000);
+    const year = uaeNow.getUTCFullYear();
+    const month = uaeNow.getUTCMonth() + 1;
 
     try {
       const [dRes] = await Promise.all([
