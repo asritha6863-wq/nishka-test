@@ -56,6 +56,15 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - **BUG FIX**: Added web visibility change listener to `walk-ins.tsx` — When browser tab regains focus (e.g., opening app next morning), dates auto-update and live/shift data re-fetches
 - **BUG FIX**: Fixed Zustand infinite re-render loop — `useAuthStore` selectors now use `shallow` comparison from `zustand/shallow` to prevent new object references on every render
 - **BUG FIX**: WalkInWidget on home screen now uses UAE dates and has visibility change listener for web
+- **IMPROVEMENT**: All date displays changed to DD/MM/YYYY format across the entire app:
+  - Walk-ins: date nav, analytics views (daily, weekly)
+  - Attendance: index, my-leaves, team, holidays, approve, request-leave (input placeholders too)
+  - Tickets: ticket detail datetime, activity timestamps
+  - Forms: creation dates, due dates, submission dates
+  - Tasks: due date labels
+  - SOP report: date formatting
+  - Added `isoToDisplayDate()`, `formatDateWithDay()` utilities to `utils/dateFormat.ts`
+- **FIX**: Employee 014 RBAC override in Emergent preview synced with production — only `walk_ins: ["add"]` permission, all other modules cleared
 - **VERIFIED**: Previous session fixes (Walk-Ins RBAC, Permission Center, Zustand selector, home tile visibility) confirmed working by user
 
 ## Recent Changes (April 13, 2026 - Earlier Session)

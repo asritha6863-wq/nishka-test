@@ -301,7 +301,7 @@ export default function TasksPage() {
               </View>
 
               <View style={s.formGroup}>
-                <Text style={s.formLabel}>Due Date (YYYY-MM-DD)</Text>
+                <Text style={s.formLabel}>Due Date (DD/MM/YYYY)</Text>
                 <TextInput style={s.formInput} placeholder="2026-04-15" value={newDue} onChangeText={setNewDue} />
               </View>
 

@@ -256,7 +256,7 @@ export default function WalkInsScreen() {
         <View style={styles.dateNav}>
           <TouchableOpacity onPress={() => changeDate(-1)} style={styles.dateNavBtn} data-testid="date-prev"><Ionicons name="chevron-back" size={20} color={WColors.primary} /></TouchableOpacity>
           <Text style={styles.dateNavText} data-testid="date-display">
-            {(view === 'daily' || view === 'billlink') ? selectedDate : view === 'weekly' ? `Week of ${selectedDate}` : view === 'yearly' ? `${selectedYear}` : `${['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][selectedMonth]} ${selectedYear}`}
+            {(view === 'daily' || view === 'billlink') ? (() => { const p = selectedDate.split('-'); return `${p[2]}/${p[1]}/${p[0]}`; })() : view === 'weekly' ? (() => { const p = selectedDate.split('-'); return `Week of ${p[2]}/${p[1]}/${p[0]}`; })() : view === 'yearly' ? `${selectedYear}` : `${['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][selectedMonth]} ${selectedYear}`}
           </Text>
           <TouchableOpacity onPress={() => changeDate(1)} style={styles.dateNavBtn} data-testid="date-next"><Ionicons name="chevron-forward" size={20} color={WColors.primary} /></TouchableOpacity>
           {view !== 'branches' && (

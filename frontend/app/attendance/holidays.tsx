@@ -50,8 +50,10 @@ export default function HolidayList() {
   }, [loadData]);
 
   const formatDate = (dateStr: string) => {
-    const d = new Date(dateStr + 'T00:00:00');
-    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'Asia/Dubai' });
+    if (!dateStr) return '';
+    const parts = dateStr.substring(0, 10).split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return dateStr;
   };
 
   const isPast = (dateStr: string) => {

@@ -62,11 +62,11 @@ export default function RequestLeave() {
       return;
     }
     if (!isValidDate(startDate)) {
-      setError('Please enter a valid start date (YYYY-MM-DD)');
+      setError('Please enter a valid start date (DD/MM/YYYY)');
       return;
     }
     if (!isValidDate(endDate)) {
-      setError('Please enter a valid end date (YYYY-MM-DD)');
+      setError('Please enter a valid end date (DD/MM/YYYY)');
       return;
     }
     if (new Date(endDate) < new Date(startDate)) {
@@ -153,7 +153,7 @@ export default function RequestLeave() {
                 style={styles.dateField}
                 value={startDate}
                 onChangeText={setStartDate}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor={Colors.textSecondary}
                 data-testid="start-date-input"
               />
@@ -167,7 +167,7 @@ export default function RequestLeave() {
                 style={styles.dateField}
                 value={endDate}
                 onChangeText={setEndDate}
-                placeholder="YYYY-MM-DD"
+                placeholder="DD/MM/YYYY"
                 placeholderTextColor={Colors.textSecondary}
                 data-testid="end-date-input"
               />

@@ -301,8 +301,10 @@ export default function AttendanceHub() {
   };
 
   const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Dubai' });
+    if (!dateStr) return '';
+    const parts = dateStr.substring(0, 10).split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return dateStr;
   };
 
   const getStatusBadge = () => {
@@ -364,7 +366,7 @@ export default function AttendanceHub() {
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>Attendance & Leave</Text>
           <Text style={styles.headerSubtitle}>
-            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'Asia/Dubai' })}
+            {(() => { const d = new Date(); const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']; return `${days[d.getDay()]}, ${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })()}
           </Text>
         </View>
       </View>

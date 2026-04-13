@@ -9,6 +9,17 @@
 - **Fixed**: `WalkInWidget.tsx` home screen widget with UAE dates + visibility listener
 - Backend 13/13 tests passed (iteration 152), frontend verified working
 
+### Global Date Format Change: DD/MM/YYYY
+- Changed all date displays across the app from YYYY-MM-DD / en-US locale to DD/MM/YYYY format
+- Updated files: walk-ins.tsx, AnalyticsViews.tsx, attendance (index, my-leaves, team, holidays, approve, request-leave), tickets, forms-hub, tasks, assessments, sop-report
+- Added `isoToDisplayDate()`, `formatDateWithDay()` utilities to `utils/dateFormat.ts`
+- Internal storage remains YYYY-MM-DD for API/DB compatibility
+
+### Employee 014 Permissions Sync
+- Updated RBAC override for employee 014 in Emergent preview DB to match production: only `walk_ins: ["add"]`
+- All other module permissions (crm, attendance, sop, tasks, etc.) cleared to empty arrays
+- Home screen now shows only Walk-In Tracker tile for 014 (matching Render production)
+
 ## April 13, 2026 (Earlier Session)
 ### BioTime 9.5 Integration — All 3 Phases Complete
 - **Phase 1: Auto-Sync** — Connected to BioTime 9.5 at `nishkahq.dyndns.org:8081`. Background sync every 10 min pulls attendance transactions. 50 records synced on first run. Terminal→Branch mapping: Abudhabi→MUSAFFAH, Office/HO→HO, KARAMA SHOP→KARAMA, Abudhabi Hamdan→HAMDAN. Fixed punch_state string→int conversion bug.

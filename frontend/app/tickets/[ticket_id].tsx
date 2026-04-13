@@ -349,14 +349,11 @@ export default function TicketDetailPage() {
 
   const formatDateTime = (dateStr: string) => {
     const date = new Date(dateStr + (dateStr.endsWith('Z') ? '' : 'Z'));
-    return date.toLocaleDateString('en-US', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Dubai',
-    });
+    if (isNaN(date.getTime())) return dateStr;
+    const d = date.toLocaleString('en-GB', { timeZone: 'Asia/Dubai' });
+    const day = date.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Dubai' });
+    const time = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
+    return `${day}, ${time}`;
   };
 
   const getTimeAgo = (dateStr: string) => {
@@ -364,9 +361,9 @@ export default function TicketDetailPage() {
     const normalized = dateStr.endsWith('Z') || dateStr.includes('+') ? dateStr : dateStr + 'Z';
     const date = new Date(normalized);
     if (isNaN(date.getTime())) return dateStr;
-    return date.toLocaleDateString('en-US', {
-      day: 'numeric',
-      month: 'short',
+    return date.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: '2-digit',
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',

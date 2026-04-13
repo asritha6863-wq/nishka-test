@@ -93,6 +93,35 @@ export const getTodayDDMMYYYY = (): string => {
   return formatDateDDMMYYYY(new Date());
 };
 
+/**
+ * Convert ISO date string (YYYY-MM-DD) directly to DD/MM/YYYY display format
+ * Pure string manipulation - no timezone issues
+ */
+export const isoToDisplayDate = (isoDate?: string | null): string => {
+  if (!isoDate || isoDate.length < 10) return isoDate || '';
+  const [year, month, day] = isoDate.substring(0, 10).split('-');
+  if (!year || !month || !day) return isoDate;
+  return `${day}/${month}/${year}`;
+};
+
+/**
+ * Format a date for display with day name: "Mon 13/04/2026"
+ */
+export const formatDateWithDay = (dateInput?: string | Date | null): string => {
+  if (!dateInput) return '';
+  try {
+    const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+    if (isNaN(date.getTime())) return '';
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const day = date.getDate().toString().padStart(2, '0');
+    const month = (date.getMonth() + 1).toString().padStart(2, '0');
+    const year = date.getFullYear();
+    return `${days[date.getDay()]} ${day}/${month}/${year}`;
+  } catch {
+    return '';
+  }
+};
+
 export default {
   formatDateDDMMYYYY,
   formatDateTimeDDMMYYYY,

@@ -56,7 +56,7 @@ export const WeeklyView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No data for this week</Text>;
   return (
     <View>
-      <Text style={styles.dateRange}>{data.week_start} to {data.week_end}</Text>
+      <Text style={styles.dateRange}>{(() => { const p1 = (data.week_start||'').split('-'); const p2 = (data.week_end||'').split('-'); return p1.length===3 && p2.length===3 ? `${p1[2]}/${p1[1]}/${p1[0]} to ${p2[2]}/${p2[1]}/${p2[0]}` : `${data.week_start} to ${data.week_end}`; })()}</Text>
       <View style={styles.kpiRow}>
         {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
         {renderKPI('Avg/Day', data.avg_daily, 'analytics-outline', WColors.accent)}

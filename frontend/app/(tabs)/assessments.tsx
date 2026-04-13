@@ -288,7 +288,7 @@ export default function Assessments() {
                   {form.due_date && (
                     <View style={styles.dueDate}>
                       <Text style={{ fontSize: 14, color: Colors.textSecondary }}>📅</Text>
-                      <Text style={styles.dueDateText}>Due: {new Date(form.due_date).toLocaleDateString()}</Text>
+                      <Text style={styles.dueDateText}>Due: {(() => { try { const d = new Date(form.due_date); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; } catch { return ''; } })()}</Text>
                     </View>
                   )}
 
@@ -392,7 +392,7 @@ export default function Assessments() {
                       <View style={styles.reviewDetailItem}>
                         <Text style={{ fontSize: 16, color: Colors.textSecondary }}>⏰</Text>
                         <Text style={styles.reviewDetailText}>
-                          Submitted: {new Date(review.submitted_at).toLocaleDateString()}
+                          Submitted: {(() => { try { const d = new Date(review.submitted_at); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; } catch { return ''; } })()}
                         </Text>
                       </View>
                     )}

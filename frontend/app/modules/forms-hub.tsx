@@ -201,7 +201,7 @@ const StatusContent: React.FC<{ forms: any[]; stats: any; router: any; user: any
               </View>
               <View style={styles.formInfo}>
                 <Text style={styles.formTitle}>{form.title}</Text>
-                <Text style={styles.formMeta}>Created: {new Date(form.created_at).toLocaleDateString()}</Text>
+                <Text style={styles.formMeta}>Created: {(() => { try { const d = new Date(form.created_at); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; } catch { return ''; } })()}</Text>
               </View>
             </View>
             <View style={styles.formFooter}>
