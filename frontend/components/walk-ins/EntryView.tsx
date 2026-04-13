@@ -40,8 +40,6 @@ export const EntryView: React.FC<EntryViewProps> = ({
 }) => {
   const s = shiftSummary;
   const numpadKeys = ['1','2','3','4','5','6','7','8','9','C','0','<'];
-  const isRush = rushStatus?.is_rush;
-  const staff = rushStatus?.staff;
   const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
 
   const canUndoTime = liveFeed.length > 0 && liveFeed[0].employee_id === user?.employee_id && !hasUndone && (() => {
@@ -61,16 +59,6 @@ export const EntryView: React.FC<EntryViewProps> = ({
       ) : null}
 
       <View style={liveStyles.summaryBanner} data-testid="shift-summary-banner">
-        {isRush && (
-          <View style={liveStyles.rushStrip} data-testid="rush-indicator">
-            <Ionicons name="warning" size={12} color="#EF4444" />
-            <Text style={liveStyles.rushStripText}>
-              {rushStatus.rush.label} — {rushStatus.rush.groups} groups in {rushStatus.rush.window} min
-              {!isBasicEmployee && staff ? ` | Staff: ${staff.checked_in}/${staff.total_assigned}` : ''}
-              {isRush && !isBasicEmployee && staff && staff.checked_in < 3 ? ' (Low!)' : ''}
-            </Text>
-          </View>
-        )}
         <View style={liveStyles.summaryRow}>
           <View style={liveStyles.summaryItem}>
             <Text style={liveStyles.summaryVal}>{s?.total_groups || 0}</Text>

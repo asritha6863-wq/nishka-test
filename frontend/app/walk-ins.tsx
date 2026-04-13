@@ -268,6 +268,17 @@ export default function WalkInsScreen() {
         </View>
       )}
 
+      {view === 'entry' && rushStatus?.is_rush && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF2F2', paddingVertical: 8, paddingHorizontal: 12, marginHorizontal: 16, marginBottom: 4, borderRadius: 8, borderWidth: 1.5, borderColor: '#FECACA' }} data-testid="rush-indicator-fixed">
+          <Ionicons name="warning" size={14} color="#EF4444" />
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#DC2626', marginLeft: 6 }}>
+            {rushStatus.rush?.label} — {rushStatus.rush?.groups} groups in {rushStatus.rush?.window} min
+            {(!isBasicEmployee && rushStatus.staff) ? ` | Staff: ${rushStatus.staff.checked_in}/${rushStatus.staff.total_assigned}` : ''}
+            {(!isBasicEmployee && rushStatus.staff && rushStatus.staff.checked_in < 3) ? ' (Low!)' : ''}
+          </Text>
+        </View>
+      )}
+
       <ScrollView style={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={doRefresh} />}>
         {loading && view !== 'entry' && view !== 'billlink' ? (
           <View style={styles.loader}><ActivityIndicator size="large" color={WColors.primary} /></View>

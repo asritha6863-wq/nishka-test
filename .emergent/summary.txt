@@ -6,27 +6,20 @@
 A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB). The app features Role-Based Access Control (RBAC), a Sales Dashboard, a comprehensive modular Walk-In Tracker, and a Unified Permission Center.
 
 **Last working item**: 
-    - Last item agent was working: Fixing Walk-Ins tab visibility for base employees, resolving bugs in the Unified Permission Center (auto-injecting view permissions, missing action columns), and correcting frontend routing/caching bugs that prevented the deployed app from communicating with the correct backend.
+    - Last item agent was working: Formatting all dates across the app globally to  format and clearing residual test RBAC overrides for employee 014 in the Emergent preview database to match production UI behavior.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? manual testing by curl / bash scripts
-    - User Testing Done: N (User is currently seeing a cached version of the frontend in their browser and needs to Hard Refresh).
+    - Which testing method agent to use? manual testing by screenshot and bash scripts / curl
+    - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  Issue 1: Production Deployment & Browser Caching Confusion (P0)
-     - Attempted fixes: Agent guided the user to fix their Render static site build settings and pushed code to dynamically resolve the backend URL based on the hostname. 
-     - Next debug checklist: Remind the user to press **Ctrl+Shift+R** (Hard Refresh) or use an Incognito window on their frontend site to bypass the aggressive browser cache.
-     - Why fix this issue and what will be achieved with the fix?: The user repeatedly thinks the agent's code is broken because they look at stale, cached production builds. Resolving this stops the doom loop of false bug reports.
-     - Status: USER VERIFICATION PENDING
-     - Is recurring issue? Y (Highly recurring)
-     - Should Test frontend/backend/both after fix?: NA
-     - Blocked on other issue: None
+None currently active.
 
 **In progress Task List**: 
 None currently active.
 
 **Upcoming and Future Tasks**
-  - 🔴 P1: WhatsApp / SMS Notifications (Real implementation using User's Meta Cloud API credentials or Simply Connect. Agent built the framework, waiting on user keys).
+  - 🔴 P1: WhatsApp / SMS Notifications (Real implementation using User's Meta Cloud API credentials or Simply Connect. Agent built the framework, waiting on user keys. **Note: User explicitly deferred this task for now**).
   - 🟡 P2: Scheme Management Module (Promotional schemes tracked against uploaded sales data).
   - 🟢 P3: Custom Workflow Builder.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
@@ -35,22 +28,20 @@ None currently active.
   - 🟢 P4: Walk-In Admin Portal page (Web analytics dashboard equivalent of the mobile walk-in view).
 
 **Completed work in this session**
-- Walk-Ins RBAC Default Fix: Changed  role default for  from  to  only so base employees don't see analytics tabs () (DONE).
-- Unified Permission Center UI Fixes: Synced the Role Permissions and Employee Overrides tabs to both show 21 modules with all 8 action columns. Fixed the  undefined error () (DONE).
-- Permission Loop Bug Fix: Removed reverse-sync logic in  that was auto-injecting view permissions whenever a module (like Walk-Ins) was enabled via Create () (DONE).
-- Walk-Ins Zustand Selector Fix: Changed  selector in  from a function reference (which prevented re-renders) to direct state subscription so the UI updates when permissions load () (DONE).
-- Home Screen Module Visibility: Updated Walk-Ins module config to  so the tile appears on the home screen for all users, relying on internal RBAC for tab gating () (DONE).
-- Dynamic Backend URL Resolution: Updated  to detect the Render frontend hostname at runtime and map it to the Render backend URL, preventing the production bundle from permanently pointing to the Emergent preview URL () (DONE).
-- Increased Rush Detected font size to 15 () (DONE).
+- Walk-In New Day Data Not Refreshing (DONE): Replaced  (UTC) with a dedicated UAE timezone utility () in the frontend, preventing date mismatches between 12 AM and 4 AM.
+- Added  and window visibility listeners to  and  to automatically refetch and roll over the date when the app/browser tab is reopened the next morning (DONE).
+- Fixed Zustand Infinite Re-render Loop: Implemented  comparison () for Zustand selectors in  to stop infinite  errors introduced by focus effect updates (DONE).
+- Global Date Format Change: Updated  and systematically replaced date renders across Walk-ins, Attendance, Leaves, Holidays, Tickets, and SOP Reports to enforce  format strictly (DONE).
+- Synced Emergent Preview Permissions for 014: Cleared test overrides in the database for user 014 (removed  and  access) so their preview dashboard solely shows the Walk-In Tracker, matching the actual RBAC policy (DONE).
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They have a two-service architecture (Frontend Static Site + Backend Web Service).
+  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They have a two-service architecture (Frontend Static Site + Backend Web Service). React Native Web bundles aggressively cache in the browser. 
   - Recurrence count: ~15 times
   - Status: IN PROGRESS (Requires continuous proactive communication).
-  - Note: You MUST proactively remind the user to Save to GitHub whenever they want to see changes. Furthermore, remind them to **Hard Refresh (Ctrl+Shift+R)** because the React Native Web bundle caches aggressively in the browser.
+  - Note: You MUST proactively remind the user to Save to GitHub whenever they want to see changes on their live link. Furthermore, remind them to **Hard Refresh (Ctrl+Shift+R)** because the React Native Web bundle caches aggressively.
 
 **Code Architecture**
 
@@ -69,40 +60,38 @@ None.
 - None
 
 **All files of reference** 
--  (Updated defaults).
--  (Fixed permission sync bug).
--  (Unified Admin UI modules and actions).
--  &  (Fixed Zustand re-rendering).
--  (Walk-ins tile visibility).
--  (Dynamic URL logic for Render).
+-  (Contains UAE timezone fixes, focus effects, and shallow Zustand hooks)
+-  (Contains  util)
+-  (Contains DD/MM/YYYY formatting logic)
+- Multiple view files updated for date formatting (, , )
 
 **Areas that need refactoring**: 
-- Zustand selectors returning function references (e.g., ) prevent React components from re-rendering when state changes. These should be refactored to direct state subscriptions () across the app if similar bugs appear.
+- Zustand selectors returning object/function references prevent React components from re-rendering cleanly or, conversely, cause infinite update loops when chained with . The standard fix applied here was using  as the equality function. Apply this pattern if similar loops arise elsewhere.
 
 **key api endpoints**
--  (Updates role permissions).
--  (Fetches effective RBAC permissions).
+- 
+- 
+-  (For setting/clearing user-level module overrides)
 
 **Critical Info for New Agent** 
-- **Deployment Architecture:** The user has two separate services on Render:  and  (Static Site). Code pushed via Save to GitHub builds the frontend static site. 
-- **Frontend Environment Variables:** Do NOT rely on  files for setting the production backend URL for the React Native Web build. Expo bakes the  values at build time (often grabbing the Emergent preview URL). Use the runtime hostname detection implemented in .
-- **Cache Busting:** The user will frequently complain that nothing works even after deploying. This is almost always because their browser is serving a cached  bundle. Always instruct them to **Hard Refresh** or use an **Incognito window**.
+- **Timezones:** The backend evaluates Today using UAE time (UTC+4). Make sure frontend date queries also pass the UAE date string, not a local client browser date or plain UTC date.
+- **Expo CI Mode / Cache:** The frontend dev server (Metro) is running in CI mode. If you make a syntax error, fixing the file may not automatically hot-reload the fix—you may need to restart the Expo supervisor process and clear the metro cache.
 
 **documents and test reports created in this job** 
-- None (Only memory/PRD.md was updated during finish).
+- 
+- 
+- 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Complained CUSTOM PERMS had empty permissions and Walk-Ins was totally missing from the UI for 014.
-2. **Agent**: Realized employee defaults were set to empty in the code, causing fallback UI logic to trigger.
-3. **User**: Confirmed they want defaults empty and RBAC to control everything.
-4. **Agent**: Emptied defaults, rebuilt preview. Noticed the frontend was calling the wrong API due to hardcoded preview URLs.
-5. **User**: Uploaded screenshot showing the app was still broken.
-6. **Agent**: Identified the issue was the Zustand selector returning a function, preventing re-renders when permissions load. Fixed .
-7. **User**: Uploaded screenshot showing Walk-ins tile missing on the home screen.
-8. **Agent**: Fixed  by setting  module roles to  so the tile renders, relying on RBAC for internal tab gating.
-9. **User**: Complained all ideas were fake and nothing is working.
-10. **Agent**: Checked the live Render bundle, confirmed the code IS deployed correctly, and informed the user they are experiencing a browser caching issue. Told user to Hard Refresh (Ctrl+Shift+R).
-- **Pending**: User needs to Hard Refresh their browser and verify the fixes.
+1. **User**: Confirmed previous Walk-Ins tab fix worked (yes). Requested priority: i feel the new day of walkins is not refreshed... live data is not showing for director. User explicitly skipped the WhatsApp/SMS credentials task.
+2. **Agent**: Investigated. Found frontend  was lacking screen focus refresh logic and was using UTC date instead of UAE time.
+3. **Agent**: Implemented , added  and visibility handlers. Tested via .
+4. **Agent**: Fixed a critical infinite loop bug surfaced by the test agent (caused by Zustand + ). Verified fixes.
+5. **User**: Provided two more requirements: 1) Make sure all dates in the app strictly use  format. 2) Noticed employee 014 had access to CRM and Attendance modules on the Emergent preview dashboard, which shouldn't happen.
+6. **Agent**: Discovered leftover test DB overrides for 014 granting CRM/Attendance. Removed them via bash script.
+7. **Agent**: Utilized  to implement  everywhere.
+8. **Agent**: Tested changes with screenshots, resolved a minor syntax error in  and rebuilt. Finished.
+- **Pending Human Message**: User needs to verify the DD/MM/YYYY formatting and 014's dashboard behavior.
 
 **Project Health Check:**
 - Broken: None.
@@ -116,7 +105,7 @@ None.
     • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Self-tested via bash scripts and bash/curl).
+  - Testing agent used after significant changes: YES
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -127,4 +116,4 @@ None.
 - Base Employee Logger:  / 
 
 **What agent forgot to execute**
-- Nothing. All reported bugs were traced to root causes (Zustand references, backend reverse-syncs, Expo env variable baking) and fully resolved. The remaining blocker is entirely user-side browser caching.</analysis>
+- Nothing. All user reported bugs and requests were completed successfully and tested.</analysis>
