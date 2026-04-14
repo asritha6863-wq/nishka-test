@@ -455,11 +455,29 @@ function getBreakdownConfig(type: string, kpi: any) {
       };
     }
     case 'profit': {
+      // Build gold purity (karat) profit sub-items
+      const goldPurityProfitItems = kpi.gold_purity_breakdown
+        ? Object.entries(kpi.gold_purity_breakdown)
+            .filter(([_, v]: [string, any]) => v.making_profit || v.stone_profit || v.total_profit)
+            .sort((a: any, b: any) => (b[1].total_profit || 0) - (a[1].total_profit || 0))
+            .map(([purity, v]: [string, any]) => ({
+              name: `    ${purity}`, display: `AED ${formatNum(v.total_profit || 0)}`, pct: pct(v.total_profit || 0, kpi.gold_making_profit || 0), indent: true
+            }))
+        : [];
       // Build studded profit sub-items from breakdown
       const studdedItems = kpi.studded_profit_breakdown
         ? Object.entries(kpi.studded_profit_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
             name: `  ${name}`, display: `AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_profit||0), indent: true
           }))
+        : [];
+      // Build studded purity (karat) profit sub-items
+      const studdedPurityItems = kpi.studded_purity_breakdown
+        ? Object.entries(kpi.studded_purity_breakdown)
+            .filter(([_, v]: [string, any]) => v.profit)
+            .sort((a: any, b: any) => (b[1].profit || 0) - (a[1].profit || 0))
+            .map(([purity, v]: [string, any]) => ({
+              name: `    ${purity}`, display: `AED ${formatNum(v.profit || 0)}`, pct: pct(v.profit || 0, kpi.diamond_profit || 0), indent: true
+            }))
         : [];
       return {
         title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',
@@ -467,9 +485,12 @@ function getBreakdownConfig(type: string, kpi: any) {
         items: [
           {name:'Gold Gross Profit', display:`AED ${formatNum(kpi.gold_gross_profit||kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_gross_profit||kpi.gold_making_profit||0, kpi.gross_profit||0)},
           {name:'  Making Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true},
+          ...goldPurityProfitItems,
           ...(kpi.gold_stone_profit ? [{name:'  Stone Profit', display:`AED ${formatNum(kpi.gold_stone_profit||0)}`, pct: pct(kpi.gold_stone_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true}] : []),
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
           ...studdedItems,
+          ...(studdedPurityItems.length > 0 ? [{name:'  By Karat', display:'', pct: '', indent: true}] : []),
+          ...studdedPurityItems,
         ]
       };
     }

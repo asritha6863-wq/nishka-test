@@ -956,9 +956,25 @@ async def get_dashboard_v2(
                     "_id": "$purity",
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                    "profit": {"$sum": "$profit"},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
                 {"$sort": {"net_amount": -1}}
+            ],
+            "studded_by_purity": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {
+                    "_id": "$purity",
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "profit": {"$sum": "$profit"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"profit": -1}}
             ]
         }}
     ]
@@ -1035,15 +1051,32 @@ async def get_dashboard_v2(
         label = ARTICLE_LABELS.get(sb["_id"], sb["_id"])
         studded_profit_breakdown[label] = round(sb.get("profit", 0), 2)
 
-    # Gold purity breakdown (22K, 18K, 24K, etc.)
+    # Gold purity breakdown (22K, 18K, 24K, etc.) — with profit data
     gold_purity_data = facets.get("gold_by_purity", [])
     gold_purity_breakdown = {}
     for gp in gold_purity_data:
         purity_label = gp["_id"] or "OTHER"
+        gp_making = round(gp.get("collected_making", 0) - gp.get("making_cost", 0), 2)
+        gp_stone = round(gp.get("stone_collected", 0) - gp.get("stone_cost", 0), 2)
         gold_purity_breakdown[purity_label] = {
             "net_amount": round(gp.get("net_amount", 0), 2),
             "gross_wt": round(gp.get("gross_wt", 0), 3),
             "bills": len(gp.get("invoices", [])),
+            "making_profit": gp_making,
+            "stone_profit": gp_stone,
+            "total_profit": round(gp_making + gp_stone, 2),
+        }
+
+    # Studded purity breakdown (18K, 14K, etc.) — profit by karat
+    studded_purity_data = facets.get("studded_by_purity", [])
+    studded_purity_breakdown = {}
+    for sp in studded_purity_data:
+        purity_label = sp["_id"] or "OTHER"
+        studded_purity_breakdown[purity_label] = {
+            "net_amount": round(sp.get("net_amount", 0), 2),
+            "gross_wt": round(sp.get("gross_wt", 0), 3),
+            "bills": len(sp.get("invoices", [])),
+            "profit": round(sp.get("profit", 0), 2),
         }
 
     # Averages per data day
@@ -1084,6 +1117,7 @@ async def get_dashboard_v2(
         "studded_breakdown": studded_breakdown,
         "gold_turnover": gold_turnover,
         "gold_purity_breakdown": gold_purity_breakdown,
+        "studded_purity_breakdown": studded_purity_breakdown,
         "studded_turnover": studded_turnover,
         "gjw_weight": gjw_weight,
         "gcgb_weight": gcgb_weight,
