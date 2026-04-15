@@ -1745,11 +1745,13 @@ async def export_sales_report(
 
     kpi = body.get("kpi", {})
     period_info = body.get("period_info", {})
+    branches = body.get("branch_breakdown", [])
+    salespeople = body.get("salespeople", [])
 
     if format == "excel":
-        return _generate_excel(kpi, period_info)
+        return _generate_excel(kpi, period_info, branches, salespeople)
     else:
-        return _generate_pdf(kpi, period_info)
+        return _generate_pdf(kpi, period_info, branches, salespeople)
 
 
 def _fmt(n):
@@ -1763,7 +1765,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -1905,7 +1907,75 @@ def _generate_pdf(kpi: dict, period_info: dict):
         ]))
         elements.append(t4)
 
-    # Footer
+    # Branch Breakdown with Top 3 Performers
+    if branches:
+        elements.append(Spacer(1, 10))
+        elements.append(Paragraph("Branch-wise Performance", section_style))
+        total_sales = sum(b.get("sales_amount", 0) for b in branches)
+        num_days = kpi.get("num_data_days", 1) or 1
+        branch_data = [["Branch", "Sales", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
+        for b in branches:
+            b_sales = b.get("sales_amount", 0)
+            b_profit = b.get("profit", 0)
+            margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
+            avg_day = f"AED {_fmt(b_sales / num_days)}"
+            branch_data.append([
+                b.get("branch", ""),
+                f"AED {_fmt(b_sales)}",
+                f"AED {_fmt(b_profit)}",
+                margin,
+                f"{b.get('gross_wt', 0):,.1f} gm",
+                str(b.get("bills", 0)),
+                str(b.get("salespeople_count", 0)),
+                avg_day,
+            ])
+        t5 = Table(branch_data, colWidths=[65, 70, 65, 45, 60, 35, 30, 60])
+        t5.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        elements.append(t5)
+
+        # Top 3 per branch
+        if salespeople:
+            elements.append(Spacer(1, 8))
+            elements.append(Paragraph("Top 3 Performers per Branch", section_style))
+            for b in branches:
+                branch_name = b.get("branch", "")
+                top3 = [sp for sp in salespeople if sp.get("branch") == branch_name][:3]
+                if not top3:
+                    continue
+                top3_data = [[f"{branch_name}", "Sales", "Profit", "Bills"]]
+                for sp in top3:
+                    top3_data.append([
+                        f"#{sp.get('rank', '')} {sp.get('sales_person', '')}",
+                        f"AED {_fmt(sp.get('total_sales', 0))}",
+                        f"AED {_fmt(sp.get('total_profit', 0))}",
+                        str(sp.get("total_bills", 0)),
+                    ])
+                t6 = Table(top3_data, colWidths=[180, 80, 80, 40])
+                t6.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B7280")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF9F0")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]))
+                elements.append(t6)
+                elements.append(Spacer(1, 4))
     elements.append(Spacer(1, 16))
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
     elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
@@ -1921,7 +1991,7 @@ def _generate_pdf(kpi: dict, period_info: dict):
     )
 
 
-def _generate_excel(kpi: dict, period_info: dict):
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -2086,6 +2156,77 @@ def _generate_excel(kpi: dict, period_info: dict):
                     ws.cell(row=row, column=col).fill = alt_fill
             row += 1
         row += 1
+
+    # Branch Breakdown
+    if branches:
+        ws.cell(row=row, column=1, value="Branch-wise Performance").font = Font(bold=True, size=12)
+        row += 1
+        branch_headers = ["Branch", "Sales", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]
+        branch_fill = PatternFill(start_color="374151", end_color="374151", fill_type="solid")
+        num_days = kpi.get("num_data_days", 1) or 1
+        for c, h in enumerate(branch_headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="FFFFFF", size=9)
+            cell.fill = branch_fill
+            cell.border = thin_border
+        row += 1
+        for i, b in enumerate(branches):
+            b_sales = b.get("sales_amount", 0)
+            b_profit = b.get("profit", 0)
+            margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
+            vals = [
+                b.get("branch", ""),
+                f"AED {_fmt(b_sales)}",
+                f"AED {_fmt(b_profit)}",
+                margin,
+                f"{b.get('gross_wt', 0):,.1f} gm",
+                str(b.get("bills", 0)),
+                str(b.get("salespeople_count", 0)),
+                f"AED {_fmt(b_sales / num_days)}",
+            ]
+            for c, v in enumerate(vals, 1):
+                cell = ws.cell(row=row, column=c, value=v)
+                cell.border = thin_border
+                if c > 1:
+                    cell.alignment = right_align
+                if i % 2 == 1:
+                    cell.fill = alt_fill
+            row += 1
+        row += 1
+
+        # Top 3 per branch
+        if salespeople:
+            ws.cell(row=row, column=1, value="Top 3 Performers per Branch").font = Font(bold=True, size=12)
+            row += 1
+            perf_fill = PatternFill(start_color="6B7280", end_color="6B7280", fill_type="solid")
+            perf_alt = PatternFill(start_color="FFF9F0", end_color="FFF9F0", fill_type="solid")
+            for b in branches:
+                branch_name = b.get("branch", "")
+                top3 = [sp for sp in salespeople if sp.get("branch") == branch_name][:3]
+                if not top3:
+                    continue
+                for c, h in enumerate([branch_name, "Sales", "Profit", "Bills"], 1):
+                    cell = ws.cell(row=row, column=c, value=h)
+                    cell.font = Font(bold=True, color="FFFFFF", size=9)
+                    cell.fill = perf_fill
+                    cell.border = thin_border
+                row += 1
+                for j, sp in enumerate(top3):
+                    ws.cell(row=row, column=1, value=f"#{sp.get('rank','')} {sp.get('sales_person','')}").border = thin_border
+                    c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(sp.get('total_sales', 0))}")
+                    c2.border = thin_border
+                    c2.alignment = right_align
+                    c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(sp.get('total_profit', 0))}")
+                    c3.border = thin_border
+                    c3.alignment = right_align
+                    c4 = ws.cell(row=row, column=4, value=str(sp.get("total_bills", 0)))
+                    c4.border = thin_border
+                    c4.alignment = right_align
+                    if j % 2 == 1:
+                        for col in range(1, 5):
+                            ws.cell(row=row, column=col).fill = perf_alt
+                    row += 1
+                row += 1
 
     # Footer
     ws.cell(row=row + 1, column=1, value=f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One").font = Font(size=8, color="94A3B8")

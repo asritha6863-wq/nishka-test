@@ -328,7 +328,7 @@ export default function SalesTab() {
       </ScrollView>
 
       {/* Generic Breakdown Modal */}
-      <BreakdownModal activeType={activeBreakdown} kpi={kpi} onClose={() => setActiveBreakdown(null)} filterParams={{employee_id: user?.employee_id, period, year, month: period==='month'?month:undefined, from_date: period==='custom'?fromDate:undefined, to_date: period==='custom'?toDate:undefined, branch: selectedBranches.length?selectedBranches.join(','):undefined}} periodInfo={{label: period==='month'?`${MONTH_NAMES[month]} ${year}`:period==='year'?`${year}`:'Custom', date_from: period==='custom'?fromDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-01`:period==='year'?`${year}-01-01`:undefined, date_to: period==='custom'?toDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-28`:period==='year'?`${year}-12-31`:undefined}} />
+      <BreakdownModal activeType={activeBreakdown} kpi={kpi} onClose={() => setActiveBreakdown(null)} filterParams={{employee_id: user?.employee_id, period, year, month: period==='month'?month:undefined, from_date: period==='custom'?fromDate:undefined, to_date: period==='custom'?toDate:undefined, branch: selectedBranches.length?selectedBranches.join(','):undefined}} periodInfo={{label: period==='month'?`${MONTH_NAMES[month]} ${year}`:period==='year'?`${year}`:'Custom', date_from: period==='custom'?fromDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-01`:period==='year'?`${year}-01-01`:undefined, date_to: period==='custom'?toDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-28`:period==='year'?`${year}-12-31`:undefined}} dashboardData={data} />
 
       {/* Multi-Select Branch Picker */}
       <MultiPicker
@@ -535,7 +535,7 @@ function getBreakdownConfig(type: string, kpi: any) {
   }
 }
 
-function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any}) {
+function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, dashboardData}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any, dashboardData?: any}) {
   const config = getBreakdownConfig(activeType||'', kpi);
   const hasExport = useAuthStore((s) => {
     if (!s.user) return false;
@@ -606,7 +606,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo}: {a
     try {
       const res = await api.post(
         `/sales-dashboard/v2/export-report?employee_id=${filterParams.employee_id}&format=${format}`,
-        { kpi, period_info: periodInfo || {} },
+        { kpi, period_info: periodInfo || {}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [] },
         { responseType: 'blob' }
       );
       const blob = new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
