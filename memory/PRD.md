@@ -52,7 +52,7 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Refactor: Break walk-ins.tsx into smaller components
 
 ## Recent Changes (April 15, 2026)
-- **UI IMPROVEMENT**: Gross Profit Breakdown modal — karat-level data now displays in a clean **table format** with proper columns (Purity | Making Profit | Making % | Discount | Disc. %) instead of confusing flat list rows with separate "Discount" entries. Both Gold and Studded sections have their own purity tables.
+- **UI IMPROVEMENT**: Gross Profit Breakdown modal — karat-level data now displays in a clean **table format** with proper columns (Purity | Making Profit | Making % | Discount | Disc. %) instead of confusing flat list rows with separate "Discount" entries. Both Gold and Studded sections have their own purity tables. **Studded section** now also shows an **Article-level table** (Diamond Jewellery, Precious Stone, Uncut Diamond, Platinum Jewellery) with Profit, Making %, Discount, Disc. % per article type.
 - **FEATURE**: Sales Report Export (PDF & Excel) — RBAC-gated download buttons in ALL breakdown modals. Controlled by `sales_reports: ["export"]` permission. Full KPI summary + purity breakdown tables + **Branch-wise Performance** (Sales, Profit, Margin%, Gold Wt, Bills, Staff, Avg/Day) + **Top 3 Performers per Branch**. Backend: `POST /api/sales-dashboard/v2/export-report`. Uses reportlab (PDF) and openpyxl (Excel).
 
 ## Recent Changes (April 13, 2026)

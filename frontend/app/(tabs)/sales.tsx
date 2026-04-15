@@ -468,11 +468,21 @@ function getBreakdownConfig(type: string, kpi: any) {
               discount_pct: v.discount_pct || 0,
             }))
         : [];
-      // Build studded profit sub-items from breakdown
-      const studdedItems = kpi.studded_profit_breakdown
-        ? Object.entries(kpi.studded_profit_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
-            name: `  ${name}`, display: `AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_profit||0), indent: true
-          }))
+      // Build studded profit sub-items from breakdown (now objects with making/discount)
+      const studdedArticleTable = kpi.studded_profit_breakdown
+        ? Object.entries(kpi.studded_profit_breakdown)
+            .filter(([_, v]: [string, any]) => (typeof v === 'object' ? v.net_amount > 0 : v > 0))
+            .sort((a: any, b: any) => {
+              const aProfit = typeof a[1] === 'object' ? (a[1].profit || 0) : a[1];
+              const bProfit = typeof b[1] === 'object' ? (b[1].profit || 0) : b[1];
+              return bProfit - aProfit;
+            })
+            .map(([name, val]: [string, any]) => {
+              if (typeof val === 'object') {
+                return { purity: name, profit: val.profit || 0, making_profit: val.making_profit || 0, making_pct: val.making_profit_pct || 0, discount: val.discount || 0, discount_pct: val.discount_pct || 0 };
+              }
+              return { purity: name, profit: val, making_profit: 0, making_pct: 0, discount: 0, discount_pct: 0 };
+            })
         : [];
       // Build studded purity table data
       const studdedPurityTable = kpi.studded_purity_breakdown
@@ -495,7 +505,7 @@ function getBreakdownConfig(type: string, kpi: any) {
           ...(goldPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'gold', data: goldPurityTable, name: '_gold_table_'}] : []),
           ...(kpi.gold_stone_profit ? [{name:'  Stone Profit', display:`AED ${formatNum(kpi.gold_stone_profit||0)}`, pct: pct(kpi.gold_stone_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true}] : []),
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
-          ...studdedItems,
+          ...(studdedArticleTable.length > 0 ? [{type: 'purity_table', tableType: 'studded_article', data: studdedArticleTable, name: '_studded_article_table_'}] : []),
           ...(studdedPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'studded', data: studdedPurityTable, name: '_studded_table_'}] : []),
         ]
       };
@@ -974,30 +984,34 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   );
 }
 
-// Purity Table Component — renders a clean table for karat-level profit/discount data
+// Purity Table Component — renders a clean table for karat-level or article-level profit/discount data
 function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   if (!data || data.length === 0) return null;
   const isGold = tableType === 'gold';
+  const isStuddedArticle = tableType === 'studded_article';
   const headerBg = '#F8F9FB';
   const headerColor = '#64748B';
+  const labelHeader = isStuddedArticle ? 'Article' : 'Purity';
+  const profitHeader = isGold ? 'Making Profit' : 'Profit';
+  const pctHeader = (isGold || isStuddedArticle) ? 'Making %' : '';
   return (
-    <View style={{marginVertical:6, marginLeft:16, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid={`purity-table-${tableType}`}>
+    <View style={{marginVertical:6, marginLeft: isStuddedArticle ? 8 : 16, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid={`purity-table-${tableType}`}>
       {/* Header row */}
       <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:8}}>
-        <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor}}>Purity</Text>
-        <Text style={{flex:1.8, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{isGold ? 'Making Profit' : 'Profit'}</Text>
-        <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{isGold ? 'Making %' : ''}</Text>
+        <Text style={{flex: isStuddedArticle ? 2 : 1.2, fontSize:10, fontWeight:'700', color:headerColor}}>{labelHeader}</Text>
+        <Text style={{flex:1.8, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{profitHeader}</Text>
+        <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{pctHeader}</Text>
         <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Discount</Text>
         <Text style={{flex:1, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Disc. %</Text>
       </View>
       {/* Data rows */}
       {data.map((row: any, i: number) => (
         <View key={row.purity} style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:8, borderTopWidth:1, borderTopColor:'#F3F4F6', backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#FAFBFC'}} data-testid={`purity-row-${row.purity}`}>
-          <Text style={{flex:1.2, fontSize:11, fontWeight:'700', color:'#1A1A2E'}}>{row.purity}</Text>
+          <Text style={{flex: isStuddedArticle ? 2 : 1.2, fontSize: isStuddedArticle ? 10 : 11, fontWeight:'700', color:'#1A1A2E'}} numberOfLines={1}>{row.purity}</Text>
           <Text style={{flex:1.8, fontSize:11, fontWeight:'600', color:'#1565C0', textAlign:'right'}}>AED {formatNum(isGold ? row.making_profit : row.profit)}</Text>
-          <Text style={{flex:1.2, fontSize:10, fontWeight:'500', color:'#6B7280', textAlign:'right'}}>{isGold ? `${row.making_pct.toFixed(1)}%` : ''}</Text>
+          <Text style={{flex:1.2, fontSize:10, fontWeight:'500', color:'#6B7280', textAlign:'right'}}>{(isGold || isStuddedArticle) ? `${(row.making_pct || 0).toFixed(1)}%` : ''}</Text>
           <Text style={{flex:1.5, fontSize:11, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>AED {formatNum(row.discount)}</Text>
-          <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{row.discount_pct.toFixed(1)}%</Text>
+          <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{(row.discount_pct || 0).toFixed(1)}%</Text>
         </View>
       ))}
     </View>

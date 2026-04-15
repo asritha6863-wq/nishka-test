@@ -923,6 +923,9 @@ async def get_dashboard_v2(
                     "_id": "$article_type",
                     "profit": {"$sum": "$profit"},
                     "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
+                    "net_amount": {"$sum": "$net_amount"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "invoices": {"$addToSet": "$invoice_no"},
@@ -1046,12 +1049,22 @@ async def get_dashboard_v2(
         for a in by_article_data if a["_id"] in STUDDED_TYPES
     }
 
-    # Studded profit breakdown by article type (DJW, PRJW, UDJW, PTJW)
+    # Studded profit breakdown by article type (DJW, PRJW, UDJW, PTJW) — with making/discount data
     studded_profit_data = facets.get("studded_breakdown", [])
     studded_profit_breakdown = {}
     for sb in studded_profit_data:
         label = ARTICLE_LABELS.get(sb["_id"], sb["_id"])
-        studded_profit_breakdown[label] = round(sb.get("profit", 0), 2)
+        sb_net = sb.get("net_amount", 0)
+        sb_making = round(sb.get("collected_making", 0) - sb.get("making_cost", 0), 2)
+        sb_discount = round(sb.get("discount", 0), 2)
+        studded_profit_breakdown[label] = {
+            "profit": round(sb.get("profit", 0), 2),
+            "making_profit": sb_making,
+            "discount": sb_discount,
+            "net_amount": round(sb_net, 2),
+            "making_profit_pct": round(sb_making / sb_net * 100, 2) if sb_net > 0 else 0,
+            "discount_pct": round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0,
+        }
 
     # Gold purity breakdown (22K, 18K, 24K, etc.) — with profit data
     gold_purity_data = facets.get("gold_by_purity", [])
