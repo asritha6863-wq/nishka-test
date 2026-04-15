@@ -1,5 +1,14 @@
 # Nishka One - Changelog
 
+## April 15, 2026
+
+### UI Improvement — Gross Profit Breakdown Purity Table
+- **Changed**: Karat-level profit/discount data in the Gross Profit Breakdown modal now displays as a **clean table** with columns (Purity | Making Profit | Making % | Discount | Disc. %) instead of confusing flat rows with separate "Discount" entries
+- **Gold table**: Shows Making Profit amount, Making %, Discount amount, Discount % per karat (22K, 24K, 18K)
+- **Studded table**: Shows Profit, Discount, Discount % per karat (18K, 22K, 14K, OTHER)
+- New `PurityTable` component in `sales.tsx` renders both table types
+- File changed: `/app/frontend/app/(tabs)/sales.tsx`
+
 ## April 13, 2026
 
 ### CRITICAL Bug Fix - RBAC ↔ Module Visibility Desync

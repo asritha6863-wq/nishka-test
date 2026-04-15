@@ -455,19 +455,18 @@ function getBreakdownConfig(type: string, kpi: any) {
       };
     }
     case 'profit': {
-      // Build gold purity (karat) profit sub-items with making% and discount%
-      const goldPurityProfitItems = kpi.gold_purity_breakdown
+      // Build gold purity table data (22K, 18K, 24K rows with columns)
+      const goldPurityTable = kpi.gold_purity_breakdown
         ? Object.entries(kpi.gold_purity_breakdown)
             .filter(([_, v]: [string, any]) => v.net_amount > 0)
             .sort((a: any, b: any) => (b[1].net_amount || 0) - (a[1].net_amount || 0))
-            .flatMap(([purity, v]: [string, any]) => {
-              const items: any[] = [];
-              items.push({name: `    ${purity}`, display: `AED ${formatNum(v.making_profit || 0)}`, pct: `${(v.making_profit_pct || 0).toFixed(1)}%`, indent: true});
-              if (v.discount > 0) {
-                items.push({name: `      Discount`, display: `AED ${formatNum(v.discount || 0)}`, pct: `${(v.discount_pct || 0).toFixed(1)}%`, indent: true});
-              }
-              return items;
-            })
+            .map(([purity, v]: [string, any]) => ({
+              purity,
+              making_profit: v.making_profit || 0,
+              making_pct: v.making_profit_pct || 0,
+              discount: v.discount || 0,
+              discount_pct: v.discount_pct || 0,
+            }))
         : [];
       // Build studded profit sub-items from breakdown
       const studdedItems = kpi.studded_profit_breakdown
@@ -475,19 +474,17 @@ function getBreakdownConfig(type: string, kpi: any) {
             name: `  ${name}`, display: `AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_profit||0), indent: true
           }))
         : [];
-      // Build studded purity (karat) profit sub-items with discount%
-      const studdedPurityItems = kpi.studded_purity_breakdown
+      // Build studded purity table data
+      const studdedPurityTable = kpi.studded_purity_breakdown
         ? Object.entries(kpi.studded_purity_breakdown)
             .filter(([_, v]: [string, any]) => v.net_amount > 0)
             .sort((a: any, b: any) => (b[1].profit || 0) - (a[1].profit || 0))
-            .flatMap(([purity, v]: [string, any]) => {
-              const items: any[] = [];
-              items.push({name: `    ${purity}`, display: `AED ${formatNum(v.profit || 0)}`, pct: pct(v.profit || 0, kpi.diamond_profit || 0), indent: true});
-              if (v.discount > 0) {
-                items.push({name: `      Discount`, display: `AED ${formatNum(v.discount || 0)}`, pct: `${(v.discount_pct || 0).toFixed(1)}%`, indent: true});
-              }
-              return items;
-            })
+            .map(([purity, v]: [string, any]) => ({
+              purity,
+              profit: v.profit || 0,
+              discount: v.discount || 0,
+              discount_pct: v.discount_pct || 0,
+            }))
         : [];
       return {
         title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',
@@ -495,12 +492,11 @@ function getBreakdownConfig(type: string, kpi: any) {
         items: [
           {name:'Gold Gross Profit', display:`AED ${formatNum(kpi.gold_gross_profit||kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_gross_profit||kpi.gold_making_profit||0, kpi.gross_profit||0)},
           {name:'  Making Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true},
-          ...goldPurityProfitItems,
+          ...(goldPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'gold', data: goldPurityTable, name: '_gold_table_'}] : []),
           ...(kpi.gold_stone_profit ? [{name:'  Stone Profit', display:`AED ${formatNum(kpi.gold_stone_profit||0)}`, pct: pct(kpi.gold_stone_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true}] : []),
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
           ...studdedItems,
-          ...(studdedPurityItems.length > 0 ? [{name:'  By Karat', display:'', pct: '', indent: true}] : []),
-          ...studdedPurityItems,
+          ...(studdedPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'studded', data: studdedPurityTable, name: '_studded_table_'}] : []),
         ]
       };
     }
@@ -885,27 +881,34 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
           </View>
           {loadingPurity && <ActivityIndicator size="small" color={Colors.primary} style={{marginVertical:10}}/>}
           <ScrollView style={{maxHeight:400}}>
-            {config.items.map((item: any) => (
-              <TouchableOpacity
-                key={item.name}
-                activeOpacity={item.drillPurity || item.drillStuddedArticle ? 0.6 : 1}
-                onPress={() => {
-                  if (item.drillPurity) handlePurityTap(item.drillPurity);
-                  else if (item.drillStuddedArticle) handleStuddedArticleTap(item.drillStuddedArticle);
-                }}
-                style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6', paddingLeft: item.indent ? 16 : 0, backgroundColor: item.indent ? '#FAFBFC' : 'transparent'}}
-                data-testid={`drill-item-${item.name}`}
-              >
-                <View style={{flexDirection:'row',alignItems:'center'}}>
-                  <Text style={{fontSize: item.indent ? 12 : 13, fontWeight: item.indent ? '500' : '600', color: item.indent ? '#6B7280' : '#374151'}}>{item.name}</Text>
-                  {(item.drillPurity || item.drillStuddedArticle) && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
-                </View>
-                <View style={{alignItems:'flex-end'}}>
-                  <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>
-                  <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+            {config.items.map((item: any, idx: number) => {
+              // Render purity table for gold or studded
+              if (item.type === 'purity_table') {
+                return <PurityTable key={item.name} tableType={item.tableType} data={item.data} />;
+              }
+              // Regular row
+              return (
+                <TouchableOpacity
+                  key={item.name + idx}
+                  activeOpacity={item.drillPurity || item.drillStuddedArticle ? 0.6 : 1}
+                  onPress={() => {
+                    if (item.drillPurity) handlePurityTap(item.drillPurity);
+                    else if (item.drillStuddedArticle) handleStuddedArticleTap(item.drillStuddedArticle);
+                  }}
+                  style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#F3F4F6', paddingLeft: item.indent ? 16 : 0, backgroundColor: item.indent ? '#FAFBFC' : 'transparent'}}
+                  data-testid={`drill-item-${item.name}`}
+                >
+                  <View style={{flexDirection:'row',alignItems:'center'}}>
+                    <Text style={{fontSize: item.indent ? 12 : 13, fontWeight: item.indent ? '500' : '600', color: item.indent ? '#6B7280' : '#374151'}}>{item.name}</Text>
+                    {(item.drillPurity || item.drillStuddedArticle) && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
+                  </View>
+                  <View style={{alignItems:'flex-end'}}>
+                    <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>
+                    <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
             {config.items.length === 0 && <Text style={s.tapHint}>No data available</Text>}
           </ScrollView>
         </View>
@@ -913,6 +916,37 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
     </Modal>
   );
 }
+
+// Purity Table Component — renders a clean table for karat-level profit/discount data
+function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
+  if (!data || data.length === 0) return null;
+  const isGold = tableType === 'gold';
+  const headerBg = '#F8F9FB';
+  const headerColor = '#64748B';
+  return (
+    <View style={{marginVertical:6, marginLeft:16, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid={`purity-table-${tableType}`}>
+      {/* Header row */}
+      <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:8}}>
+        <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor}}>Purity</Text>
+        <Text style={{flex:1.8, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{isGold ? 'Making Profit' : 'Profit'}</Text>
+        <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{isGold ? 'Making %' : ''}</Text>
+        <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Discount</Text>
+        <Text style={{flex:1, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Disc. %</Text>
+      </View>
+      {/* Data rows */}
+      {data.map((row: any, i: number) => (
+        <View key={row.purity} style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:8, borderTopWidth:1, borderTopColor:'#F3F4F6', backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#FAFBFC'}} data-testid={`purity-row-${row.purity}`}>
+          <Text style={{flex:1.2, fontSize:11, fontWeight:'700', color:'#1A1A2E'}}>{row.purity}</Text>
+          <Text style={{flex:1.8, fontSize:11, fontWeight:'600', color:'#1565C0', textAlign:'right'}}>AED {formatNum(isGold ? row.making_profit : row.profit)}</Text>
+          <Text style={{flex:1.2, fontSize:10, fontWeight:'500', color:'#6B7280', textAlign:'right'}}>{isGold ? `${row.making_pct.toFixed(1)}%` : ''}</Text>
+          <Text style={{flex:1.5, fontSize:11, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>AED {formatNum(row.discount)}</Text>
+          <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{row.discount_pct.toFixed(1)}%</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 
 // ===== SUB COMPONENTS =====
 function KpiCard({label,value,color,sub,fullWidth}:{label:string;value:string;color:string;sub?:string;fullWidth?:boolean}) {

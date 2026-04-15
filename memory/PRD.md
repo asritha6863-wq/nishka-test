@@ -51,6 +51,9 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - P4: Walk-In Admin Portal (web analytics dashboard)
 - Refactor: Break walk-ins.tsx into smaller components
 
+## Recent Changes (April 15, 2026)
+- **UI IMPROVEMENT**: Gross Profit Breakdown modal — karat-level data now displays in a clean **table format** with proper columns (Purity | Making Profit | Making % | Discount | Disc. %) instead of confusing flat list rows with separate "Discount" entries. Both Gold and Studded sections have their own purity tables.
+
 ## Recent Changes (April 13, 2026)
 - **BUG FIX**: Walk-In "new day" data not refreshing — All date initialization changed from UTC (`new Date().toISOString()`) to UAE timezone (UTC+4) via new `getUAEDate()`, `getUAEYear()`, `getUAEMonth()` utility functions in `constants.ts`
 - **BUG FIX**: Added web visibility change listener to `walk-ins.tsx` — When browser tab regains focus (e.g., opening app next morning), dates auto-update and live/shift data re-fetches
