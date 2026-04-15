@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-5.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://employee-hub-329.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }
