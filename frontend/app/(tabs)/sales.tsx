@@ -455,14 +455,19 @@ function getBreakdownConfig(type: string, kpi: any) {
       };
     }
     case 'profit': {
-      // Build gold purity (karat) profit sub-items
+      // Build gold purity (karat) profit sub-items with making% and discount%
       const goldPurityProfitItems = kpi.gold_purity_breakdown
         ? Object.entries(kpi.gold_purity_breakdown)
-            .filter(([_, v]: [string, any]) => v.making_profit || v.stone_profit || v.total_profit)
-            .sort((a: any, b: any) => (b[1].total_profit || 0) - (a[1].total_profit || 0))
-            .map(([purity, v]: [string, any]) => ({
-              name: `    ${purity}`, display: `AED ${formatNum(v.total_profit || 0)}`, pct: pct(v.total_profit || 0, kpi.gold_making_profit || 0), indent: true
-            }))
+            .filter(([_, v]: [string, any]) => v.net_amount > 0)
+            .sort((a: any, b: any) => (b[1].net_amount || 0) - (a[1].net_amount || 0))
+            .flatMap(([purity, v]: [string, any]) => {
+              const items: any[] = [];
+              items.push({name: `    ${purity}`, display: `AED ${formatNum(v.making_profit || 0)}`, pct: `${(v.making_profit_pct || 0).toFixed(1)}%`, indent: true});
+              if (v.discount > 0) {
+                items.push({name: `      Discount`, display: `AED ${formatNum(v.discount || 0)}`, pct: `${(v.discount_pct || 0).toFixed(1)}%`, indent: true});
+              }
+              return items;
+            })
         : [];
       // Build studded profit sub-items from breakdown
       const studdedItems = kpi.studded_profit_breakdown
@@ -470,14 +475,19 @@ function getBreakdownConfig(type: string, kpi: any) {
             name: `  ${name}`, display: `AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_profit||0), indent: true
           }))
         : [];
-      // Build studded purity (karat) profit sub-items
+      // Build studded purity (karat) profit sub-items with discount%
       const studdedPurityItems = kpi.studded_purity_breakdown
         ? Object.entries(kpi.studded_purity_breakdown)
-            .filter(([_, v]: [string, any]) => v.profit)
+            .filter(([_, v]: [string, any]) => v.net_amount > 0)
             .sort((a: any, b: any) => (b[1].profit || 0) - (a[1].profit || 0))
-            .map(([purity, v]: [string, any]) => ({
-              name: `    ${purity}`, display: `AED ${formatNum(v.profit || 0)}`, pct: pct(v.profit || 0, kpi.diamond_profit || 0), indent: true
-            }))
+            .flatMap(([purity, v]: [string, any]) => {
+              const items: any[] = [];
+              items.push({name: `    ${purity}`, display: `AED ${formatNum(v.profit || 0)}`, pct: pct(v.profit || 0, kpi.diamond_profit || 0), indent: true});
+              if (v.discount > 0) {
+                items.push({name: `      Discount`, display: `AED ${formatNum(v.discount || 0)}`, pct: `${(v.discount_pct || 0).toFixed(1)}%`, indent: true});
+              }
+              return items;
+            })
         : [];
       return {
         title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',

@@ -960,6 +960,7 @@ async def get_dashboard_v2(
                     "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
                     "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
                     "profit": {"$sum": "$profit"},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
@@ -971,6 +972,7 @@ async def get_dashboard_v2(
                     "_id": "$purity",
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
                     "profit": {"$sum": "$profit"},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
@@ -1058,13 +1060,18 @@ async def get_dashboard_v2(
         purity_label = gp["_id"] or "OTHER"
         gp_making = round(gp.get("collected_making", 0) - gp.get("making_cost", 0), 2)
         gp_stone = round(gp.get("stone_collected", 0) - gp.get("stone_cost", 0), 2)
+        gp_net = gp.get("net_amount", 0)
+        gp_discount = round(gp.get("discount", 0), 2)
         gold_purity_breakdown[purity_label] = {
-            "net_amount": round(gp.get("net_amount", 0), 2),
+            "net_amount": round(gp_net, 2),
             "gross_wt": round(gp.get("gross_wt", 0), 3),
             "bills": len(gp.get("invoices", [])),
             "making_profit": gp_making,
             "stone_profit": gp_stone,
             "total_profit": round(gp_making + gp_stone, 2),
+            "discount": gp_discount,
+            "making_profit_pct": round(gp_making / gp_net * 100, 2) if gp_net > 0 else 0,
+            "discount_pct": round(gp_discount / gp_net * 100, 2) if gp_net > 0 else 0,
         }
 
     # Studded purity breakdown (18K, 14K, etc.) — profit by karat
@@ -1072,11 +1079,15 @@ async def get_dashboard_v2(
     studded_purity_breakdown = {}
     for sp in studded_purity_data:
         purity_label = sp["_id"] or "OTHER"
+        sp_net = sp.get("net_amount", 0)
+        sp_discount = round(sp.get("discount", 0), 2)
         studded_purity_breakdown[purity_label] = {
-            "net_amount": round(sp.get("net_amount", 0), 2),
+            "net_amount": round(sp_net, 2),
             "gross_wt": round(sp.get("gross_wt", 0), 3),
             "bills": len(sp.get("invoices", [])),
             "profit": round(sp.get("profit", 0), 2),
+            "discount": sp_discount,
+            "discount_pct": round(sp_discount / sp_net * 100, 2) if sp_net > 0 else 0,
         }
 
     # Averages per data day
