@@ -328,7 +328,7 @@ export default function SalesTab() {
       </ScrollView>
 
       {/* Generic Breakdown Modal */}
-      <BreakdownModal activeType={activeBreakdown} kpi={kpi} onClose={() => setActiveBreakdown(null)} filterParams={{employee_id: user?.employee_id, period, year, month: period==='month'?month:undefined, from_date: period==='custom'?fromDate:undefined, to_date: period==='custom'?toDate:undefined, branch: selectedBranches.length?selectedBranches.join(','):undefined}} />
+      <BreakdownModal activeType={activeBreakdown} kpi={kpi} onClose={() => setActiveBreakdown(null)} filterParams={{employee_id: user?.employee_id, period, year, month: period==='month'?month:undefined, from_date: period==='custom'?fromDate:undefined, to_date: period==='custom'?toDate:undefined, branch: selectedBranches.length?selectedBranches.join(','):undefined}} periodInfo={{label: period==='month'?`${MONTH_NAMES[month]} ${year}`:period==='year'?`${year}`:'Custom', date_from: period==='custom'?fromDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-01`:period==='year'?`${year}-01-01`:undefined, date_to: period==='custom'?toDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-28`:period==='year'?`${year}-12-31`:undefined}} />
 
       {/* Multi-Select Branch Picker */}
       <MultiPicker
@@ -535,8 +535,15 @@ function getBreakdownConfig(type: string, kpi: any) {
   }
 }
 
-function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any}) {
+function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any}) {
   const config = getBreakdownConfig(activeType||'', kpi);
+  const hasExport = useAuthStore((s) => {
+    if (!s.user) return false;
+    if (s.user.role === 'superadmin') return true;
+    return (s.permissions['sales_reports'] || []).includes('export');
+  });
+  const user = useAuthStore((s) => s.user);
+  const [downloading, setDownloading] = useState<string|null>(null);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
   const [categoryDrill, setCategoryDrill] = useState<{product: string, purity: string, categories: any[], articleType?: string} | null>(null);
@@ -592,6 +599,34 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
   };
 
   React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); }, [activeType]);
+
+  const handleDownload = async (format: 'pdf' | 'excel') => {
+    if (!filterParams?.employee_id || !kpi) return;
+    setDownloading(format);
+    try {
+      const res = await api.post(
+        `/sales-dashboard/v2/export-report?employee_id=${filterParams.employee_id}&format=${format}`,
+        { kpi, period_info: periodInfo || {} },
+        { responseType: 'blob' }
+      );
+      const blob = new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Sales_Report_${(periodInfo?.label || 'report').replace(/\s/g, '_')}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      if (e?.response?.status === 403) {
+        if (typeof window !== 'undefined') window.alert('Permission denied: You do not have export access for Sales.');
+      } else {
+        if (typeof window !== 'undefined') window.alert('Download failed. Please try again.');
+      }
+    }
+    setDownloading(null);
+  };
 
   if (!activeType || !config) return null;
 
@@ -879,6 +914,28 @@ function BreakdownModal({activeType, kpi, onClose, filterParams}: {activeType: s
             <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
             <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
           </View>
+          {hasExport && (
+            <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
+              <TouchableOpacity
+                onPress={() => handleDownload('pdf')}
+                disabled={!!downloading}
+                style={{flex:1,backgroundColor: downloading==='pdf' ? '#94A3B8' : '#8B1A3A',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6}}
+                data-testid="export-pdf-btn"
+              >
+                {downloading==='pdf' ? <ActivityIndicator size="small" color="#fff"/> : null}
+                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='pdf' ? 'Generating...' : 'Download PDF'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => handleDownload('excel')}
+                disabled={!!downloading}
+                style={{flex:1,backgroundColor: downloading==='excel' ? '#94A3B8' : '#1B7A3D',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6}}
+                data-testid="export-excel-btn"
+              >
+                {downloading==='excel' ? <ActivityIndicator size="small" color="#fff"/> : null}
+                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : 'Download Excel'}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
           {loadingPurity && <ActivityIndicator size="small" color={Colors.primary} style={{marginVertical:10}}/>}
           <ScrollView style={{maxHeight:400}}>
             {config.items.map((item: any, idx: number) => {

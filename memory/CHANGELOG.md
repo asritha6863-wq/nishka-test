@@ -9,6 +9,14 @@
 - New `PurityTable` component in `sales.tsx` renders both table types
 - File changed: `/app/frontend/app/(tabs)/sales.tsx`
 
+### Feature — Sales Report Export (PDF & Excel)
+- **New**: Download PDF and Download Excel buttons in ALL breakdown modals
+- **RBAC-gated**: Controlled by `sales_reports` module with `export` action. Buttons only visible to users with this permission (SuperAdmin has it by default). You decide who gets access via the Permission Center.
+- **Report content**: Full KPI Summary (Turnover, Gold Weight, Studded, Profit, Bills, Data Days) + Profit Breakdown + Gold Purity Table (Making Profit & Discount by karat) + Studded Purity Table (Profit & Discount by karat)
+- **Backend**: `POST /api/sales-dashboard/v2/export-report?employee_id=X&format=pdf|excel` — accepts KPI data, generates professional report
+- **Libraries**: reportlab (PDF), openpyxl (Excel) — both already in requirements.txt
+- Files changed: `/app/backend/routes/sales_dashboard.py`, `/app/frontend/app/(tabs)/sales.tsx`
+
 ## April 13, 2026
 
 ### CRITICAL Bug Fix - RBAC ↔ Module Visibility Desync

@@ -1717,3 +1717,395 @@ async def get_product_categories(
         })
 
     return {"product": product, "purity": purity.upper(), "categories": categories}
+
+
+# ============ EXPORT REPORT (PDF / Excel) ============
+
+from fastapi import Body
+from fastapi.responses import StreamingResponse
+import io
+
+
+@router.post("/v2/export-report")
+async def export_sales_report(
+    employee_id: str = Query(...),
+    format: str = Query("pdf", description="pdf or excel"),
+    body: dict = Body(...),
+):
+    """
+    Generate a PDF or Excel report of the Sales KPI summary + purity breakdown.
+    RBAC-gated: requires sales:export permission.
+    """
+    from routes.permissions import get_user_permissions
+
+    # RBAC check
+    perms = await get_user_permissions(employee_id, "sales_reports")
+    if "export" not in perms:
+        raise HTTPException(status_code=403, detail="Permission denied: export not allowed for sales_reports module")
+
+    kpi = body.get("kpi", {})
+    period_info = body.get("period_info", {})
+
+    if format == "excel":
+        return _generate_excel(kpi, period_info)
+    else:
+        return _generate_pdf(kpi, period_info)
+
+
+def _fmt(n):
+    """Format number for reports"""
+    if not n and n != 0:
+        return "0"
+    if abs(n) >= 1_000_000:
+        return f"{n/1_000_000:.2f}M"
+    if abs(n) >= 1_000:
+        return f"{n/1_000:.1f}K"
+    return f"{n:,.2f}"
+
+
+def _generate_pdf(kpi: dict, period_info: dict):
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+    styles = getSampleStyleSheet()
+    elements = []
+
+    # Title
+    title_style = ParagraphStyle("ReportTitle", parent=styles["Heading1"], fontSize=16, spaceAfter=4, textColor=colors.HexColor("#8B1A3A"))
+    sub_style = ParagraphStyle("ReportSub", parent=styles["Normal"], fontSize=10, textColor=colors.HexColor("#64748B"), spaceAfter=12)
+    section_style = ParagraphStyle("SectionTitle", parent=styles["Heading2"], fontSize=12, spaceBefore=14, spaceAfter=6, textColor=colors.HexColor("#1A1A2E"))
+
+    elements.append(Paragraph("Nishka Jewellery - Sales Report", title_style))
+    period_text = period_info.get("label", "")
+    if period_info.get("date_from") and period_info.get("date_to"):
+        period_text += f" ({period_info['date_from']} to {period_info['date_to']})"
+    elements.append(Paragraph(period_text, sub_style))
+    elements.append(Spacer(1, 6))
+
+    # KPI Summary Table
+    elements.append(Paragraph("KPI Summary", section_style))
+    kpi_data = [
+        ["Metric", "Value"],
+        ["Turnover (Net)", f"AED {_fmt(kpi.get('turnover_net', 0))}"],
+        ["Avg Turnover/Day", f"AED {_fmt(kpi.get('avg_turnover', 0))}"],
+        ["Gold Gross Weight", f"{kpi.get('total_gold_weight', 0):,.3f} gm"],
+        ["Avg Gold Weight/Day", f"{kpi.get('avg_weight', 0):,.3f} gm"],
+        ["Studded Value", f"AED {_fmt(kpi.get('diamond_silver_value', 0))}"],
+        ["Avg Studded/Day", f"AED {_fmt(kpi.get('avg_studded', 0))}"],
+        ["Gross Profit", f"AED {_fmt(kpi.get('gross_profit', 0))}"],
+        ["Profit Margin", f"{((kpi.get('gross_profit',0) / kpi.get('total_sales',1)) * 100):.1f}%" if kpi.get('total_sales') else "0.0%"],
+        ["Total Bills", f"{kpi.get('total_bills', 0):,}"],
+        ["Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"],
+        ["Data Days", f"{kpi.get('num_data_days', 0)}"],
+    ]
+    t = Table(kpi_data, colWidths=[140, 160])
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(t)
+    elements.append(Spacer(1, 10))
+
+    # Gold Profit Breakdown
+    elements.append(Paragraph("Profit Breakdown", section_style))
+    profit_data = [
+        ["Category", "Amount", "% of Total"],
+        ["Gold Gross Profit", f"AED {_fmt(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)))}", f"{((kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
+        ["  Making Profit", f"AED {_fmt(kpi.get('gold_making_profit', 0))}", ""],
+        ["  Stone Profit", f"AED {_fmt(kpi.get('gold_stone_profit', 0))}", ""],
+        ["Studded Profit", f"AED {_fmt(kpi.get('diamond_profit', 0))}", f"{((kpi.get('diamond_profit', 0) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
+    ]
+    # Add studded sub-items
+    spb = kpi.get("studded_profit_breakdown", {})
+    for name, val in sorted(spb.items(), key=lambda x: -x[1]):
+        profit_data.append([f"  {name}", f"AED {_fmt(val)}", ""])
+
+    t2 = Table(profit_data, colWidths=[160, 120, 80])
+    t2.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1565C0")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F0F7FF")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(t2)
+    elements.append(Spacer(1, 10))
+
+    # Gold Purity Table
+    gpb = kpi.get("gold_purity_breakdown", {})
+    if gpb:
+        elements.append(Paragraph("Gold Profit by Karat", section_style))
+        gold_table_data = [["Purity", "Making Profit", "Making %", "Discount", "Discount %"]]
+        for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
+            if purity == "OTHER":
+                continue
+            gold_table_data.append([
+                purity,
+                f"AED {_fmt(v.get('making_profit', 0))}",
+                f"{v.get('making_profit_pct', 0):.1f}%",
+                f"AED {_fmt(v.get('discount', 0))}",
+                f"{v.get('discount_pct', 0):.1f}%",
+            ])
+        t3 = Table(gold_table_data, colWidths=[60, 100, 70, 100, 70])
+        t3.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFFBEB")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t3)
+        elements.append(Spacer(1, 10))
+
+    # Studded Purity Table
+    spurity = kpi.get("studded_purity_breakdown", {})
+    if spurity:
+        elements.append(Paragraph("Studded Profit by Karat", section_style))
+        studded_table_data = [["Purity", "Profit", "Discount", "Discount %"]]
+        for purity, v in sorted(spurity.items(), key=lambda x: -(x[1].get("profit", 0))):
+            if purity == "OTHER":
+                continue
+            studded_table_data.append([
+                purity,
+                f"AED {_fmt(v.get('profit', 0))}",
+                f"AED {_fmt(v.get('discount', 0))}",
+                f"{v.get('discount_pct', 0):.1f}%",
+            ])
+        t4 = Table(studded_table_data, colWidths=[60, 120, 120, 80])
+        t4.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#90CAF9")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F0F7FF")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t4)
+
+    # Footer
+    elements.append(Spacer(1, 16))
+    footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
+    elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
+
+    doc.build(elements)
+    buf.seek(0)
+
+    filename = f"Sales_Report_{period_info.get('label', 'report').replace(' ', '_')}.pdf"
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+def _generate_excel(kpi: dict, period_info: dict):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sales Report"
+
+    # Styles
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+    header_fill = PatternFill(start_color="8B1A3A", end_color="8B1A3A", fill_type="solid")
+    gold_fill = PatternFill(start_color="D4A017", end_color="D4A017", fill_type="solid")
+    blue_fill = PatternFill(start_color="1565C0", end_color="1565C0", fill_type="solid")
+    studded_fill = PatternFill(start_color="90CAF9", end_color="90CAF9", fill_type="solid")
+    alt_fill = PatternFill(start_color="F8F9FB", end_color="F8F9FB", fill_type="solid")
+    thin_border = Border(
+        left=Side(style="thin", color="E5E7EB"),
+        right=Side(style="thin", color="E5E7EB"),
+        top=Side(style="thin", color="E5E7EB"),
+        bottom=Side(style="thin", color="E5E7EB"),
+    )
+    right_align = Alignment(horizontal="right")
+
+    row = 1
+    # Title
+    ws.cell(row=row, column=1, value="Nishka Jewellery - Sales Report").font = Font(bold=True, size=14, color="8B1A3A")
+    row += 1
+    period_text = period_info.get("label", "")
+    if period_info.get("date_from") and period_info.get("date_to"):
+        period_text += f" ({period_info['date_from']} to {period_info['date_to']})"
+    ws.cell(row=row, column=1, value=period_text).font = Font(size=10, color="64748B")
+    row += 2
+
+    # KPI Summary
+    ws.cell(row=row, column=1, value="KPI Summary").font = Font(bold=True, size=12)
+    row += 1
+    kpi_headers = ["Metric", "Value"]
+    for c, h in enumerate(kpi_headers, 1):
+        cell = ws.cell(row=row, column=c, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.border = thin_border
+    row += 1
+
+    kpi_rows = [
+        ("Turnover (Net)", f"AED {_fmt(kpi.get('turnover_net', 0))}"),
+        ("Avg Turnover/Day", f"AED {_fmt(kpi.get('avg_turnover', 0))}"),
+        ("Gold Gross Weight", f"{kpi.get('total_gold_weight', 0):,.3f} gm"),
+        ("Avg Gold Weight/Day", f"{kpi.get('avg_weight', 0):,.3f} gm"),
+        ("Studded Value", f"AED {_fmt(kpi.get('diamond_silver_value', 0))}"),
+        ("Avg Studded/Day", f"AED {_fmt(kpi.get('avg_studded', 0))}"),
+        ("Gross Profit", f"AED {_fmt(kpi.get('gross_profit', 0))}"),
+        ("Profit Margin", f"{((kpi.get('gross_profit',0) / max(kpi.get('total_sales',1),1)) * 100):.1f}%"),
+        ("Total Bills", f"{kpi.get('total_bills', 0):,}"),
+        ("Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"),
+        ("Data Days", f"{kpi.get('num_data_days', 0)}"),
+    ]
+    for i, (metric, val) in enumerate(kpi_rows):
+        c1 = ws.cell(row=row, column=1, value=metric)
+        c2 = ws.cell(row=row, column=2, value=val)
+        c1.border = thin_border
+        c2.border = thin_border
+        c2.alignment = right_align
+        if i % 2 == 1:
+            c1.fill = alt_fill
+            c2.fill = alt_fill
+        row += 1
+    row += 1
+
+    # Profit Breakdown
+    ws.cell(row=row, column=1, value="Profit Breakdown").font = Font(bold=True, size=12)
+    row += 1
+    for c, h in enumerate(["Category", "Amount", "% of Total"], 1):
+        cell = ws.cell(row=row, column=c, value=h)
+        cell.font = header_font
+        cell.fill = blue_fill
+        cell.border = thin_border
+    row += 1
+
+    gp = kpi.get("gross_profit", 0) or 1
+    profit_rows = [
+        ("Gold Gross Profit", f"AED {_fmt(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)))}", f"{(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)) / gp * 100):.1f}%"),
+        ("  Making Profit", f"AED {_fmt(kpi.get('gold_making_profit', 0))}", ""),
+        ("  Stone Profit", f"AED {_fmt(kpi.get('gold_stone_profit', 0))}", ""),
+        ("Studded Profit", f"AED {_fmt(kpi.get('diamond_profit', 0))}", f"{(kpi.get('diamond_profit', 0) / gp * 100):.1f}%"),
+    ]
+    spb = kpi.get("studded_profit_breakdown", {})
+    for name, val in sorted(spb.items(), key=lambda x: -x[1]):
+        profit_rows.append((f"  {name}", f"AED {_fmt(val)}", ""))
+
+    for i, (cat, amt, pct) in enumerate(profit_rows):
+        ws.cell(row=row, column=1, value=cat).border = thin_border
+        c2 = ws.cell(row=row, column=2, value=amt)
+        c2.border = thin_border
+        c2.alignment = right_align
+        c3 = ws.cell(row=row, column=3, value=pct)
+        c3.border = thin_border
+        c3.alignment = right_align
+        row += 1
+    row += 1
+
+    # Gold Purity Table
+    gpb = kpi.get("gold_purity_breakdown", {})
+    if gpb:
+        ws.cell(row=row, column=1, value="Gold Profit by Karat").font = Font(bold=True, size=12)
+        row += 1
+        gold_headers = ["Purity", "Making Profit", "Making %", "Discount", "Discount %"]
+        for c, h in enumerate(gold_headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="1A1A2E", size=10)
+            cell.fill = PatternFill(start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
+            cell.border = thin_border
+        row += 1
+        for i, (purity, v) in enumerate(sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0)))):
+            if purity == "OTHER":
+                continue
+            ws.cell(row=row, column=1, value=purity).border = thin_border
+            c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('making_profit', 0))}")
+            c2.border = thin_border
+            c2.alignment = right_align
+            c3 = ws.cell(row=row, column=3, value=f"{v.get('making_profit_pct', 0):.1f}%")
+            c3.border = thin_border
+            c3.alignment = right_align
+            c4 = ws.cell(row=row, column=4, value=f"AED {_fmt(v.get('discount', 0))}")
+            c4.border = thin_border
+            c4.alignment = right_align
+            c5 = ws.cell(row=row, column=5, value=f"{v.get('discount_pct', 0):.1f}%")
+            c5.border = thin_border
+            c5.alignment = right_align
+            if i % 2 == 1:
+                for col in range(1, 6):
+                    ws.cell(row=row, column=col).fill = alt_fill
+            row += 1
+        row += 1
+
+    # Studded Purity Table
+    spurity = kpi.get("studded_purity_breakdown", {})
+    if spurity:
+        ws.cell(row=row, column=1, value="Studded Profit by Karat").font = Font(bold=True, size=12)
+        row += 1
+        stud_headers = ["Purity", "Profit", "Discount", "Discount %"]
+        for c, h in enumerate(stud_headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="1A1A2E", size=10)
+            cell.fill = PatternFill(start_color="BBDEFB", end_color="BBDEFB", fill_type="solid")
+            cell.border = thin_border
+        row += 1
+        for i, (purity, v) in enumerate(sorted(spurity.items(), key=lambda x: -(x[1].get("profit", 0)))):
+            if purity == "OTHER":
+                continue
+            ws.cell(row=row, column=1, value=purity).border = thin_border
+            c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('profit', 0))}")
+            c2.border = thin_border
+            c2.alignment = right_align
+            c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(v.get('discount', 0))}")
+            c3.border = thin_border
+            c3.alignment = right_align
+            c4 = ws.cell(row=row, column=4, value=f"{v.get('discount_pct', 0):.1f}%")
+            c4.border = thin_border
+            c4.alignment = right_align
+            if i % 2 == 1:
+                for col in range(1, 5):
+                    ws.cell(row=row, column=col).fill = alt_fill
+            row += 1
+        row += 1
+
+    # Footer
+    ws.cell(row=row + 1, column=1, value=f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One").font = Font(size=8, color="94A3B8")
+
+    # Auto-width columns
+    for col_cells in ws.columns:
+        max_len = 0
+        col_letter = col_cells[0].column_letter
+        for cell in col_cells:
+            if cell.value:
+                max_len = max(max_len, len(str(cell.value)))
+        ws.column_dimensions[col_letter].width = min(max_len + 3, 30)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    filename = f"Sales_Report_{period_info.get('label', 'report').replace(' ', '_')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
