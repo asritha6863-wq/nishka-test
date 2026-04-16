@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://employee-dashboard-37.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://jewel-workforce-pro.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }
