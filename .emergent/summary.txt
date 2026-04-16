@@ -3,20 +3,20 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB). The app features Role-Based Access Control (RBAC), a Sales Dashboard with detailed Karat/Purity level profit & discount breakdown, a comprehensive modular Walk-In Tracker, and a Unified Permission Center with real-time syncing.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB). The app features Role-Based Access Control (RBAC), a Sales Dashboard with detailed Karat/Purity level profit & discount breakdown, PDF/Excel reporting exports, a comprehensive modular Walk-In Tracker, and a Unified Permission Center with real-time syncing.
 
 **Last working item**: 
-    - Last item agent was working: Purity-Level Profit & Discount Analysis in the Sales Dashboard. Agent extracted discount data from the user's Excel upload, modified  to store it, aggregated making profits and discounts by gold/studded purity in , and updated the  Gross Profit modal to display the monetary amount, making %, and discount % per karat.
+    - Last item agent was working: Article-Specific Discount Logic for Studded Items in Sales Dashboard. The user specified that discount calculations vary by article: Diamond Jewellery (DJW) uses a Diamond Charge-based discount; Precious Stone (PRJW) and Uncut Diamond (UDJW) use a Making Charge-based discount; Platinum Jewellery (PTJW) uses no special discount (Net Discount only). The agent updated  to extract diamond charges, updated  to calculate these specific dynamic percentages (labeled , , or ), and modified the frontend table and export features to display them correctly.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
     - Which testing method agent to use? manual testing by bash scripts / curl and screenshot tool
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None currently active.
+None active.
 
 **In progress Task List**: 
-None currently active.
+None active.
 
 **Upcoming and Future Tasks**
   - 🔴 P1: WhatsApp / SMS Notifications (Real implementation using User's Meta Cloud API credentials or Simply Connect. Agent built the framework, waiting on user keys. **Note: User explicitly deferred this task for now**).
@@ -28,153 +28,69 @@ None currently active.
   - 🟢 P4: Walk-In Admin Portal page (Web analytics dashboard equivalent of the mobile walk-in view).
 
 **Completed work in this session**
-- Pinned Rush Detected Banner (DONE): Moved the alert from inside the scrollable  to a fixed position in  so it doesn't disappear when scrolling.
-- Fixed RBAC ↔ Module Visibility Desync (DONE): Modified  in backend to cross-check against actual RBAC. Now, if an admin completely empties an employee's permissions, role defaults do not override them, successfully hiding unauthorized modules like Sales/CRM.
-- Real-Time Permission Sync (DONE): Added  and periodic auto-refresh (every 60s) to  and  so module permissions update without requiring logout/login.
-- Walk-In Tab Permission Controls (DONE): Updated  so the Entry tab strictly requires  permission and Settings requires  or declare -x CHROME_PATH="/usr/bin/chromium"
-declare -x DEBIAN_FRONTEND="noninteractive"
-declare -x ENABLE_RELOAD="true"
-declare -x GPG_KEY="A035C8C19219BA821ECEA86B64E628F8D684696D"
-declare -x HOME="/root"
-declare -x HOSTNAME="agent-env-5444180e-f800-4c15-8659-03f9e9e6050f"
-declare -x KUBERNETES_PORT="tcp://34.118.224.1:443"
-declare -x KUBERNETES_PORT_443_TCP="tcp://34.118.224.1:443"
-declare -x KUBERNETES_PORT_443_TCP_ADDR="34.118.224.1"
-declare -x KUBERNETES_PORT_443_TCP_PORT="443"
-declare -x KUBERNETES_PORT_443_TCP_PROTO="tcp"
-declare -x KUBERNETES_SERVICE_HOST="34.118.224.1"
-declare -x KUBERNETES_SERVICE_PORT="443"
-declare -x KUBERNETES_SERVICE_PORT_HTTPS="443"
-declare -x LANG="C.UTF-8"
-declare -x NEXT_TELEMETRY_DISABLED="1"
-declare -x NGROK_AUTHTOKEN="3C4wim8hp0PNx0ewj0F2r48x3wP_5HRgepaDmLd4hAEwb3Shw"
-declare -x NODE_VERSION="20"
-declare -x OLDPWD="/app"
-declare -x PATH="/root/.venv/bin:/opt/plugins-venv/bin:/root/bin:/opt/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-declare -x PIP_NO_INPUT="1"
-declare -x PLAYWRIGHT_BROWSERS_PATH="/pw-browsers"
-declare -x PLAYWRIGHT_CHROME_EXECUTABLE_PATH="/usr/bin/chromium"
-declare -x PLUGIN_VENV_PATH="/opt/plugins-venv"
-declare -x PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
-declare -x PUPPETEER_SKIP_CHROMIUM_DOWNLOAD="true"
-declare -x PWD="/app/frontend"
-declare -x PYTHONUNBUFFERED="1"
-declare -x PYTHON_SHA256="272179ddd9a2e41a0fc8e42e33dfbdca0b3711aa5abf372d3f2d51543d09b625"
-declare -x PYTHON_VERSION="3.11.15"
-declare -x SHLVL="1"
-declare -x STRIPE_API_KEY="sk_test_emergent"
-declare -x UV_COMPILE_BYTECODE="1"
-declare -x VIRTUAL_ENV="/root/.venv"
-declare -x base_url="https://demobackend.emergentagent.com"
-declare -x code_server_password="0cc1e9ae"
-declare -x integration_proxy_url="https://integrations.emergentagent.com"
-declare -x monitor_polling_interval="1"
-declare -x preview_endpoint="https://employee-hub-329.preview.emergentagent.com"
-declare -x run_id="5444180e-f800-4c15-8659-03f9e9e6050f".
-- Karat-Level Profit & Discount Breakdown (DONE): Backend now aggregates , , , , , and  by  (e.g., 22K, 18K). Frontend Sales Dashboard shows the sub-items under Making Profit / Studded Profit with % calculations.
+- Sales Report Export (PDF & Excel) (DONE): Added a  endpoint generating PDF () and Excel () files containing KPI summaries, purity tables, and branch-wise performance. Added frontend download buttons to the Gross Profit Modal, strictly gated by the  RBAC permission.
+- Studded Article Breakdown Table UI (DONE): Upgraded the Gross Profit breakdown modal to show clean table formatting for studded article types instead of flat lists.
+- Article-Specific Discount Logic (DONE): Updated the backend and frontend to parse and calculate dynamic discount percentages based on the studded article type (DJW: Diamond Charge Disc, PRJW/UDJW: Making Charge Disc, PTJW: No special disc).
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They have a two-service architecture (Frontend Static Site + Backend Web Service). React Native Web bundles aggressively cache in the browser. 
-  - Recurrence count: ~16 times
+  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment (). They often complain changes aren't visible because they check Render before pushing code.
+  - Recurrence count: ~17 times
   - Status: IN PROGRESS (Requires continuous proactive communication).
-  - Note: You MUST proactively remind the user to Save to GitHub whenever they want to see changes on their live link. Furthermore, remind them to **Hard Refresh (Ctrl+Shift+R)** because the React Native Web bundle caches aggressively. This happened again in this session regarding the walk-in tab permissions.
+  - Note: You MUST proactively remind the user that changes are currently only live on the **Emergent preview environment**. Direct them to use the Save to Github feature to deploy changes to their live Render URL, and remind them to Hard Refresh (Ctrl+Shift+R) to bypass aggressive caching. 
 
 **Code Architecture**
-
+hasPermission
 
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs.
 - React Native Expo for mobile/web frontend.
 - Vanilla JS used for the backend Admin Web Portal.
 - Zustand for frontend state management.
+- Dynamic document generation ( for PDFs,  for Excel).
 
 **key DB schema**
   - : 
   - : 
-  - : 
 
 **changes in tech stack**
-- None
+- Added  and  for export functionality.
 
 **All files of reference** 
--  (Rush banner pinned, updated permission logic for Entry/Settings tabs)
--  (Removed old rush banner logic)
--  (Fixed RBAC module visibility mapping)
--  &  (Added real-time 60s permission sync)
--  (Added  and  aggregations for profit/discount)
--  (Updated UI to show karat profit/discount breakdown)
--  (Added logic to extract and store  column)
+-  (Added  endpoint, , , and complex article-specific discount percentage formulas)
+-  (Added logic to extract and store  and  fields)
+-  (Updated Gross Profit modal with dynamic studded article tables and Export buttons dependent on RBAC)
+-  (Used for  checks)
 
 **Areas that need refactoring**: 
 - None identified in this session.
 
 **key api endpoints**
--  (Now respects empty user overrides)
--  (Now includes  and )
--  (Now captures discount fields)
+-  (Generates and returns PDF/Excel binaries based on the  query param. RBAC protected)
+-  (Parses uploaded sales data Excel sheets)
 
 **Critical Info for New Agent** 
-- **RBAC Authority:** The  visibility is now correctly strictly governed by RBAC. Overrides take precedence, even if they completely empty out permissions.
-- **Frontend Real-Time Sync:** The module dashboard and tab bar now automatically refresh every 60 seconds or on tab focus. No need for logout/login to apply permission updates.
-- **Production Syncing:** Users often complain changes aren't visible because they test on their Render production immediately. Remind them to Save to GitHub and Hard Refresh.
+- **Discount Logic on Studded Articles:** The logic varies explicitly by . DJW (Diamond Jewellery) uses . PRJW (Precious Stone) and UDJW (Uncut Diamond) use making charge-based discounts. PTJW (Platinum) uses no special discount (only Net Discount %).
+- **Export RBAC:** The PDF/Excel export buttons in the frontend and the corresponding API endpoint are strictly gated by the  permission. 
+- **Production Testing Discrepancy:** The user will frequently upload screenshots of their Render production site asking why features are missing or broken. Immediately clarify that they are looking at production, and they must click Save to GitHub to sync the work done in the current preview pod to their live app.
 
 **documents and test reports created in this job** 
-- 
+-  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Uploaded video showing Walk-In Rush Detected banner disappears when scrolling.
-2. **Agent**: Moved the banner outside the ScrollView in  and removed it from .
-3. **User**: Showed screenshots of a critical bug: Employee 043 (Director) has all permissions empty in the Permission Center but still sees Sales and CRM modules.
-4. **Agent**: Found role defaults were overriding empty user permissions. Updated backend  to make RBAC overrides authoritative.
-5. **User**: Asked if 043 needs to logout/login to see permission changes.
-6. **Agent**: Implemented a 60-second auto-refresh and focus-based refresh in  and .
-7. **User**: Asked exactly what permissions to grant 043 to show Analytics/Settings but hide the Entry tab.
-8. **Agent**: Updated  to require  permission for the Entry tab, and /declare -x CHROME_PATH="/usr/bin/chromium"
-declare -x DEBIAN_FRONTEND="noninteractive"
-declare -x ENABLE_RELOAD="true"
-declare -x GPG_KEY="A035C8C19219BA821ECEA86B64E628F8D684696D"
-declare -x HOME="/root"
-declare -x HOSTNAME="agent-env-5444180e-f800-4c15-8659-03f9e9e6050f"
-declare -x KUBERNETES_PORT="tcp://34.118.224.1:443"
-declare -x KUBERNETES_PORT_443_TCP="tcp://34.118.224.1:443"
-declare -x KUBERNETES_PORT_443_TCP_ADDR="34.118.224.1"
-declare -x KUBERNETES_PORT_443_TCP_PORT="443"
-declare -x KUBERNETES_PORT_443_TCP_PROTO="tcp"
-declare -x KUBERNETES_SERVICE_HOST="34.118.224.1"
-declare -x KUBERNETES_SERVICE_PORT="443"
-declare -x KUBERNETES_SERVICE_PORT_HTTPS="443"
-declare -x LANG="C.UTF-8"
-declare -x NEXT_TELEMETRY_DISABLED="1"
-declare -x NGROK_AUTHTOKEN="3C4wim8hp0PNx0ewj0F2r48x3wP_5HRgepaDmLd4hAEwb3Shw"
-declare -x NODE_VERSION="20"
-declare -x OLDPWD="/app"
-declare -x PATH="/root/.venv/bin:/opt/plugins-venv/bin:/root/bin:/opt/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-declare -x PIP_NO_INPUT="1"
-declare -x PLAYWRIGHT_BROWSERS_PATH="/pw-browsers"
-declare -x PLAYWRIGHT_CHROME_EXECUTABLE_PATH="/usr/bin/chromium"
-declare -x PLUGIN_VENV_PATH="/opt/plugins-venv"
-declare -x PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
-declare -x PUPPETEER_SKIP_CHROMIUM_DOWNLOAD="true"
-declare -x PWD="/app/frontend"
-declare -x PYTHONUNBUFFERED="1"
-declare -x PYTHON_SHA256="272179ddd9a2e41a0fc8e42e33dfbdca0b3711aa5abf372d3f2d51543d09b625"
-declare -x PYTHON_VERSION="3.11.15"
-declare -x SHLVL="1"
-declare -x STRIPE_API_KEY="sk_test_emergent"
-declare -x UV_COMPILE_BYTECODE="1"
-declare -x VIRTUAL_ENV="/root/.venv"
-declare -x base_url="https://demobackend.emergentagent.com"
-declare -x code_server_password="0cc1e9ae"
-declare -x integration_proxy_url="https://integrations.emergentagent.com"
-declare -x monitor_polling_interval="1"
-declare -x preview_endpoint="https://employee-hub-329.preview.emergentagent.com"
-declare -x run_id="5444180e-f800-4c15-8659-03f9e9e6050f" for Settings.
-9. **User**: Uploaded an image asking to break down making profit by karat (24k, 22k, etc.) with amount and percentage.
-10. **User**: Uploaded an Excel file asking to further include Discount % by karat. Agent implemented the backend aggregation, modified the Excel upload parser, and updated the frontend UI.
-- **Pending Human Message**: The user needs to verify the new Karat-Level Profit & Discount Breakdown in the Gross Profit modal after uploading a new Excel file to their production environment.
+1. **User**: Asked to add a Download as PDF/Excel option to the Gross Profit breakdown, gated by RBAC.
+2. **Agent**: Implemented backend generation via  and , and frontend buttons checking for .
+3. **User**: Confirmed they wanted Branch-wise Sales Breakdown tables added to the exported report.
+4. **Agent**: Implemented branch-wise performance and top 3 performers per branch into the PDF/Excel generators.
+5. **User**: Sent a screenshot stating I STILL DONT SEE THE REPORT.
+6. **Agent**: Clarified that the user was checking their live Render production URL, not the Emergent preview, and the changes hadn't been deployed yet.
+7. **User**: Uploaded a new Excel file and screenshots, explaining that the discount percentage logic is different per article type (e.g., Diamond Jewellery discount is based on  minus ).
+8. **Agent**: Updated  to parse these new fields, modified  to aggregate them, and updated the UI to show  or  depending on the article type. Cleared and re-uploaded the DB to test.
+9. **User**: Further clarified that for Platinum Jewellery (PTJW) there is no special discount, and for PRJW/UDJW the discount is strictly on the making charge.
+10. **Agent**: Fine-tuned the formula to assign dynamic labels and percentages based on the exact article type, verified via screenshot tool, and finished the task.
+- **Pending Human Message**: The user needs to verify the dynamic discount percentage logic for studded articles on the preview app or push to their production to verify.
 
 **Project Health Check:**
 - Broken: None.
@@ -188,14 +104,14 @@ declare -x run_id="5444180e-f800-4c15-8659-03f9e9e6050f" for Settings.
     • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Used extensive bash testing, curl aggregations, and screenshot tool)
+  - Testing agent used after significant changes: NO (Used extensive bash testing, python checks, and screenshot tool)
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
 
 **Credentials to test flow:**
-- SuperAdmin:  / 
-- COO User:  / 
+- SuperAdmin:  /  (Has export permissions)
+- COO User:  /  (No export permissions by default)
 - Base Employee Logger:  / 
 - Director User:  / 
 
