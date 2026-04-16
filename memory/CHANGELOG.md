@@ -49,6 +49,15 @@
 - All other module permissions (crm, attendance, sop, tasks, etc.) cleared to empty arrays
 - Home screen now shows only Walk-In Tracker tile for 014 (matching Render production)
 
+### Feature — Studded Diamond Discount Analysis
+- **New**: Studded article table now shows **Diamond Discount %** and **Net Discount %** per article type (DJW, PRJW, UDJW, PTJW)
+- **Excel parser**: Now captures `diamond_charge` and `diamond_charge_collected` columns
+- **Backend**: `studded_profit_breakdown` now returns `diamond_discount`, `diamond_discount_pct`, `net_discount_pct`
+- **Frontend**: Studded article table with columns: Article | Profit | Discount | Dm Disc% | Net Disc%
+- **PDF/Excel exports**: Updated to include Studded Article Breakdown table
+- **NOTE**: Existing data needs re-upload to populate `diamond_charge` fields
+- Files changed: `excel_upload.py`, `sales_dashboard.py`, `sales.tsx`
+
 ## April 13, 2026 (Earlier Session)
 ### BioTime 9.5 Integration — All 3 Phases Complete
 - **Phase 1: Auto-Sync** — Connected to BioTime 9.5 at `nishkahq.dyndns.org:8081`. Background sync every 10 min pulls attendance transactions. 50 records synced on first run. Terminal→Branch mapping: Abudhabi→MUSAFFAH, Office/HO→HO, KARAMA SHOP→KARAMA, Abudhabi Hamdan→HAMDAN. Fixed punch_state string→int conversion bug.

@@ -925,6 +925,8 @@ async def get_dashboard_v2(
                     "collected_making": {"$sum": "$collected_making"},
                     "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
+                    "diamond_charge": {"$sum": {"$ifNull": ["$diamond_charge", 0]}},
+                    "diamond_charge_collected": {"$sum": {"$ifNull": ["$diamond_charge_collected", 0]}},
                     "net_amount": {"$sum": "$net_amount"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
@@ -1049,7 +1051,7 @@ async def get_dashboard_v2(
         for a in by_article_data if a["_id"] in STUDDED_TYPES
     }
 
-    # Studded profit breakdown by article type (DJW, PRJW, UDJW, PTJW) — with making/discount data
+    # Studded profit breakdown by article type (DJW, PRJW, UDJW, PTJW) — with making/discount/diamond data
     studded_profit_data = facets.get("studded_breakdown", [])
     studded_profit_breakdown = {}
     for sb in studded_profit_data:
@@ -1057,11 +1059,19 @@ async def get_dashboard_v2(
         sb_net = sb.get("net_amount", 0)
         sb_making = round(sb.get("collected_making", 0) - sb.get("making_cost", 0), 2)
         sb_discount = round(sb.get("discount", 0), 2)
+        sb_diamond_charge = round(sb.get("diamond_charge", 0), 2)
+        sb_diamond_collected = round(sb.get("diamond_charge_collected", 0), 2)
+        sb_diamond_discount = round(sb_diamond_charge - sb_diamond_collected, 2) if sb_diamond_charge > 0 else 0
         studded_profit_breakdown[label] = {
             "profit": round(sb.get("profit", 0), 2),
             "making_profit": sb_making,
             "discount": sb_discount,
             "net_amount": round(sb_net, 2),
+            "diamond_charge": sb_diamond_charge,
+            "diamond_charge_collected": sb_diamond_collected,
+            "diamond_discount": sb_diamond_discount,
+            "diamond_discount_pct": round(sb_diamond_discount / sb_diamond_charge * 100, 2) if sb_diamond_charge > 0 else 0,
+            "net_discount_pct": round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0,
             "making_profit_pct": round(sb_making / sb_net * 100, 2) if sb_net > 0 else 0,
             "discount_pct": round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0,
         }
@@ -1844,8 +1854,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     ]
     # Add studded sub-items
     spb = kpi.get("studded_profit_breakdown", {})
-    for name, val in sorted(spb.items(), key=lambda x: -x[1]):
-        profit_data.append([f"  {name}", f"AED {_fmt(val)}", ""])
+    for name, val in sorted(spb.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
+        profit_val = val.get("profit", 0) if isinstance(val, dict) else val
+        profit_data.append([f"  {name}", f"AED {_fmt(profit_val)}", ""])
 
     t2 = Table(profit_data, colWidths=[160, 120, 80])
     t2.setStyle(TableStyle([
@@ -1890,6 +1901,36 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
         elements.append(t3)
+        elements.append(Spacer(1, 10))
+
+    # Studded Article Breakdown (with Diamond Discount)
+    spb_data = kpi.get("studded_profit_breakdown", {})
+    if spb_data and any(isinstance(v, dict) for v in spb_data.values()):
+        elements.append(Paragraph("Studded Article Breakdown", section_style))
+        article_table_data = [["Article", "Profit", "Discount", "Dm Disc %", "Net Disc %"]]
+        for article, v in sorted(spb_data.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
+            if isinstance(v, dict):
+                article_table_data.append([
+                    article,
+                    f"AED {_fmt(v.get('profit', 0))}",
+                    f"AED {_fmt(v.get('discount', 0))}",
+                    f"{v.get('diamond_discount_pct', 0):.1f}%",
+                    f"{v.get('net_discount_pct', 0):.1f}%",
+                ])
+        t_art = Table(article_table_data, colWidths=[100, 80, 80, 60, 60])
+        t_art.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t_art)
         elements.append(Spacer(1, 10))
 
     # Studded Purity Table
@@ -2091,8 +2132,9 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         ("Studded Profit", f"AED {_fmt(kpi.get('diamond_profit', 0))}", f"{(kpi.get('diamond_profit', 0) / gp * 100):.1f}%"),
     ]
     spb = kpi.get("studded_profit_breakdown", {})
-    for name, val in sorted(spb.items(), key=lambda x: -x[1]):
-        profit_rows.append((f"  {name}", f"AED {_fmt(val)}", ""))
+    for name, val in sorted(spb.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
+        profit_val = val.get("profit", 0) if isinstance(val, dict) else val
+        profit_rows.append((f"  {name}", f"AED {_fmt(profit_val)}", ""))
 
     for i, (cat, amt, pct) in enumerate(profit_rows):
         ws.cell(row=row, column=1, value=cat).border = thin_border
@@ -2137,6 +2179,40 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 for col in range(1, 6):
                     ws.cell(row=row, column=col).fill = alt_fill
             row += 1
+        row += 1
+
+    # Studded Article Breakdown (with Diamond Discount)
+    spb_data = kpi.get("studded_profit_breakdown", {})
+    if spb_data and any(isinstance(v, dict) for v in spb_data.values()):
+        ws.cell(row=row, column=1, value="Studded Article Breakdown").font = Font(bold=True, size=12)
+        row += 1
+        art_fill = PatternFill(start_color="7C3AED", end_color="7C3AED", fill_type="solid")
+        art_alt = PatternFill(start_color="F5F3FF", end_color="F5F3FF", fill_type="solid")
+        for c, h in enumerate(["Article", "Profit", "Discount", "Dm Disc %", "Net Disc %"], 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="FFFFFF", size=10)
+            cell.fill = art_fill
+            cell.border = thin_border
+        row += 1
+        for i, (article, v) in enumerate(sorted(spb_data.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1]))):
+            if isinstance(v, dict):
+                ws.cell(row=row, column=1, value=article).border = thin_border
+                c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('profit', 0))}")
+                c2.border = thin_border
+                c2.alignment = right_align
+                c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(v.get('discount', 0))}")
+                c3.border = thin_border
+                c3.alignment = right_align
+                c4 = ws.cell(row=row, column=4, value=f"{v.get('diamond_discount_pct', 0):.1f}%")
+                c4.border = thin_border
+                c4.alignment = right_align
+                c5 = ws.cell(row=row, column=5, value=f"{v.get('net_discount_pct', 0):.1f}%")
+                c5.border = thin_border
+                c5.alignment = right_align
+                if i % 2 == 1:
+                    for col in range(1, 6):
+                        ws.cell(row=row, column=col).fill = art_alt
+                row += 1
         row += 1
 
     # Studded Purity Table

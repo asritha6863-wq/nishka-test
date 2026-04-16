@@ -293,6 +293,8 @@ async def upload_and_save(
             stone_collected = safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Amt. Collected", "Stone_Amt_Collected", "Stone Collected", "Stone_Collected", "Stone Amt Collected", "Stone Charge Collected", "Stone_Charge_Collected", "St. Amt Collected", "St Amt Collected"))
             stone_cost = safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost", "St. Cost", "St Cost", "Stone Actual Cost", "Stone_Actual_Cost"))
             discount = safe_float(get_cell(row, col_map, "Discount", "Discount Amt", "Discount_Amt", "Disc", "Disc Amt"))
+            diamond_charge = safe_float(get_cell(row, col_map, "Diamond Charge", "Diamond_Charge"))
+            diamond_charge_collected = safe_float(get_cell(row, col_map, "Diamond Charge Collected", "Diamond_Charge_Collected"))
             pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
             if pcs == 0:
                 pcs = 1
@@ -354,6 +356,8 @@ async def upload_and_save(
                 "stone_collected": round(stone_collected, 2),
                 "stone_cost": round(stone_cost, 2),
                 "discount": round(discount, 2),
+                "diamond_charge": round(diamond_charge, 2),
+                "diamond_charge_collected": round(diamond_charge_collected, 2),
                 "profit": round(profit, 2),
                 "pcs": pcs,
                 "diamond_carat": round(diamond_carat, 3),
