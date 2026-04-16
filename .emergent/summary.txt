@@ -3,13 +3,13 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB) featuring Role-Based Access Control (RBAC), a Sales Dashboard with dynamic discount logic for studded items, PDF/Excel reporting exports, a Walk-In Tracker, and a Unified Permission Center. The system also includes a high-speed Fix Everything data backfill utility for retroactive Excel upload categorizations.
+A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB) featuring Role-Based Access Control (RBAC), a Sales Dashboard with dynamic discount logic, PDF/Excel reporting, a Walk-In Tracker, and a Unified Permission Center. It recently gained highly customized profit calculation logic differentiating between Gold and various Studded jewelry categories (ignoring metal margins for gold and making margins for diamonds).
 
 **Last working item**: 
-    - Last item agent was working: 3 UI/UX and Performance Improvements. The user requested: 1) Optimizing the Fix Everything button (it took >5 mins) and adding UI feedback; 2) Removing the RBAC gating for PDF/Excel downloads so everyone can access them; 3) Adding a Totals row to the Purity Table (specifically the Making Profit table) in the Gross Profit Breakdown modal. The agent implemented MongoDB  for the fix-all endpoint (reducing execution to 0.4s), updated the admin portal JS for UI feedback, stripped RBAC checks from both backend/frontend for exports, and added the totals row to  component.
+    - Last item agent was working: Adjusting profit calculation logic and discount display labels across the Sales Dashboard API based on user-provided rules. Gold items now calculate profit strictly as  (ignoring metal margin). Studded items now have specific calculation and display rules (DJW uses raw profit ignoring making profit and shows Dm % + Net Disc %; PRJW, UDJW, and PTJW use raw profit and show Net Disc %). 
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? manual testing by curl / python -c / screenshot tool
+    - Which testing method agent to use? frontend testing agent / screenshot tool (to verify the frontend UI components successfully reflect the new data structure and labels returned by the updated backend API).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
@@ -20,26 +20,24 @@ None active.
 
 **Upcoming and Future Tasks**
   - 🔴 P1: WhatsApp / SMS Notifications (Real implementation using User's Meta Cloud API credentials. Framework built, waiting on user keys).
-  - 🟡 P2: Add Gemstone Charge parsing & Discount Type fields to Excel upload system (Suggested by agent after analyzing user's recent Excel upload, pending user confirmation).
+  - 🟡 P2: Add Level 4 drill-down (Category -> Individual Invoices) in the Sales Dashboard.
+  - 🟡 P2: Add Gemstone Charge parsing & Discount Type fields to Excel upload system.
   - 🟡 P2: Scheme Management Module (Promotional schemes tracked against uploaded sales data).
   - 🟢 P3: Custom Workflow Builder.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
   - 🟢 P3: Historical BioTime backfill (Set up a one-time sync to pull historical BioTime data for the past 30 days).
-  - 🟢 P4: Add Level 4 drill-down (Category -> Individual Invoices).
   - 🟢 P4: Walk-In Admin Portal page.
 
 **Completed work in this session**
-- Fix Everything Endpoint & Optimization (DONE): Created  to re-scan existing DB records and fix article types/categories. Refactored it to use MongoDB , reducing execution time from 5 minutes to 0.4 seconds.
-- Export RBAC Removal (DONE): Removed  permission requirements from both the frontend React components and the backend API, allowing all users with Sales Dashboard access to download PDF/Excel reports.
-- Purity Table Totals Row (DONE): Added a summary row to the Making Profit Purity Table to sum 22k, 18k, 14k, profit, and discount columns.
-- Excel Data Analysis (DONE): Ran deep python analysis on a user-uploaded Diamond & Stone sales file, providing breakdowns on Gross Profit, Discounts, and top products.
+- Gold Profit Logic Overhaul (DONE): Updated the MongoDB aggregation pipeline in  so gold profit calculates exclusively as  (excludes metal margin) across KPIs, branch breakdown, article breakdown, salesperson rankings, and exports.
+- Studded Profit Logic & UI Labels (DONE): Updated backend post-processing in  to handle Diamond (DJW), Precious Stone (PRJW), Uncut Diamond (UDJW), and Platinum (PTJW) differently. DJW calculates Dm % (Diamond Discount / Diamond Charge). All other studded types display Net Disc %.
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They frequently complain that changes aren't visible because they test production before pushing code from the preview environment.
-  - Recurrence count: ~18 times
+  - Recurrence count: ~19 times
   - Status: IN PROGRESS (Requires continuous proactive communication).
   - Note: You MUST proactively remind the user that changes are currently only live on the Emergent preview environment. Direct them to use the Save to Github feature to deploy changes to their live Render URL, and remind them to Hard Refresh (Ctrl+Shift+R).
 
@@ -49,53 +47,53 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs.
 - React Native Expo for mobile/web frontend.
-- Vanilla JS used for the backend Admin Web Portal.
-- MongoDB bulk operations (, ) for high-performance data migrations.
+- MongoDB aggregations (, , ) are heavily used and heavily customized in the  to achieve dynamic, category-specific KPI calculations.
 
 **key DB schema**
   - : 
 
 **changes in tech stack**
-- Introduced MongoDB  operations for rapid database backfilling.
+None.
 
 **All files of reference** 
--  (Added optimized  endpoint)
--  (Added  UI logic with Fixing... loading states)
--  (Removed RBAC wrapper from Export buttons, added Totals row to )
--  (Removed RBAC exception block from )
--  (Cleaned up unused  permissions)
+-  (Updated extensively to inject custom logic for Gold vs Studded profit and discount label formatting)
+-  (Updated)
+-  (Updated)
 
 **Areas that need refactoring**: 
-- None identified in this session.
+- : The aggregation pipelines and post-processing loops are becoming extremely large and complex due to specific business logic rules. Consider abstracting the math logic into a helper file if it grows further.
 
 **key api endpoints**
--  (Re-scans existing DB records and dynamically fixes categorizations using bulk operations)
--  (Generates reports, now fully accessible without RBAC)
+-  (Returns customized profit breakdowns and discount labels for frontend rendering)
 
 **Critical Info for New Agent** 
-- **Bulk Write for Big Data:** The user has hundreds/thousands of Excel rows. Use  for any DB-wide updates to avoid 5+ minute wait times and UI timeouts. 
-- **Export Permissions:** The PDF/Excel export buttons in the frontend were explicitly un-gated by the user in this session. Do not re-introduce RBAC checks for downloading these reports.
+- **Profit Calculation Rules (CRITICAL):** 
+  - **GOLD:** Profit is strictly . Metal margin is entirely ignored.
+  - **DJW (Diamond):** Making Profit is unreliable and MUST be ignored. Use the raw  column.
+  - **PRJW/UDJW/PTJW:** Use raw  column (Net amount - Cost).
+- **Discount Display Rules:** DJW displays  (Dm %) and . PRJW, UDJW, and PTJW display .
 - **Production Testing Discrepancy:** The user will frequently upload screenshots of their Render production site asking why features are missing or broken. Immediately clarify that they are looking at production, and they must click Save to GitHub to sync the work done in the current preview pod to their live app.
 
 **documents and test reports created in this job** 
--  (Updated)
--  (Updated)
+- /app/memory/CHANGELOG.md
+- /app/memory/PRD.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. **User**: Please use ask_human tool and confirm your plan now.
-2. **User**: Asked to fix the Article Option in excel upload with advanced matching because Excel rows/columns constantly change.
-3. **Agent**: Proposed Smart Fuzzy Matching, Upload Previews, and a Fix Everything endpoint.
-4. **User**: Clarified they didn't understand the first two, but strictly wanted the Fix Everything endpoint to scan existing DB records and fix article types, categories, and purity.
-5. **Agent**: Implemented  and updated the admin portal UI.
-6. **User**: Uploaded a Diamond & Stone Excel file and requested a breakdown of GP, discount, and sales of all articles.
-7. **Agent**: Analyzed the file via python scripts, provided a comprehensive statistical breakdown, and noticed Gemstone Charge and Discount Type could be parsed in the future.
-8. **User**: Uploaded two screenshots with 3 requests: 1) The fixing button took 5 minutes, needs feedback. 2) Remove PDF/Excel download option from RBAC (show to everyone). 3) Add a totals row in the making profit table summing 22k, 18k, 14k, profit, and discount.
-9. **Agent**: Optimized the fix-all API with  (0.4s), updated the button UI state, removed RBAC from the export buttons/API, and added the totals row to the . Finished the task.
-- **Pending Human Message**: The user needs to verify the 3 recent UI/Performance fixes on the preview app or push to their production environment. The agent also previously suggested adding  and  parsing which the user hasn't explicitly answered yet.
+ - User: ok (Acknowledging the completion of the PTJW logic).
+ - User: can u elaborate on ptjw also , its also amount right 
+ - User: for prjw and udjw we can follow time being Net Disc
+ - User: 1 yes 2 prjw and undjw has purchase cost and net... lets hold on discount on prjw and udjw and
+ - User: how does the total profit considered for diamond jewellery dont consider making profit because its not correct...
+ - User: Provided 'Diamond_And_Stone_Sales_Analysis_TILL 15 APRIL.xlsx' asking for studded sales breakdown.
+ - User: Is this how you want the profit to be calculated... yes this is only for gold
+ - User: i dont want to consider metal margin at all for gold...
+ - User: total profit includes what and making profit is 820.08 what is the difference...
+ - User: Clarified they wanted all sales data of 15th april for barsha, not just studded.
+ - *Pending Human Message:* User just said ok. The agent finished the task. Next agent should greet, provide a quick visual proof/screenshot test of the newly implemented dashboard profit data, and ask if they should move onto the next priority task (Level 4 drill-down or pending P1 WhatsApp keys).
 
 **Project Health Check:**
-- Broken: None.
-- Mocked: WhatsApp Meta Cloud API credentials (waiting on user keys).
+- Broken: None
+- Mocked: WhatsApp Cloud API (Framework built, pending keys)
 
 **3rd Party Integrations** 
 	• OpenAI / Claude (Active) — Uses Emergent LLM Key
@@ -105,7 +103,7 @@ None.
     • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Used curl, python bash scripts, and screenshot tool)
+  - Testing agent used after significant changes: NO (Tested backend math logic using custom python bash scripts).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -117,4 +115,4 @@ None.
 - Director User:  / 
 
 **What agent forgot to execute**
-- Nothing. All 3 rapid-fire issues presented in the final user message were successfully fixed, tested via backend curl/bash tests, and concluded.</analysis>
+- Nothing. The agent successfully modified all requested complex calculation rules and verified the data output via bash scripts.</analysis>
