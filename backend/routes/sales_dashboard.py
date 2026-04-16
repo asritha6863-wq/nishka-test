@@ -1082,15 +1082,15 @@ async def get_dashboard_v2(
 
         # Per-article discount logic:
         # DJW: Diamond Disc % (diamond charge based) — Making Profit NOT reliable for DJW
-        # PRJW/UDJW: Profit = Net - Cost (raw profit). Discount % on hold for now
+        # PRJW/UDJW: Net Disc % for now (discount / net amount)
         # PTJW: No special disc %, only Net Disc %
         if article_code == "DJW":
             special_pct = round(sb_diamond_discount / sb_diamond_charge * 100, 2) if sb_diamond_charge > 0 else 0
             special_label = "Dm"
         elif article_code in ("PRJW", "UDJW"):
-            # Discount % on hold — not showing Mkg disc % for now
-            special_pct = 0
-            special_label = "-"
+            # Show Net Disc % for now
+            special_pct = round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0
+            special_label = "Net"
         else:  # PTJW or other
             special_pct = 0
             special_label = "-"
