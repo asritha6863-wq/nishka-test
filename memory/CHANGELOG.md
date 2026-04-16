@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## April 16, 2026
+
+### Feature — Fix Everything (Advanced Matching)
+- **New**: `POST /api/excel-upload/fix-all?confirm=YES` endpoint that re-scans ALL existing sales records and fixes:
+  - Article type reclassification (OTHER → correct type using article_raw + product name + file_type)
+  - Category assignment (derive from article_type → GOLD JEWELLERY, DIAMOND JEWELLERY, etc.)
+  - Purity values (re-derive from product name when missing)
+  - Missing numeric fields backfill (diamond_charge, stone_cost, etc.)
+  - Fingerprint backfill for dedup
+- **Idempotent**: Safe to run multiple times — second run finds 0 fixes needed
+- **Admin Portal**: Replaced "Fix Article Types" button with "Fix Everything" button (wrench icon, spinner on click, detailed results alert)
+- Files changed: `excel_upload.py`, `static/js/sales-analysis.js`
+
 ## April 15, 2026
 
 ### UI Improvement — Gross Profit Breakdown Purity Table

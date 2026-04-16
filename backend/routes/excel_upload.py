@@ -984,6 +984,133 @@ async def reclassify_articles(confirm: str = Query(...)):
     }
 
 
+@router.post("/fix-all")
+async def fix_all_records(confirm: str = Query(...)):
+    """
+    Advanced Fix Everything: Re-scans ALL existing sales records and fixes:
+    1. Article type reclassification (OTHER -> correct type)
+    2. Category assignment (derive from article_type)
+    3. Purity values (re-derive from product name when missing/wrong)
+    4. Missing diamond_charge / diamond_charge_collected fields
+    5. Missing stone_collected / stone_cost fields
+    6. Fingerprint backfill for dedup
+    Pass confirm=YES to proceed.
+    """
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to fix all")
+
+    stats = {
+        "total_scanned": 0,
+        "article_type_fixed": 0,
+        "category_fixed": 0,
+        "purity_fixed": 0,
+        "missing_fields_backfilled": 0,
+        "fingerprint_backfilled": 0,
+        "article_breakdown": {},
+        "category_breakdown": {},
+        "purity_breakdown": {},
+    }
+
+    ARTICLE_CAT_MAP = {
+        "GJW": "GOLD JEWELLERY",
+        "GCGB": "GOLD COINS & BARS",
+        "DJW": "DIAMOND JEWELLERY",
+        "PRJW": "PRECIOUS STONES",
+        "UDJW": "UNCUT DIAMOND",
+        "PTJW": "PLATINUM",
+    }
+
+    cursor = db[SALES_COLLECTION].find({})
+    async for doc in cursor:
+        stats["total_scanned"] += 1
+        updates = {}
+
+        # --- 1. Fix article_type ---
+        current_article = doc.get("article_type", "OTHER")
+        article_raw = doc.get("article_raw", "")
+        product_name = doc.get("product", "")
+        file_type = doc.get("file_type", "gold")
+
+        if current_article == "OTHER" or not current_article:
+            new_article = detect_article_type(article_raw)
+            # Fallback to product name
+            if new_article == "OTHER" and product_name:
+                p = product_name.upper()
+                if "PLATINUM" in p or "PTJW" in p:
+                    new_article = "PTJW"
+                elif "UNCUT" in p or "UDJW" in p:
+                    new_article = "UDJW"
+                elif "PRECIOUS" in p or "PRJW" in p:
+                    new_article = "PRJW"
+                elif "DIAMOND" in p or "DMD" in p or "DJW" in p:
+                    new_article = "DJW"
+            # Gold file fallback
+            if new_article == "OTHER" and file_type == "gold":
+                new_article = "GJW"
+            if new_article != current_article:
+                updates["article_type"] = new_article
+                stats["article_type_fixed"] += 1
+                stats["article_breakdown"][new_article] = stats["article_breakdown"].get(new_article, 0) + 1
+
+        # Use the resolved article type for subsequent fixes
+        resolved_article = updates.get("article_type", current_article)
+
+        # --- 2. Fix category ---
+        current_category = (doc.get("category") or "").strip().upper()
+        expected_category = ARTICLE_CAT_MAP.get(resolved_article, resolved_article or "UNCATEGORIZED")
+        if not current_category or current_category in ("UNKNOWN CATEGORY", "UNCATEGORIZED", "OTHER") or current_category != expected_category:
+            if expected_category and expected_category != current_category:
+                updates["category"] = expected_category
+                stats["category_fixed"] += 1
+                stats["category_breakdown"][expected_category] = stats["category_breakdown"].get(expected_category, 0) + 1
+
+        # --- 3. Fix purity ---
+        current_purity = doc.get("purity", "OTHER")
+        if current_purity == "OTHER" or not current_purity:
+            new_purity = parse_purity(None, product_name)
+            if new_purity != "OTHER" and new_purity != current_purity:
+                updates["purity"] = new_purity
+                stats["purity_fixed"] += 1
+                stats["purity_breakdown"][new_purity] = stats["purity_breakdown"].get(new_purity, 0) + 1
+
+        # --- 4. Backfill missing numeric fields ---
+        fields_to_backfill = [
+            "diamond_charge", "diamond_charge_collected",
+            "stone_collected", "stone_cost",
+            "making_cost", "collected_making",
+            "discount", "net_amount"
+        ]
+        backfilled_any = False
+        for field in fields_to_backfill:
+            if field not in doc:
+                updates[field] = 0.0
+                backfilled_any = True
+        if backfilled_any:
+            stats["missing_fields_backfilled"] += 1
+
+        # --- 5. Backfill fingerprint ---
+        if not doc.get("row_fingerprint"):
+            fp_str = f"{doc.get('date', '')}|{doc.get('branch', '')}|{doc.get('sales_person', '')}|{resolved_article}|{doc.get('gross_wt', 0)}|{doc.get('sales_amount', 0)}|{doc.get('net_amount', 0)}|{doc.get('profit', 0)}|{doc.get('collected_making', 0)}"
+            updates["row_fingerprint"] = hashlib.md5(fp_str.encode()).hexdigest()
+            stats["fingerprint_backfilled"] += 1
+
+        # Apply all updates in one go
+        if updates:
+            await db[SALES_COLLECTION].update_one({"_id": doc["_id"]}, {"$set": updates})
+
+    total_fixed = (
+        stats["article_type_fixed"] + stats["category_fixed"] +
+        stats["purity_fixed"] + stats["missing_fields_backfilled"] +
+        stats["fingerprint_backfilled"]
+    )
+
+    return {
+        "success": True,
+        "message": f"Fix All complete. Scanned {stats['total_scanned']} records, applied {total_fixed} fixes.",
+        "stats": stats
+    }
+
+
 
 
 # ============== LEGACY PARSE ENDPOINT (kept for backward compatibility) ==============
