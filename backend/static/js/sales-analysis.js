@@ -910,43 +910,49 @@ async function deleteUpload(uploadId, fileName) {
 // Fix Everything — advanced matching to fix all record fields
 async function fixAllRecords() {
   if (!confirm('Fix Everything?\n\nThis will scan ALL sales records and fix:\n• Article types (OTHER → correct type)\n• Categories (derive from article type)\n• Purity values (re-derive from product name)\n• Missing numeric fields (backfill zeros)\n• Fingerprints (for dedup)')) return;
+  const btn = document.querySelector('[data-testid="fix-all-records"]');
+  const origHTML = btn ? btn.innerHTML : '';
   try {
-    const btn = document.querySelector('[data-testid="fix-all-records"]');
-    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Fixing...'; }
+    if (btn) { btn.disabled = true; btn.style.background='#D97706'; btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Fixing... please wait'; }
 
     const res = await fetch(API + '/excel-upload/fix-all?confirm=YES', { method: 'POST' });
     if (!res.ok) { const err = await res.json(); alert('Error: ' + (err.detail || 'Fix All failed')); return; }
     const data = await res.json();
     const s = data.stats || {};
 
+    const totalFixes = (s.article_type_fixed||0) + (s.category_fixed||0) + (s.purity_fixed||0) + (s.missing_fields_backfilled||0) + (s.fingerprint_backfilled||0);
+
+    if (totalFixes === 0) {
+      if (btn) { btn.style.background='#2d6a4f'; btn.innerHTML = '<i class="fa fa-check"></i> All Good — Nothing to Fix'; btn.disabled = true; }
+      setTimeout(() => { if(btn){btn.style.background='#1565C0'; btn.innerHTML=origHTML; btn.disabled=false;} }, 4000);
+      return;
+    }
+
+    // Show success state on button
+    if (btn) { btn.style.background='#2d6a4f'; btn.innerHTML = `<i class="fa fa-check"></i> Fixed ${totalFixes} records!`; btn.disabled = true; }
+
     let msg = `Fix Everything Complete!\n\nScanned: ${s.total_scanned} records\n`;
     if (s.article_type_fixed > 0) {
       msg += `\nArticle Types Fixed: ${s.article_type_fixed}`;
-      for (const [type, count] of Object.entries(s.article_breakdown || {})) {
-        msg += `\n  → ${type}: ${count}`;
-      }
+      for (const [type, count] of Object.entries(s.article_breakdown || {})) msg += `\n  → ${type}: ${count}`;
     }
     if (s.category_fixed > 0) {
       msg += `\n\nCategories Fixed: ${s.category_fixed}`;
-      for (const [cat, count] of Object.entries(s.category_breakdown || {})) {
-        msg += `\n  → ${cat}: ${count}`;
-      }
+      for (const [cat, count] of Object.entries(s.category_breakdown || {})) msg += `\n  → ${cat}: ${count}`;
     }
     if (s.purity_fixed > 0) {
       msg += `\n\nPurity Fixed: ${s.purity_fixed}`;
-      for (const [pur, count] of Object.entries(s.purity_breakdown || {})) {
-        msg += `\n  → ${pur}: ${count}`;
-      }
+      for (const [pur, count] of Object.entries(s.purity_breakdown || {})) msg += `\n  → ${pur}: ${count}`;
     }
     if (s.missing_fields_backfilled > 0) msg += `\n\nMissing Fields Backfilled: ${s.missing_fields_backfilled}`;
     if (s.fingerprint_backfilled > 0) msg += `\nFingerprints Backfilled: ${s.fingerprint_backfilled}`;
 
-    const totalFixes = (s.article_type_fixed||0) + (s.category_fixed||0) + (s.purity_fixed||0) + (s.missing_fields_backfilled||0) + (s.fingerprint_backfilled||0);
-    if (totalFixes === 0) msg = 'All records are already correct — nothing to fix!';
-
     alert(msg);
-    navigate('sales-analysis');
-  } catch(e) { alert('Error: ' + e.message); }
+    setTimeout(() => { navigate('sales-analysis'); }, 500);
+  } catch(e) {
+    alert('Error: ' + e.message);
+    if (btn) { btn.style.background='#1565C0'; btn.innerHTML=origHTML; btn.disabled=false; }
+  }
 }
 
 // Clear all sales data

@@ -52,7 +52,9 @@ Multi-level employee performance management system "Nishka One" for Nishka Jewel
 - Refactor: Break walk-ins.tsx into smaller components
 
 ## Recent Changes (April 16, 2026)
-- **FEATURE**: Fix Everything (Advanced Matching) — `POST /api/excel-upload/fix-all` endpoint that re-scans ALL existing sales records and fixes article types, categories, purity values, missing numeric fields, and fingerprints in one pass. Idempotent (safe to run repeatedly). Admin Portal button "Fix Everything" replaces old "Fix Article Types".
+- **FEATURE**: Fix Everything (Advanced Matching) — `POST /api/excel-upload/fix-all` endpoint re-scans ALL existing sales records and fixes article types, categories, purity values, missing numeric fields, and fingerprints in one pass. Optimized with `bulk_write` (0.4s for 1,448 records vs 5+ min before). Admin Portal button replaces old "Fix Article Types".
+- **IMPROVEMENT**: PDF/Excel Export RBAC removed — Download buttons now visible to ALL users (no longer requires `sales_reports: ["export"]` permission). Backend check also removed.
+- **IMPROVEMENT**: Purity Table Totals Row — TOTAL row added to gold purity table (sums Making Profit, Discount) and studded article table (sums Profit, Discount) in Gross Profit Breakdown modal.
 
 ## Recent Changes (April 15, 2026)
 - **UI IMPROVEMENT**: Gross Profit Breakdown modal — karat-level data now displays in a clean **table format** with proper columns (Purity | Making Profit | Making % | Discount | Disc. %) instead of confusing flat list rows with separate "Discount" entries. Both Gold and Studded sections have their own purity tables. **Studded section** now also shows an **Article-level table** (Diamond Jewellery, Precious Stone, Uncut Diamond, Platinum Jewellery) with Profit, Making %, Discount, Disc. % per article type.

@@ -9,9 +9,22 @@
   - Purity values (re-derive from product name when missing)
   - Missing numeric fields backfill (diamond_charge, stone_cost, etc.)
   - Fingerprint backfill for dedup
-- **Idempotent**: Safe to run multiple times — second run finds 0 fixes needed
-- **Admin Portal**: Replaced "Fix Article Types" button with "Fix Everything" button (wrench icon, spinner on click, detailed results alert)
+- **Optimized with bulk_write**: 0.4 seconds for 1,448 records (was 5+ minutes with individual updates)
+- **Admin Portal**: Replaced "Fix Article Types" button with "Fix Everything" button (wrench icon, amber "Fixing..." spinner, green "Fixed X records!" on completion, detailed results alert)
 - Files changed: `excel_upload.py`, `static/js/sales-analysis.js`
+
+### Improvement — PDF/Excel Export RBAC Removed
+- **Removed**: `sales_reports: ["export"]` RBAC gating from both frontend and backend
+- Download PDF and Download Excel buttons now visible to ALL users with Sales Dashboard access
+- Backend `POST /api/sales-dashboard/v2/export-report` no longer checks for export permission
+- Files changed: `sales.tsx`, `sales_dashboard.py`
+
+### Improvement — Purity Table Totals Row
+- **Added**: TOTAL row at bottom of all purity tables in Gross Profit Breakdown modal
+- Gold purity table: Sums Making Profit, weighted avg Making %, total Discount, weighted avg Disc. %
+- Studded article table: Sums Profit and Discount across all article types
+- TOTAL row styled with thicker top border and grey background for visual distinction
+- Files changed: `sales.tsx`
 
 ## April 15, 2026
 

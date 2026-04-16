@@ -1776,15 +1776,8 @@ async def export_sales_report(
 ):
     """
     Generate a PDF or Excel report of the Sales KPI summary + purity breakdown.
-    RBAC-gated: requires sales:export permission.
+    Available to all authenticated users with sales dashboard access.
     """
-    from routes.permissions import get_user_permissions
-
-    # RBAC check
-    perms = await get_user_permissions(employee_id, "sales_reports")
-    if "export" not in perms:
-        raise HTTPException(status_code=403, detail="Permission denied: export not allowed for sales_reports module")
-
     kpi = body.get("kpi", {})
     period_info = body.get("period_info", {})
     branches = body.get("branch_breakdown", [])

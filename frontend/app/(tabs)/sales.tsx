@@ -547,11 +547,6 @@ function getBreakdownConfig(type: string, kpi: any) {
 
 function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, dashboardData}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any, dashboardData?: any}) {
   const config = getBreakdownConfig(activeType||'', kpi);
-  const hasExport = useAuthStore((s) => {
-    if (!s.user) return false;
-    if (s.user.role === 'superadmin') return true;
-    return (s.permissions['sales_reports'] || []).includes('export');
-  });
   const user = useAuthStore((s) => s.user);
   const [downloading, setDownloading] = useState<string|null>(null);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
@@ -924,8 +919,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
             <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
           </View>
-          {hasExport && (
-            <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
+          <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
               <TouchableOpacity
                 onPress={() => handleDownload('pdf')}
                 disabled={!!downloading}
@@ -945,7 +939,6 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : 'Download Excel'}</Text>
               </TouchableOpacity>
             </View>
-          )}
           {loadingPurity && <ActivityIndicator size="small" color={Colors.primary} style={{marginVertical:10}}/>}
           <ScrollView style={{maxHeight:400}}>
             {config.items.map((item: any, idx: number) => {
@@ -993,7 +986,12 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   const headerColor = '#64748B';
 
   if (isStuddedArticle) {
-    // Studded article table: Article | Profit | Discount | Disc Detail | Net Disc %
+    // Calculate totals for studded article table
+    const totals = data.reduce((acc: any, row: any) => ({
+      profit: (acc.profit || 0) + (row.profit || 0),
+      discount: (acc.discount || 0) + (row.discount || 0),
+    }), {});
+
     return (
       <View style={{marginVertical:6, marginLeft:8, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid="purity-table-studded_article">
         <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:6}}>
@@ -1018,6 +1016,15 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
             </View>
           );
         })}
+        {data.length > 1 && (
+          <View style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:6, borderTopWidth:2, borderTopColor:'#CBD5E1', backgroundColor:'#F0F4F8'}} data-testid="purity-row-total">
+            <Text style={{flex:2.2, fontSize:10, fontWeight:'800', color:'#1A1A2E'}}>TOTAL</Text>
+            <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:'#1565C0', textAlign:'right'}}>AED {formatNum(totals.profit)}</Text>
+            <Text style={{flex:1.3, fontSize:10, fontWeight:'700', color:'#DC2626', textAlign:'right'}}>AED {formatNum(totals.discount)}</Text>
+            <Text style={{flex:1.3, fontSize:9, fontWeight:'500', color:'#94A3B8', textAlign:'right'}}></Text>
+            <Text style={{flex:1.1, fontSize:9, fontWeight:'500', color:'#94A3B8', textAlign:'right'}}></Text>
+          </View>
+        )}
       </View>
     );
   }
@@ -1026,6 +1033,16 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   const labelHeader = 'Purity';
   const profitHeader = isGold ? 'Making Profit' : 'Profit';
   const pctHeader = isGold ? 'Making %' : '';
+
+  // Calculate totals
+  const totals = data.reduce((acc: any, row: any) => ({
+    making_profit: (acc.making_profit || 0) + (isGold ? (row.making_profit || 0) : (row.profit || 0)),
+    discount: (acc.discount || 0) + (row.discount || 0),
+  }), {});
+  // Weighted average for making % and discount %
+  const totalMakingPct = data.length > 0 ? data.reduce((s: number, r: any) => s + (r.making_pct || 0) * (isGold ? (r.making_profit || 0) : (r.profit || 0)), 0) / (totals.making_profit || 1) : 0;
+  const totalDiscPct = data.length > 0 ? data.reduce((s: number, r: any) => s + (r.discount_pct || 0) * (r.discount || 0), 0) / (totals.discount || 1) : 0;
+
   return (
     <View style={{marginVertical:6, marginLeft:16, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid={`purity-table-${tableType}`}>
       <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:8}}>
@@ -1044,6 +1061,15 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
           <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{(row.discount_pct || 0).toFixed(1)}%</Text>
         </View>
       ))}
+      {data.length > 1 && (
+        <View style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:8, borderTopWidth:2, borderTopColor:'#CBD5E1', backgroundColor:'#F0F4F8'}} data-testid="purity-row-total">
+          <Text style={{flex:1.2, fontSize:11, fontWeight:'800', color:'#1A1A2E'}}>TOTAL</Text>
+          <Text style={{flex:1.8, fontSize:11, fontWeight:'700', color:'#1565C0', textAlign:'right'}}>AED {formatNum(totals.making_profit)}</Text>
+          <Text style={{flex:1.2, fontSize:10, fontWeight:'600', color:'#6B7280', textAlign:'right'}}>{isGold ? `${totalMakingPct.toFixed(1)}%` : ''}</Text>
+          <Text style={{flex:1.5, fontSize:11, fontWeight:'700', color:'#DC2626', textAlign:'right'}}>AED {formatNum(totals.discount)}</Text>
+          <Text style={{flex:1, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>{totalDiscPct.toFixed(1)}%</Text>
+        </View>
+      )}
     </View>
   );
 }
