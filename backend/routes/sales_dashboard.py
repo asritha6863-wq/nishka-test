@@ -1091,9 +1091,9 @@ async def get_dashboard_v2(
             # Show Net Disc % for now
             special_pct = round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0
             special_label = "Net"
-        else:  # PTJW or other
-            special_pct = 0
-            special_label = "-"
+        else:  # PTJW or other — also show Net Disc %
+            special_pct = round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0
+            special_label = "Net"
 
         studded_profit_breakdown[label] = {
             "profit": round(sb.get("profit", 0), 2),
