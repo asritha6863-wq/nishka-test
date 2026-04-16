@@ -872,6 +872,11 @@ async def get_dashboard_v2(
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": "$profit"},
+                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
                 }}
             ],
             "by_article": [
@@ -882,6 +887,10 @@ async def get_dashboard_v2(
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": "$profit"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
                 }},
                 {"$sort": {"sales_amount": -1}}
             ],
@@ -893,6 +902,11 @@ async def get_dashboard_v2(
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "profit": {"$sum": "$profit"},
+                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
                 }},
                 {"$sort": {"sales_amount": -1}}
             ],
@@ -1198,21 +1212,30 @@ async def get_dashboard_v2(
     HIDDEN_ARTICLES = {"OTHER"}
 
     # Article breakdown (exclude hidden article types)
+    # Gold types: profit = Making Profit + Stone Profit (no metal margin)
+    # Studded types: profit = raw profit from DB
     article_breakdown = []
     for a in facets.get("by_article", []):
         if a["_id"] in HIDDEN_ARTICLES:
             continue
+        if a["_id"] in GOLD_WEIGHT_TYPES:
+            a_making = a.get("collected_making", 0) - a.get("making_cost", 0)
+            a_stone = a.get("stone_collected", 0) - a.get("stone_cost", 0)
+            corrected_profit = round(a_making + a_stone, 2)
+        else:
+            corrected_profit = round(a["profit"], 2)
         article_breakdown.append({
             "article_type": a["_id"],
             "label": ARTICLE_LABELS.get(a["_id"], a["_id"]),
             "bills": len(a.get("invoices", [])),
             "gross_wt": round(a["gross_wt"], 3),
             "sales_amount": round(a["sales_amount"], 2),
-            "profit": round(a["profit"], 2),
+            "profit": corrected_profit,
             "is_gold": a["_id"] in GOLD_WEIGHT_TYPES,
         })
 
     # Branch breakdown — normalize and merge variants into canonical names
+    # Gold types: profit = Making Profit + Stone Profit (no metal margin)
     branch_breakdown_map = {}
     for b in facets.get("by_branch", []):
         canonical = normalize_branch(b["_id"])
@@ -1230,7 +1253,11 @@ async def get_dashboard_v2(
         entry["salespeople"].update(b.get("salespeople", []))
         entry["gross_wt"] += b["gross_wt"]
         entry["sales_amount"] += b["sales_amount"]
-        entry["profit"] += b["profit"]
+        # Corrected profit: gold = making + stone, studded = raw profit
+        b_gold_making = b.get("gold_collected_making", 0) - b.get("gold_making_cost", 0)
+        b_gold_stone = b.get("gold_stone_collected", 0) - b.get("gold_stone_cost", 0)
+        b_corrected_profit = (b_gold_making + b_gold_stone) + b.get("studded_profit", 0)
+        entry["profit"] += b_corrected_profit
     branch_breakdown = []
     for entry in sorted(branch_breakdown_map.values(), key=lambda x: x["sales_amount"], reverse=True):
         branch_breakdown.append({
@@ -1242,7 +1269,7 @@ async def get_dashboard_v2(
             "profit": round(entry["profit"], 2),
         })
 
-    # Salesperson rankings
+    # Salesperson rankings — corrected profit: gold = making + stone, studded = raw profit
     sp_map = {}
     for s in facets.get("by_sp", []):
         sp = s["_id"]["sp"]
@@ -1250,7 +1277,11 @@ async def get_dashboard_v2(
         if sp not in sp_map:
             sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0}
         sp_map[sp]["total_sales"] += s["sales_amount"]
-        sp_map[sp]["total_profit"] += s["profit"]
+        # Corrected profit: gold = making + stone, studded = raw profit
+        s_gold_making = s.get("gold_collected_making", 0) - s.get("gold_making_cost", 0)
+        s_gold_stone = s.get("gold_stone_collected", 0) - s.get("gold_stone_cost", 0)
+        s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0)
+        sp_map[sp]["total_profit"] += s_corrected_profit
         sp_map[sp]["total_gross_wt"] += s["gross_wt"]
         sp_map[sp]["total_bills"] += len(s.get("invoices", []))
 
