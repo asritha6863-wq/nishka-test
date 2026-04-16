@@ -479,9 +479,9 @@ function getBreakdownConfig(type: string, kpi: any) {
             })
             .map(([name, val]: [string, any]) => {
               if (typeof val === 'object') {
-                return { purity: name, profit: val.profit || 0, discount: val.discount || 0, diamond_discount_pct: val.diamond_discount_pct || 0, net_discount_pct: val.net_discount_pct || 0 };
+                return { purity: name, profit: val.profit || 0, discount: val.discount || 0, special_pct: val.special_discount_pct || 0, special_label: val.special_discount_label || '-', net_discount_pct: val.net_discount_pct || 0 };
               }
-              return { purity: name, profit: val, discount: 0, diamond_discount_pct: 0, net_discount_pct: 0 };
+              return { purity: name, profit: val, discount: 0, special_pct: 0, special_label: '-', net_discount_pct: 0 };
             })
         : [];
       // Build studded purity table data
@@ -993,25 +993,31 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   const headerColor = '#64748B';
 
   if (isStuddedArticle) {
-    // Studded article table: Article | Profit | Discount | Dm Disc % | Net Disc %
+    // Studded article table: Article | Profit | Discount | Disc Detail | Net Disc %
     return (
       <View style={{marginVertical:6, marginLeft:8, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid="purity-table-studded_article">
         <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:6}}>
           <Text style={{flex:2.2, fontSize:9, fontWeight:'700', color:headerColor}}>Article</Text>
           <Text style={{flex:1.5, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Profit</Text>
           <Text style={{flex:1.3, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Discount</Text>
-          <Text style={{flex:1.1, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Dm Disc%</Text>
+          <Text style={{flex:1.3, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Disc %</Text>
           <Text style={{flex:1.1, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Net Disc%</Text>
         </View>
-        {data.map((row: any, i: number) => (
-          <View key={row.purity} style={{flexDirection:'row', paddingVertical:7, paddingHorizontal:6, borderTopWidth:1, borderTopColor:'#F3F4F6', backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#FAFBFC'}} data-testid={`purity-row-${row.purity}`}>
-            <Text style={{flex:2.2, fontSize:10, fontWeight:'700', color:'#1A1A2E'}} numberOfLines={1}>{row.purity}</Text>
-            <Text style={{flex:1.5, fontSize:10, fontWeight:'600', color:'#1565C0', textAlign:'right'}}>AED {formatNum(row.profit)}</Text>
-            <Text style={{flex:1.3, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>AED {formatNum(row.discount)}</Text>
-            <Text style={{flex:1.1, fontSize:9, fontWeight:'500', color: (row.diamond_discount_pct || 0) > 0 ? '#D97706' : '#94A3B8', textAlign:'right'}}>{(row.diamond_discount_pct || 0).toFixed(1)}%</Text>
-            <Text style={{flex:1.1, fontSize:9, fontWeight:'500', color: (row.net_discount_pct || 0) > 0 ? '#DC2626' : '#94A3B8', textAlign:'right'}}>{(row.net_discount_pct || 0).toFixed(1)}%</Text>
-          </View>
-        ))}
+        {data.map((row: any, i: number) => {
+          const label = row.special_label || '-';
+          const showSpecial = label !== '-';
+          return (
+            <View key={row.purity} style={{flexDirection:'row', paddingVertical:7, paddingHorizontal:6, borderTopWidth:1, borderTopColor:'#F3F4F6', backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#FAFBFC'}} data-testid={`purity-row-${row.purity}`}>
+              <Text style={{flex:2.2, fontSize:10, fontWeight:'700', color:'#1A1A2E'}} numberOfLines={1}>{row.purity}</Text>
+              <Text style={{flex:1.5, fontSize:10, fontWeight:'600', color:'#1565C0', textAlign:'right'}}>AED {formatNum(row.profit)}</Text>
+              <Text style={{flex:1.3, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>AED {formatNum(row.discount)}</Text>
+              <Text style={{flex:1.3, fontSize:9, fontWeight:'500', color: showSpecial && (row.special_pct || 0) > 0 ? '#D97706' : '#94A3B8', textAlign:'right'}}>
+                {showSpecial ? `${label} ${(row.special_pct || 0).toFixed(1)}%` : '-'}
+              </Text>
+              <Text style={{flex:1.1, fontSize:9, fontWeight:'500', color: (row.net_discount_pct || 0) > 0 ? '#DC2626' : '#94A3B8', textAlign:'right'}}>{(row.net_discount_pct || 0).toFixed(1)}%</Text>
+            </View>
+          );
+        })}
       </View>
     );
   }
