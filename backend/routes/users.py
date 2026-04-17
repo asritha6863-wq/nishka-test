@@ -552,6 +552,10 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     other = employee_data.other_allowances or 0
     employee_dict["gross_salary"] = basic + housing + transport + food + phone + other
     
+    # Normalize assigned_branches to UPPERCASE for consistent matching with sales data
+    if "assigned_branches" in employee_dict and isinstance(employee_dict["assigned_branches"], list):
+        employee_dict["assigned_branches"] = [b.strip().upper() for b in employee_dict["assigned_branches"] if b]
+    
     # Hash password
     employee_dict["password"] = hash_password(employee_data.password)
     employee_dict["created_at"] = datetime.utcnow().isoformat()
@@ -991,6 +995,10 @@ async def update_employee_full(employee_id: str, update_data: dict):
         phone = update_data.get("phone_allowance", existing.get("phone_allowance", 0)) or 0
         other = update_data.get("other_allowances", existing.get("other_allowances", 0)) or 0
         update_data["gross_salary"] = basic + housing + transport + food + phone + other
+    
+    # Normalize assigned_branches to UPPERCASE for consistent matching with sales data
+    if "assigned_branches" in update_data and isinstance(update_data["assigned_branches"], list):
+        update_data["assigned_branches"] = [b.strip().upper() for b in update_data["assigned_branches"] if b]
     
     update_data["updated_at"] = datetime.utcnow().isoformat()
     

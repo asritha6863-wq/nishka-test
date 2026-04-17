@@ -699,13 +699,13 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Reviewer 2</label><select id="edit-reviewer_2"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_2===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div><div class="form-group"><label>Reviewer 3</label><select id="edit-reviewer_3"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_3===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
   
   // Assigned Branches (for director, cluster_director, zonal_director)
-  const assignedBranches = u.assigned_branches || [];
+  const assignedBranches = (u.assigned_branches || []).map(b => b.toUpperCase());
   const allBranches = (window._portalBranches || []).map(b => b.branch_id || b.name);
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Assigned Branches (Directors)</h4>';
   html += '<p style="font-size:12px;color:#888;margin-bottom:8px">Select branches this employee manages. Applies to Director, Cluster Director, Zonal Director roles.</p>';
   html += '<div id="assigned-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">';
   allBranches.forEach(b => {
-    const checked = assignedBranches.includes(b) ? ' checked' : '';
+    const checked = assignedBranches.includes(b.toUpperCase()) ? ' checked' : '';
     html += '<label style="display:flex;align-items:center;gap:4px;background:#FDF2F4;border:1px solid #F0D4DB;border-radius:6px;padding:4px 10px;font-size:13px;cursor:pointer"><input type="checkbox" class="assigned-branch-cb" value="'+b+'"'+checked+'> '+b+'</label>';
   });
   html += '</div>';

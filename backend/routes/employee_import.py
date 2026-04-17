@@ -210,10 +210,10 @@ def parse_excel_row(headers, row_values, is_resigned=False):
             role = "md"
         elif 'coo' in d_lower:
             role = "coo"
-        elif 'head-' in d_lower or 'head -' in d_lower:
-            role = "coo"
         elif 'director' in d_lower:
             role = "director"
+        elif 'head-' in d_lower or 'head -' in d_lower:
+            role = "hod"
         elif 'manager' in d_lower or 'store head' in d_lower:
             role = "manager"
         elif 'hod' in d_lower:
