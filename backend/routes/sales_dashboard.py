@@ -2210,6 +2210,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         if salespeople:
             elements.append(Spacer(1, 8))
             elements.append(Paragraph("Employee Rankings by Profit", section_style))
+            name_cell_style = ParagraphStyle(
+                "EmpNameCell",
+                parent=styles["Normal"],
+                fontName="Helvetica",
+                fontSize=8,
+                leading=10,
+                textColor=colors.HexColor("#111827"),
+            )
             for b in branches:
                 branch_name = b.get("branch", "")
                 branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
@@ -2217,14 +2225,15 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     continue
                 sp_data = [[f"{branch_name}", "Profit", "Sales", "Weight", "Bills"]]
                 for idx, sp in enumerate(branch_sp, 1):
+                    name_text = f"#{idx} {sp.get('sales_person', '')}"
                     sp_data.append([
-                        f"#{idx} {sp.get('sales_person', '')}",
+                        Paragraph(name_text, name_cell_style),
                         f"AED {_fmt(sp.get('total_profit', 0))}",
                         f"AED {_fmt(sp.get('total_sales', 0))}",
                         f"{sp.get('total_gross_wt', 0):,.1f}",
                         str(sp.get("total_bills", 0)),
                     ])
-                t6 = Table(sp_data, colWidths=[150, 80, 80, 60, 35], repeatRows=1)
+                t6 = Table(sp_data, colWidths=[180, 85, 90, 55, 35], repeatRows=1)
                 t6.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B7280")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
