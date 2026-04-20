@@ -1103,18 +1103,18 @@ async def get_dashboard_v2(
 
         # Per-article discount logic:
         # DJW: Diamond Disc % (diamond charge based) — Making Profit NOT reliable for DJW
-        # PRJW/UDJW: Net Disc % for now (discount / net amount)
-        # PTJW: No special disc %, only Net Disc %
+        # PRJW/UDJW: MC Disc % (discount / collected_making) + Net Disc %
+        # PTJW: Net Disc % only
         if article_code == "DJW":
             special_pct = round(sb_diamond_discount / sb_diamond_charge * 100, 2) if sb_diamond_charge > 0 else 0
             special_label = "Dm"
         elif article_code in ("PRJW", "UDJW"):
-            # Show Net Disc % for now
-            special_pct = round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0
-            special_label = "Net"
-        else:  # PTJW or other — also show Net Disc %
-            special_pct = round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0
-            special_label = "Net"
+            # MC Disc % = discount / collected_making (making amount)
+            special_pct = round(sb_discount / sb_collected_making * 100, 2) if sb_collected_making > 0 else 0
+            special_label = "MC"
+        else:  # PTJW or other — Net Disc % only
+            special_pct = 0
+            special_label = "-"
 
         studded_profit_breakdown[label] = {
             "profit": round(sb.get("profit", 0), 2),
