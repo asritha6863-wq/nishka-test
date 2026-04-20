@@ -1808,8 +1808,13 @@ async def export_sales_report(
 ):
     """
     Generate a PDF or Excel report of the Sales KPI summary + purity breakdown.
-    Available to all authenticated users with sales dashboard access.
+    Requires 'export' permission for sales_dashboard module.
     """
+    from helpers.permissions import verify_permission
+    has_perm = await verify_permission(employee_id, "sales_dashboard", "export")
+    if not has_perm:
+        raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
+    
     kpi = body.get("kpi", {})
     period_info = body.get("period_info", {})
     branches = body.get("branch_breakdown", [])
@@ -1852,7 +1857,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     elements.append(Paragraph("Nishka Jewellery - Sales Report", title_style))
     period_text = period_info.get("label", "")
     if period_info.get("date_from") and period_info.get("date_to"):
-        period_text += f" ({period_info['date_from']} to {period_info['date_to']})"
+        def _to_ddmmyyyy(d):
+            try:
+                parts = d.split("-")
+                return f"{parts[2]}/{parts[1]}/{parts[0]}"
+            except Exception:
+                return d
+        period_text += f" ({_to_ddmmyyyy(period_info['date_from'])} to {_to_ddmmyyyy(period_info['date_to'])})"
     elements.append(Paragraph(period_text, sub_style))
     elements.append(Spacer(1, 6))
 
@@ -2121,7 +2132,13 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     row += 1
     period_text = period_info.get("label", "")
     if period_info.get("date_from") and period_info.get("date_to"):
-        period_text += f" ({period_info['date_from']} to {period_info['date_to']})"
+        def _to_ddmmyyyy_xl(d):
+            try:
+                parts = d.split("-")
+                return f"{parts[2]}/{parts[1]}/{parts[0]}"
+            except Exception:
+                return d
+        period_text += f" ({_to_ddmmyyyy_xl(period_info['date_from'])} to {_to_ddmmyyyy_xl(period_info['date_to'])})"
     ws.cell(row=row, column=1, value=period_text).font = Font(size=10, color="64748B")
     row += 2
 

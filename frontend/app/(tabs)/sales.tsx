@@ -548,6 +548,8 @@ function getBreakdownConfig(type: string, kpi: any) {
 function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, dashboardData}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any, dashboardData?: any}) {
   const config = getBreakdownConfig(activeType||'', kpi);
   const user = useAuthStore((s) => s.user);
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canExport = hasPermission('sales_dashboard', 'export');
   const [downloading, setDownloading] = useState<string|null>(null);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
@@ -919,6 +921,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
             <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
           </View>
+          {canExport && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
               <TouchableOpacity
                 onPress={() => handleDownload('pdf')}
@@ -939,6 +942,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : 'Download Excel'}</Text>
               </TouchableOpacity>
             </View>
+          )}
           {loadingPurity && <ActivityIndicator size="small" color={Colors.primary} style={{marginVertical:10}}/>}
           <ScrollView style={{maxHeight:400}}>
             {config.items.map((item: any, idx: number) => {
