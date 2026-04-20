@@ -1873,10 +1873,31 @@ async def export_sales_report(
     branch_gold_purity = body.get("branch_gold_purity", {})
     branch_studded_articles = body.get("branch_studded_articles", {})
 
+    # Build name -> employee_id mapping so reports can show employee code
+    name_to_code: dict = {}
+    try:
+        async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1}):
+            eid = u.get("employee_id", "")
+            if not eid:
+                continue
+            n = (u.get("name") or "").strip().upper()
+            if n:
+                name_to_code[n] = eid
+            # Fallback keys: first + last, or just first
+            fn = (u.get("first_name") or "").strip().upper()
+            ln = (u.get("last_name") or "").strip().upper()
+            if fn and ln:
+                key = f"{fn} {ln}".strip()
+                name_to_code.setdefault(key, eid)
+            if fn:
+                name_to_code.setdefault(fn, eid)
+    except Exception as _e:
+        logger.warning(f"export-report: failed to build name->emp_id map: {_e}")
+
     if format == "excel":
-        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles)
+        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code)
     else:
-        return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles)
+        return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code)
 
 
 def _fmt(n):
@@ -1888,7 +1909,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -2218,36 +2239,51 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 leading=10,
                 textColor=colors.HexColor("#111827"),
             )
+            code_map = name_to_code or {}
+            def _lookup_code(sp_name: str) -> str:
+                if not sp_name:
+                    return "-"
+                key = sp_name.strip().upper()
+                if key in code_map:
+                    return code_map[key]
+                # Fallback: try first token (first name)
+                first = key.split(" ")[0] if key else ""
+                if first and first in code_map:
+                    return code_map[first]
+                return "-"
             for b in branches:
                 branch_name = b.get("branch", "")
                 branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
                 if not branch_sp:
                     continue
-                sp_data = [[f"{branch_name}", "Profit", "Sales", "Weight", "Bills"]]
+                sp_data = [[f"{branch_name}", "Code", "Profit", "Sales", "Weight", "Bills"]]
                 for idx, sp in enumerate(branch_sp, 1):
-                    name_text = f"#{idx} {sp.get('sales_person', '')}"
+                    sp_name = sp.get('sales_person', '')
+                    name_text = f"#{idx} {sp_name}"
                     sp_data.append([
                         Paragraph(name_text, name_cell_style),
+                        _lookup_code(sp_name),
                         f"AED {_fmt(sp.get('total_profit', 0))}",
                         f"AED {_fmt(sp.get('total_sales', 0))}",
                         f"{sp.get('total_gross_wt', 0):,.1f}",
                         str(sp.get("total_bills", 0)),
                     ])
-                t6 = Table(sp_data, colWidths=[180, 85, 90, 55, 35], repeatRows=1)
+                t6 = Table(sp_data, colWidths=[160, 40, 80, 85, 50, 30], repeatRows=1)
                 t6.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B7280")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                     ("FONTSIZE", (0, 0), (-1, -1), 8),
-                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
                     ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                    ("ALIGN", (1, 0), (1, -1), "CENTER"),
                     ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
                     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF9F0")]),
                     ("TOPPADDING", (0, 0), (-1, -1), 3),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ]))
-                elements.append(t6)
-                elements.append(Spacer(1, 4))
+                # Keep the whole branch sub-table together so it doesn't split across pages with just 1-2 rows
+                elements.append(KeepTogether([t6, Spacer(1, 4)]))
     elements.append(Spacer(1, 16))
 
     # Branch-wise Gold Purity Breakdown
@@ -2256,7 +2292,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         for branch_name in sorted(branch_gold_purity.keys()):
             purities = branch_gold_purity[branch_name]
             total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
-            elements.append(Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchName", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A"))))
+            branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchName", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
             br_gold_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "%"]]
             for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
                 if purity == "OTHER" or not isinstance(v, dict):
@@ -2276,8 +2312,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ("TOPPADDING", (0, 0), (-1, -1), 3),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ]))
-                elements.append(t_bgp)
-                elements.append(Spacer(1, 4))
+                # Keep branch heading + its table together on the same page when possible
+                elements.append(KeepTogether([branch_heading, t_bgp, Spacer(1, 4)]))
         elements.append(Spacer(1, 8))
 
     # Branch-wise Studded Article Breakdown
@@ -2286,7 +2322,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         for branch_name in sorted(branch_studded_articles.keys()):
             articles = branch_studded_articles[branch_name]
             total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
-            elements.append(Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameS", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED"))))
+            branch_heading_s = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameS", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED")))
             br_stud_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "%"]]
             for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
                 if not isinstance(v, dict):
@@ -2307,8 +2343,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ("TOPPADDING", (0, 0), (-1, -1), 3),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ]))
-                elements.append(t_bsa)
-                elements.append(Spacer(1, 4))
+                # Keep branch heading + its table together on the same page when possible
+                elements.append(KeepTogether([branch_heading_s, t_bsa, Spacer(1, 4)]))
         elements.append(Spacer(1, 8))
 
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
@@ -2325,7 +2361,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     )
 
 
-def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None):
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -2661,29 +2697,43 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             row += 1
             perf_fill = PatternFill(start_color="6B7280", end_color="6B7280", fill_type="solid")
             perf_alt = PatternFill(start_color="FFF9F0", end_color="FFF9F0", fill_type="solid")
+            code_map_xl = name_to_code or {}
+            def _lookup_code_xl(sp_name: str) -> str:
+                if not sp_name:
+                    return "-"
+                key = sp_name.strip().upper()
+                if key in code_map_xl:
+                    return code_map_xl[key]
+                first = key.split(" ")[0] if key else ""
+                if first and first in code_map_xl:
+                    return code_map_xl[first]
+                return "-"
             for b in branches:
                 branch_name = b.get("branch", "")
                 branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
                 if not branch_sp:
                     continue
-                for c, h in enumerate([branch_name, "Profit", "Sales", "Weight", "Bills"], 1):
+                for c, h in enumerate([branch_name, "Code", "Profit", "Sales", "Weight", "Bills"], 1):
                     cell = ws.cell(row=row, column=c, value=h)
                     cell.font = Font(bold=True, color="FFFFFF", size=9)
                     cell.fill = perf_fill
                     cell.border = thin_border
                 row += 1
                 for j, sp in enumerate(branch_sp):
-                    ws.cell(row=row, column=1, value=f"#{j+1} {sp.get('sales_person','')}").border = thin_border
-                    c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(sp.get('total_profit', 0))}")
+                    sp_name = sp.get('sales_person', '')
+                    ws.cell(row=row, column=1, value=f"#{j+1} {sp_name}").border = thin_border
+                    c_code = ws.cell(row=row, column=2, value=_lookup_code_xl(sp_name))
+                    c_code.border = thin_border; c_code.alignment = right_align
+                    c2 = ws.cell(row=row, column=3, value=f"AED {_fmt(sp.get('total_profit', 0))}")
                     c2.border = thin_border; c2.alignment = right_align
-                    c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(sp.get('total_sales', 0))}")
+                    c3 = ws.cell(row=row, column=4, value=f"AED {_fmt(sp.get('total_sales', 0))}")
                     c3.border = thin_border; c3.alignment = right_align
-                    c4 = ws.cell(row=row, column=4, value=f"{sp.get('total_gross_wt', 0):,.1f}")
+                    c4 = ws.cell(row=row, column=5, value=f"{sp.get('total_gross_wt', 0):,.1f}")
                     c4.border = thin_border; c4.alignment = right_align
-                    c5 = ws.cell(row=row, column=5, value=str(sp.get("total_bills", 0)))
+                    c5 = ws.cell(row=row, column=6, value=str(sp.get("total_bills", 0)))
                     c5.border = thin_border; c5.alignment = right_align
                     if j % 2 == 1:
-                        for col in range(1, 6):
+                        for col in range(1, 7):
                             ws.cell(row=row, column=col).fill = perf_alt
                     row += 1
                 row += 1
