@@ -1998,6 +1998,64 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(tiles_table)
         elements.append(Spacer(1, 14))
 
+        # Branch Contribution Doughnut Chart (sales % by branch)
+        if branches and len(branches) > 0:
+            try:
+                from reportlab.graphics.shapes import Drawing, String
+                from reportlab.graphics.charts.piecharts import Pie
+                # Sort by sales desc for consistent color mapping
+                br_sorted = sorted(
+                    [b for b in branches if (b.get('total_sales') or 0) > 0],
+                    key=lambda x: -(x.get('total_sales', 0))
+                )
+                if br_sorted:
+                    total_br_sales = sum(b.get('total_sales', 0) for b in br_sorted) or 1
+                    palette = [
+                        colors.HexColor("#8B1A3A"),
+                        colors.HexColor("#D4A017"),
+                        colors.HexColor("#7C3AED"),
+                        colors.HexColor("#0EA5E9"),
+                        colors.HexColor("#10B981"),
+                        colors.HexColor("#F97316"),
+                        colors.HexColor("#64748B"),
+                    ]
+                    d = Drawing(520, 170)
+                    # Title on the drawing
+                    d.add(String(260, 155, "Branch Contribution (by Sales)", textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
+
+                    pie = Pie()
+                    pie.x = 60
+                    pie.y = 15
+                    pie.width = 125
+                    pie.height = 125
+                    pie.data = [b.get('total_sales', 0) for b in br_sorted]
+                    pie.labels = None  # we'll build a custom legend
+                    pie.simpleLabels = 1
+                    pie.sideLabels = 0
+                    pie.slices.strokeColor = colors.white
+                    pie.slices.strokeWidth = 2
+                    for i, _ in enumerate(br_sorted):
+                        pie.slices[i].fillColor = palette[i % len(palette)]
+                    # Create the doughnut hole effect with an inner circle
+                    from reportlab.graphics.shapes import Circle
+                    d.add(pie)
+                    d.add(Circle(pie.x + pie.width/2, pie.y + pie.height/2, 32, fillColor=colors.white, strokeColor=colors.white))
+
+                    # Manual legend on the right: color swatch + branch name + share %
+                    from reportlab.graphics.shapes import Rect
+                    legend_x = 220
+                    legend_y = 130
+                    for i, b in enumerate(br_sorted):
+                        share = (b.get('total_sales', 0) / total_br_sales * 100) if total_br_sales else 0
+                        yy = legend_y - i * 18
+                        d.add(Rect(legend_x, yy, 12, 12, fillColor=palette[i % len(palette)], strokeColor=palette[i % len(palette)]))
+                        label = f"{b.get('branch','')}  —  AED {_fmt(b.get('total_sales',0))}  ({share:.1f}%)"
+                        d.add(String(legend_x + 18, yy + 2, label, fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
+                    elements.append(d)
+                    elements.append(Spacer(1, 10))
+            except Exception as _ce:
+                logger.warning(f"Donut chart build failed, continuing: {_ce}")
+
         # Top-5 Performers across all branches (by profit)
         if salespeople:
             code_map_cov = name_to_code or {}
