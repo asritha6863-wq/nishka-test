@@ -1894,10 +1894,49 @@ async def export_sales_report(
     except Exception as _e:
         logger.warning(f"export-report: failed to build name->emp_id map: {_e}")
 
+    # Build last-6-months sales trend for the sparkline on the cover page
+    monthly_trend: list = []
+    try:
+        from datetime import date as _date
+        # Anchor: use report's date_to if available, else today
+        end_s = period_info.get("date_to") if isinstance(period_info, dict) else None
+        if end_s and isinstance(end_s, str) and len(end_s) >= 7:
+            y, m = int(end_s[0:4]), int(end_s[5:7])
+        else:
+            today = _date.today()
+            y, m = today.year, today.month
+        # Build list of last 6 (year, month) pairs inclusive of (y,m)
+        months = []
+        yy, mm = y, m
+        for _ in range(6):
+            months.append((yy, mm))
+            mm -= 1
+            if mm == 0:
+                mm = 12
+                yy -= 1
+        months.reverse()
+        # Aggregate monthly totals (match by date prefix YYYY-MM)
+        from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}"
+        to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}"
+        pipeline = [
+            {"$match": {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}},
+            {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
+        ]
+        agg = {}
+        async for row in db[SALES_COL].aggregate(pipeline):
+            agg[row["_id"]] = row.get("total", 0) or 0
+        for (yy, mm) in months:
+            key = f"{yy:04d}-{mm:02d}"
+            label = _date(yy, mm, 1).strftime("%b %y")
+            monthly_trend.append({"label": label, "value": float(agg.get(key, 0) or 0)})
+    except Exception as _te:
+        logger.warning(f"export-report: failed to build monthly trend: {_te}")
+        monthly_trend = []
+
     if format == "excel":
         return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code)
     else:
-        return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code)
+        return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, monthly_trend)
 
 
 def _fmt(n):
@@ -1909,7 +1948,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -1997,6 +2036,58 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(Spacer(1, 6))
         elements.append(tiles_table)
         elements.append(Spacer(1, 14))
+
+        # 6-Month Turnover Trend sparkline
+        trend = monthly_trend or []
+        if trend and any((p.get('value') or 0) > 0 for p in trend):
+            try:
+                from reportlab.graphics.shapes import Drawing, String, Line, Circle, Rect
+                from reportlab.graphics.charts.linecharts import HorizontalLineChart
+                max_val = max((p.get('value') or 0) for p in trend) or 1
+                min_val = min((p.get('value') or 0) for p in trend)
+                # Build using primitive shapes for better typographic control
+                td = Drawing(540, 120)
+                td.add(String(270, 102, "6-Month Turnover Trend", textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
+                # Plot area
+                ox, oy, ow, oh = 45, 20, 450, 65
+                # Baseline
+                td.add(Line(ox, oy, ox + ow, oy, strokeColor=colors.HexColor("#E5E7EB"), strokeWidth=0.5))
+                td.add(Line(ox, oy + oh, ox + ow, oy + oh, strokeColor=colors.HexColor("#F3F4F6"), strokeWidth=0.5, strokeDashArray=[2, 2]))
+                n = len(trend)
+                step = ow / max(n - 1, 1)
+                # Compute points
+                pts = []
+                span = (max_val - min_val) or max_val or 1
+                for i, p in enumerate(trend):
+                    v = p.get('value') or 0
+                    px = ox + i * step
+                    py = oy + ((v - min_val) / span) * oh
+                    pts.append((px, py, v))
+                # Draw connected line segments
+                for i in range(len(pts) - 1):
+                    x1, y1, _ = pts[i]
+                    x2, y2, _ = pts[i + 1]
+                    td.add(Line(x1, y1, x2, y2, strokeColor=colors.HexColor("#8B1A3A"), strokeWidth=1.8))
+                # Dots + value labels + month labels
+                for i, (px, py, v) in enumerate(pts):
+                    td.add(Circle(px, py, 2.5, fillColor=colors.HexColor("#8B1A3A"), strokeColor=colors.white, strokeWidth=1))
+                    # Value label above point (compact format)
+                    vl = f"{v/1_000_000:.1f}M" if v >= 1_000_000 else (f"{v/1_000:.0f}K" if v >= 1000 else f"{v:.0f}")
+                    td.add(String(px, py + 6, vl, textAnchor="middle", fontName="Helvetica", fontSize=7, fillColor=colors.HexColor("#6B7280")))
+                    # Month label below baseline
+                    td.add(String(px, oy - 10, trend[i].get('label', ''), textAnchor="middle", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#111827")))
+                # MoM delta badge
+                if len(trend) >= 2:
+                    prev, curr = trend[-2].get('value') or 0, trend[-1].get('value') or 0
+                    if prev > 0:
+                        delta_pct = ((curr - prev) / prev) * 100
+                        sign = "+" if delta_pct >= 0 else "-"
+                        color = colors.HexColor("#10B981") if delta_pct >= 0 else colors.HexColor("#DC2626")
+                        td.add(String(ox + ow, 102, f"MoM {sign}{abs(delta_pct):.1f}%", textAnchor="end", fontName="Helvetica-Bold", fontSize=10, fillColor=color))
+                elements.append(td)
+                elements.append(Spacer(1, 8))
+            except Exception as _se:
+                logger.warning(f"Trend sparkline build failed, continuing: {_se}")
 
         # Branch Contribution Doughnut Chart (sales % by branch)
         if branches and len(branches) > 0:
