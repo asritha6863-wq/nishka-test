@@ -613,7 +613,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     try {
       const res = await api.post(
         `/sales-dashboard/v2/export-report?employee_id=${filterParams.employee_id}&format=${format}`,
-        { kpi: {...kpi, article_breakdown: dashboardData?.article_breakdown || []}, period_info: periodInfo || {}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [] },
+        { kpi: {...kpi, article_breakdown: dashboardData?.article_breakdown || []}, period_info: periodInfo || {}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [], branch_gold_purity: dashboardData?.branch_gold_purity || {}, branch_studded_articles: dashboardData?.branch_studded_articles || {} },
         { responseType: 'blob' }
       );
       const blob = new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

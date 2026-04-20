@@ -948,6 +948,27 @@ async def get_dashboard_v2(
                 }},
                 {"$sort": {"profit": -1}}
             ],
+            "branch_gold_purity": [
+                {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "purity": "$purity"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"net_amount": -1}}
+            ],
+            "branch_studded_articles": [
+                {"$match": {"article_type": {"$in": ["DJW", "PRJW", "UDJW", "PTJW"]}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "article_type": "$article_type"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "profit": {"$sum": "$profit"},
+                }},
+                {"$sort": {"net_amount": -1}}
+            ],
             "overall": [
                 {"$group": {
                     "_id": None,
@@ -1270,6 +1291,34 @@ async def get_dashboard_v2(
             "profit": round(entry["profit"], 2),
         })
 
+    # Branch-wise Gold Purity Breakdown
+    branch_gold_purity = {}
+    for item in facets.get("branch_gold_purity", []):
+        br = normalize_branch(item["_id"]["branch"])
+        purity = item["_id"]["purity"] or "OTHER"
+        if br not in branch_gold_purity:
+            branch_gold_purity[br] = {}
+        branch_gold_purity[br][purity] = {
+            "net_amount": round(item.get("net_amount", 0), 2),
+            "gross_wt": round(item.get("gross_wt", 0), 3),
+            "bills": len(item.get("invoices", [])),
+        }
+
+    # Branch-wise Studded Article Breakdown
+    branch_studded_articles = {}
+    for item in facets.get("branch_studded_articles", []):
+        br = normalize_branch(item["_id"]["branch"])
+        art = item["_id"]["article_type"]
+        label = ARTICLE_LABELS.get(art, art)
+        if br not in branch_studded_articles:
+            branch_studded_articles[br] = {}
+        branch_studded_articles[br][label] = {
+            "net_amount": round(item.get("net_amount", 0), 2),
+            "gross_wt": round(item.get("gross_wt", 0), 3),
+            "bills": len(item.get("invoices", [])),
+            "profit": round(item.get("profit", 0), 2),
+        }
+
     # Salesperson rankings — corrected profit: gold = making + stone, studded = raw profit
     sp_map = {}
     for s in facets.get("by_sp", []):
@@ -1348,6 +1397,8 @@ async def get_dashboard_v2(
         "kpi": kpi,
         "article_breakdown": article_breakdown,
         "branch_breakdown": branch_breakdown,
+        "branch_gold_purity": branch_gold_purity,
+        "branch_studded_articles": branch_studded_articles,
         "salespeople": salespeople if access != "employee" else [],
         "my_data": my_data,
         "total_salespeople": len(salespeople),
@@ -1819,11 +1870,13 @@ async def export_sales_report(
     period_info = body.get("period_info", {})
     branches = body.get("branch_breakdown", [])
     salespeople = body.get("salespeople", [])
+    branch_gold_purity = body.get("branch_gold_purity", {})
+    branch_studded_articles = body.get("branch_studded_articles", {})
 
     if format == "excel":
-        return _generate_excel(kpi, period_info, branches, salespeople)
+        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles)
     else:
-        return _generate_pdf(kpi, period_info, branches, salespeople)
+        return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles)
 
 
 def _fmt(n):
@@ -1837,7 +1890,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -2169,6 +2222,68 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 elements.append(t6)
                 elements.append(Spacer(1, 4))
     elements.append(Spacer(1, 16))
+
+    # Branch-wise Gold Purity Breakdown
+    if branch_gold_purity:
+        elements.append(Paragraph("Branch-wise Gold Purity Breakdown", section_style))
+        for branch_name in sorted(branch_gold_purity.keys()):
+            purities = branch_gold_purity[branch_name]
+            total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
+            elements.append(Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchName", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A"))))
+            br_gold_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "%"]]
+            for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                if purity == "OTHER" or not isinstance(v, dict):
+                    continue
+                pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
+                br_gold_data.append([purity, f"AED {_fmt(v.get('net_amount', 0))}", f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+            if len(br_gold_data) > 1:
+                t_bgp = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50])
+                t_bgp.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFFBEB")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]))
+                elements.append(t_bgp)
+                elements.append(Spacer(1, 4))
+        elements.append(Spacer(1, 8))
+
+    # Branch-wise Studded Article Breakdown
+    if branch_studded_articles:
+        elements.append(Paragraph("Branch-wise Studded Breakdown", section_style))
+        for branch_name in sorted(branch_studded_articles.keys()):
+            articles = branch_studded_articles[branch_name]
+            total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
+            elements.append(Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameS", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED"))))
+            br_stud_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "%"]]
+            for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                if not isinstance(v, dict):
+                    continue
+                pct = (v.get("net_amount", 0) / total_br_stud * 100) if total_br_stud > 0 else 0
+                br_stud_data.append([art, f"AED {_fmt(v.get('net_amount', 0))}", f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+            if len(br_stud_data) > 1:
+                t_bsa = Table(br_stud_data, colWidths=[90, 100, 70, 40, 50])
+                t_bsa.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]))
+                elements.append(t_bsa)
+                elements.append(Spacer(1, 4))
+        elements.append(Spacer(1, 8))
+
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
     elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
 
@@ -2183,7 +2298,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     )
 
 
-def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None):
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -2546,6 +2661,63 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                             ws.cell(row=row, column=col).fill = perf_alt
                     row += 1
                 row += 1
+
+    # Branch-wise Gold Purity Breakdown
+    if branch_gold_purity:
+        row += 1
+        ws.cell(row=row, column=1, value="Branch-wise Gold Purity Breakdown").font = Font(bold=True, size=12)
+        row += 1
+        for branch_name in sorted(branch_gold_purity.keys()):
+            purities = branch_gold_purity[branch_name]
+            total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
+            ws.cell(row=row, column=1, value=branch_name).font = Font(bold=True, size=10, color="8B1A3A")
+            row += 1
+            for c, h in enumerate(["Purity", "Net Amount", "Weight (gm)", "Bills", "%"], 1):
+                cell = ws.cell(row=row, column=c, value=h)
+                cell.font = Font(bold=True, color="FFFFFF", size=9)
+                cell.fill = gold_fill
+                cell.border = thin_border
+            row += 1
+            for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                if purity == "OTHER" or not isinstance(v, dict):
+                    continue
+                pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
+                ws.cell(row=row, column=1, value=purity).border = thin_border
+                c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('net_amount', 0))}"); c2.border = thin_border; c2.alignment = right_align
+                c3 = ws.cell(row=row, column=3, value=f"{v.get('gross_wt', 0):,.3f}"); c3.border = thin_border; c3.alignment = right_align
+                c4 = ws.cell(row=row, column=4, value=str(v.get("bills", 0))); c4.border = thin_border; c4.alignment = right_align
+                c5 = ws.cell(row=row, column=5, value=f"{pct:.1f}%"); c5.border = thin_border; c5.alignment = right_align
+                row += 1
+            row += 1
+
+    # Branch-wise Studded Article Breakdown
+    if branch_studded_articles:
+        row += 1
+        ws.cell(row=row, column=1, value="Branch-wise Studded Breakdown").font = Font(bold=True, size=12)
+        row += 1
+        studded_hdr_fill = PatternFill(start_color="7C3AED", end_color="7C3AED", fill_type="solid")
+        for branch_name in sorted(branch_studded_articles.keys()):
+            articles = branch_studded_articles[branch_name]
+            total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
+            ws.cell(row=row, column=1, value=branch_name).font = Font(bold=True, size=10, color="7C3AED")
+            row += 1
+            for c, h in enumerate(["Category", "Net Amount", "Weight (gm)", "Bills", "%"], 1):
+                cell = ws.cell(row=row, column=c, value=h)
+                cell.font = Font(bold=True, color="FFFFFF", size=9)
+                cell.fill = studded_hdr_fill
+                cell.border = thin_border
+            row += 1
+            for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                if not isinstance(v, dict):
+                    continue
+                pct = (v.get("net_amount", 0) / total_br_stud * 100) if total_br_stud > 0 else 0
+                ws.cell(row=row, column=1, value=art).border = thin_border
+                c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('net_amount', 0))}"); c2.border = thin_border; c2.alignment = right_align
+                c3 = ws.cell(row=row, column=3, value=f"{v.get('gross_wt', 0):,.3f}"); c3.border = thin_border; c3.alignment = right_align
+                c4 = ws.cell(row=row, column=4, value=str(v.get("bills", 0))); c4.border = thin_border; c4.alignment = right_align
+                c5 = ws.cell(row=row, column=5, value=f"{pct:.1f}%"); c5.border = thin_border; c5.alignment = right_align
+                row += 1
+            row += 1
 
     # Footer
     ws.cell(row=row + 1, column=1, value=f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One").font = Font(size=8, color="94A3B8")
