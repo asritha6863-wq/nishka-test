@@ -3,17 +3,17 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB) featuring Role-Based Access Control (RBAC), a Sales Dashboard with dynamic discount logic, PDF/Excel reporting, a Walk-In Tracker, and a Unified Permission Center. It recently gained highly customized profit calculation logic differentiating between Gold and various Studded jewelry categories (ignoring metal margins for gold and making margins for diamonds).
+A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB) featuring Role-Based Access Control (RBAC), a complex Sales Dashboard with dynamic discount logic, PDF/Excel reporting, a Walk-In Tracker, and a Unified Permission Center. It has highly customized profit calculation logic differentiating between Gold and Studded jewelry categories. Recent updates include robust RBAC synchronization (role permissions syncing to user overrides), new Employee Override UI controls, and heavily customized PDF/Excel generation logic (dynamic headers, MC Disc % logic, branch-wise breakdowns, and proper pagination).
 
 **Last working item**: 
-    - Last item agent was working: Adjusting profit calculation logic and discount display labels across the Sales Dashboard API based on user-provided rules. Gold items now calculate profit strictly as  (ignoring metal margin). Studded items now have specific calculation and display rules (DJW uses raw profit ignoring making profit and shows Dm % + Net Disc %; PRJW, UDJW, and PTJW use raw profit and show Net Disc %). 
+    - Last item agent was working: Fixing PDF report formatting issues. Specifically: (1) Adding selected branch name(s) to the report subtitle, (2) Changing the Year view date range to show the actual  instead of defaulting to 31/12/YYYY, and (3) Implementing ReportLab's  and  so section headings don't get separated from their tables during page breaks.
     - Status: USER VERIFICATION PENDING
     - Agent Testing Done: Y
-    - Which testing method agent to use? frontend testing agent / screenshot tool (to verify the frontend UI components successfully reflect the new data structure and labels returned by the updated backend API).
+    - Which testing method agent to use? manual testing by curl / python script (Agent verified PDF payload size and generation status via bash).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None active.
+None active in code. 
 
 **In progress Task List**: 
 None active.
@@ -29,17 +29,64 @@ None active.
   - 🟢 P4: Walk-In Admin Portal page.
 
 **Completed work in this session**
-- Gold Profit Logic Overhaul (DONE): Updated the MongoDB aggregation pipeline in  so gold profit calculates exclusively as  (excludes metal margin) across KPIs, branch breakdown, article breakdown, salesperson rankings, and exports.
-- Studded Profit Logic & UI Labels (DONE): Updated backend post-processing in  to handle Diamond (DJW), Precious Stone (PRJW), Uncut Diamond (UDJW), and Platinum (PTJW) differently. DJW calculates Dm % (Diamond Discount / Diamond Charge). All other studded types display Net Disc %.
+- Excel Upload Role Mapping Bug (DONE): Fixed  so  designations map to  instead of . Fixed Tharique's (EID 107) role in DB to  and reset 5 Marketing Coordinators to .
+- Assigned Branches UI/DB Mismatch (DONE): Fixed casing mismatches by enforcing uppercase storage and case-insensitive frontend checkbox matching.
+- Date Formatting in Reports (DONE): Replaced YYYY-MM-DD with DD/MM/YYYY formatting in PDF and Excel exports.
+- Export Permissions (DONE): Added  -> declare -x CHROME_PATH="/usr/bin/chromium"
+declare -x DEBIAN_FRONTEND="noninteractive"
+declare -x ENABLE_RELOAD="true"
+declare -x GPG_KEY="A035C8C19219BA821ECEA86B64E628F8D684696D"
+declare -x HOME="/root"
+declare -x HOSTNAME="agent-env-5a4695f9-af0c-4745-800b-04d4604c33f7"
+declare -x KUBERNETES_PORT="tcp://34.118.224.1:443"
+declare -x KUBERNETES_PORT_443_TCP="tcp://34.118.224.1:443"
+declare -x KUBERNETES_PORT_443_TCP_ADDR="34.118.224.1"
+declare -x KUBERNETES_PORT_443_TCP_PORT="443"
+declare -x KUBERNETES_PORT_443_TCP_PROTO="tcp"
+declare -x KUBERNETES_SERVICE_HOST="34.118.224.1"
+declare -x KUBERNETES_SERVICE_PORT="443"
+declare -x KUBERNETES_SERVICE_PORT_HTTPS="443"
+declare -x LANG="C.UTF-8"
+declare -x NEXT_TELEMETRY_DISABLED="1"
+declare -x NGROK_AUTHTOKEN="3C4wim8hp0PNx0ewj0F2r48x3wP_5HRgepaDmLd4hAEwb3Shw"
+declare -x NODE_VERSION="20"
+declare -x OLDPWD="/app"
+declare -x PATH="/root/.venv/bin:/opt/plugins-venv/bin:/root/bin:/opt/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+declare -x PIP_NO_INPUT="1"
+declare -x PLAYWRIGHT_BROWSERS_PATH="/pw-browsers"
+declare -x PLAYWRIGHT_CHROME_EXECUTABLE_PATH="/usr/bin/chromium"
+declare -x PLUGIN_VENV_PATH="/opt/plugins-venv"
+declare -x PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
+declare -x PUPPETEER_SKIP_CHROMIUM_DOWNLOAD="true"
+declare -x PWD="/app/frontend"
+declare -x PYTHONUNBUFFERED="1"
+declare -x PYTHON_SHA256="272179ddd9a2e41a0fc8e42e33dfbdca0b3711aa5abf372d3f2d51543d09b625"
+declare -x PYTHON_VERSION="3.11.15"
+declare -x SHLVL="1"
+declare -x STRIPE_API_KEY="sk_test_emergent"
+declare -x UV_COMPILE_BYTECODE="1"
+declare -x VIRTUAL_ENV="/root/.venv"
+declare -x base_url="https://demobackend.emergentagent.com"
+declare -x code_server_password="a29b064a"
+declare -x integration_proxy_url="https://integrations.emergentagent.com"
+declare -x monitor_polling_interval="1"
+declare -x preview_endpoint="https://nishka-dashboard-v2.preview.emergentagent.com"
+declare -x run_id="5a4695f9-af0c-4745-800b-04d4604c33f7" RBAC check on both frontend UI (hiding buttons) and backend route (403).
+- Branch-wise Breakdowns in Reports (DONE): Added Branch-wise Gold Purity and Branch-wise Studded Category breakdowns to PDF and Excel exports.
+- Number Formatting & Ranking (DONE): Changed abbreviated numbers (AED 86.7K) to full comma-separated numbers (AED 86,700.00), included ALL employees in reports (removed Top 3 limit), and sorted them by Profit instead of Value.
+- PRJW & UDJW Discount Logic (DONE): Updated calculations to show MC Disc % (Discount ÷ Making Amount) alongside Net Disc %.
+- RBAC Override Sync (DONE): Fixed bug where user-level overrides permanently froze module permissions. Updating Role Permissions now automatically syncs changes to all existing Employee Overrides for that role.
+- Employee Override UI Controls (DONE): Added Clear All and Reset to Defaults buttons to the Permission Center UI.
+- Report Visual Fixes (DONE): Fixed report header to show branch names, corrected max-date logic for Year view, and fixed orphaned table headings using .
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They frequently complain that changes aren't visible because they test production before pushing code from the preview environment.
-  - Recurrence count: ~19 times
+  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They frequently complain that changes aren't visible or permissions don't work because they test production before pushing code from the preview environment.
+  - Recurrence count: ~22 times
   - Status: IN PROGRESS (Requires continuous proactive communication).
-  - Note: You MUST proactively remind the user that changes are currently only live on the Emergent preview environment. Direct them to use the Save to Github feature to deploy changes to their live Render URL, and remind them to Hard Refresh (Ctrl+Shift+R).
+  - Note: You MUST proactively remind the user that changes are currently only live on the Emergent preview environment. Direct them to use the Save to Github feature to deploy changes to their live Render URL (frontend AND backend), and remind them to Hard Refresh (Ctrl+Shift+R).
 
 **Code Architecture**
 
@@ -47,49 +94,55 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs.
 - React Native Expo for mobile/web frontend.
-- MongoDB aggregations (, , ) are heavily used and heavily customized in the  to achieve dynamic, category-specific KPI calculations.
+- MongoDB aggregations (, , ) are heavily used and heavily customized in the .
+- ReportLab for PDF generation and OpenPyXL for Excel generation.
 
 **key DB schema**
   - : 
+  - : Role-level default permissions.
+  - : Employee-level specific module permission overrides.
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
--  (Updated extensively to inject custom logic for Gold vs Studded profit and discount label formatting)
--  (Updated)
--  (Updated)
+- 
+- 
+- 
+- 
+- 
+- 
+- 
 
 **Areas that need refactoring**: 
-- : The aggregation pipelines and post-processing loops are becoming extremely large and complex due to specific business logic rules. Consider abstracting the math logic into a helper file if it grows further.
+- : This file has grown to over 2,700 lines. The PDF () and Excel () logic alone take up ~900 lines. It should be refactored by moving the export functions into a dedicated  file to improve maintainability.
 
 **key api endpoints**
--  (Returns customized profit breakdowns and discount labels for frontend rendering)
+-  (Generates the highly customized PDF/Excel files)
+-  (Updates role permissions and now automatically syncs with user overrides)
 
 **Critical Info for New Agent** 
-- **Profit Calculation Rules (CRITICAL):** 
-  - **GOLD:** Profit is strictly . Metal margin is entirely ignored.
-  - **DJW (Diamond):** Making Profit is unreliable and MUST be ignored. Use the raw  column.
-  - **PRJW/UDJW/PTJW:** Use raw  column (Net amount - Cost).
-- **Discount Display Rules:** DJW displays  (Dm %) and . PRJW, UDJW, and PTJW display .
-- **Production Testing Discrepancy:** The user will frequently upload screenshots of their Render production site asking why features are missing or broken. Immediately clarify that they are looking at production, and they must click Save to GitHub to sync the work done in the current preview pod to their live app.
+- **RBAC Sync Logic (CRITICAL):** User overrides previously ignored role updates. Now,  handles updating the  collection automatically. If the user complains that permissions aren't taking effect, tell them to re-save the role in the portal to trigger the sync (and ensure they have deployed to production).
+- **Production Testing Discrepancy:** The user will frequently test on their Render production site and assume your code didn't work. Before debugging a bug that you know you fixed, verify if they clicked Save to GitHub and deployed **both** backend and frontend.
 
 **documents and test reports created in this job** 
 - /app/memory/CHANGELOG.md
 - /app/memory/PRD.md
 
 **Last 10 User Messages and any pending HUMAN messages** 
- - User: ok (Acknowledging the completion of the PTJW logic).
- - User: can u elaborate on ptjw also , its also amount right 
- - User: for prjw and udjw we can follow time being Net Disc
- - User: 1 yes 2 prjw and undjw has purchase cost and net... lets hold on discount on prjw and udjw and
- - User: how does the total profit considered for diamond jewellery dont consider making profit because its not correct...
- - User: Provided 'Diamond_And_Stone_Sales_Analysis_TILL 15 APRIL.xlsx' asking for studded sales breakdown.
- - User: Is this how you want the profit to be calculated... yes this is only for gold
- - User: i dont want to consider metal margin at all for gold...
- - User: total profit includes what and making profit is 820.08 what is the difference...
- - User: Clarified they wanted all sales data of 15th april for barsha, not just studded.
- - *Pending Human Message:* User just said ok. The agent finished the task. Next agent should greet, provide a quick visual proof/screenshot test of the newly implemented dashboard profit data, and ask if they should move onto the next priority task (Level 4 drill-down or pending P1 WhatsApp keys).
+ - User: Uploaded screenshots asking to add branch-wise purity breakdown for gold/studded.
+ - Agent: Confirmed via ask_human.
+ - User: Answered yes to adding branch-wise breakdowns.
+ - Agent: Implemented branch-wise breakdowns in PDF/Excel.
+ - User: Requested comma-separated numbers, ALL employees shown (not just Top 3), and rankings based on Profit.
+ - Agent: Implemented formatting and ranking changes.
+ - User: Requested discount logic update for PRJW/UDJW to show MC Disc % (Discount / Making Amount).
+ - Agent: Implemented MC Disc % logic.
+ - User: Pointed out Export permissions weren't working for employees.
+ - Agent: Found user-level overrides were overriding role-level updates. Fixed the sync logic.
+ - User: Uploaded screenshots asking to show branch names on the report, fix the Year date range ending in 31/12, and prevent table headings from separating from data on page breaks.
+ - Agent: Implemented  in ReportLab, added branch names, and fixed date logic.
+ - *Pending Human Message:* None. The agent just finished the report visual fixes. You should greet the user, ask them to verify the PDF layout changes, remind them to Save to GitHub to sync to production, and ask if they are ready to proceed with P2 tasks (Level 4 drill down).
 
 **Project Health Check:**
 - Broken: None
@@ -103,7 +156,7 @@ None.
     • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Tested backend math logic using custom python bash scripts).
+  - Testing agent used after significant changes: NO (Agent self-tested PDF/Excel generation via bash execution and size checks).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -115,4 +168,4 @@ None.
 - Director User:  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully modified all requested complex calculation rules and verified the data output via bash scripts.</analysis>
+- Nothing. The agent successfully handled all UI formatting, report generation requests, and RBAC sync bugs accurately.</analysis>
