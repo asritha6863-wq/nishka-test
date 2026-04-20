@@ -1913,7 +1913,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether, PageBreak
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
     buf = io.BytesIO()
@@ -1957,6 +1957,93 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         branch_text = "Branches: All"
     elements.append(Paragraph(branch_text, branch_style))
     elements.append(Spacer(1, 4))
+
+    # ============ HIGHLIGHTS COVER PAGE ============
+    # Top KPI tiles + Top-5 Performers across all branches, on page 1 for leadership at-a-glance
+    try:
+        total_sales_val = kpi.get('total_sales', 0) or kpi.get('turnover_net', 0)
+        gross_profit_val = kpi.get('gross_profit', 0)
+        margin_val = ((gross_profit_val / total_sales_val) * 100) if total_sales_val else 0
+        gold_wt_val = kpi.get('total_gold_weight', 0)
+        studded_val = kpi.get('diamond_silver_value', 0)
+        total_bills_val = kpi.get('total_bills', 0)
+
+        tile_label_style = ParagraphStyle("TileLabel", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"), alignment=1)
+        tile_value_style = ParagraphStyle("TileValue", parent=styles["Normal"], fontSize=13, fontName="Helvetica-Bold", textColor=colors.HexColor("#8B1A3A"), alignment=1, leading=16)
+
+        def _tile(label, value):
+            return [Paragraph(label.upper(), tile_label_style), Spacer(1, 4), Paragraph(value, tile_value_style)]
+
+        tile_row1 = [
+            _tile("Turnover (Net)", f"AED {_fmt(total_sales_val)}"),
+            _tile("Gross Profit", f"AED {_fmt(gross_profit_val)}"),
+            _tile("Profit Margin", f"{margin_val:.1f}%"),
+        ]
+        tile_row2 = [
+            _tile("Gold Weight", f"{gold_wt_val:,.1f} gm"),
+            _tile("Studded Value", f"AED {_fmt(studded_val)}"),
+            _tile("Total Bills", f"{total_bills_val:,}"),
+        ]
+        tiles_table = Table([tile_row1, tile_row2], colWidths=[180, 180, 180], rowHeights=[55, 55])
+        tiles_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5D4DA")),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFBFC")),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]))
+        elements.append(Spacer(1, 6))
+        elements.append(tiles_table)
+        elements.append(Spacer(1, 14))
+
+        # Top-5 Performers across all branches (by profit)
+        if salespeople:
+            code_map_cov = name_to_code or {}
+            def _lookup_code_cov(nm: str) -> str:
+                if not nm:
+                    return "-"
+                k = nm.strip().upper()
+                if k in code_map_cov: return code_map_cov[k]
+                f = k.split(" ")[0] if k else ""
+                if f and f in code_map_cov: return code_map_cov[f]
+                return "-"
+            top5 = sorted(salespeople, key=lambda x: -(x.get("total_profit", 0)))[:5]
+            if top5:
+                elements.append(Paragraph("Top 5 Performers (Overall)", section_style))
+                name_cell_cover = ParagraphStyle("EmpNameCellCover", parent=styles["Normal"], fontName="Helvetica", fontSize=9, leading=11, textColor=colors.HexColor("#111827"))
+                top_data = [["Rank", "Employee", "Code", "Branch", "Profit", "Sales"]]
+                for i, sp in enumerate(top5, 1):
+                    nm = sp.get('sales_person', '')
+                    top_data.append([
+                        f"#{i}",
+                        Paragraph(nm, name_cell_cover),
+                        _lookup_code_cov(nm),
+                        sp.get('branch', ''),
+                        f"AED {_fmt(sp.get('total_profit', 0))}",
+                        f"AED {_fmt(sp.get('total_sales', 0))}",
+                    ])
+                top_table = Table(top_data, colWidths=[35, 180, 40, 75, 100, 110], repeatRows=1)
+                top_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
+                    ("ALIGN", (0, 0), (0, -1), "CENTER"),
+                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                    ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FDF7F9")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]))
+                elements.append(top_table)
+        # Push the rest of the content (KPI Summary, branch tables, etc.) onto the next page
+        elements.append(PageBreak())
+    except Exception as _hx:
+        logger.warning(f"PDF cover page build failed, continuing: {_hx}")
+    # ============ END HIGHLIGHTS COVER PAGE ============
 
     # KPI Summary Table
     elements.append(Paragraph("KPI Summary", section_style))
