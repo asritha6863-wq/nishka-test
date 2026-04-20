@@ -1880,13 +1880,11 @@ async def export_sales_report(
 
 
 def _fmt(n):
-    """Format number for reports"""
+    """Format number for reports - full comma-separated numbers for clarity"""
     if not n and n != 0:
         return "0"
-    if abs(n) >= 1_000_000:
-        return f"{n/1_000_000:.2f}M"
-    if abs(n) >= 1_000:
-        return f"{n/1_000:.1f}K"
+    if abs(n) >= 1:
+        return f"{n:,.2f}"
     return f"{n:,.2f}"
 
 
@@ -2189,24 +2187,25 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         ]))
         elements.append(t5)
 
-        # Top 3 per branch
+        # All Employees per branch (ranked by profit)
         if salespeople:
             elements.append(Spacer(1, 8))
-            elements.append(Paragraph("Top 3 Performers per Branch", section_style))
+            elements.append(Paragraph("Employee Rankings by Profit", section_style))
             for b in branches:
                 branch_name = b.get("branch", "")
-                top3 = [sp for sp in salespeople if sp.get("branch") == branch_name][:3]
-                if not top3:
+                branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
+                if not branch_sp:
                     continue
-                top3_data = [[f"{branch_name}", "Sales", "Profit", "Bills"]]
-                for sp in top3:
-                    top3_data.append([
-                        f"#{sp.get('rank', '')} {sp.get('sales_person', '')}",
-                        f"AED {_fmt(sp.get('total_sales', 0))}",
+                sp_data = [[f"{branch_name}", "Profit", "Sales", "Weight", "Bills"]]
+                for idx, sp in enumerate(branch_sp, 1):
+                    sp_data.append([
+                        f"#{idx} {sp.get('sales_person', '')}",
                         f"AED {_fmt(sp.get('total_profit', 0))}",
+                        f"AED {_fmt(sp.get('total_sales', 0))}",
+                        f"{sp.get('total_gross_wt', 0):,.1f}",
                         str(sp.get("total_bills", 0)),
                     ])
-                t6 = Table(top3_data, colWidths=[180, 80, 80, 40])
+                t6 = Table(sp_data, colWidths=[150, 80, 80, 60, 35])
                 t6.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B7280")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2628,36 +2627,35 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             row += 1
         row += 1
 
-        # Top 3 per branch
+        # All Employees per branch (ranked by profit)
         if salespeople:
-            ws.cell(row=row, column=1, value="Top 3 Performers per Branch").font = Font(bold=True, size=12)
+            ws.cell(row=row, column=1, value="Employee Rankings by Profit").font = Font(bold=True, size=12)
             row += 1
             perf_fill = PatternFill(start_color="6B7280", end_color="6B7280", fill_type="solid")
             perf_alt = PatternFill(start_color="FFF9F0", end_color="FFF9F0", fill_type="solid")
             for b in branches:
                 branch_name = b.get("branch", "")
-                top3 = [sp for sp in salespeople if sp.get("branch") == branch_name][:3]
-                if not top3:
+                branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
+                if not branch_sp:
                     continue
-                for c, h in enumerate([branch_name, "Sales", "Profit", "Bills"], 1):
+                for c, h in enumerate([branch_name, "Profit", "Sales", "Weight", "Bills"], 1):
                     cell = ws.cell(row=row, column=c, value=h)
                     cell.font = Font(bold=True, color="FFFFFF", size=9)
                     cell.fill = perf_fill
                     cell.border = thin_border
                 row += 1
-                for j, sp in enumerate(top3):
-                    ws.cell(row=row, column=1, value=f"#{sp.get('rank','')} {sp.get('sales_person','')}").border = thin_border
-                    c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(sp.get('total_sales', 0))}")
-                    c2.border = thin_border
-                    c2.alignment = right_align
-                    c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(sp.get('total_profit', 0))}")
-                    c3.border = thin_border
-                    c3.alignment = right_align
-                    c4 = ws.cell(row=row, column=4, value=str(sp.get("total_bills", 0)))
-                    c4.border = thin_border
-                    c4.alignment = right_align
+                for j, sp in enumerate(branch_sp):
+                    ws.cell(row=row, column=1, value=f"#{j+1} {sp.get('sales_person','')}").border = thin_border
+                    c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(sp.get('total_profit', 0))}")
+                    c2.border = thin_border; c2.alignment = right_align
+                    c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(sp.get('total_sales', 0))}")
+                    c3.border = thin_border; c3.alignment = right_align
+                    c4 = ws.cell(row=row, column=4, value=f"{sp.get('total_gross_wt', 0):,.1f}")
+                    c4.border = thin_border; c4.alignment = right_align
+                    c5 = ws.cell(row=row, column=5, value=str(sp.get("total_bills", 0)))
+                    c5.border = thin_border; c5.alignment = right_align
                     if j % 2 == 1:
-                        for col in range(1, 5):
+                        for col in range(1, 6):
                             ws.cell(row=row, column=col).fill = perf_alt
                     row += 1
                 row += 1
