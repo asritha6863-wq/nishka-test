@@ -478,6 +478,7 @@ async function _upcLoadEmpPerms(eid) {
     // Action buttons
     html += '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">';
     html += '<button data-testid="save-emp-perms" onclick="_upcSaveEmpPerms(\''+eid+'\')" style="padding:10px 24px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:opacity 0.2s" onmouseenter="this.style.opacity=0.9" onmouseleave="this.style.opacity=1">Save Permissions</button>';
+    html += '<button data-testid="emp-clear-all" onclick="_upcEmpClearAll()" style="padding:10px 20px;background:#EF4444;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Clear All</button>';
     html += '<button data-testid="emp-full-access" onclick="_upcEmpFullAccess()" style="padding:10px 20px;background:#10B981;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Grant Full Access</button>';
     html += '<button data-testid="emp-view-only" onclick="_upcEmpViewOnly()" style="padding:10px 20px;background:#F59E0B;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Set View Only</button>';
     html += '</div>';
@@ -537,6 +538,16 @@ function _upcEmpViewOnly() {
   allMods.forEach(mod => {
     window._upcEmpPermState[mod] = ['view'];
     allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = (act === 'view'); });
+  });
+}
+
+function _upcEmpClearAll() {
+  const allMods = [...window._upcAllModules];
+  Object.values(window._upcSubModuleMap).forEach(subs => subs.forEach(s => allMods.push(s.key)));
+  const allActs = window._upcAllActions;
+  allMods.forEach(mod => {
+    window._upcEmpPermState[mod] = [];
+    allActs.forEach(act => { const cb = document.getElementById('emp-p-'+mod+'-'+act); if(cb) cb.checked = false; });
   });
 }
 
