@@ -1898,6 +1898,86 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     elements.append(t)
     elements.append(Spacer(1, 10))
 
+    # Gold Purity Sales Breakdown (Turnover by Karat)
+    gpb = kpi.get("gold_purity_breakdown", {})
+    if gpb:
+        elements.append(Paragraph("Gold Jewellery - Purity Breakdown", section_style))
+        total_gold_sales = sum(v.get("net_amount", 0) for k, v in gpb.items() if k != "OTHER")
+        total_gold_wt = sum(v.get("gross_wt", 0) for k, v in gpb.items() if k != "OTHER")
+        gold_sale_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "% of Gold"]]
+        for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
+            if purity == "OTHER":
+                continue
+            pct = (v.get("net_amount", 0) / total_gold_sales * 100) if total_gold_sales > 0 else 0
+            gold_sale_data.append([
+                purity,
+                f"AED {_fmt(v.get('net_amount', 0))}",
+                f"{v.get('gross_wt', 0):,.3f}",
+                str(v.get("bills", 0)),
+                f"{pct:.1f}%",
+            ])
+        gold_sale_data.append([
+            "Total", f"AED {_fmt(total_gold_sales)}", f"{total_gold_wt:,.3f}", "", "100%"
+        ])
+        t_gs = Table(gold_sale_data, colWidths=[60, 110, 90, 50, 70])
+        t_gs.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#FFFBEB")]),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#FEF3C7")),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t_gs)
+        elements.append(Spacer(1, 10))
+
+    # Studded Jewellery - Category Sales Breakdown
+    ab = kpi.get("article_breakdown", [])
+    studded_articles = [a for a in ab if not a.get("is_gold", False)] if ab else []
+    if not studded_articles:
+        # Fallback: use studded_breakdown from kpi
+        sb = kpi.get("studded_breakdown", {})
+        if sb:
+            studded_articles = [{"label": k, "sales_amount": v, "gross_wt": 0, "bills": 0, "is_gold": False} for k, v in sb.items()]
+    if studded_articles:
+        elements.append(Paragraph("Studded Jewellery - Category Breakdown", section_style))
+        total_studded_sales = sum(a.get("sales_amount", 0) for a in studded_articles)
+        studded_sale_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "% of Studded"]]
+        for a in sorted(studded_articles, key=lambda x: -(x.get("sales_amount", 0))):
+            pct = (a.get("sales_amount", 0) / total_studded_sales * 100) if total_studded_sales > 0 else 0
+            studded_sale_data.append([
+                a.get("label", a.get("article_type", "")),
+                f"AED {_fmt(a.get('sales_amount', 0))}",
+                f"{a.get('gross_wt', 0):,.3f}",
+                str(a.get("bills", 0)),
+                f"{pct:.1f}%",
+            ])
+        studded_sale_data.append([
+            "Total", f"AED {_fmt(total_studded_sales)}", "", "", "100%"
+        ])
+        t_ss = Table(studded_sale_data, colWidths=[100, 100, 80, 50, 70])
+        t_ss.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F5F3FF")]),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#EDE9FE")),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t_ss)
+        elements.append(Spacer(1, 10))
+
     # Gold Profit Breakdown
     elements.append(Paragraph("Profit Breakdown", section_style))
     profit_data = [
@@ -2177,6 +2257,89 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             c2.fill = alt_fill
         row += 1
     row += 1
+
+    # Gold Purity Sales Breakdown
+    gpb_sales = kpi.get("gold_purity_breakdown", {})
+    if gpb_sales:
+        ws.cell(row=row, column=1, value="Gold Jewellery - Purity Breakdown").font = Font(bold=True, size=12)
+        row += 1
+        gs_headers = ["Purity", "Net Amount", "Weight (gm)", "Bills", "% of Gold"]
+        for c, h in enumerate(gs_headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="FFFFFF", size=10)
+            cell.fill = gold_fill
+            cell.border = thin_border
+        row += 1
+        total_gold_sales = sum(v.get("net_amount", 0) for k, v in gpb_sales.items() if k != "OTHER")
+        total_gold_wt = sum(v.get("gross_wt", 0) for k, v in gpb_sales.items() if k != "OTHER")
+        for i, (purity, v) in enumerate(sorted(gpb_sales.items(), key=lambda x: -(x[1].get("net_amount", 0)))):
+            if purity == "OTHER":
+                continue
+            pct = (v.get("net_amount", 0) / total_gold_sales * 100) if total_gold_sales > 0 else 0
+            ws.cell(row=row, column=1, value=purity).border = thin_border
+            c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('net_amount', 0))}")
+            c2.border = thin_border; c2.alignment = right_align
+            c3 = ws.cell(row=row, column=3, value=f"{v.get('gross_wt', 0):,.3f}")
+            c3.border = thin_border; c3.alignment = right_align
+            c4 = ws.cell(row=row, column=4, value=str(v.get("bills", 0)))
+            c4.border = thin_border; c4.alignment = right_align
+            c5 = ws.cell(row=row, column=5, value=f"{pct:.1f}%")
+            c5.border = thin_border; c5.alignment = right_align
+            if i % 2 == 1:
+                for cc in range(1, 6):
+                    ws.cell(row=row, column=cc).fill = alt_fill
+            row += 1
+        # Total row
+        for c, val in enumerate(["Total", f"AED {_fmt(total_gold_sales)}", f"{total_gold_wt:,.3f}", "", "100%"], 1):
+            cell = ws.cell(row=row, column=c, value=val)
+            cell.border = thin_border
+            cell.font = Font(bold=True)
+            if c > 1:
+                cell.alignment = right_align
+        row += 2
+
+    # Studded Jewellery - Category Sales Breakdown
+    ab = kpi.get("article_breakdown", [])
+    studded_articles = [a for a in ab if not a.get("is_gold", False)] if ab else []
+    if not studded_articles:
+        sb = kpi.get("studded_breakdown", {})
+        if sb:
+            studded_articles = [{"label": k, "sales_amount": v, "gross_wt": 0, "bills": 0, "is_gold": False} for k, v in sb.items()]
+    if studded_articles:
+        ws.cell(row=row, column=1, value="Studded Jewellery - Category Breakdown").font = Font(bold=True, size=12)
+        row += 1
+        ss_headers = ["Category", "Net Amount", "Weight (gm)", "Bills", "% of Studded"]
+        studded_fill_hdr = PatternFill(start_color="7C3AED", end_color="7C3AED", fill_type="solid")
+        for c, h in enumerate(ss_headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="FFFFFF", size=10)
+            cell.fill = studded_fill_hdr
+            cell.border = thin_border
+        row += 1
+        total_studded_sales = sum(a.get("sales_amount", 0) for a in studded_articles)
+        for i, a in enumerate(sorted(studded_articles, key=lambda x: -(x.get("sales_amount", 0)))):
+            pct = (a.get("sales_amount", 0) / total_studded_sales * 100) if total_studded_sales > 0 else 0
+            ws.cell(row=row, column=1, value=a.get("label", a.get("article_type", ""))).border = thin_border
+            c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(a.get('sales_amount', 0))}")
+            c2.border = thin_border; c2.alignment = right_align
+            c3 = ws.cell(row=row, column=3, value=f"{a.get('gross_wt', 0):,.3f}")
+            c3.border = thin_border; c3.alignment = right_align
+            c4 = ws.cell(row=row, column=4, value=str(a.get("bills", 0)))
+            c4.border = thin_border; c4.alignment = right_align
+            c5 = ws.cell(row=row, column=5, value=f"{pct:.1f}%")
+            c5.border = thin_border; c5.alignment = right_align
+            if i % 2 == 1:
+                for cc in range(1, 6):
+                    ws.cell(row=row, column=cc).fill = alt_fill
+            row += 1
+        # Total row
+        for c, val in enumerate(["Total", f"AED {_fmt(total_studded_sales)}", "", "", "100%"], 1):
+            cell = ws.cell(row=row, column=c, value=val)
+            cell.border = thin_border
+            cell.font = Font(bold=True)
+            if c > 1:
+                cell.alignment = right_align
+        row += 2
 
     # Profit Breakdown
     ws.cell(row=row, column=1, value="Profit Breakdown").font = Font(bold=True, size=12)
