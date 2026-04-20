@@ -1892,7 +1892,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
     buf = io.BytesIO()
@@ -1902,8 +1902,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
 
     # Title
     title_style = ParagraphStyle("ReportTitle", parent=styles["Heading1"], fontSize=16, spaceAfter=4, textColor=colors.HexColor("#8B1A3A"))
-    sub_style = ParagraphStyle("ReportSub", parent=styles["Normal"], fontSize=10, textColor=colors.HexColor("#64748B"), spaceAfter=12)
-    section_style = ParagraphStyle("SectionTitle", parent=styles["Heading2"], fontSize=12, spaceBefore=14, spaceAfter=6, textColor=colors.HexColor("#1A1A2E"))
+    sub_style = ParagraphStyle("ReportSub", parent=styles["Normal"], fontSize=10, textColor=colors.HexColor("#64748B"), spaceAfter=2)
+    branch_style = ParagraphStyle("BranchInfo", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#8B1A3A"), spaceAfter=10)
+    section_style = ParagraphStyle("SectionTitle", parent=styles["Heading2"], fontSize=12, spaceBefore=14, spaceAfter=6, textColor=colors.HexColor("#1A1A2E"), keepWithNext=True)
 
     elements.append(Paragraph("Nishka Jewellery - Sales Report", title_style))
     period_text = period_info.get("label", "")
@@ -1914,9 +1915,27 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 return f"{parts[2]}/{parts[1]}/{parts[0]}"
             except Exception:
                 return d
-        period_text += f" ({_to_ddmmyyyy(period_info['date_from'])} to {_to_ddmmyyyy(period_info['date_to'])})"
+        date_to_display = period_info.get("date_to")
+        # For year view, use last_data_date instead of 31/12
+        last_data = period_info.get("last_data_date", "")
+        if last_data and period_info.get("label", "").strip().isdigit():
+            date_to_display = last_data
+        period_text += f" ({_to_ddmmyyyy(period_info['date_from'])} to {_to_ddmmyyyy(date_to_display)})"
     elements.append(Paragraph(period_text, sub_style))
-    elements.append(Spacer(1, 6))
+
+    # Branch info line
+    branches_selected = period_info.get("branches_selected", [])
+    if not branches_selected and branches:
+        branches_selected = [b.get("branch", "") for b in branches]
+    if branches_selected:
+        if len(branches_selected) <= 3:
+            branch_text = "Branches: " + ", ".join(branches_selected)
+        else:
+            branch_text = f"Branches: All ({len(branches_selected)} branches)"
+    else:
+        branch_text = "Branches: All"
+    elements.append(Paragraph(branch_text, branch_style))
+    elements.append(Spacer(1, 4))
 
     # KPI Summary Table
     elements.append(Paragraph("KPI Summary", section_style))
@@ -1934,7 +1953,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         ["Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"],
         ["Data Days", f"{kpi.get('num_data_days', 0)}"],
     ]
-    t = Table(kpi_data, colWidths=[140, 160])
+    t = Table(kpi_data, colWidths=[140, 160], repeatRows=1)
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -1970,7 +1989,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         gold_sale_data.append([
             "Total", f"AED {_fmt(total_gold_sales)}", f"{total_gold_wt:,.3f}", "", "100%"
         ])
-        t_gs = Table(gold_sale_data, colWidths=[60, 110, 90, 50, 70])
+        t_gs = Table(gold_sale_data, colWidths=[60, 110, 90, 50, 70], repeatRows=1)
         t_gs.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2011,7 +2030,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         studded_sale_data.append([
             "Total", f"AED {_fmt(total_studded_sales)}", "", "", "100%"
         ])
-        t_ss = Table(studded_sale_data, colWidths=[100, 100, 80, 50, 70])
+        t_ss = Table(studded_sale_data, colWidths=[100, 100, 80, 50, 70], repeatRows=1)
         t_ss.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2074,7 +2093,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 f"AED {_fmt(v.get('discount', 0))}",
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
-        t3 = Table(gold_table_data, colWidths=[60, 100, 70, 100, 70])
+        t3 = Table(gold_table_data, colWidths=[60, 100, 70, 100, 70], repeatRows=1)
         t3.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2106,7 +2125,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     disc_col,
                     f"{v.get('net_discount_pct', 0):.1f}%",
                 ])
-        t_art = Table(article_table_data, colWidths=[100, 80, 80, 60, 60])
+        t_art = Table(article_table_data, colWidths=[100, 80, 80, 60, 60], repeatRows=1)
         t_art.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2136,7 +2155,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 f"AED {_fmt(v.get('discount', 0))}",
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
-        t4 = Table(studded_table_data, colWidths=[60, 120, 120, 80])
+        t4 = Table(studded_table_data, colWidths=[60, 120, 120, 80], repeatRows=1)
         t4.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#90CAF9")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
@@ -2172,7 +2191,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 str(b.get("salespeople_count", 0)),
                 avg_day,
             ])
-        t5 = Table(branch_data, colWidths=[65, 70, 65, 45, 60, 35, 30, 60])
+        t5 = Table(branch_data, colWidths=[65, 70, 65, 45, 60, 35, 30, 60], repeatRows=1)
         t5.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2205,7 +2224,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         f"{sp.get('total_gross_wt', 0):,.1f}",
                         str(sp.get("total_bills", 0)),
                     ])
-                t6 = Table(sp_data, colWidths=[150, 80, 80, 60, 35])
+                t6 = Table(sp_data, colWidths=[150, 80, 80, 60, 35], repeatRows=1)
                 t6.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B7280")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2236,7 +2255,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
                 br_gold_data.append([purity, f"AED {_fmt(v.get('net_amount', 0))}", f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
             if len(br_gold_data) > 1:
-                t_bgp = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50])
+                t_bgp = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50], repeatRows=1)
                 t_bgp.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2266,7 +2285,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 pct = (v.get("net_amount", 0) / total_br_stud * 100) if total_br_stud > 0 else 0
                 br_stud_data.append([art, f"AED {_fmt(v.get('net_amount', 0))}", f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
             if len(br_stud_data) > 1:
-                t_bsa = Table(br_stud_data, colWidths=[90, 100, 70, 40, 50])
+                t_bsa = Table(br_stud_data, colWidths=[90, 100, 70, 40, 50], repeatRows=1)
                 t_bsa.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
