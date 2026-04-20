@@ -697,6 +697,38 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]], 
         upsert=True
     )
     
+    # ---- Sync role changes → user overrides ----
+    # When role permissions change, propagate new additions to user overrides
+    # that have the same module defined (so overrides don't block role-level additions)
+    users_with_role = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(1000)
+    role_eids = [u["employee_id"] for u in users_with_role]
+    if role_eids:
+        overrides = await db.user_rbac_overrides.find({"employee_id": {"$in": role_eids}}).to_list(1000)
+        for ov in overrides:
+            ov_perms = ov.get("permissions", {})
+            updated = False
+            for mod, new_actions in permissions.items():
+                if not isinstance(new_actions, list):
+                    continue
+                if mod in ov_perms:
+                    ov_mod = ov_perms[mod] if isinstance(ov_perms[mod], list) else []
+                    # Add any newly granted role actions to the user override
+                    for action in new_actions:
+                        if action not in ov_mod:
+                            ov_mod.append(action)
+                            updated = True
+                    # Remove any actions removed from role level
+                    for action in list(ov_mod):
+                        if action not in new_actions:
+                            ov_mod.remove(action)
+                            updated = True
+                    ov_perms[mod] = ov_mod
+            if updated:
+                await db.user_rbac_overrides.update_one(
+                    {"employee_id": ov["employee_id"]},
+                    {"$set": {"permissions": ov_perms, "updated_at": datetime.utcnow().isoformat()}}
+                )
+
     # ---- Sync RBAC → Module Permissions ----
     rbac_to_mod = {
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
