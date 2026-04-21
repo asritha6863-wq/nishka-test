@@ -26,7 +26,8 @@ UAE_OFFSET = timedelta(hours=4)  # Asia/Dubai = UTC+4 (no DST)
 # ============ MODELS ============
 
 class ScheduleReportRequest(BaseModel):
-    scheduled_at_utc: str = Field(..., description="ISO datetime in UTC (e.g. 2026-04-21T07:00:00Z)")
+    scheduled_at_utc: Optional[str] = Field(None, description="ISO datetime in UTC (e.g. 2026-04-21T07:00:00Z). Use this OR scheduled_at_uae.")
+    scheduled_at_uae: Optional[str] = Field(None, description="Local UAE time (e.g. 2026-04-21 11:00 or 2026-04-21T11:00:00). Converted to UTC internally.")
     recipient_employee_ids: Optional[List[str]] = None
     recipient_emails: Optional[List[str]] = None
     period: str = Field("year", description="year | month | custom")
@@ -181,7 +182,8 @@ async def _build_and_send(job: dict) -> dict:
     if not to_emails:
         return {"success": False, "error": "No recipients resolved"}
 
-    # Email subject / body
+    # Email subject / body — show times in UAE local (UTC+4) since all recipients are in UAE
+    uae_now = (datetime.now(timezone.utc) + UAE_OFFSET).strftime('%d/%m/%Y %H:%M')
     period_text = period_info.get("label", "")
     if period_info.get("date_from") and period_info.get("date_to"):
         def _dm(d):
@@ -198,7 +200,7 @@ async def _build_and_send(job: dict) -> dict:
       <table style=\"border-collapse:collapse;margin:10px 0;\">
         <tr><td style=\"padding:4px 10px;color:#6B7280;\">Period</td><td style=\"padding:4px 10px;\"><b>{period_text}</b></td></tr>
         <tr><td style=\"padding:4px 10px;color:#6B7280;\">Branches</td><td style=\"padding:4px 10px;\">{', '.join(period_info.get('branches_selected') or []) or 'All'}</td></tr>
-        <tr><td style=\"padding:4px 10px;color:#6B7280;\">Generated</td><td style=\"padding:4px 10px;\">{datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}</td></tr>
+        <tr><td style=\"padding:4px 10px;color:#6B7280;\">Generated</td><td style=\"padding:4px 10px;\">{uae_now} UAE</td></tr>
       </table>
       <p style=\"color:#6B7280;font-size:12px;\">This is an automated report from Nishka One.</p>
     </div>
@@ -317,12 +319,37 @@ def start_scheduler():
 @router.post("/schedule-report")
 async def schedule_report(req: ScheduleReportRequest):
     job = req.dict()
+    # Accept UAE local time and convert to UTC internally
+    if not job.get("scheduled_at_utc") and job.get("scheduled_at_uae"):
+        s = job["scheduled_at_uae"].replace("T", " ").strip()
+        # Accept "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS"
+        try:
+            if len(s) <= 16:
+                s += ":00"
+            dt_uae = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            raise HTTPException(status_code=400, detail="scheduled_at_uae must be 'YYYY-MM-DD HH:MM' (UAE local)")
+        dt_utc = dt_uae - UAE_OFFSET
+        job["scheduled_at_utc"] = dt_utc.replace(tzinfo=timezone.utc).isoformat()
+    if not job.get("scheduled_at_utc"):
+        raise HTTPException(status_code=400, detail="Provide scheduled_at_utc or scheduled_at_uae")
     job["id"] = str(uuid.uuid4())
     job["status"] = "pending"
     job["created_at"] = datetime.now(timezone.utc).isoformat()
     await db[COL].insert_one(job.copy())
     job.pop("_id", None)
-    return {"message": "Scheduled", "id": job["id"], "scheduled_at_utc": job["scheduled_at_utc"]}
+    # Show UAE time in response for friendliness
+    try:
+        utc_dt = datetime.fromisoformat(job["scheduled_at_utc"].replace("Z", "+00:00"))
+        uae_str = (utc_dt + UAE_OFFSET).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        uae_str = None
+    return {
+        "message": "Scheduled",
+        "id": job["id"],
+        "scheduled_at_utc": job["scheduled_at_utc"],
+        "scheduled_at_uae": uae_str,
+    }
 
 
 @router.get("/scheduled-reports")
