@@ -39,6 +39,10 @@ class ScheduleReportRequest(BaseModel):
     format: str = Field("pdf", description="pdf or excel")
     label: Optional[str] = None
     note: Optional[str] = None
+    # Recurrence
+    recurrence: str = Field("once", description="once | daily | weekly | monthly")
+    recurrence_day_of_week: Optional[int] = Field(None, description="0=Mon..6=Sun, only for weekly")
+    recurrence_day_of_month: Optional[int] = Field(None, description="1-31, only for monthly (clamped)")
 
 
 # ============ HELPERS ============
@@ -266,6 +270,28 @@ async def _send_email_with_pdf(to_emails: List[str], subject: str, html_body: st
 _scheduler_task = None
 
 
+def _compute_next_occurrence(utc_dt: datetime, recurrence: str, dow: Optional[int] = None, dom: Optional[int] = None) -> Optional[datetime]:
+    """Return the next scheduled_at_utc given a recurrence rule and the previous run time."""
+    if recurrence == "daily":
+        return utc_dt + timedelta(days=1)
+    if recurrence == "weekly":
+        return utc_dt + timedelta(days=7)
+    if recurrence == "monthly":
+        # Same day next month, clamped
+        y, m = utc_dt.year, utc_dt.month
+        if m == 12:
+            y, m = y + 1, 1
+        else:
+            m += 1
+        # Last-day-of-month clamp
+        import calendar
+        day_limit = calendar.monthrange(y, m)[1]
+        want_day = dom if dom else utc_dt.day
+        day = min(want_day, day_limit)
+        return utc_dt.replace(year=y, month=m, day=day)
+    return None
+
+
 async def _scheduler_loop():
     logger.info("Scheduled Reports: loop started (1-minute polling)")
     while True:
@@ -292,6 +318,24 @@ async def _scheduler_loop():
                         }}
                     )
                     logger.info(f"Scheduled Reports: job {job.get('id')} result={result}")
+
+                    # Auto-reschedule recurring jobs on success
+                    rec = (job.get("recurrence") or "once").lower()
+                    if result.get("success") and rec in ("daily", "weekly", "monthly"):
+                        try:
+                            prev_utc = datetime.fromisoformat(job["scheduled_at_utc"].replace("Z", "+00:00"))
+                            next_utc = _compute_next_occurrence(prev_utc, rec, job.get("recurrence_day_of_week"), job.get("recurrence_day_of_month"))
+                            if next_utc:
+                                new_job = {k: v for k, v in job.items() if k not in ("id", "status", "started_at", "finished_at", "result", "created_at")}
+                                new_job["id"] = str(uuid.uuid4())
+                                new_job["status"] = "pending"
+                                new_job["created_at"] = datetime.now(timezone.utc).isoformat()
+                                new_job["scheduled_at_utc"] = next_utc.astimezone(timezone.utc).isoformat()
+                                new_job["parent_job_id"] = job["id"]
+                                await db[COL].insert_one(new_job.copy())
+                                logger.info(f"Scheduled Reports: chained next {rec} occurrence {new_job['id']} at {new_job['scheduled_at_utc']}")
+                        except Exception as ce:
+                            logger.warning(f"Scheduled Reports: failed to chain recurring job: {ce}")
                 except Exception as je:
                     logger.error(f"Scheduled Reports: job {job.get('id')} error: {je}", exc_info=True)
                     await db[COL].update_one(
