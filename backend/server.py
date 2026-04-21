@@ -140,6 +140,68 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ============ SAFETY MODE (preview-only protection) ============
+# When SAFETY_MODE=true, this middleware blocks destructive writes (DELETE,
+# bulk Excel uploads) so the preview environment cannot accidentally damage
+# production data. Live traffic via nishka-backend.onrender.com is unaffected.
+SAFETY_MODE_ENABLED = os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes")
+
+# Paths that are always allowed (never blocked) even in safety mode
+_SAFETY_ALLOW_LIST_SUBSTRINGS = [
+    "/api/login",
+    "/api/logout",
+    "/api/health",
+    "/api/change-password",
+    "/api/auth",
+    "/api/audit-log",
+    "/api/sales-dashboard/preview-report",
+    "/api/sales-dashboard/schedule-report",
+    "/api/sales-dashboard/scheduled-report",
+    "/api/safety-mode",
+]
+
+# Specific destructive POST endpoints (bulk Excel uploads) that we also block
+_SAFETY_BLOCK_POST_SUBSTRINGS = [
+    "/excel-upload/",
+    "/api/reports/upload",
+    "/api/employees/import",
+    "/api/employee-import/",
+    "/api/sales-entries/bulk",
+    "/api/backup/restore",
+]
+
+@app.middleware("http")
+async def safety_mode_middleware(request: Request, call_next):
+    if SAFETY_MODE_ENABLED:
+        method = request.method.upper()
+        path = request.url.path or ""
+        # Always allow safe paths
+        allowed = any(sub in path for sub in _SAFETY_ALLOW_LIST_SUBSTRINGS)
+        block = False
+        reason = ""
+        if not allowed:
+            if method == "DELETE":
+                block, reason = True, "DELETE requests are disabled in preview Safety Mode"
+            elif method == "POST" and any(sub in path for sub in _SAFETY_BLOCK_POST_SUBSTRINGS):
+                block, reason = True, "Bulk upload/restore is disabled in preview Safety Mode"
+        if block:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": reason,
+                    "safety_mode": True,
+                    "hint": "Perform this action on the live Render site (https://nishka-backend.onrender.com) instead, or ask the admin to disable Safety Mode.",
+                }
+            )
+    return await call_next(request)
+
+
+@app.get("/api/safety-mode")
+async def get_safety_mode():
+    """Check if preview safety mode is enabled."""
+    return {"safety_mode": SAFETY_MODE_ENABLED, "enabled": SAFETY_MODE_ENABLED}
+
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,

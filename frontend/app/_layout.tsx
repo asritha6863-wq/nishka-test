@@ -17,6 +17,7 @@ export default function RootLayout() {
   const loadUser = useAuthStore((state) => state.loadUser);
   const user = useAuthStore((state) => state.user);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [safetyMode, setSafetyMode] = useState(false);
   
   // Load Ionicons font
   const [fontsLoaded, fontError] = useFonts({
@@ -25,6 +26,22 @@ export default function RootLayout() {
 
   useEffect(() => {
     loadUser();
+  }, []);
+
+  // Check if backend is in preview safety mode
+  useEffect(() => {
+    (async () => {
+      try {
+        const apiBase = process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '';
+        const r = await fetch(`${apiBase}/api/safety-mode`);
+        if (r.ok) {
+          const data = await r.json();
+          setSafetyMode(!!data.safety_mode);
+        }
+      } catch (e) {
+        // silent
+      }
+    })();
   }, []);
 
   // Screenshot Prevention for Mobile (Android & iOS)
@@ -159,6 +176,13 @@ export default function RootLayout() {
         <Stack.Screen name="faq" />
       </Stack>
       
+      {/* Safety Mode banner — only shown in preview environment */}
+      {safetyMode && (
+        <View style={styles.safetyBanner} pointerEvents="none">
+          <Text style={styles.safetyText}>🛡️ PREVIEW — Read-only Safety Mode (deletes &amp; bulk uploads disabled)</Text>
+        </View>
+      )}
+
       {/* Employee ID + Timestamp Watermark (Web only) - Subtle scattered marks */}
       {Platform.OS === 'web' && user && (
         <View style={styles.userWatermarkContainer} pointerEvents="none">
@@ -184,6 +208,23 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
+  safetyBanner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#F59E0B',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    zIndex: 9999,
+  },
+  safetyText: {
+    color: '#111827',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
   watermarkContainer: {
     position: 'absolute',
     bottom: 100,
