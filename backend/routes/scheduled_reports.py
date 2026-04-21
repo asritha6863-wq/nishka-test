@@ -100,12 +100,27 @@ async def _build_and_send(job: dict) -> dict:
 
     # Build period_info for the PDF header (mirrors frontend payload)
     period_label = job.get("label") or str(job.get("year") or dash.get("date_from", "")[:4])
-    # For "year" period, prefer last_data_date over 31/12 so the date range reflects actual data
+    # For "year" period, clamp date_to correctly:
+    #  - Past year (e.g. 2025 when current year is 2026): show up to 31/12 of that year
+    #  - Current year (YTD): show up to min(last_data_date, 31/12 of current year)
     eff_date_to = dash.get("date_to")
     if job.get("period", "year") == "year":
-        last_dd = dash.get("last_data_date")
-        if last_dd:
-            eff_date_to = last_dd
+        try:
+            sel_year = int(job.get("year") or (dash.get("date_from", "")[:4] or datetime.now(timezone.utc).year))
+            current_year = datetime.now(timezone.utc).year
+            year_end = f"{sel_year:04d}-12-31"
+            last_dd = dash.get("last_data_date") or ""
+            if sel_year < current_year:
+                # Past year — always show through 31/12 of that year
+                eff_date_to = year_end
+            else:
+                # Current/future year — cap at last data date, but no further than year-end
+                if last_dd and last_dd <= year_end:
+                    eff_date_to = last_dd
+                else:
+                    eff_date_to = year_end if not last_dd else min(last_dd, year_end)
+        except Exception:
+            pass
     period_info = {
         "period": job.get("period", "year"),
         "label": period_label,

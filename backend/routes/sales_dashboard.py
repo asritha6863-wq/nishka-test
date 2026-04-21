@@ -1873,6 +1873,33 @@ async def export_sales_report(
     branch_gold_purity = body.get("branch_gold_purity", {})
     branch_studded_articles = body.get("branch_studded_articles", {})
 
+    # Clamp date_to so "Year 2025" selection doesn't show 20/04/2026:
+    # - Past year: show through 31/12 of that year
+    # - Current year: cap at min(last_data_date, 31/12)
+    try:
+        p_type = (period_info.get("period") or "").lower()
+        label = (period_info.get("label") or "").strip()
+        sel_year = None
+        if label and label.isdigit() and len(label) == 4:
+            sel_year = int(label)
+        elif period_info.get("date_from") and len(period_info["date_from"]) >= 4:
+            sel_year = int(period_info["date_from"][:4])
+        if p_type == "year" and sel_year:
+            from datetime import datetime as _dt
+            current_year = _dt.utcnow().year
+            year_end = f"{sel_year:04d}-12-31"
+            last_dd = period_info.get("last_data_date") or ""
+            if sel_year < current_year:
+                period_info["date_to"] = year_end
+            else:
+                # Current year — cap at last_data_date but no later than year_end
+                if last_dd and last_dd <= year_end:
+                    period_info["date_to"] = last_dd
+                else:
+                    period_info["date_to"] = year_end if not last_dd else min(last_dd, year_end)
+    except Exception as _ce:
+        logger.warning(f"export-report: date_to clamp failed: {_ce}")
+
     # Build name -> employee_id mapping so reports can show employee code
     name_to_code: dict = {}
     try:
