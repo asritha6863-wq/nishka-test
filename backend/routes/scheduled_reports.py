@@ -95,11 +95,17 @@ async def _build_and_send(job: dict) -> dict:
 
     # Build period_info for the PDF header (mirrors frontend payload)
     period_label = job.get("label") or str(job.get("year") or dash.get("date_from", "")[:4])
+    # For "year" period, prefer last_data_date over 31/12 so the date range reflects actual data
+    eff_date_to = dash.get("date_to")
+    if job.get("period", "year") == "year":
+        last_dd = dash.get("last_data_date")
+        if last_dd:
+            eff_date_to = last_dd
     period_info = {
         "period": job.get("period", "year"),
         "label": period_label,
         "date_from": dash.get("date_from"),
-        "date_to": dash.get("date_to"),
+        "date_to": eff_date_to,
         "last_data_date": dash.get("last_data_date"),
         "branches_selected": list(want_branches) if want_branches else [b.get("branch", "") for b in branch_breakdown],
     }
