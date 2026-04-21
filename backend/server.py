@@ -287,6 +287,17 @@ async def serve_portal_js(filename: str):
         )
     raise HTTPException(status_code=404, detail="File not found")
 
+
+# Serve portal images (e.g. dirham.png) via the same prefix
+_portal_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "img")
+
+@app.get("/api/portal-assets/img/{filename}", include_in_schema=False)
+async def serve_portal_image(filename: str):
+    file_path = os.path.join(_portal_img_dir, filename)
+    if os.path.exists(file_path):
+        return FileResponse(file_path, headers={"Cache-Control": "public, max-age=86400"})
+    raise HTTPException(status_code=404, detail="Image not found")
+
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon():
         return FileResponse(os.path.join(WEB_BUILD_DIR, "favicon.ico"))

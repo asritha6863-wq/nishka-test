@@ -1,5 +1,20 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image } from 'react-native';
+const DIRHAM_ICON = require('../../assets/images/dirham.png');
+// Render "AED 1,234.56" style strings with the Dirham glyph instead of the "AED" text.
+function DhValue({value, style}:{value:string; style?:any}) {
+  const m = typeof value === 'string' ? value.match(/^AED\s+(.*)$/) : null;
+  const fontSize = (StyleSheet.flatten(style) || {}).fontSize as number || 14;
+  const h = Math.round(fontSize * 0.92);
+  const color = ((StyleSheet.flatten(style) || {}).color as string) || '#1A1A2E';
+  if (!m) return <Text style={style} numberOfLines={1}>{value}</Text>;
+  return (
+    <View style={{flexDirection:'row', alignItems:'center'}}>
+      <Image source={DIRHAM_ICON} style={{width: h*1.15, height: h, tintColor: color, resizeMode: 'contain', marginRight: 4}} />
+      <Text style={style} numberOfLines={1}>{m[1]}</Text>
+    </View>
+  );
+}
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
@@ -1084,7 +1099,7 @@ function KpiCard({label,value,color,sub,fullWidth}:{label:string;value:string;co
   return (
     <View style={[s.kpiCard, fullWidth && {width:'100%'}, {borderLeftWidth:3, borderLeftColor:color}]}>
       <Text style={[s.kpiLabel,{color,fontWeight:'700'}]}>{label.toUpperCase()}</Text>
-      <Text style={[s.kpiValue,{color}]} numberOfLines={1}>{value}</Text>
+      <DhValue value={value} style={[s.kpiValue,{color}]} />
       {sub ? <Text style={s.kpiSub}>{sub}</Text> : null}
     </View>
   );
@@ -1094,7 +1109,7 @@ function MiniMetric({label,value,color}:{label:string;value:string;color:string}
   return (
     <View style={s.miniMetric}>
       <Text style={s.miniMetricLbl}>{label}</Text>
-      <Text style={[s.miniMetricVal,{color}]}>{value}</Text>
+      <DhValue value={value} style={[s.miniMetricVal,{color}]} />
     </View>
   );
 }
