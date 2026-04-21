@@ -1981,6 +1981,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     from reportlab.lib.units import mm
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether, PageBreak
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    import os as _os
+
+    # Path to the official Dirham symbol (extracted from CBUAE guideline)
+    _DIRHAM_PATH = _os.path.join(_os.path.dirname(__file__), "..", "static", "img", "dirham.png")
+    _DIRHAM_PATH = _os.path.abspath(_DIRHAM_PATH)
+    _HAS_DIRHAM = _os.path.exists(_DIRHAM_PATH)
+
+    def _dh(amount_str: str, size: int = 10) -> str:
+        """Inline-image the dirham glyph before an amount for use inside Paragraph flowables."""
+        if _HAS_DIRHAM:
+            # width ~= size * 1.1 for the glyph proportions, vertical align slightly below baseline
+            return f'<img src="{_DIRHAM_PATH}" width="{int(size*1.15)}" height="{size}" valign="-1"/>&nbsp;{amount_str}'
+        return f"AED {amount_str}"
 
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
@@ -2003,10 +2016,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             except Exception:
                 return d
         date_to_display = period_info.get("date_to")
-        # For year view, use last_data_date instead of 31/12
-        last_data = period_info.get("last_data_date", "")
-        if last_data and period_info.get("label", "").strip().isdigit():
-            date_to_display = last_data
+        # Caller (export endpoint / scheduled reports) is responsible for clamping date_to
+        # based on period rules (past-year → 31/12, current-year → last_data_date, etc.)
         period_text += f" ({_to_ddmmyyyy(period_info['date_from'])} to {_to_ddmmyyyy(date_to_display)})"
     elements.append(Paragraph(period_text, sub_style))
 
@@ -2041,13 +2052,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             return [Paragraph(label.upper(), tile_label_style), Spacer(1, 4), Paragraph(value, tile_value_style)]
 
         tile_row1 = [
-            _tile("Turnover (Net)", f"AED {_fmt(total_sales_val)}"),
-            _tile("Gross Profit", f"AED {_fmt(gross_profit_val)}"),
+            _tile("Turnover (Net)", _dh(f"{_fmt(total_sales_val)}", 13)),
+            _tile("Gross Profit", _dh(f"{_fmt(gross_profit_val)}", 13)),
             _tile("Profit Margin", f"{margin_val:.1f}%"),
         ]
         tile_row2 = [
             _tile("Gold Weight", f"{gold_wt_val:,.1f} gm"),
-            _tile("Studded Value", f"AED {_fmt(studded_val)}"),
+            _tile("Studded Value", _dh(f"{_fmt(studded_val)}", 13)),
             _tile("Total Bills", f"{total_bills_val:,}"),
         ]
         tiles_table = Table([tile_row1, tile_row2], colWidths=[180, 180, 180], rowHeights=[55, 55])
@@ -2197,8 +2208,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(nm, name_cell_cover),
                         _lookup_code_cov(nm),
                         sp.get('branch', ''),
-                        f"AED {_fmt(sp.get('total_profit', 0))}",
-                        f"AED {_fmt(sp.get('total_sales', 0))}",
+                        Paragraph(_dh(_fmt(sp.get('total_profit', 0)), 9), name_cell_cover),
+                        Paragraph(_dh(_fmt(sp.get('total_sales', 0)), 9), name_cell_cover),
                     ])
                 top_table = Table(top_data, colWidths=[35, 180, 40, 75, 100, 110], repeatRows=1)
                 top_table.setStyle(TableStyle([
