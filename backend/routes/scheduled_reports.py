@@ -1,0 +1,354 @@
+"""
+Scheduled Sales Reports — background worker + API.
+
+Stores scheduled jobs in `scheduled_sales_reports` collection. A background loop
+checks every minute for due jobs and emails the generated PDF.
+"""
+from fastapi import APIRouter, HTTPException, Body, Query
+from typing import List, Optional
+from datetime import datetime, timezone, timedelta
+from pydantic import BaseModel, Field
+import asyncio
+import io
+import uuid
+import logging
+
+from database import db
+from routes.email_service import get_email_config, send_email
+
+router = APIRouter(prefix="/api/sales-dashboard", tags=["Scheduled Reports"])
+logger = logging.getLogger(__name__)
+
+COL = "scheduled_sales_reports"
+UAE_OFFSET = timedelta(hours=4)  # Asia/Dubai = UTC+4 (no DST)
+
+
+# ============ MODELS ============
+
+class ScheduleReportRequest(BaseModel):
+    scheduled_at_utc: str = Field(..., description="ISO datetime in UTC (e.g. 2026-04-21T07:00:00Z)")
+    recipient_employee_ids: Optional[List[str]] = None
+    recipient_emails: Optional[List[str]] = None
+    period: str = Field("year", description="year | month | custom")
+    year: Optional[int] = None
+    month: Optional[int] = None
+    from_date: Optional[str] = None
+    to_date: Optional[str] = None
+    branches: Optional[List[str]] = None  # None = all
+    format: str = Field("pdf", description="pdf or excel")
+    label: Optional[str] = None
+    note: Optional[str] = None
+
+
+# ============ HELPERS ============
+
+async def _resolve_recipient_emails(req: dict) -> List[str]:
+    emails: List[str] = list(req.get("recipient_emails") or [])
+    ids = req.get("recipient_employee_ids") or []
+    if ids:
+        async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "email": 1, "work_email": 1, "personal_email": 1}):
+            e = u.get("email") or u.get("work_email") or u.get("personal_email")
+            if e:
+                emails.append(e)
+    # De-dupe preserving order
+    seen = set()
+    out = []
+    for e in emails:
+        if e and e not in seen:
+            seen.add(e)
+            out.append(e)
+    return out
+
+
+async def _build_and_send(job: dict) -> dict:
+    """Build PDF for the job and email it. Returns status dict."""
+    # Resolve a sender identity — pick a superadmin for role-based data access
+    sa = await db.users.find_one({"role": "superadmin"}, {"_id": 0, "employee_id": 1})
+    sender_emp_id = (sa or {}).get("employee_id") or "superadmin"
+
+    # Call the dashboard function directly to get aggregated data
+    from routes.sales_dashboard import get_dashboard_v2, _generate_pdf
+
+    dash = await get_dashboard_v2(
+        employee_id=sender_emp_id,
+        period=job.get("period", "year"),
+        year=job.get("year"),
+        month=job.get("month"),
+        from_date=job.get("from_date"),
+        to_date=job.get("to_date"),
+        branch=None,
+        article_type=None,
+    )
+
+    # Optional branch filter (post-fetch)
+    want_branches = set((b or "").upper() for b in (job.get("branches") or []) if b)
+    branch_breakdown = dash.get("branch_breakdown", []) or []
+    salespeople = dash.get("salespeople", []) or []
+    branch_gold_purity = dash.get("branch_gold_purity", {}) or {}
+    branch_studded_articles = dash.get("branch_studded_articles", {}) or {}
+
+    if want_branches:
+        branch_breakdown = [b for b in branch_breakdown if (b.get("branch") or "").upper() in want_branches]
+        salespeople = [sp for sp in salespeople if (sp.get("branch") or "").upper() in want_branches]
+        branch_gold_purity = {k: v for k, v in branch_gold_purity.items() if (k or "").upper() in want_branches}
+        branch_studded_articles = {k: v for k, v in branch_studded_articles.items() if (k or "").upper() in want_branches}
+
+    # Build period_info for the PDF header (mirrors frontend payload)
+    period_label = job.get("label") or str(job.get("year") or dash.get("date_from", "")[:4])
+    period_info = {
+        "period": job.get("period", "year"),
+        "label": period_label,
+        "date_from": dash.get("date_from"),
+        "date_to": dash.get("date_to"),
+        "last_data_date": dash.get("last_data_date"),
+        "branches_selected": list(want_branches) if want_branches else [b.get("branch", "") for b in branch_breakdown],
+    }
+
+    # Build name -> emp_id map (same logic as export endpoint)
+    name_to_code = {}
+    async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1}):
+        eid = u.get("employee_id", "")
+        if not eid:
+            continue
+        n = (u.get("name") or "").strip().upper()
+        if n:
+            name_to_code[n] = eid
+        fn = (u.get("first_name") or "").strip().upper()
+        ln = (u.get("last_name") or "").strip().upper()
+        if fn and ln:
+            name_to_code.setdefault(f"{fn} {ln}", eid)
+        if fn:
+            name_to_code.setdefault(fn, eid)
+
+    # Build monthly trend (last 6 months)
+    monthly_trend = []
+    try:
+        from datetime import date as _date
+        end_s = period_info.get("date_to") or ""
+        if end_s and len(end_s) >= 7:
+            y, m = int(end_s[0:4]), int(end_s[5:7])
+        else:
+            t = _date.today()
+            y, m = t.year, t.month
+        months = []
+        yy, mm = y, m
+        for _ in range(6):
+            months.append((yy, mm))
+            mm -= 1
+            if mm == 0:
+                mm = 12
+                yy -= 1
+        months.reverse()
+        from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}-01"
+        to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}-31"
+        pipeline = [
+            {"$match": {"date": {"$gte": from_prefix, "$lte": to_prefix}}},
+            {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
+        ]
+        agg = {}
+        async for row in db["sales_invoices"].aggregate(pipeline):
+            agg[row["_id"]] = row.get("total", 0) or 0
+        for (yy, mm) in months:
+            key = f"{yy:04d}-{mm:02d}"
+            monthly_trend.append({"label": _date(yy, mm, 1).strftime("%b %y"), "value": float(agg.get(key, 0) or 0)})
+    except Exception as _te:
+        logger.warning(f"scheduled report monthly trend failed: {_te}")
+
+    # Generate the PDF
+    resp = _generate_pdf(
+        dash.get("kpi", {}),
+        period_info,
+        branch_breakdown,
+        salespeople,
+        branch_gold_purity,
+        branch_studded_articles,
+        name_to_code,
+        monthly_trend,
+    )
+    buf = io.BytesIO()
+    async for chunk in resp.body_iterator:
+        buf.write(chunk if isinstance(chunk, bytes) else chunk.encode())
+    pdf_bytes = buf.getvalue()
+
+    # Resolve recipients
+    to_emails = await _resolve_recipient_emails(job)
+    if not to_emails:
+        return {"success": False, "error": "No recipients resolved"}
+
+    # Email subject / body
+    period_text = period_info.get("label", "")
+    if period_info.get("date_from") and period_info.get("date_to"):
+        def _dm(d):
+            try:
+                p = d.split("-"); return f"{p[2]}/{p[1]}/{p[0]}"
+            except Exception:
+                return d
+        period_text += f" ({_dm(period_info['date_from'])} to {_dm(period_info['date_to'])})"
+    subject = f"Nishka Jewellery — Sales Report ({period_text})"
+    html = f"""
+    <div style=\"font-family:Arial,Helvetica,sans-serif;color:#111827;\">
+      <p>Hello,</p>
+      <p>Please find attached the scheduled Nishka Jewellery sales report.</p>
+      <table style=\"border-collapse:collapse;margin:10px 0;\">
+        <tr><td style=\"padding:4px 10px;color:#6B7280;\">Period</td><td style=\"padding:4px 10px;\"><b>{period_text}</b></td></tr>
+        <tr><td style=\"padding:4px 10px;color:#6B7280;\">Branches</td><td style=\"padding:4px 10px;\">{', '.join(period_info.get('branches_selected') or []) or 'All'}</td></tr>
+        <tr><td style=\"padding:4px 10px;color:#6B7280;\">Generated</td><td style=\"padding:4px 10px;\">{datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}</td></tr>
+      </table>
+      <p style=\"color:#6B7280;font-size:12px;\">This is an automated report from Nishka One.</p>
+    </div>
+    """
+
+    # Reuse send_email but add an attachment — we need to do the attach inline here
+    # Simplest: temporarily replicate send_email with attachment support
+    result = await _send_email_with_pdf(to_emails, subject, html, pdf_bytes, filename=f"Sales_Report_{period_text.replace(' ','_').replace('/','-')}.pdf")
+    return result
+
+
+async def _send_email_with_pdf(to_emails: List[str], subject: str, html_body: str, pdf_bytes: bytes, filename: str) -> dict:
+    """Send an email with a PDF attachment using configured SMTP."""
+    import smtplib, ssl
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email.mime.application import MIMEApplication
+
+    config = await get_email_config()
+    if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
+        return {"success": False, "error": "Email not configured"}
+
+    try:
+        msg = MIMEMultipart()
+        msg["Subject"] = subject
+        msg["From"] = f"{config.get('sender_name', 'Nishka One')} <{config['sender_email']}>"
+        msg["To"] = ", ".join(to_emails)
+        msg.attach(MIMEText(html_body, "html"))
+
+        part = MIMEApplication(pdf_bytes, _subtype="pdf")
+        part.add_header("Content-Disposition", "attachment", filename=filename)
+        msg.attach(part)
+
+        def _send():
+            context = ssl.create_default_context()
+            with smtplib.SMTP(config["smtp_server"], config["smtp_port"], timeout=45) as server:
+                if config.get("use_tls", True):
+                    server.starttls(context=context)
+                server.login(config["sender_email"], config["sender_password"])
+                server.sendmail(config["sender_email"], to_emails, msg.as_string())
+
+        await asyncio.to_thread(_send)
+
+        await db["email_log"].insert_one({
+            "to": to_emails,
+            "subject": subject,
+            "status": "sent",
+            "has_attachment": True,
+            "attachment_name": filename,
+            "attachment_size_bytes": len(pdf_bytes),
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return {"success": True, "message": f"Sent to {len(to_emails)} recipients"}
+    except smtplib.SMTPAuthenticationError:
+        return {"success": False, "error": "SMTP authentication failed"}
+    except Exception as e:
+        logger.error(f"Scheduled email send error: {e}", exc_info=True)
+        return {"success": False, "error": str(e)}
+
+
+# ============ BACKGROUND LOOP ============
+
+_scheduler_task = None
+
+
+async def _scheduler_loop():
+    logger.info("Scheduled Reports: loop started (1-minute polling)")
+    while True:
+        try:
+            now = datetime.now(timezone.utc).isoformat()
+            cursor = db[COL].find({"status": "pending", "scheduled_at_utc": {"$lte": now}}, {"_id": 0})
+            async for job in cursor:
+                try:
+                    logger.info(f"Scheduled Reports: firing job {job.get('id')} at {now}")
+                    # Mark as running to prevent double-send
+                    upd = await db[COL].update_one(
+                        {"id": job["id"], "status": "pending"},
+                        {"$set": {"status": "running", "started_at": now}}
+                    )
+                    if upd.modified_count == 0:
+                        continue
+                    result = await _build_and_send(job)
+                    await db[COL].update_one(
+                        {"id": job["id"]},
+                        {"$set": {
+                            "status": "sent" if result.get("success") else "failed",
+                            "finished_at": datetime.now(timezone.utc).isoformat(),
+                            "result": result,
+                        }}
+                    )
+                    logger.info(f"Scheduled Reports: job {job.get('id')} result={result}")
+                except Exception as je:
+                    logger.error(f"Scheduled Reports: job {job.get('id')} error: {je}", exc_info=True)
+                    await db[COL].update_one(
+                        {"id": job["id"]},
+                        {"$set": {
+                            "status": "failed",
+                            "finished_at": datetime.now(timezone.utc).isoformat(),
+                            "result": {"success": False, "error": str(je)}
+                        }}
+                    )
+        except Exception as loop_e:
+            logger.error(f"Scheduled Reports loop error: {loop_e}", exc_info=True)
+        await asyncio.sleep(60)
+
+
+def start_scheduler():
+    global _scheduler_task
+    if _scheduler_task is None or _scheduler_task.done():
+        _scheduler_task = asyncio.create_task(_scheduler_loop())
+        logger.info("Scheduled Reports: background task created")
+
+
+# ============ API ============
+
+@router.post("/schedule-report")
+async def schedule_report(req: ScheduleReportRequest):
+    job = req.dict()
+    job["id"] = str(uuid.uuid4())
+    job["status"] = "pending"
+    job["created_at"] = datetime.now(timezone.utc).isoformat()
+    await db[COL].insert_one(job.copy())
+    job.pop("_id", None)
+    return {"message": "Scheduled", "id": job["id"], "scheduled_at_utc": job["scheduled_at_utc"]}
+
+
+@router.get("/scheduled-reports")
+async def list_scheduled():
+    out = []
+    async for j in db[COL].find({}, {"_id": 0}).sort("scheduled_at_utc", -1):
+        out.append(j)
+    return {"jobs": out}
+
+
+@router.delete("/scheduled-report/{job_id}")
+async def cancel_scheduled(job_id: str):
+    res = await db[COL].update_one({"id": job_id, "status": "pending"}, {"$set": {"status": "cancelled"}})
+    if res.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Job not found or already processed")
+    return {"message": "Cancelled", "id": job_id}
+
+
+@router.post("/scheduled-report/{job_id}/run-now")
+async def run_now(job_id: str):
+    """Manually trigger a scheduled job immediately (useful for dry-run testing)."""
+    job = await db[COL].find_one({"id": job_id}, {"_id": 0})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    result = await _build_and_send(job)
+    await db[COL].update_one(
+        {"id": job_id},
+        {"$set": {
+            "status": "sent" if result.get("success") else "failed",
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "result": result,
+            "manual_trigger": True,
+        }}
+    )
+    return result

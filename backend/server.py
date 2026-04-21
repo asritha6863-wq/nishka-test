@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports
 
 # API documentation metadata
 tags_metadata = [
@@ -109,6 +109,7 @@ app.include_router(alert_scheduler.router)
 app.include_router(analytics_pdf.router)
 app.include_router(biotime_sync.router)
 app.include_router(walk_ins.router)
+app.include_router(scheduled_reports.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -236,6 +237,10 @@ async def startup_db_client():
         # Start BioTime sync scheduler (every 10 minutes)
         from routes.biotime_sync import biotime_sync_loop
         asyncio.create_task(biotime_sync_loop())
+
+        # Start Scheduled Sales Reports scheduler (polls every minute)
+        from routes.scheduled_reports import start_scheduler as start_scheduled_reports
+        start_scheduled_reports()
         
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
