@@ -297,7 +297,7 @@ export default function SalesTab() {
             {expandedSection==='articles' ? data.article_breakdown.map((a:any) => (
               <View key={a.article_type} style={[s.breakdownRow, a.is_gold&&s.breakdownRowGold]}>
                 <View style={{flex:1}}><Text style={s.breakdownLabel}>{a.label}</Text><Text style={s.breakdownSub}>{a.bills} bills | {a.gross_wt.toFixed(1)} gm</Text></View>
-                <View style={{alignItems:'flex-end'}}><Text style={s.breakdownValue}>AED {formatNum(a.sales_amount)}</Text><Text style={[s.breakdownProfit,{color:a.profit>=0?'#2d6a4f':'#DC2626'}]}>GP: {formatNum(a.profit)}</Text></View>
+                <View style={{alignItems:'flex-end'}}><DhValue value={`AED ${formatNum(a.sales_amount)}`} style={s.breakdownValue} /><Text style={[s.breakdownProfit,{color:a.profit>=0?'#2d6a4f':'#DC2626'}]}>GP: {formatNum(a.profit)}</Text></View>
               </View>
             )) : <Text style={s.tapHint}>{data.article_breakdown.length} article types - Tap to expand</Text>}
           </View>
@@ -679,7 +679,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             </View>
             <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+              <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
             </View>
             <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
@@ -719,7 +719,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                         </View>
                       )}
                       <View style={{alignItems:'flex-end'}}>
-                        <Text style={{fontSize:12,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(c.net_amount)}</Text>
+                        <DhValue value={`AED ${formatNum(c.net_amount)}`} style={{fontSize:12,fontWeight:'700',color:'#1565C0'}} />
                         <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
                       </View>
                     </View>
@@ -768,7 +768,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             </View>
             <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+              <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
             </View>
             <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
@@ -814,7 +814,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                         </View>
                       )}
                       <View style={{alignItems:'flex-end'}}>
-                        <Text style={{fontSize:12,fontWeight:'700',color:'#1565C0'}}>AED {formatNum(p.net_amount)}</Text>
+                        <DhValue value={`AED ${formatNum(p.net_amount)}`} style={{fontSize:12,fontWeight:'700',color:'#1565C0'}} />
                         <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
                       </View>
                     </View>
@@ -855,7 +855,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
             <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
-              <Text style={{fontSize:16,fontWeight:'800',color:'#1565C0',marginTop:2}}>AED {formatNum(totalAmt)}</Text>
+              <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:16,fontWeight:'800',color:'#1565C0',marginTop:2}} />
             </View>
             <View style={{flex:1,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
@@ -891,7 +891,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                           <Text style={{fontSize:16,fontWeight:'800',color:'#1565C0'}}>{p.purity}</Text>
                         </View>
                         <View>
-                          <Text style={{fontSize:14,fontWeight:'700',color:'#1A1A2E'}}>AED {formatNum(p.net_amount)}</Text>
+                          <DhValue value={`AED ${formatNum(p.net_amount)}`} style={{fontSize:14,fontWeight:'700',color:'#1A1A2E'}} />
                           <Text style={{fontSize:11,color:'#94A3B8',marginTop:2}}>{amtPct}% of amount</Text>
                         </View>
                       </View>
@@ -934,7 +934,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           </View>
           <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
             <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
-            <Text style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}}>{config.totalDisplay}</Text>
+            <DhValue value={config.totalDisplay} style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}} />
           </View>
           {canExport && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
@@ -982,7 +982,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     {(item.drillPurity || item.drillStuddedArticle) && <Text style={{fontSize:10,color:'#94A3B8',marginLeft:6}}>{'>'}</Text>}
                   </View>
                   <View style={{alignItems:'flex-end'}}>
-                    <Text style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}}>{item.display}</Text>
+                    <DhValue value={item.display} style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}} />
                     <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
                   </View>
                 </TouchableOpacity>
@@ -1026,8 +1026,8 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
           return (
             <View key={row.purity} style={{flexDirection:'row', paddingVertical:7, paddingHorizontal:6, borderTopWidth:1, borderTopColor:'#F3F4F6', backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#FAFBFC'}} data-testid={`purity-row-${row.purity}`}>
               <Text style={{flex:2.2, fontSize:10, fontWeight:'700', color:'#1A1A2E'}} numberOfLines={1}>{row.purity}</Text>
-              <Text style={{flex:1.5, fontSize:10, fontWeight:'600', color:'#1565C0', textAlign:'right'}}>AED {formatNum(row.profit)}</Text>
-              <Text style={{flex:1.3, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>AED {formatNum(row.discount)}</Text>
+              <DhValue value={`AED ${formatNum(row.profit)}`} style={{flex:1.5, fontSize:10, fontWeight:'600', color:'#1565C0', textAlign:'right'}} />
+              <DhValue value={`AED ${formatNum(row.discount)}`} style={{flex:1.3, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}} />
               <Text style={{flex:1.3, fontSize:9, fontWeight:'500', color: showSpecial && (row.special_pct || 0) > 0 ? '#D97706' : '#94A3B8', textAlign:'right'}}>
                 {showSpecial ? `${label} ${(row.special_pct || 0).toFixed(1)}%` : '-'}
               </Text>
@@ -1038,8 +1038,8 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
         {data.length > 1 && (
           <View style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:6, borderTopWidth:2, borderTopColor:'#CBD5E1', backgroundColor:'#F0F4F8'}} data-testid="purity-row-total">
             <Text style={{flex:2.2, fontSize:10, fontWeight:'800', color:'#1A1A2E'}}>TOTAL</Text>
-            <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:'#1565C0', textAlign:'right'}}>AED {formatNum(totals.profit)}</Text>
-            <Text style={{flex:1.3, fontSize:10, fontWeight:'700', color:'#DC2626', textAlign:'right'}}>AED {formatNum(totals.discount)}</Text>
+            <DhValue value={`AED ${formatNum(totals.profit)}`} style={{flex:1.5, fontSize:10, fontWeight:'700', color:'#1565C0', textAlign:'right'}} />
+            <DhValue value={`AED ${formatNum(totals.discount)}`} style={{flex:1.3, fontSize:10, fontWeight:'700', color:'#DC2626', textAlign:'right'}} />
             <Text style={{flex:1.3, fontSize:9, fontWeight:'500', color:'#94A3B8', textAlign:'right'}}></Text>
             <Text style={{flex:1.1, fontSize:9, fontWeight:'500', color:'#94A3B8', textAlign:'right'}}></Text>
           </View>
@@ -1074,18 +1074,18 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
       {data.map((row: any, i: number) => (
         <View key={row.purity} style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:8, borderTopWidth:1, borderTopColor:'#F3F4F6', backgroundColor: i % 2 === 0 ? '#FFFFFF' : '#FAFBFC'}} data-testid={`purity-row-${row.purity}`}>
           <Text style={{flex:1.2, fontSize:11, fontWeight:'700', color:'#1A1A2E'}}>{row.purity}</Text>
-          <Text style={{flex:1.8, fontSize:11, fontWeight:'600', color:'#1565C0', textAlign:'right'}}>AED {formatNum(isGold ? row.making_profit : row.profit)}</Text>
+          <DhValue value={`AED ${formatNum(isGold ? row.making_profit : row.profit)}`} style={{flex:1.8, fontSize:11, fontWeight:'600', color:'#1565C0', textAlign:'right'}} />
           <Text style={{flex:1.2, fontSize:10, fontWeight:'500', color:'#6B7280', textAlign:'right'}}>{isGold ? `${(row.making_pct || 0).toFixed(1)}%` : ''}</Text>
-          <Text style={{flex:1.5, fontSize:11, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>AED {formatNum(row.discount)}</Text>
+          <DhValue value={`AED ${formatNum(row.discount)}`} style={{flex:1.5, fontSize:11, fontWeight:'600', color:'#DC2626', textAlign:'right'}} />
           <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{(row.discount_pct || 0).toFixed(1)}%</Text>
         </View>
       ))}
       {data.length > 1 && (
         <View style={{flexDirection:'row', paddingVertical:8, paddingHorizontal:8, borderTopWidth:2, borderTopColor:'#CBD5E1', backgroundColor:'#F0F4F8'}} data-testid="purity-row-total">
           <Text style={{flex:1.2, fontSize:11, fontWeight:'800', color:'#1A1A2E'}}>TOTAL</Text>
-          <Text style={{flex:1.8, fontSize:11, fontWeight:'700', color:'#1565C0', textAlign:'right'}}>AED {formatNum(totals.making_profit)}</Text>
+          <DhValue value={`AED ${formatNum(totals.making_profit)}`} style={{flex:1.8, fontSize:11, fontWeight:'700', color:'#1565C0', textAlign:'right'}} />
           <Text style={{flex:1.2, fontSize:10, fontWeight:'600', color:'#6B7280', textAlign:'right'}}>{isGold ? `${totalMakingPct.toFixed(1)}%` : ''}</Text>
-          <Text style={{flex:1.5, fontSize:11, fontWeight:'700', color:'#DC2626', textAlign:'right'}}>AED {formatNum(totals.discount)}</Text>
+          <DhValue value={`AED ${formatNum(totals.discount)}`} style={{flex:1.5, fontSize:11, fontWeight:'700', color:'#DC2626', textAlign:'right'}} />
           <Text style={{flex:1, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>{totalDiscPct.toFixed(1)}%</Text>
         </View>
       )}
@@ -1154,8 +1154,8 @@ function TargetCard({data}:{data:any}) {
         <View style={[s.targetBarFill,{width:`${barPct}%`,backgroundColor:barColor}]}/>
       </View>
       <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:4}}>
-        <Text style={s.targetLabel}>Target: AED {formatNum(data.target)}</Text>
-        <Text style={s.targetLabel}>Actual: AED {formatNum(data.actual)}</Text>
+        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.targetLabel}>Target: </Text><DhValue value={`AED ${formatNum(data.target)}`} style={s.targetLabel} /></View>
+        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.targetLabel}>Actual: </Text><DhValue value={`AED ${formatNum(data.actual)}`} style={s.targetLabel} /></View>
         <Text style={[s.targetLabel,{color: gap>0?'#ef4444':'#22c55e',fontWeight:'600' as any}]}>
           {gap > 0 ? `Gap: ${formatNum(gap)}` : `Over: ${formatNum(Math.abs(gap))}`}
         </Text>
@@ -1169,8 +1169,8 @@ function BranchCard({data}:{data:any}) {
     <View style={s.branchCard}>
       <View style={s.branchHeader}><Text style={s.branchName}>{data.branch}</Text><Text style={s.branchTeam}>{data.salespeople_count} staff</Text></View>
       <View style={s.branchMetrics}>
-        <Text style={s.branchMetric}>Sales: AED {formatNum(data.sales_amount)}</Text>
-        <Text style={s.branchMetric}>GP: AED {formatNum(data.profit)} | Bills: {data.bills}</Text>
+        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.branchMetric}>Sales: </Text><DhValue value={`AED ${formatNum(data.sales_amount)}`} style={s.branchMetric} /></View>
+        <View style={{flexDirection:"row",alignItems:"center",flexWrap:"wrap"}}><Text style={s.branchMetric}>GP: </Text><DhValue value={`AED ${formatNum(data.profit)}`} style={s.branchMetric} /><Text style={s.branchMetric}> | Bills: {data.bills}</Text></View>
         <Text style={[s.branchMetric,{color:'#D4A017'}]}>Weight: {data.gross_wt.toFixed(1)} gm</Text>
       </View>
     </View>
@@ -1185,7 +1185,7 @@ function RankRow({data,isMe}:{data:any;isMe:boolean}) {
         <Text style={[s.rankPos,data.rank<=3&&{color:'#D4A017',fontWeight:'800' as any}]}>{trophy}</Text>
         <View style={{flex:1}}><Text style={[s.rankName,isMe&&{color:Colors.primary}]}>{data.sales_person}</Text><Text style={s.rankBranch}>{data.branch} | {data.total_bills} bills</Text></View>
       </View>
-      <View style={{alignItems:'flex-end'}}><Text style={s.rankSales}>AED {formatNum(data.total_sales)}</Text><Text style={s.rankProfit}>GP: {formatNum(data.total_profit)}</Text></View>
+      <View style={{alignItems:'flex-end'}}><DhValue value={`AED ${formatNum(data.total_sales)}`} style={s.rankSales} /><Text style={s.rankProfit}>GP: {formatNum(data.total_profit)}</Text></View>
     </View>
   );
 }
