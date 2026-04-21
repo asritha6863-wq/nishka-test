@@ -45,6 +45,17 @@ async function renderScheduledReports(c) {
           <input type="text" id="sr-note" placeholder="e.g. Daily morning recap" style="width:100%;padding:8px;border:1px solid #E5E7EB;border-radius:6px;" />
 
           <button id="sr-submit" onclick="srSchedule()" style="margin-top:14px;width:100%;padding:10px;background:#8B1A3A;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;">Schedule Report</button>
+
+          <!-- Preview section -->
+          <div style="margin-top:16px;padding-top:14px;border-top:1px dashed #E5E7EB;">
+            <label style="display:block;font-weight:600;margin-bottom:6px;">Preview Email <span style="color:#6B7280;font-weight:400;font-size:12px;">(single recipient dry-run)</span></label>
+            <input type="email" id="sr-preview-email" placeholder="Optional: type a custom email (else your own)" style="width:100%;padding:8px;border:1px solid #E5E7EB;border-radius:6px;" />
+            <div style="display:flex;gap:8px;margin-top:8px;">
+              <button onclick="srPreview(false)" style="flex:1;padding:9px;background:#0EA5E9;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;">Preview to Me</button>
+              <button onclick="srPreview(true)" style="flex:1;padding:9px;background:#fff;color:#0EA5E9;border:1px solid #0EA5E9;border-radius:6px;font-weight:600;cursor:pointer;">Preview to Custom Email</button>
+            </div>
+          </div>
+
           <div id="sr-status" style="margin-top:10px;font-size:13px;"></div>
         </div>
 
@@ -218,4 +229,42 @@ async function srRunNow(id) {
     alert(out.success ? `Sent: ${out.message}` : `Failed: ${out.error || JSON.stringify(out)}`);
     await srLoadJobs();
   } catch (e) { alert('Failed: ' + (e.message||e)); }
+}
+
+async function srPreview(useCustomEmail) {
+  const statusEl = document.getElementById('sr-status');
+  statusEl.innerHTML = '';
+  try {
+    const period = document.getElementById('sr-period').value;
+    const customEmail = (document.getElementById('sr-preview-email').value || '').trim();
+    const body = { period, year: new Date().getFullYear() };
+    if (useCustomEmail) {
+      if (!customEmail || !customEmail.includes('@')) {
+        throw new Error('Please type a valid custom email first');
+      }
+      body.email = customEmail;
+    } else {
+      // Send to logged-in user
+      if (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) {
+        body.employee_id = currentUser.employee_id;
+      } else if (customEmail) {
+        body.email = customEmail;
+      } else {
+        throw new Error('Not logged in — please type a custom email instead');
+      }
+    }
+    if (period === 'month') body.month = new Date().getMonth() + 1;
+
+    statusEl.innerHTML = '<span style="color:#6B7280;">Sending preview…</span>';
+    const r = await fetch(API + '/sales-dashboard/preview-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.detail || 'Failed to send preview');
+    statusEl.innerHTML = `<span style="color:#10B981;">${out.message}</span>`;
+  } catch (e) {
+    statusEl.innerHTML = `<span style="color:#DC2626;">${e.message || e}</span>`;
+  }
 }

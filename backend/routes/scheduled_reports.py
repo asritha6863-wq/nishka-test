@@ -429,3 +429,49 @@ async def run_now(job_id: str):
         }}
     )
     return result
+
+
+class PreviewReportRequest(BaseModel):
+    employee_id: Optional[str] = Field(None, description="Send to this logged-in user's email (from DB)")
+    email: Optional[str] = Field(None, description="Or send to this custom email directly")
+    period: str = Field("year", description="year | month")
+    year: Optional[int] = None
+    month: Optional[int] = None
+    branches: Optional[List[str]] = None
+    label: Optional[str] = None
+
+
+@router.post("/preview-report")
+async def preview_report(req: PreviewReportRequest):
+    """Send a single-recipient preview of the PDF to the logged-in user or a custom email."""
+    to_email = (req.email or "").strip()
+    if not to_email and req.employee_id:
+        u = await db.users.find_one({"employee_id": req.employee_id}, {"_id": 0, "email": 1, "work_email": 1, "personal_email": 1, "name": 1})
+        if not u:
+            raise HTTPException(status_code=404, detail=f"User {req.employee_id} not found")
+        to_email = u.get("email") or u.get("work_email") or u.get("personal_email") or ""
+        if not to_email:
+            raise HTTPException(status_code=400, detail=f"User {req.employee_id} has no email on file. Please update their profile or type a custom email.")
+    if not to_email:
+        raise HTTPException(status_code=400, detail="Provide either employee_id (of the current user) or a custom email")
+    if "@" not in to_email:
+        raise HTTPException(status_code=400, detail="Invalid email address")
+
+    now = datetime.now(timezone.utc)
+    job = {
+        "recipient_emails": [to_email],
+        "recipient_employee_ids": None,
+        "period": req.period or "year",
+        "year": req.year or now.year,
+        "month": req.month,
+        "branches": req.branches,
+        "format": "pdf",
+        "label": req.label or (f"{now.year} (YTD) - PREVIEW"),
+        "note": "Single-recipient preview",
+    }
+    result = await _build_and_send(job)
+    return {
+        "success": result.get("success", False),
+        "message": f"Preview sent to {to_email}" if result.get("success") else f"Failed: {result.get('error', 'unknown')}",
+        "to": to_email,
+    }

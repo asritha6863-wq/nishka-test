@@ -2589,7 +2589,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     doc.build(elements)
     buf.seek(0)
 
-    filename = f"Sales_Report_{period_info.get('label', 'report').replace(' ', '_')}.pdf"
+    filename_raw = f"Sales_Report_{period_info.get('label', 'report').replace(' ', '_')}.pdf"
+    # Strip non-ASCII characters so HTTP Content-Disposition header stays Latin-1 safe
+    filename = filename_raw.encode("ascii", "ignore").decode("ascii")
     return StreamingResponse(
         buf,
         media_type="application/pdf",
