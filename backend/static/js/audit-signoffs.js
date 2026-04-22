@@ -17,6 +17,8 @@ async function renderAuditSignoffs(c) {
         <button onclick="_asLoad()" data-testid="as-refresh" style="padding:8px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#374151;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-sync" style="margin-right:4px"></i>Refresh</button>
       </div>
 
+      <div id="as-settings-card" data-testid="as-settings-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #7C3AED;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
+
       <div id="as-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
 
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
@@ -30,7 +32,66 @@ async function renderAuditSignoffs(c) {
       <div id="as-body" data-testid="as-body"><div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div></div>
     </div>
   `;
+  _asLoadSettings();
   _asLoad();
+}
+
+async function _asLoadSettings() {
+  try {
+    const res = await fetch(API + '/permission-audits/reminder-settings');
+    const s = await res.json();
+    _asRenderSettings(s);
+  } catch (e) {
+    const card = document.getElementById('as-settings-card');
+    if (card) card.innerHTML = '<span style="color:#EF4444;font-size:12px">Failed to load auto-reminder settings: ' + e.message + '</span>';
+  }
+}
+
+function _asRenderSettings(s) {
+  const card = document.getElementById('as-settings-card');
+  if (!card) return;
+  const enabled = !!s.enabled;
+  const days = (s.reminder_days || [3, 7]).join(', ');
+  card.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <i class="fas fa-bell" style="color:#7C3AED;font-size:18px"></i>
+        <div>
+          <div style="font-weight:700;color:#1E293B;font-size:13px">Auto-Reminder Rule</div>
+          <div style="color:#6B7280;font-size:11px;margin-top:2px">Automatically nudge recipients at Day ${days} after audit generation (if still unsigned).</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="padding:4px 10px;border-radius:12px;background:${enabled?'#D1FAE5':'#F3F4F6'};color:${enabled?'#065F46':'#6B7280'};font-size:10px;font-weight:700;letter-spacing:0.3px">${enabled?'ENABLED':'DISABLED'}</span>
+        <label style="font-size:11px;color:#6B7280">Days:</label>
+        <input data-testid="as-reminder-days" id="as-reminder-days" type="text" value="${days}" placeholder="3, 7" style="width:90px;padding:6px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px;outline:none">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:#374151">
+          <input data-testid="as-reminder-enabled" id="as-reminder-enabled" type="checkbox" ${enabled?'checked':''} style="width:16px;height:16px;accent-color:#7C3AED">
+          Enable
+        </label>
+        <button data-testid="as-reminder-save" onclick="_asSaveSettings()" style="padding:7px 14px;border:none;border-radius:5px;background:#7C3AED;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Save</button>
+      </div>
+    </div>
+  `;
+}
+
+async function _asSaveSettings() {
+  const enabled = document.getElementById('as-reminder-enabled').checked;
+  const daysStr = document.getElementById('as-reminder-days').value || '3,7';
+  const days = daysStr.split(/[,\s]+/).map(s => parseInt(s.trim(), 10)).filter(n => n > 0);
+  if (!days.length) { alert('Enter at least one reminder day (e.g. 3, 7)'); return; }
+  try {
+    const res = await fetch(API + '/permission-audits/reminder-settings', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled, reminder_days: days}),
+    });
+    const s = await res.json();
+    _asRenderSettings(s);
+    alert('Auto-reminder settings saved.');
+  } catch (e) {
+    alert('Save failed: ' + e.message);
+  }
 }
 
 async function _asLoad() {

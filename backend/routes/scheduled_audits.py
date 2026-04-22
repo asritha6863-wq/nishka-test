@@ -439,6 +439,87 @@ async def _build_and_send_audit(job: dict) -> dict:
     return result
 
 
+# ============ AUTO-REMINDER SETTINGS ============
+
+SETTINGS_KEY = "audit_reminders"
+
+
+class AutoReminderSettings(BaseModel):
+    enabled: bool = False
+    reminder_days: List[int] = Field(default_factory=lambda: [3, 7])
+
+
+async def _get_reminder_settings() -> dict:
+    rec = await db.app_settings.find_one({"key": SETTINGS_KEY}, {"_id": 0})
+    if not rec:
+        return {"enabled": False, "reminder_days": [3, 7]}
+    return {
+        "enabled": bool(rec.get("enabled", False)),
+        "reminder_days": sorted(set(int(d) for d in (rec.get("reminder_days") or [3, 7]) if int(d) > 0)),
+    }
+
+
+async def _send_auto_reminder(rec: dict, day_marker: int) -> dict:
+    """Send an auto-reminder email for a pending sign-off. Dedup by day marker."""
+    to_emails = rec.get("recipients") or []
+    if not to_emails:
+        return {"success": False, "error": "No recipients"}
+
+    public_base = os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or ""
+    signoff_url = f"{public_base}/api/permission-audits/signoff/{rec['token']}"
+    audit_ref = rec.get("audit_ref", "")
+    label = rec.get("label", "")
+    uae_now = (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%d/%m/%Y %H:%M")
+
+    subject = f"[Auto-Reminder Day {day_marker}] Permission audit sign-off overdue — {audit_ref}"
+    html_body = f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#111827">
+      <p><b style="color:#EF4444">Automated reminder (Day {day_marker}):</b> the permission audit <b>{audit_ref}</b> ({label}) is still awaiting compliance sign-off.</p>
+      <table style="border-collapse:collapse;margin:10px 0">
+        <tr><td style="padding:4px 10px;color:#6B7280">Audit Ref</td><td style="padding:4px 10px"><b>{audit_ref}</b></td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Roles</td><td style="padding:4px 10px">{', '.join(r.upper() for r in rec.get('roles', []))}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Employees</td><td style="padding:4px 10px">{rec.get('employee_count', 0)}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Days since generation</td><td style="padding:4px 10px"><b style="color:#EF4444">{day_marker}</b></td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Sent</td><td style="padding:4px 10px">{uae_now} UAE</td></tr>
+      </table>
+      <p style="margin:16px 0 8px">Click below to review and sign off:</p>
+      <p style="margin:0 0 18px"><a href="{signoff_url}" style="display:inline-block;background:#C04365;color:#fff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:700;font-size:14px">Review &amp; Sign Off</a></p>
+      <p style="color:#6B7280;font-size:11px">Link: <span style="color:#C04365;word-break:break-all">{signoff_url}</span></p>
+    </div>
+    """
+    from routes.scheduled_reports import _send_email
+    result = await _send_email(to_emails, subject, html_body)
+    if result.get("success"):
+        await db.audit_signoffs.update_one(
+            {"token": rec["token"]},
+            {"$addToSet": {"auto_reminders_sent": day_marker},
+             "$set": {"last_auto_reminder_at": datetime.now(timezone.utc).isoformat()},
+             "$inc": {"reminder_count": 1}},
+        )
+    return result
+
+
+async def _check_and_send_auto_reminders():
+    """Scan pending sign-offs and send reminders for matching-age audits."""
+    settings = await _get_reminder_settings()
+    if not settings["enabled"] or not settings["reminder_days"]:
+        return
+    now = datetime.now(timezone.utc)
+    cursor = db.audit_signoffs.find({"status": "pending"}, {"_id": 0})
+    async for rec in cursor:
+        try:
+            gen = datetime.fromisoformat(rec["generated_at"].replace("Z", "+00:00"))
+            age_days = (now - gen).days
+            already_sent = set(rec.get("auto_reminders_sent") or [])
+            for target in settings["reminder_days"]:
+                if age_days >= target and target not in already_sent:
+                    result = await _send_auto_reminder(rec, target)
+                    logger.info(f"Auto-reminder day={target} for {rec.get('audit_ref')}: {result}")
+                    break
+        except Exception as e:
+            logger.error(f"Auto-reminder error for {rec.get('audit_ref')}: {e}")
+
+
 # ============ BACKGROUND LOOP ============
 
 _scheduler_task = None
@@ -508,6 +589,13 @@ async def _scheduler_loop():
                     )
         except Exception as loop_e:
             logger.error(f"Scheduled Audits loop error: {loop_e}", exc_info=True)
+
+        # Auto-reminders for pending sign-offs (runs every poll cycle)
+        try:
+            await _check_and_send_auto_reminders()
+        except Exception as ar_e:
+            logger.error(f"Auto-reminder check error: {ar_e}", exc_info=True)
+
         await asyncio.sleep(60)
 
 
@@ -721,6 +809,32 @@ async def signoff_submit(token: str, request: Request):
 
     updated = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
     return HTMLResponse(_signoff_page(updated, "Sign-off recorded successfully. Thank you.", True))
+
+
+@router.get("/reminder-settings")
+async def get_reminder_settings():
+    """Return current auto-reminder settings."""
+    return await _get_reminder_settings()
+
+
+@router.put("/reminder-settings")
+async def update_reminder_settings(settings: AutoReminderSettings):
+    """Enable/disable auto-reminders and set the day markers (e.g. [3, 7])."""
+    days = sorted(set(d for d in settings.reminder_days if d > 0))
+    await db.app_settings.update_one(
+        {"key": SETTINGS_KEY},
+        {"$set": {"key": SETTINGS_KEY, "enabled": settings.enabled, "reminder_days": days,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+    return {"enabled": settings.enabled, "reminder_days": days}
+
+
+@router.post("/reminder-settings/test")
+async def test_auto_reminders():
+    """Manually trigger the auto-reminder scan (useful for testing)."""
+    await _check_and_send_auto_reminders()
+    return {"message": "Auto-reminder scan completed. Check /signoffs for updates."}
 
 
 @router.get("/signoffs")
