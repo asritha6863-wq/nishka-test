@@ -785,9 +785,12 @@ let _diffStatusFilter = 'all'; // all | inherited | added | removed | none
 
 function _renderDiffTab() {
   let html = '<div class="card" data-testid="diff-card" style="padding:20px">';
-  html += '<div style="margin-bottom:12px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;flex-wrap:wrap;gap:10px">';
+  html += '<div>';
   html += '<h3 style="margin:0;color:#1E293B;font-size:16px;font-weight:700">Role vs Override Diff</h3>';
   html += '<p style="color:#6B7280;font-size:12px;margin:2px 0 0">See exactly which permissions an employee inherits from their role, and which are added/removed by overrides.</p>';
+  html += '</div>';
+  html += '<button data-testid="diff-bulk-audit" onclick="_diffOpenBulkModal()" style="padding:9px 16px;border:1.5px solid #7C3AED;border-radius:8px;background:#7C3AED;color:#fff;font-size:12px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px"><i class="fas fa-users"></i>Bulk Audit by Role</button>';
   html += '</div>';
 
   // Employee picker
@@ -1113,6 +1116,218 @@ function _diffExportPdf() {
   const w = window.open('', '_blank', 'width=900,height=700');
   if (!w) { alert('Please allow pop-ups to export the PDF.'); return; }
   w.document.open(); w.document.write(html); w.document.close();
+}
+
+// -------- Bulk Audit --------
+function _diffOpenBulkModal() {
+  const countsByRole = {};
+  _upcUsers.forEach(u => {
+    if (u.role === 'superadmin') return;
+    const r = (u.role || 'employee').toLowerCase();
+    countsByRole[r] = (countsByRole[r] || 0) + 1;
+  });
+
+  let html = '<div id="bulk-modal-overlay" data-testid="bulk-modal" onclick="if(event.target===this)_diffCloseBulkModal()" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px">';
+  html += '<div style="background:#fff;border-radius:12px;width:100%;max-width:540px;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,0.3)">';
+  html += '<div style="padding:20px 24px;border-bottom:1px solid #F0F0F0;display:flex;justify-content:space-between;align-items:center">';
+  html += '<div><h3 style="margin:0;font-size:18px;color:#1E293B;font-weight:700"><i class="fas fa-users" style="color:#7C3AED;margin-right:8px"></i>Bulk Audit by Role</h3>';
+  html += '<p style="margin:4px 0 0;font-size:12px;color:#6B7280">Export a consolidated PDF audit of every employee in the selected role(s).</p></div>';
+  html += '<button onclick="_diffCloseBulkModal()" style="background:none;border:none;font-size:20px;color:#9CA3AF;cursor:pointer"><i class="fas fa-times"></i></button>';
+  html += '</div>';
+  html += '<div style="padding:20px 24px">';
+  html += '<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:8px">Select Roles</label>';
+  html += '<div style="display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto;border:1px solid #E5E7EB;border-radius:8px;padding:10px">';
+  UPC_ROLES.forEach(r => {
+    const count = countsByRole[r] || 0;
+    const color = UPC_ROLE_COLORS[r] || '#6B7280';
+    const disabled = count === 0;
+    html += '<label data-testid="bulk-role-'+r+'" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:6px;cursor:'+(disabled?'not-allowed':'pointer')+';background:'+(disabled?'#F9FAFB':'#fff')+';opacity:'+(disabled?'0.5':'1');
+    html += ';transition:background 0.15s" onmouseenter="if(!'+disabled+')this.style.background=\'#FDF2F4\'" onmouseleave="this.style.background='+(disabled?'\'#F9FAFB\'':'\'#fff\'')+'">';
+    html += '<input type="checkbox" class="bulk-role-cbx" value="'+r+'" '+(disabled?'disabled':'')+' style="width:16px;height:16px;accent-color:'+color+'">';
+    html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:'+color+';color:#fff;font-weight:700;letter-spacing:0.3px;min-width:70px;text-align:center">'+r.toUpperCase()+'</span>';
+    html += '<span style="color:#6B7280;font-size:12px">'+count+' employee'+(count===1?'':'s')+'</span>';
+    html += '</label>';
+  });
+  html += '</div>';
+  html += '<div style="margin-top:14px;padding:10px;background:#F9FAFB;border-radius:6px;font-size:11px;color:#6B7280"><i class="fas fa-info-circle" style="color:#3B82F6;margin-right:4px"></i>The PDF will contain a cover page with summary stats and one page per employee showing their full diff.</div>';
+  html += '</div>';
+  html += '<div id="bulk-progress" style="display:none;padding:0 24px 12px"><div style="background:#E5E7EB;height:6px;border-radius:3px;overflow:hidden"><div id="bulk-progress-bar" style="height:100%;background:#7C3AED;width:0%;transition:width 0.2s"></div></div><div id="bulk-progress-text" style="font-size:11px;color:#6B7280;margin-top:4px;text-align:center">Loading...</div></div>';
+  html += '<div style="padding:14px 24px;border-top:1px solid #F0F0F0;display:flex;justify-content:flex-end;gap:8px">';
+  html += '<button onclick="_diffCloseBulkModal()" style="padding:9px 16px;border:1px solid #D1D5DB;border-radius:6px;background:#fff;color:#374151;font-size:12px;font-weight:600;cursor:pointer">Cancel</button>';
+  html += '<button id="bulk-go-btn" data-testid="bulk-go" onclick="_diffRunBulkExport()" style="padding:9px 18px;border:none;border-radius:6px;background:#7C3AED;color:#fff;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:4px"></i>Generate PDF</button>';
+  html += '</div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function _diffCloseBulkModal() {
+  const m = document.getElementById('bulk-modal-overlay');
+  if (m) m.remove();
+}
+
+async function _diffRunBulkExport() {
+  const cbxes = document.querySelectorAll('.bulk-role-cbx:checked');
+  const roles = Array.from(cbxes).map(c => c.value);
+  if (!roles.length) { alert('Please select at least one role.'); return; }
+
+  const targetUsers = _upcUsers.filter(u => roles.includes((u.role || 'employee').toLowerCase())).sort((a,b) => a.name.localeCompare(b.name));
+  if (!targetUsers.length) { alert('No employees found for the selected role(s).'); return; }
+
+  document.getElementById('bulk-progress').style.display = 'block';
+  document.getElementById('bulk-go-btn').disabled = true;
+  document.getElementById('bulk-go-btn').style.opacity = '0.6';
+  const bar = document.getElementById('bulk-progress-bar');
+  const txt = document.getElementById('bulk-progress-text');
+
+  // Fetch each user's diff
+  const dataList = [];
+  for (let i = 0; i < targetUsers.length; i++) {
+    const u = targetUsers[i];
+    txt.textContent = `Loading ${i+1} of ${targetUsers.length} — ${u.name}`;
+    bar.style.width = Math.round((i / targetUsers.length) * 100) + '%';
+    try {
+      const res = await fetch(API+'/user-rbac/'+u.employee_id);
+      const d = await res.json();
+      dataList.push(d);
+    } catch (e) { console.error('bulk fetch fail', u.employee_id, e); }
+  }
+  bar.style.width = '100%';
+  txt.textContent = 'Building PDF...';
+
+  const html = _diffBuildBulkHtml(dataList, roles);
+  const w = window.open('', '_blank', 'width=960,height=720');
+  if (!w) { alert('Please allow pop-ups to export the PDF.'); _diffCloseBulkModal(); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  _diffCloseBulkModal();
+}
+
+function _diffBuildBulkHtml(dataList, roles) {
+  const statusColors = {inherited:'#10B981',added:'#F59E0B',removed:'#EF4444',partial:'#7C3AED',none:'#9CA3AF'};
+  const statusLabel = {inherited:'FROM ROLE',added:'ADDED',removed:'REMOVED',partial:'PARTIAL',none:'—'};
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const now = new Date().toLocaleString('en-GB', {timeZone:'Asia/Dubai'});
+
+  // Aggregate totals
+  let agg = {inherited:0, added:0, removed:0, partial:0, withOverrides:0};
+  const perUser = dataList.map(d => {
+    const overrides = d.override_permissions || {};
+    const roleDefaults = d.role_defaults || {};
+    const effective = d.effective_permissions || {};
+    const rows = [];
+    UPC_MODULES.forEach(mod => {
+      rows.push({key: mod.rbac, label: mod.label, parent: '', isSub: false});
+      const subs = UPC_SUB_MODULE_MAP[mod.rbac];
+      if (subs) subs.forEach(s => rows.push({key: s.key, label: s.label, parent: mod.label, isSub: true}));
+    });
+    const enriched = rows.map(r => {
+      const roleActs = roleDefaults[r.key] || [];
+      const effActs = effective[r.key] || [];
+      const hasOverrideKey = Object.prototype.hasOwnProperty.call(overrides, r.key);
+      const status = _diffClassify(roleActs, effActs, hasOverrideKey);
+      return {...r, roleActs, effActs, status};
+    });
+    const counts = {inherited:0,added:0,removed:0,partial:0};
+    enriched.forEach(r => { if (counts[r.status] !== undefined) counts[r.status]++; });
+    agg.inherited += counts.inherited; agg.added += counts.added; agg.removed += counts.removed; agg.partial += counts.partial;
+    if (d.has_override) agg.withOverrides++;
+    return {data: d, enriched, counts};
+  });
+
+  let html = '<!doctype html><html><head><meta charset="utf-8"><title>Bulk Permission Audit — '+esc(roles.map(r=>r.toUpperCase()).join(', '))+'</title>';
+  html += '<style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:24px;color:#1E293B}';
+  html += 'h1{color:#C04365;margin:0 0 6px;font-size:24px}';
+  html += 'h2{color:#1E293B;margin:20px 0 8px;font-size:15px;font-weight:700;padding-bottom:6px;border-bottom:2px solid #F0F0F0}';
+  html += '.meta{color:#6B7280;font-size:11px;margin-bottom:14px}';
+  html += '.cover{border:2px solid #C04365;border-radius:12px;padding:20px 24px;background:linear-gradient(135deg,#FDF2F4 0%,#FFFFFF 100%);margin-bottom:24px}';
+  html += '.summary{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}';
+  html += '.stat{padding:10px 16px;border-radius:6px;background:#fff;border-left:3px solid;min-width:80px}';
+  html += '.stat .n{font-size:18px;font-weight:800} .stat .l{font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:0.3px}';
+  html += '.emp-hdr{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:10px 14px;background:#F9FAFB;border-radius:8px;page-break-inside:avoid;flex-wrap:wrap;gap:10px}';
+  html += '.role-tag{display:inline-block;padding:2px 8px;border-radius:4px;color:#fff;font-size:9px;font-weight:700;letter-spacing:0.3px;margin-right:4px}';
+  html += 'table{width:100%;border-collapse:collapse;font-size:10px;margin:6px 0 12px}';
+  html += 'th{background:#F9FAFB;text-align:left;padding:5px 7px;border-bottom:2px solid #E5E7EB;font-size:9px;text-transform:uppercase;color:#374151}';
+  html += 'td{padding:4px 7px;border-bottom:1px solid #F0F0F0;vertical-align:top}';
+  html += '.sub{padding-left:16px;color:#6B7280}';
+  html += '.badge{display:inline-block;padding:1px 6px;border-radius:8px;font-size:8.5px;font-weight:700;color:#fff}';
+  html += '.muted{color:#D1D5DB}';
+  html += '.emp-sec{page-break-inside:avoid;margin-bottom:6px}';
+  html += '.emp-sec:not(:first-of-type){page-break-before:auto}';
+  html += '.mini-summary{display:flex;gap:10px;font-size:10px}';
+  html += '.mini-summary span{padding:1px 7px;border-radius:10px;font-weight:700}';
+  html += '@media print{.no-print{display:none}body{padding:12px}h2{page-break-after:avoid}}';
+  html += '</style></head><body>';
+  html += '<button class="no-print" onclick="window.print()" style="float:right;padding:8px 16px;background:#C04365;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer">Print / Save as PDF</button>';
+
+  // Cover page
+  html += '<div class="cover">';
+  html += '<h1>Bulk Permission Audit</h1>';
+  html += '<div class="meta">Roles: <b>'+esc(roles.map(r => r.toUpperCase()).join(', '))+'</b> &nbsp;•&nbsp; Employees: <b>'+dataList.length+'</b> &nbsp;•&nbsp; Generated: '+esc(now)+' UAE</div>';
+  html += '<div class="summary">';
+  html += '<div class="stat" style="border-color:#10B981"><div class="n" style="color:#10B981">'+agg.inherited+'</div><div class="l">From Role</div></div>';
+  html += '<div class="stat" style="border-color:#F59E0B"><div class="n" style="color:#F59E0B">'+agg.added+'</div><div class="l">Added</div></div>';
+  html += '<div class="stat" style="border-color:#EF4444"><div class="n" style="color:#EF4444">'+agg.removed+'</div><div class="l">Removed</div></div>';
+  html += '<div class="stat" style="border-color:#7C3AED"><div class="n" style="color:#7C3AED">'+agg.partial+'</div><div class="l">Partial</div></div>';
+  html += '<div class="stat" style="border-color:#3B82F6"><div class="n" style="color:#3B82F6">'+agg.withOverrides+'</div><div class="l">With Overrides</div></div>';
+  html += '</div></div>';
+
+  // Employee-at-a-glance summary table
+  html += '<h2>Summary — All Employees</h2>';
+  html += '<table><thead><tr><th>Employee</th><th>Role</th><th>Overrides?</th><th style="text-align:right">From Role</th><th style="text-align:right">Added</th><th style="text-align:right">Removed</th><th style="text-align:right">Partial</th></tr></thead><tbody>';
+  perUser.forEach(u => {
+    const color = UPC_ROLE_COLORS[u.data.role] || '#6B7280';
+    html += '<tr>';
+    html += '<td><b>'+esc(u.data.name)+'</b> <span style="color:#9CA3AF">('+esc(u.data.employee_id)+')</span></td>';
+    html += '<td><span class="role-tag" style="background:'+color+'">'+esc((u.data.role||'').toUpperCase())+'</span></td>';
+    html += '<td>'+(u.data.has_override ? '<span style="color:#F59E0B;font-weight:700">YES</span>' : '<span style="color:#10B981;font-weight:700">No</span>')+'</td>';
+    html += '<td style="text-align:right;color:#10B981;font-weight:700">'+u.counts.inherited+'</td>';
+    html += '<td style="text-align:right;color:#F59E0B;font-weight:700">'+u.counts.added+'</td>';
+    html += '<td style="text-align:right;color:#EF4444;font-weight:700">'+u.counts.removed+'</td>';
+    html += '<td style="text-align:right;color:#7C3AED;font-weight:700">'+u.counts.partial+'</td>';
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+
+  // Per-employee detail sections (only show non-"none" rows to keep PDF compact)
+  html += '<h2>Per-Employee Breakdown</h2>';
+  perUser.forEach(u => {
+    const d = u.data;
+    const color = UPC_ROLE_COLORS[d.role] || '#6B7280';
+    const interesting = u.enriched.filter(r => r.status !== 'none');
+    html += '<div class="emp-sec">';
+    html += '<div class="emp-hdr">';
+    html += '<div><b style="font-size:13px">'+esc(d.name)+'</b> <span style="color:#6B7280;font-size:11px">('+esc(d.employee_id)+')</span>';
+    html += ' <span class="role-tag" style="background:'+color+';margin-left:6px">'+esc((d.role||'').toUpperCase())+'</span>';
+    html += d.has_override ? ' <span class="role-tag" style="background:#F59E0B">HAS OVERRIDES</span>' : ' <span class="role-tag" style="background:#10B981">ROLE DEFAULTS</span>';
+    html += '</div>';
+    html += '<div class="mini-summary">';
+    html += '<span style="background:#D1FAE5;color:#065F46">'+u.counts.inherited+' ROLE</span>';
+    if (u.counts.added) html += '<span style="background:#FEF3C7;color:#92400E">+'+u.counts.added+' ADDED</span>';
+    if (u.counts.removed) html += '<span style="background:#FEE2E2;color:#991B1B">-'+u.counts.removed+' REMOVED</span>';
+    if (u.counts.partial) html += '<span style="background:#EDE9FE;color:#5B21B6">'+u.counts.partial+' PARTIAL</span>';
+    html += '</div></div>';
+
+    if (interesting.length === 0) {
+      html += '<div style="padding:8px 14px;color:#9CA3AF;font-size:11px;font-style:italic">No permissions granted at role or override level.</div>';
+    } else {
+      html += '<table><thead><tr><th style="width:35%">Module</th><th style="width:14%">Status</th><th style="width:25%">Role Grants</th><th style="width:26%">Effective</th></tr></thead><tbody>';
+      interesting.forEach(r => {
+        const c = statusColors[r.status] || '#9CA3AF';
+        html += '<tr>';
+        if (r.isSub) html += '<td class="sub">↳ '+esc(r.label)+' <span style="color:#9CA3AF;font-size:9px">('+esc(r.parent)+')</span></td>';
+        else html += '<td style="font-weight:600;color:#C04365">'+esc(r.label)+'</td>';
+        html += '<td><span class="badge" style="background:'+c+'">'+statusLabel[r.status]+'</span></td>';
+        html += '<td>'+(r.roleActs.length ? esc(r.roleActs.join(', ')) : '<span class="muted">—</span>')+'</td>';
+        html += '<td style="font-weight:500">'+(r.effActs.length ? esc(r.effActs.join(', ')) : '<span class="muted">—</span>')+'</td>';
+        html += '</tr>';
+      });
+      html += '</tbody></table>';
+    }
+    html += '</div>';
+  });
+
+  html += '<div style="margin-top:14px;font-size:10px;color:#9CA3AF;text-align:center">Nishka One — Bulk Permission Audit • Generated '+esc(now)+' UAE</div>';
+  html += '<script>setTimeout(function(){window.print();},600)<\/script>';
+  html += '</body></html>';
+  return html;
 }
 
 
