@@ -21,6 +21,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { departmentsAPI, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
+import { Ionicons } from '@expo/vector-icons';
 
 type DepartmentItem = {
   id: string;
@@ -370,7 +371,7 @@ export default function DepartmentsScreen() {
               disabled={saving || !newName.trim()}
               onPress={create}
             >
-              <Text style={{ fontSize: 18, color: Colors.white }}>➕</Text>
+              <Ionicons name="add" size={18} color={Colors.white} />
               <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Add'}</Text>
             </Pressable>
           </View>

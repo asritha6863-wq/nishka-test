@@ -17,6 +17,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 // Sales target categories
 const TARGET_CATEGORIES = [
@@ -200,7 +201,7 @@ export default function SalesTargets() {
         {/* Target Categories Grid */}
         {branches.length === 0 ? (
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 48 }}>🏪</Text>
+            <Ionicons name="storefront-outline" size={48} color={Colors.textPrimary} />
             <Text style={styles.emptyTitle}>No Branches Found</Text>
             <Text style={styles.emptySubtitle}>Add branches first to set sales targets</Text>
           </View>
@@ -247,7 +248,7 @@ export default function SalesTargets() {
                 <ActivityIndicator size="small" color={Colors.white} />
               ) : (
                 <>
-                  <Text style={{ fontSize: 18 }}>💾</Text>
+                  <Ionicons name="save-outline" size={18} color={Colors.textPrimary} />
                   <Text style={styles.saveBtnText}>Save Targets</Text>
                 </>
               )}

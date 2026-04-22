@@ -16,6 +16,7 @@ import { useNotificationStore } from '../store/notificationStore';
 import Colors from '../constants/Colors';
 
 import { BackButton } from '../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface Notification {
   id: string;
@@ -181,7 +182,7 @@ export default function NotificationsScreen() {
 
       {notifications.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Text style={{ fontSize: 24, color: Colors.textDisabled }}>🔔</Text>
+          <Ionicons name="notifications-outline" size={24} color={Colors.textDisabled} />
           <Text style={styles.emptyText}>No notifications yet</Text>
           <Text style={styles.emptySubtext}>You'll see notifications here when you receive them</Text>
         </View>

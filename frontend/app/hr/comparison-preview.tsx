@@ -11,6 +11,7 @@ import { router } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 // Side-by-side assessment comparison screen
 // Shows employee's self-rating and reviewer's rating together
@@ -136,7 +137,7 @@ export default function ComparisonPreview() {
         {/* Quantitative Section */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={{ fontSize: 20, color: Colors.gold }}>📊</Text>
+            <Ionicons name="bar-chart-outline" size={20} color={Colors.gold} />
             <Text style={styles.sectionTitle}>Quantitative Metrics (70 marks)</Text>
           </View>
           <View style={styles.ratingsCard}>
@@ -155,7 +156,7 @@ export default function ComparisonPreview() {
         {/* Qualitative Section */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={{ fontSize: 20, color: Colors.gold }}>👥</Text>
+            <Ionicons name="people-outline" size={20} color={Colors.gold} />
             <Text style={styles.sectionTitle}>Qualitative Metrics (30 marks)</Text>
           </View>
           <View style={styles.ratingsCard}>
@@ -198,7 +199,7 @@ export default function ComparisonPreview() {
           
           <View style={styles.commentCard}>
             <View style={styles.commentHeader}>
-              <Text style={{ fontSize: 18, color: Colors.primary }}>👤</Text>
+              <Ionicons name="person-outline" size={18} color={Colors.primary} />
               <Text style={[styles.commentTitle, { color: Colors.primary }]}>Your Comments</Text>
             </View>
             <Text style={styles.commentText}>{mockData.comments.self}</Text>
@@ -206,7 +207,7 @@ export default function ComparisonPreview() {
 
           <View style={styles.commentCard}>
             <View style={styles.commentHeader}>
-              <Text style={{ fontSize: 18, color: Colors.gold }}>✅</Text>
+              <Ionicons name="checkmark-circle" size={18} color={Colors.gold} />
               <Text style={[styles.commentTitle, { color: Colors.gold }]}>Reviewer's Feedback</Text>
             </View>
             <Text style={styles.commentText}>{mockData.comments.reviewer}</Text>

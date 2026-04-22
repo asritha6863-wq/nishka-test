@@ -419,7 +419,7 @@ export default function AdminSettings() {
             style={styles.dangerButton}
             onPress={handleClearAllData}
           >
-            <Text style={{ fontSize: 20, color: Colors.white }}>🗑️</Text>
+            <Ionicons name="trash-outline" size={20} color={Colors.white} />
             <Text style={styles.dangerButtonText}>Clear All Forms & Responses</Text>
           </TouchableOpacity>
 

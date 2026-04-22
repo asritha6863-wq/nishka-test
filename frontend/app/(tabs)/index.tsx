@@ -303,7 +303,7 @@ export default function Home() {
           <View style={styles.celebBanner}>
             <LinearGradient colors={['#FFD54F', '#FFA726']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.celebGradient}>
               <View style={styles.celebContent}>
-                <Text style={{ fontSize: 32 }}>🎉</Text>
+                <Ionicons name="gift-outline" size={32} color={Colors.textPrimary} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.celebTitle}>Today's Celebrations!</Text>
                   {celebrations.birthdays?.map((b: any, i: number) => (

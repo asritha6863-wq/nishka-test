@@ -16,6 +16,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface DashboardStats {
   totalUsers: number;
@@ -139,7 +140,7 @@ export default function AdminDashboard() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.accessDenied}>
-          <Text style={{ fontSize: 24, color: Colors.error }}>🔒</Text>
+          <Ionicons name="lock-closed-outline" size={24} color={Colors.error} />
           <Text style={styles.accessDeniedTitle}>Access Denied</Text>
           <Text style={styles.accessDeniedText}>
             Only Super Admin can access the Admin Portal.
@@ -229,7 +230,7 @@ export default function AdminDashboard() {
             <Text style={styles.userRole}>{user?.role?.toUpperCase()}</Text>
           </View>
           <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
-            <Text style={{ fontSize: 24, color: Colors.error }}>🚪</Text>
+            <Ionicons name="exit-outline" size={24} color={Colors.error} />
           </TouchableOpacity>
         </View>
       </View>
@@ -238,12 +239,12 @@ export default function AdminDashboard() {
         {/* Quick Stats */}
         <View style={styles.statsContainer}>
           <View style={[styles.statCard, { backgroundColor: '#E3F2FD' }]}>
-            <Text style={{ fontSize: 24 }}>👥</Text>
+            <Ionicons name="people-outline" size={24} color={Colors.textPrimary} />
             <Text style={styles.statNumber}>{stats.totalUsers}</Text>
             <Text style={styles.statLabel}>Total Users</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#E8F5E9' }]}>
-            <Text style={{ fontSize: 24 }}>📄</Text>
+            <Ionicons name="document-outline" size={24} color={Colors.textPrimary} />
             <Text style={styles.statNumber}>{stats.totalForms}</Text>
             <Text style={styles.statLabel}>Total Forms</Text>
           </View>
@@ -253,7 +254,7 @@ export default function AdminDashboard() {
             <Text style={styles.statLabel}>Pending</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#F3E5F5' }]}>
-            <Text style={{ fontSize: 24 }}>✅</Text>
+            <Ionicons name="checkmark-circle" size={24} color={Colors.textPrimary} />
             <Text style={styles.statNumber}>{stats.totalResponses}</Text>
             <Text style={styles.statLabel}>Responses</Text>
           </View>
@@ -288,14 +289,14 @@ export default function AdminDashboard() {
             style={styles.quickActionButton}
             onPress={() => router.push('/admin/users?action=create')}
           >
-            <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
+            <Ionicons name="add" size={20} color={Colors.white} />
             <Text style={styles.quickActionText}>Add User</Text>
           </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.quickActionButton, { backgroundColor: '#2196F3' }]}
             onPress={() => router.push('/hr/create-form')}
           >
-            <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
+            <Ionicons name="add" size={20} color={Colors.white} />
             <Text style={styles.quickActionText}>Create Form</Text>
           </TouchableOpacity>
           <TouchableOpacity 
@@ -351,7 +352,7 @@ export default function AdminDashboard() {
               }
             }}
           >
-            <Text style={{ fontSize: 20, color: Colors.white }}>🗑️</Text>
+            <Ionicons name="trash-outline" size={20} color={Colors.white} />
             <Text style={styles.dangerButtonText}>Clear All Forms & Responses</Text>
           </TouchableOpacity>
         </View>

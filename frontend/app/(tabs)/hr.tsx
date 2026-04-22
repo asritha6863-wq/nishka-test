@@ -14,6 +14,7 @@ import { dashboardAPI } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
+import { Ionicons } from '@expo/vector-icons';
 
 // Each action has an optional RBAC gate: [module, action]
 // If no permission is specified, the tile is visible to all who reach this tab
@@ -100,17 +101,17 @@ export default function HRPanel() {
         {/* Quick Stats */}
         <View style={styles.statsContainer}>
           <View style={styles.statCard}>
-            <Text style={{ fontSize: 26 }}>👥</Text>
+            <Ionicons name="people-outline" size={26} color={Colors.textPrimary} />
             <Text style={styles.statValue}>{dashboardData?.employee_stats?.total || 0}</Text>
             <Text style={styles.statLabel}>Employees</Text>
           </View>
           <View style={styles.statCard}>
-            <Text style={{ fontSize: 26 }}>🏢</Text>
+            <Ionicons name="business-outline" size={26} color={Colors.textPrimary} />
             <Text style={styles.statValue}>{dashboardData?.organization?.branches || 0}</Text>
             <Text style={styles.statLabel}>Branches</Text>
           </View>
           <View style={styles.statCard}>
-            <Text style={{ fontSize: 26 }}>📄</Text>
+            <Ionicons name="document-outline" size={26} color={Colors.textPrimary} />
             <Text style={styles.statValue}>{dashboardData?.assessment_stats?.published_forms || 0}</Text>
             <Text style={styles.statLabel}>Forms</Text>
           </View>

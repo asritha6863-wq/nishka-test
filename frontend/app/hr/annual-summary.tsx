@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { BarChart } from 'react-native-gifted-charts';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface EmployeeSummary {
   employee_id: string;
@@ -139,7 +140,7 @@ export default function AnnualSummary() {
         
         {summaries.length === 0 ? (
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 48, marginBottom: 16 }}>📊</Text>
+            <Ionicons name="bar-chart-outline" size={48} color={Colors.textPrimary} />
             <Text style={styles.emptyTitle}>No Data Available</Text>
             <Text style={styles.emptyText}>No completed reviews found for {selectedYear}</Text>
           </View>

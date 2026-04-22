@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface CustomOption {
   label: string;
@@ -287,7 +288,7 @@ export default function CreateForm() {
       {/* Success Message */}
       {successState.show && (
         <View style={styles.successBanner}>
-          <Text style={{ fontSize: 20 }}>✅</Text>
+          <Ionicons name="checkmark-circle" size={20} color={Colors.textPrimary} />
           <Text style={styles.successText}>{successState.message}</Text>
         </View>
       )}
@@ -295,10 +296,10 @@ export default function CreateForm() {
       {/* Error Message */}
       {errorMessage && (
         <View style={styles.errorBanner}>
-          <Text style={{ fontSize: 20 }}>⚠️</Text>
+          <Ionicons name="warning-outline" size={20} color={Colors.textPrimary} />
           <Text style={styles.errorText}>{errorMessage}</Text>
           <TouchableOpacity onPress={() => setErrorMessage(null)}>
-            <Text style={{ fontSize: 18, color: Colors.error }}>✕</Text>
+            <Ionicons name="close" size={18} color={Colors.error} />
           </TouchableOpacity>
         </View>
       )}
@@ -558,7 +559,7 @@ export default function CreateForm() {
                             opts.splice(optIdx, 1);
                             updateQuestion(index, 'custom_options', opts);
                           }}>
-                            <Text style={{ fontSize: 16, color: Colors.error }}>✕</Text>
+                            <Ionicons name="close" size={16} color={Colors.error} />
                           </TouchableOpacity>
                         )}
                       </View>
@@ -628,7 +629,7 @@ export default function CreateForm() {
                     question.is_mandatory && styles.checkboxChecked,
                   ]}>
                     {question.is_mandatory && (
-                      <Text style={{ fontSize: 14, color: Colors.white }}>✓</Text>
+                      <Ionicons name="checkmark" size={14} color={Colors.white} />
                     )}
                   </View>
                   <Text style={styles.checkboxLabel}>Mandatory Question</Text>
@@ -638,7 +639,7 @@ export default function CreateForm() {
 
             {/* Add Question Button - At Bottom */}
             <TouchableOpacity onPress={addQuestion} style={styles.addQuestionBtn} data-testid="add-question-btn">
-              <Text style={{ fontSize: 20, color: Colors.primary, marginRight: 8 }}>➕</Text>
+              <Ionicons name="add" size={20} color={Colors.primary} />
               <Text style={styles.addQuestionText}>Add New Question</Text>
             </TouchableOpacity>
           </View>

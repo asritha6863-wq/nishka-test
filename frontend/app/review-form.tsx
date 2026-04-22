@@ -17,6 +17,7 @@ import { Colors } from '../constants/Colors';
 import { api } from '../services/api';
 
 import { BackButton } from '../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function ReviewForm() {
   const router = useRouter();
@@ -761,7 +762,7 @@ export default function ReviewForm() {
               <ActivityIndicator color={Colors.background} />
             ) : (
               <>
-                <Text style={{ fontSize: 20, color: Colors.background }}>✅</Text>
+                <Ionicons name="checkmark-circle" size={20} color={Colors.background} />
                 <Text style={styles.submitButtonText}>
                   {getNextStatus() === 'approved' ? 'Approve & Finalize' : 'Submit Review'}
                 </Text>

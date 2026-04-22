@@ -15,6 +15,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface Form {
   form_id: string;
@@ -105,7 +106,7 @@ export default function AdminForms() {
           onPress={() => router.push('/hr/create-form')} 
           style={styles.addButton}
         >
-          <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
+          <Ionicons name="add" size={24} color={Colors.white} />
         </TouchableOpacity>
       </View>
 
@@ -154,13 +155,13 @@ export default function AdminForms() {
       >
         {filteredForms.length === 0 ? (
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 24, color: Colors.textSecondary }}>📄</Text>
+            <Ionicons name="document-outline" size={24} color={Colors.textSecondary} />
             <Text style={styles.emptyStateText}>No forms found</Text>
             <TouchableOpacity 
               style={styles.createButton}
               onPress={() => router.push('/hr/create-form')}
             >
-              <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
+              <Ionicons name="add" size={20} color={Colors.white} />
               <Text style={styles.createButtonText}>Create New Form</Text>
             </TouchableOpacity>
           </View>
@@ -181,13 +182,13 @@ export default function AdminForms() {
                     style={styles.actionButton}
                     onPress={() => router.push(`/hr/edit-form?form_id=${form.form_id}`)}
                   >
-                    <Text style={{ fontSize: 18 }}>✏️</Text>
+                    <Ionicons name="pencil-outline" size={18} color={Colors.textPrimary} />
                   </TouchableOpacity>
                   <TouchableOpacity 
                     style={[styles.actionButton, { backgroundColor: '#FFEBEE' }]}
                     onPress={() => handleDelete(form.form_id)}
                   >
-                    <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
+                    <Ionicons name="trash-outline" size={18} color={Colors.error} />
                   </TouchableOpacity>
                 </View>
               </View>

@@ -1085,7 +1085,7 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 4 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                       <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
-                        <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                        <Ionicons name="checkmark" size={10} color="#fff" />
                       </View>
                       <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Self</Text>
                     </View>
@@ -1137,21 +1137,21 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 4 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
-                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                      <Ionicons name="checkmark" size={10} color="#fff" />
                     </View>
                     <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Self</Text>
                   </View>
                   <View style={{ width: 12, height: 2, backgroundColor: '#10B981' }} />
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
-                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                      <Ionicons name="checkmark" size={10} color="#fff" />
                     </View>
                     <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Manager</Text>
                   </View>
                   <View style={{ width: 12, height: 2, backgroundColor: '#10B981' }} />
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#10B981', justifyContent: 'center', alignItems: 'center' }}>
-                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>✓</Text>
+                      <Ionicons name="checkmark" size={10} color="#fff" />
                     </View>
                     <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginLeft: 2 }}>Director</Text>
                   </View>

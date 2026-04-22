@@ -13,6 +13,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
+import { Ionicons } from '@expo/vector-icons';
 
 // Status colors
 const getStatusColor = (status: string) => {
@@ -190,7 +191,7 @@ export default function Assessments() {
             data-testid="distribute-targets-btn"
           >
             <View style={styles.directorActionIcon}>
-              <Text style={{ fontSize: 22, color: Colors.primary }}>🎯</Text>
+              <Ionicons name="locate-outline" size={22} color={Colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.directorActionTitle}>Distribute Targets</Text>
@@ -204,7 +205,7 @@ export default function Assessments() {
             data-testid="score-dashboard-btn"
           >
             <View style={[styles.directorActionIcon, { backgroundColor: '#9C27B0' + '15' }]}>
-              <Text style={{ fontSize: 22 }}>📊</Text>
+              <Ionicons name="bar-chart-outline" size={22} color={Colors.textPrimary} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.directorActionTitle}>Score Dashboard</Text>
@@ -222,7 +223,7 @@ export default function Assessments() {
             style={[styles.tab, activeTab === 'my' && styles.activeTab]}
             onPress={() => setActiveTab('my')}
           >
-            <Text style={{ fontSize: 18, color: activeTab === 'my' ? Colors.primary : Colors.textSecondary }}>📄</Text>
+            <Ionicons name="document-outline" size={18} color={activeTab} />
             <Text style={[styles.tabText, activeTab === 'my' && styles.activeTabText]}>
               My Forms
             </Text>
@@ -231,7 +232,7 @@ export default function Assessments() {
             style={[styles.tab, activeTab === 'review' && styles.activeTab]}
             onPress={() => setActiveTab('review')}
           >
-            <Text style={{ fontSize: 18, color: activeTab === 'review' ? Colors.primary : Colors.textSecondary }}>✅</Text>
+            <Ionicons name="checkmark-circle" size={18} color={activeTab} />
             <Text style={[styles.tabText, activeTab === 'review' && styles.activeTabText]}>
               Pending Review
             </Text>
@@ -255,7 +256,7 @@ export default function Assessments() {
           <>
             {assignedForms.length === 0 ? (
               <View style={styles.emptyContainer}>
-                <Text style={{ fontSize: 24, color: Colors.textSecondary }}>📄</Text>
+                <Ionicons name="document-outline" size={24} color={Colors.textSecondary} />
                 <Text style={styles.emptyText}>No forms assigned</Text>
                 <Text style={styles.emptySubtext}>
                   Forms published by HR will appear here for you to fill
@@ -270,7 +271,7 @@ export default function Assessments() {
                 >
                   <View style={styles.formCardHeader}>
                     <View style={styles.formIcon}>
-                      <Text style={{ fontSize: 24, color: Colors.primary }}>📄</Text>
+                      <Ionicons name="document-outline" size={24} color={Colors.primary} />
                     </View>
                     <View style={styles.formInfo}>
                       <Text style={styles.formTitle}>{form.form_title || form.title || 'Assessment Form'}</Text>
@@ -287,7 +288,7 @@ export default function Assessments() {
                   
                   {form.due_date && (
                     <View style={styles.dueDate}>
-                      <Text style={{ fontSize: 14, color: Colors.textSecondary }}>📅</Text>
+                      <Ionicons name="calendar-outline" size={14} color={Colors.textSecondary} />
                       <Text style={styles.dueDateText}>Due: {(() => { try { const d = new Date(form.due_date); return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; } catch { return ''; } })()}</Text>
                     </View>
                   )}
@@ -349,7 +350,7 @@ export default function Assessments() {
           <>
             {pendingReviews.length === 0 ? (
               <View style={styles.emptyContainer}>
-                <Text style={{ fontSize: 24, color: Colors.textSecondary }}>✅</Text>
+                <Ionicons name="checkmark-circle" size={24} color={Colors.textSecondary} />
                 <Text style={styles.emptyText}>No pending reviews</Text>
                 <Text style={styles.emptySubtext}>
                   Assessments submitted by your team will appear here for review
@@ -383,7 +384,7 @@ export default function Assessments() {
 
                   <View style={styles.reviewDetails}>
                     <View style={styles.reviewDetailItem}>
-                      <Text style={{ fontSize: 16, color: Colors.textSecondary }}>📄</Text>
+                      <Ionicons name="document-outline" size={16} color={Colors.textSecondary} />
                       <Text style={styles.reviewDetailText}>
                         {review.form?.title || review.form_title || 'Assessment Form'}
                       </Text>

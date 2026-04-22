@@ -18,6 +18,7 @@ import { authAPI, checkServerHealth, api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
+import { Ionicons } from '@expo/vector-icons';
 
 // Password strength indicator component
 const PasswordStrengthIndicator = ({ password }: { password: string }) => {
@@ -336,7 +337,7 @@ export default function Login() {
 
           <View style={styles.form}>
             <View style={styles.inputContainer}>
-              <Text style={styles.inputIcon}>👤</Text>
+              <Ionicons name="person-outline" size={24} color={Colors.textPrimary} />
               <TextInput
                 style={styles.input}
                 placeholder="Your ID"
@@ -363,7 +364,7 @@ export default function Login() {
             </View>
 
             <View style={styles.inputContainer}>
-              <Text style={styles.inputIcon}>🔒</Text>
+              <Ionicons name="lock-closed-outline" size={24} color={Colors.textPrimary} />
               <TextInput
                 style={styles.input}
                 placeholder="Password"
@@ -431,7 +432,7 @@ export default function Login() {
             <View style={styles.modalForm}>
               <Text style={styles.inputLabel}>New Password</Text>
               <View style={styles.inputContainer}>
-                <Text style={styles.inputIcon}>🔑</Text>
+                <Ionicons name="key-outline" size={24} color={Colors.textPrimary} />
                 <TextInput
                   style={styles.input}
                   placeholder="Enter new password"
@@ -452,7 +453,7 @@ export default function Login() {
 
               <Text style={[styles.inputLabel, { marginTop: 16 }]}>Confirm Password</Text>
               <View style={styles.inputContainer}>
-                <Text style={styles.inputIcon}>🔑</Text>
+                <Ionicons name="key-outline" size={24} color={Colors.textPrimary} />
                 <TextInput
                   style={styles.input}
                   placeholder="Confirm new password"

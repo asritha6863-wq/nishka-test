@@ -16,6 +16,7 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface QuarterlyForm {
   form_id: string;
@@ -170,7 +171,7 @@ export default function QuarterlyReviews() {
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Info Card */}
         <View style={styles.infoCard}>
-          <Text style={{ fontSize: 24 }}>📋</Text>
+          <Ionicons name="clipboard-outline" size={24} color={Colors.textPrimary} />
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.infoTitle}>About Quarterly Reviews</Text>
             <Text style={styles.infoText}>

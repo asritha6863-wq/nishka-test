@@ -14,6 +14,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function AdminReports() {
   const router = useRouter();
@@ -79,17 +80,17 @@ export default function AdminReports() {
         <Text style={styles.sectionTitle}>Overview</Text>
         <View style={styles.statsGrid}>
           <View style={[styles.statCard, { backgroundColor: '#E3F2FD' }]}>
-            <Text style={{ fontSize: 24 }}>👥</Text>
+            <Ionicons name="people-outline" size={24} color={Colors.textPrimary} />
             <Text style={styles.statNumber}>{stats.totalUsers}</Text>
             <Text style={styles.statLabel}>Total Users</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#E8F5E9' }]}>
-            <Text style={{ fontSize: 24 }}>📄</Text>
+            <Ionicons name="document-outline" size={24} color={Colors.textPrimary} />
             <Text style={styles.statNumber}>{stats.totalForms}</Text>
             <Text style={styles.statLabel}>Forms</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#FFF3E0' }]}>
-            <Text style={{ fontSize: 24 }}>📋</Text>
+            <Ionicons name="clipboard-outline" size={24} color={Colors.textPrimary} />
             <Text style={styles.statNumber}>{stats.totalResponses}</Text>
             <Text style={styles.statLabel}>Responses</Text>
           </View>
@@ -107,7 +108,7 @@ export default function AdminReports() {
             style={styles.exportButton}
             onPress={() => exportData('users')}
           >
-            <Text style={{ fontSize: 24 }}>👥</Text>
+            <Ionicons name="people-outline" size={24} color={Colors.textPrimary} />
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Users</Text>
               <Text style={styles.exportDesc}>Download all user data as CSV</Text>
@@ -119,7 +120,7 @@ export default function AdminReports() {
             style={styles.exportButton}
             onPress={() => exportData('forms')}
           >
-            <Text style={{ fontSize: 24 }}>📄</Text>
+            <Ionicons name="document-outline" size={24} color={Colors.textPrimary} />
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Forms</Text>
               <Text style={styles.exportDesc}>Download all forms and questions</Text>
@@ -131,7 +132,7 @@ export default function AdminReports() {
             style={styles.exportButton}
             onPress={() => exportData('responses')}
           >
-            <Text style={{ fontSize: 24 }}>📋</Text>
+            <Ionicons name="clipboard-outline" size={24} color={Colors.textPrimary} />
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Responses</Text>
               <Text style={styles.exportDesc}>Download all assessment responses</Text>
@@ -143,7 +144,7 @@ export default function AdminReports() {
             style={styles.exportButton}
             onPress={() => exportData('scores')}
           >
-            <Text style={{ fontSize: 24 }}>📈</Text>
+            <Ionicons name="trending-up-outline" size={24} color={Colors.textPrimary} />
             <View style={styles.exportButtonText}>
               <Text style={styles.exportTitle}>Export Scores</Text>
               <Text style={styles.exportDesc}>Download performance scores</Text>

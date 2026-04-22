@@ -18,6 +18,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface User {
   employee_id: string;
@@ -194,14 +195,14 @@ export default function AdminUsers() {
         <BackButton />
         <Text style={styles.headerTitle}>User Management</Text>
         <TouchableOpacity onPress={handleCreate} style={styles.addButton}>
-          <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
+          <Ionicons name="add" size={24} color={Colors.white} />
         </TouchableOpacity>
       </View>
 
       {/* Search and Filter */}
       <View style={styles.filterContainer}>
         <View style={styles.searchContainer}>
-          <Text style={{ fontSize: 20, color: Colors.textSecondary }}>🔍</Text>
+          <Ionicons name="search-outline" size={20} color={Colors.textSecondary} />
           <TextInput
             style={styles.searchInput}
             placeholder="Search by name or ID..."
@@ -269,7 +270,7 @@ export default function AdminUsers() {
             </View>
             <View style={styles.userActions}>
               <TouchableOpacity style={styles.editButton} onPress={() => handleEdit(user)}>
-                <Text style={{ fontSize: 18 }}>✏️</Text>
+                <Ionicons name="pencil-outline" size={18} color={Colors.textPrimary} />
               </TouchableOpacity>
               <TouchableOpacity style={styles.deactivateButton} onPress={() => handleDeactivate(user.employee_id, user.name)}>
                 <Text style={{ fontSize: 18, color: '#f59e0b' }}>⏸️</Text>
@@ -286,7 +287,7 @@ export default function AdminUsers() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit User</Text>
               <TouchableOpacity onPress={() => setShowModal(false)}>
-                <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
 

@@ -571,7 +571,7 @@ export default function ManageUsers() {
         <Text style={styles.headerTitle}>Manage Users</Text>
         {canAdd ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
-            <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
+            <Ionicons name="add" size={24} color={Colors.primary} />
           </TouchableOpacity>
         ) : <View style={styles.addButton} />}
       </View>
@@ -579,7 +579,7 @@ export default function ManageUsers() {
       {/* Search & Filter */}
       <View style={styles.filterSection}>
         <View style={styles.searchContainer}>
-          <Text style={{ fontSize: 20 }}>🔍</Text>
+          <Ionicons name="search-outline" size={20} color={Colors.textPrimary} />
           <TextInput
             style={styles.searchInput}
             placeholder="Search by name, ID, or email..."
@@ -589,7 +589,7 @@ export default function ManageUsers() {
           />
           {searchQuery.length > 0 && (
             <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Text style={{ fontSize: 20 }}>❌</Text>
+              <Ionicons name="close-circle" size={20} color={Colors.textPrimary} />
             </TouchableOpacity>
           )}
         </View>
@@ -683,7 +683,7 @@ export default function ManageUsers() {
                 style={styles.actionBtn}
                 onPress={() => openEditModal(user)}
               >
-                <Text style={{ fontSize: 18, color: Colors.primary }}>✏️</Text>
+                <Ionicons name="pencil-outline" size={18} color={Colors.primary} />
               </TouchableOpacity>
               )}
               {canResetPassword && (
@@ -723,7 +723,7 @@ export default function ManageUsers() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Employee</Text>
               <TouchableOpacity onPress={() => setEditModalVisible(false)}>
-                <Text style={{ fontSize: 24 }}>✕</Text>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
             
@@ -741,12 +741,12 @@ export default function ManageUsers() {
                   <View style={styles.profilePreviewContainer}>
                     <Image source={{ uri: editForm.profile_picture }} style={styles.profilePreview} />
                     <TouchableOpacity style={styles.removeImageBtn} onPress={removeImage}>
-                      <Text style={{ fontSize: 24 }}>❌</Text>
+                      <Ionicons name="close-circle" size={24} color={Colors.textPrimary} />
                     </TouchableOpacity>
                   </View>
                 ) : (
                   <TouchableOpacity style={styles.uploadBtn} onPress={pickImage}>
-                    <Text style={{ fontSize: 24, color: Colors.primary }}>📷</Text>
+                    <Ionicons name="camera-outline" size={24} color={Colors.primary} />
                     <Text style={styles.uploadBtnText}>Upload Photo</Text>
                   </TouchableOpacity>
                 )}
@@ -1021,7 +1021,7 @@ export default function ManageUsers() {
                     {/* Employee */}
                     <View style={styles.approvalChainNode}>
                       <View style={[styles.approvalChainBadge, { backgroundColor: '#95A5A6' }]}>
-                        <Text style={styles.approvalChainBadgeText}>👤</Text>
+                        <Ionicons name="person-outline" size={24} color={Colors.textPrimary} />
                       </View>
                       <Text style={styles.approvalChainNodeText}>{editForm.name || editingUser?.name || 'Employee'}</Text>
                       <Text style={styles.approvalChainNodeRole}>{editingUser?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
@@ -1093,7 +1093,7 @@ export default function ManageUsers() {
                     </View>
                     <View style={styles.approvalChainNode}>
                       <View style={[styles.approvalChainBadge, { backgroundColor: '#27AE60' }]}>
-                        <Text style={styles.approvalChainBadgeText}>✅</Text>
+                        <Ionicons name="checkmark-circle" size={24} color={Colors.textPrimary} />
                       </View>
                       <Text style={styles.approvalChainNodeText}>Completed</Text>
                       <Text style={styles.approvalChainNodeRole}>APPROVED</Text>
@@ -1164,7 +1164,7 @@ export default function ManageUsers() {
                         backgroundColor: isEnabled ? '#22c55e' : '#e5e7eb',
                         marginRight: 8, alignItems: 'center', justifyContent: 'center',
                       }}>
-                        {isEnabled && <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>✓</Text>}
+                        {isEnabled && <Ionicons name="checkmark" size={12} color="#fff" />}
                       </View>
                       <Text style={{ fontSize: 13, color: isEnabled ? '#111' : '#888', fontWeight: hasOverride ? '700' : '400' }}>
                         {mod.label}
@@ -1219,7 +1219,7 @@ export default function ManageUsers() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Assign Branch</Text>
               <TouchableOpacity onPress={() => setBranchModalVisible(false)}>
-                <Text style={{ fontSize: 24 }}>✕</Text>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
             
@@ -1341,7 +1341,7 @@ export default function ManageUsers() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Reset Password</Text>
               <TouchableOpacity onPress={closePasswordResetModal}>
-                <Text style={{ fontSize: 24 }}>✕</Text>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
             

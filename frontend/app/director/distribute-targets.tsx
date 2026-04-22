@@ -15,6 +15,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -290,7 +291,7 @@ export default function DistributeTargets() {
                   onPress={() => handleEvenSplit(st)}
                   data-testid={`even-split-${st.store_target_id}`}
                 >
-                  <Text style={{ fontSize: 16, color: Colors.primary }}>🔀</Text>
+                  <Ionicons name="swap-horizontal-outline" size={16} color={Colors.primary} />
                   <Text style={styles.splitBtnText}>Split Evenly</Text>
                 </TouchableOpacity>
 
@@ -329,7 +330,7 @@ export default function DistributeTargets() {
                     <ActivityIndicator color="#fff" size="small" />
                   ) : (
                     <>
-                      <Text style={{ fontSize: 18 }}>✅</Text>
+                      <Ionicons name="checkmark-circle" size={18} color={Colors.textPrimary} />
                       <Text style={styles.saveBtnText}>
                         {isFullyDistributed ? 'Update Distribution' : 'Distribute Targets'}
                       </Text>
@@ -341,7 +342,7 @@ export default function DistributeTargets() {
           })
         ) : selectedForm ? (
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>🎯</Text>
+            <Ionicons name="locate-outline" size={24} color={Colors.textDisabled} />
             <Text style={styles.emptyTitle}>No Store Targets Set</Text>
             <Text style={styles.emptySubtitle}>
               HR hasn't set any targets for your store for this period yet.
@@ -349,7 +350,7 @@ export default function DistributeTargets() {
           </View>
         ) : (
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📄</Text>
+            <Ionicons name="document-outline" size={24} color={Colors.textDisabled} />
             <Text style={styles.emptyTitle}>Select a Form</Text>
             <Text style={styles.emptySubtitle}>Choose a form to view and distribute targets.</Text>
           </View>

@@ -18,6 +18,7 @@ import { api } from '../services/api';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 import { BackButton } from '../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function FillForm() {
   const router = useRouter();
@@ -280,7 +281,7 @@ export default function FillForm() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.errorContainer}>
-          <Text style={{ fontSize: 24, color: Colors.error }}>⚠️</Text>
+          <Ionicons name="warning-outline" size={24} color={Colors.error} />
           <Text style={styles.errorText}>Form not found</Text>
           <TouchableOpacity style={styles.backBtn} onPress={handleBack}>
             <Text style={styles.backBtnText}>Go Back</Text>
@@ -411,7 +412,7 @@ export default function FillForm() {
           <View style={styles.infoCard}>
             <Text style={styles.formDescription}>{form.description || 'Complete this assessment form'}</Text>
             <View style={styles.infoRow}>
-              <Text style={{ fontSize: 16, color: Colors.textSecondary }}>👤</Text>
+              <Ionicons name="person-outline" size={16} color={Colors.textSecondary} />
               <Text style={styles.infoText}>{user?.name} ({user?.employee_id})</Text>
             </View>
           </View>
@@ -419,7 +420,7 @@ export default function FillForm() {
           {/* Questions */}
           {questions.length === 0 ? (
             <View style={styles.noQuestions}>
-              <Text style={{ fontSize: 24, color: Colors.textSecondary }}>❓</Text>
+              <Ionicons name="help-circle-outline" size={24} color={Colors.textSecondary} />
               <Text style={styles.noQuestionsText}>No questions in this form</Text>
             </View>
           ) : (
@@ -613,7 +614,7 @@ export default function FillForm() {
               <ActivityIndicator color={Colors.background} />
             ) : (
               <>
-                <Text style={{ fontSize: 20, color: Colors.background }}>📤</Text>
+                <Ionicons name="share-outline" size={20} color={Colors.background} />
                 <Text style={styles.submitButtonText}>Submit for Review</Text>
               </>
             )}

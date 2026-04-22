@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 interface MetricType {
   id: string;
@@ -174,7 +175,7 @@ export default function MetricsScreen() {
         <BackButton />
         <Text style={styles.headerTitle}>Additional Metrics</Text>
         <TouchableOpacity onPress={() => setShowModal(true)} style={styles.addButton}>
-          <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>
+          <Ionicons name="add" size={24} color={Colors.primary} />
         </TouchableOpacity>
       </View>
 
@@ -215,7 +216,7 @@ export default function MetricsScreen() {
           <Text style={styles.sectionTitle}>Recent Entries</Text>
           {metrics.length === 0 ? (
             <View style={styles.emptyState}>
-              <Text style={{ fontSize: 24, color: Colors.textDisabled }}>📈</Text>
+              <Ionicons name="trending-up-outline" size={24} color={Colors.textDisabled} />
               <Text style={styles.emptyStateText}>No metrics recorded yet</Text>
               <Text style={styles.emptyStateSubtext}>Tap the + button to add metrics</Text>
             </View>
@@ -260,7 +261,7 @@ export default function MetricsScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Metric</Text>
               <TouchableOpacity onPress={() => setShowModal(false)}>
-                <Text style={{ fontSize: 24, color: Colors.textPrimary }}>✕</Text>
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
 
@@ -377,7 +378,7 @@ export default function MetricsScreen() {
                   <ActivityIndicator color={Colors.white} />
                 ) : (
                   <>
-                    <Text style={{ fontSize: 20, color: Colors.white }}>✅</Text>
+                    <Ionicons name="checkmark-circle" size={20} color={Colors.white} />
                     <Text style={styles.submitButtonText}>Add Metric</Text>
                   </>
                 )}
@@ -392,7 +393,7 @@ export default function MetricsScreen() {
         style={styles.fab}
         onPress={() => setShowModal(true)}
       >
-        <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
+        <Ionicons name="add" size={24} color={Colors.white} />
       </TouchableOpacity>
     </SafeAreaView>
   );

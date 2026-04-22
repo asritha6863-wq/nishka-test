@@ -6,6 +6,7 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function ExcelUpload() {
   const router = useRouter();
@@ -26,7 +27,7 @@ export default function ExcelUpload() {
         <Text style={styles.headerTitle}>Excel Upload</Text>
       </View>
       <View style={styles.content}>
-        <Text style={{ fontSize: 48, textAlign: 'center', marginBottom: 16 }}>📊</Text>
+        <Ionicons name="bar-chart-outline" size={48} color={Colors.textPrimary} />
         <Text style={styles.title}>Data Management Portal</Text>
         <Text style={styles.desc}>Upload Targets, Sales & Attendance data via the web portal</Text>
         <TouchableOpacity style={styles.openBtn} onPress={openPortal}>
