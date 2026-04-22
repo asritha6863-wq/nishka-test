@@ -487,22 +487,24 @@ async def record_live_entry(entry: LiveWalkInEntry):
         upsert=True,
     )
 
-    # Check for rush hour (fire-and-forget, don't block the response)
-    rush = None
-    try:
-        rush = await check_rush_and_alert(branch, user.get("name", entry.employee_id))
-    except Exception as e:
-        logger.warning(f"Rush check failed: {e}")
+    # Check for rush hour + auto-escalation + unattended SLA — truly fire-and-forget
+    # so the save response returns immediately (<100ms) instead of 1-2 seconds.
+    async def _background_checks(branch_name: str, emp_name: str):
+        try:
+            await check_rush_and_alert(branch_name, emp_name)
+        except Exception as e:
+            logger.warning(f"Rush check failed: {e}")
+        try:
+            await check_auto_escalation(branch_name)
+        except Exception as e:
+            logger.warning(f"Auto-escalation check failed: {e}")
+        try:
+            await check_unattended_sla(branch_name)
+        except Exception as e:
+            logger.warning(f"Unattended SLA check failed: {e}")
 
-    # Fire-and-forget: auto-escalation + unattended SLA checks
-    try:
-        await check_auto_escalation(branch)
-    except Exception as e:
-        logger.warning(f"Auto-escalation check failed: {e}")
-    try:
-        await check_unattended_sla(branch)
-    except Exception as e:
-        logger.warning(f"Unattended SLA check failed: {e}")
+    import asyncio as _asyncio
+    _asyncio.create_task(_background_checks(branch, user.get("name", entry.employee_id)))
 
     return {
         "id": entry_id,
@@ -511,7 +513,6 @@ async def record_live_entry(entry: LiveWalkInEntry):
         "category": entry.category,
         "timestamp": uae_now.strftime("%I:%M %p"),
         "date": date_str,
-        "rush": rush,
     }
 
 

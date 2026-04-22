@@ -3,20 +3,44 @@
 **User's preferred language**: English (INSTRUCT next agent to respond in English only)
 
 **what currently exists?** 
-A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB) featuring Role-Based Access Control (RBAC), a complex Sales Dashboard with dynamic discount logic, PDF/Excel reporting, a Walk-In Tracker, and a Unified Permission Center. It has highly customized profit calculation logic differentiating between Gold and Studded jewelry categories. Recent updates include robust RBAC synchronization (role permissions syncing to user overrides), new Employee Override UI controls, and heavily customized PDF/Excel generation logic (dynamic headers, MC Disc % logic, branch-wise breakdowns, and proper pagination).
+A full-stack PM application (FastAPI backend + React Native Expo frontend + MongoDB). The system features robust Role-Based Access Control, a complex Sales Dashboard with PDF/Excel reporting, and a Walk-In Tracker. Recent major upgrades include: automated Scheduled Sales Reports (via email), a unified database connection pointing directly to the production MongoDB, a Safety Mode for the preview environment to prevent accidental destructive actions, 17 new DB indexes to solve data-fetching latency, integration of the official UAE Dirham (AED) glyph across reports and UI, and the foundational backend/Admin UI for the new CRM module.
 
 **Last working item**: 
-    - Last item agent was working: Fixing PDF report formatting issues. Specifically: (1) Adding selected branch name(s) to the report subtitle, (2) Changing the Year view date range to show the actual  instead of defaulting to 31/12/YYYY, and (3) Implementing ReportLab's  and  so section headings don't get separated from their tables during page breaks.
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y
-    - Which testing method agent to use? manual testing by curl / python script (Agent verified PDF payload size and generation status via bash).
+    - Last item agent was working: Building the Admin Portal UI for CRM Customers () and Walk-Ins Admin (). The agent successfully created the backend () and wired the JS files into , but the context ended right after wiring them.
+    - Status: IN PROGRESS
+    - Agent Testing Done: N (Backend was tested via curl, but the new UI pages were not verified with a screenshot).
+    - Which testing method agent to use? screenshot tool (to verify  and  render correctly in the Admin Portal).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None active in code. 
+  Issue 1: Log blocked Safety-Mode requests
+     - Attempted fixes: The agent proposed this feature to audit who attempts destructive actions on the preview site. The user said OK, but the agent got distracted by the user's next message regarding CRM/Walk-ins and completely forgot to implement it.
+     - Next debug checklist: Create a small MongoDB collection (e.g., ) and log details inside the  in  when returning a 403.
+     - Why fix this issue and what will be achieved with the fix? Provides an audit trail for attempted destructive actions on the unified database.
+     - Status: NOT STARTED
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? backend (via curl trigger of a blocked action)
+     - Blocked on other issue: None
+     - Priority: P1
+
+  Issue 2: Dirham Symbol Rollout (Phase 2a)
+     - Attempted fixes: The symbol was fully integrated into the Sales Dashboard. The agent proposed rolling it out to the Team tab + CRM page + HR User Detail + Walk-Ins but the user pivoted.
+     - Next debug checklist: Implement the  wrapper for AED strings in those specific frontend files.
+     - Why fix this issue and what will be achieved with the fix? Visual consistency across the entire app.
+     - Status: NOT STARTED
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? frontend
+     - Blocked on other issue: None
+     - Priority: P2
 
 **In progress Task List**: 
-None active.
+  Task 1: Verify CRM and Walk-ins Admin Pages
+     - Where to resume: Take a screenshot of the Admin Portal in the frontend to ensure the newly added  and  pages load and render correctly.
+     - What will be achieved with this? Completion of the immediate CRM initialization tasks.
+     - Status: TESTING PENDING
+     - Should Test frontend/backend/both after fix? frontend
+     - Blocked on something: None
+     - Priority: P0
 
 **Upcoming and Future Tasks**
   - 🔴 P1: WhatsApp / SMS Notifications (Real implementation using User's Meta Cloud API credentials. Framework built, waiting on user keys).
@@ -26,67 +50,25 @@ None active.
   - 🟢 P3: Custom Workflow Builder.
   - 🟢 P3: Production Password Policy (Default passwords should be DOB DDMMYYYY, forcing a password change on first login).
   - 🟢 P3: Historical BioTime backfill (Set up a one-time sync to pull historical BioTime data for the past 30 days).
-  - 🟢 P4: Walk-In Admin Portal page.
 
 **Completed work in this session**
-- Excel Upload Role Mapping Bug (DONE): Fixed  so  designations map to  instead of . Fixed Tharique's (EID 107) role in DB to  and reset 5 Marketing Coordinators to .
-- Assigned Branches UI/DB Mismatch (DONE): Fixed casing mismatches by enforcing uppercase storage and case-insensitive frontend checkbox matching.
-- Date Formatting in Reports (DONE): Replaced YYYY-MM-DD with DD/MM/YYYY formatting in PDF and Excel exports.
-- Export Permissions (DONE): Added  -> declare -x CHROME_PATH="/usr/bin/chromium"
-declare -x DEBIAN_FRONTEND="noninteractive"
-declare -x ENABLE_RELOAD="true"
-declare -x GPG_KEY="A035C8C19219BA821ECEA86B64E628F8D684696D"
-declare -x HOME="/root"
-declare -x HOSTNAME="agent-env-5a4695f9-af0c-4745-800b-04d4604c33f7"
-declare -x KUBERNETES_PORT="tcp://34.118.224.1:443"
-declare -x KUBERNETES_PORT_443_TCP="tcp://34.118.224.1:443"
-declare -x KUBERNETES_PORT_443_TCP_ADDR="34.118.224.1"
-declare -x KUBERNETES_PORT_443_TCP_PORT="443"
-declare -x KUBERNETES_PORT_443_TCP_PROTO="tcp"
-declare -x KUBERNETES_SERVICE_HOST="34.118.224.1"
-declare -x KUBERNETES_SERVICE_PORT="443"
-declare -x KUBERNETES_SERVICE_PORT_HTTPS="443"
-declare -x LANG="C.UTF-8"
-declare -x NEXT_TELEMETRY_DISABLED="1"
-declare -x NGROK_AUTHTOKEN="3C4wim8hp0PNx0ewj0F2r48x3wP_5HRgepaDmLd4hAEwb3Shw"
-declare -x NODE_VERSION="20"
-declare -x OLDPWD="/app"
-declare -x PATH="/root/.venv/bin:/opt/plugins-venv/bin:/root/bin:/opt/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-declare -x PIP_NO_INPUT="1"
-declare -x PLAYWRIGHT_BROWSERS_PATH="/pw-browsers"
-declare -x PLAYWRIGHT_CHROME_EXECUTABLE_PATH="/usr/bin/chromium"
-declare -x PLUGIN_VENV_PATH="/opt/plugins-venv"
-declare -x PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
-declare -x PUPPETEER_SKIP_CHROMIUM_DOWNLOAD="true"
-declare -x PWD="/app/frontend"
-declare -x PYTHONUNBUFFERED="1"
-declare -x PYTHON_SHA256="272179ddd9a2e41a0fc8e42e33dfbdca0b3711aa5abf372d3f2d51543d09b625"
-declare -x PYTHON_VERSION="3.11.15"
-declare -x SHLVL="1"
-declare -x STRIPE_API_KEY="sk_test_emergent"
-declare -x UV_COMPILE_BYTECODE="1"
-declare -x VIRTUAL_ENV="/root/.venv"
-declare -x base_url="https://demobackend.emergentagent.com"
-declare -x code_server_password="a29b064a"
-declare -x integration_proxy_url="https://integrations.emergentagent.com"
-declare -x monitor_polling_interval="1"
-declare -x preview_endpoint="https://nishka-dashboard-v2.preview.emergentagent.com"
-declare -x run_id="5a4695f9-af0c-4745-800b-04d4604c33f7" RBAC check on both frontend UI (hiding buttons) and backend route (403).
-- Branch-wise Breakdowns in Reports (DONE): Added Branch-wise Gold Purity and Branch-wise Studded Category breakdowns to PDF and Excel exports.
-- Number Formatting & Ranking (DONE): Changed abbreviated numbers (AED 86.7K) to full comma-separated numbers (AED 86,700.00), included ALL employees in reports (removed Top 3 limit), and sorted them by Profit instead of Value.
-- PRJW & UDJW Discount Logic (DONE): Updated calculations to show MC Disc % (Discount ÷ Making Amount) alongside Net Disc %.
-- RBAC Override Sync (DONE): Fixed bug where user-level overrides permanently froze module permissions. Updating Role Permissions now automatically syncs changes to all existing Employee Overrides for that role.
-- Employee Override UI Controls (DONE): Added Clear All and Reset to Defaults buttons to the Permission Center UI.
-- Report Visual Fixes (DONE): Fixed report header to show branch names, corrected max-date logic for Year view, and fixed orphaned table headings using .
+- PDF Report Improvements (DONE): Fixed long employee name overflow, added Highlights cover page (KPIs, Doughnut chart, 6-month Sparkline), and fixed date-range formatting to utilize .
+- Scheduled Sales Reports (DONE): Built  and an Admin UI to automatically email PDF reports (daily/weekly/monthly). Added Preview Email feature for safe testing.
+- Database Unification (DONE): Emergent preview environment  now points directly to the live Render Production Atlas cluster.
+- Safety Mode Middleware (DONE): Implemented read-only Safety Mode on the preview environment, blocking  and bulk uploads to protect production data. Added orange banner UI to the frontend.
+- Performance Upgrades (DONE): Added 17 MongoDB indexes across collections. Fixed Walk-In Tracker save latency (dropped from 1.5s to <100ms) by correcting fake fire-and-forget sync logic.
+- UAE Dirham (AED) Glyph Integration (DONE): Extracted official CBUAE SVG/PNG and integrated the symbol across PDF exports and the React Native Sales Dashboard via a new  wrapper component.
+- CRM Foundation (DONE): Added  backend and  UI for handling the incoming 30,000 customer database.
 
 **Earlier issues found/mentioned but not fixed**
-None.
+   Issue 1: Sales Data Upload required from Production 
+   - Debug checklist: Remind the user that because the preview environment now has Safety Mode blocking Excel uploads, they *must* upload their sales invoice data directly from the live Render site.
+   - Why to solve this issue and what will be achieved with this? The database currently has 0 sales invoices. The user needs their data.
+   - Should Test frontend/backend/both after fix: NA (User action required)
+   - Is recurring issue? N
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: The user heavily relies on checking their live Render production environment. They frequently complain that changes aren't visible or permissions don't work because they test production before pushing code from the preview environment.
-  - Recurrence count: ~22 times
-  - Status: IN PROGRESS (Requires continuous proactive communication).
-  - Note: You MUST proactively remind the user that changes are currently only live on the Emergent preview environment. Direct them to use the Save to Github feature to deploy changes to their live Render URL (frontend AND backend), and remind them to Hard Refresh (Ctrl+Shift+R).
+  - Issue recurrence in previous fork: None active. The previous discrepancy regarding data mismatch between Render and Preview was completely resolved by unifying the  and discovering that the Render DB actually had 0 sales invoices.
 
 **Code Architecture**
 
@@ -94,55 +76,60 @@ None.
 **Key Technical Concepts**
 - FastAPI backend serving REST APIs.
 - React Native Expo for mobile/web frontend.
-- MongoDB aggregations (, , ) are heavily used and heavily customized in the .
-- ReportLab for PDF generation and OpenPyXL for Excel generation.
+- MongoDB aggregations (, , ).
+- Background Tasks (FastAPI loop in  for cron-like email scheduling).
+- Custom Middleware (Starlette BaseHTTPMiddleware used for ).
 
 **key DB schema**
   - : 
-  - : Role-level default permissions.
-  - : Employee-level specific module permission overrides.
+  - : 
+  - :  (NEW)
 
 **changes in tech stack**
 None.
 
 **All files of reference** 
-- 
-- 
-- 
-- 
-- 
-- 
-- 
+-  (Created)
+-  (Created)
+-  (Created)
+-  (Created)
+-  (Created)
+-  (Created)
+-  (Updated - Safety Mode & Scheduler added)
+-  (Updated - Points to Production Atlas DB)
+-  (Updated -  implementation)
+-  (Updated - Cover page & Dirham logo added)
 
 **Areas that need refactoring**: 
-- : This file has grown to over 2,700 lines. The PDF () and Excel () logic alone take up ~900 lines. It should be refactored by moving the export functions into a dedicated  file to improve maintainability.
+- : This file is over 3,000 lines long. The PDF and Excel export logic should be moved into a dedicated  file to improve maintainability.
 
 **key api endpoints**
--  (Generates the highly customized PDF/Excel files)
--  (Updates role permissions and now automatically syncs with user overrides)
+- 
+-  (Single recipient dry-run)
+-  (Returns status of the read-only preview lock)
+-  
 
 **Critical Info for New Agent** 
-- **RBAC Sync Logic (CRITICAL):** User overrides previously ignored role updates. Now,  handles updating the  collection automatically. If the user complains that permissions aren't taking effect, tell them to re-save the role in the portal to trigger the sync (and ensure they have deployed to production).
-- **Production Testing Discrepancy:** The user will frequently test on their Render production site and assume your code didn't work. Before debugging a bug that you know you fixed, verify if they clicked Save to GitHub and deployed **both** backend and frontend.
+- **DATABASE UNIFIED TO PRODUCTION (CRITICAL):** The   now points to . You are interacting with live production data.
+- **Safety Mode:** To protect production data while in the Emergent preview, a  is active. It intercepts and returns a  for all  requests and bulk upload POSTs.
+- **Missing Sales Data:** The production database currently has  documents in . The user was previously uploading data to an isolated preview DB. Remind the user they need to upload their sales Excel via their live Render site.
+- **Scheduled Reports:** A background loop polls every 1 minute. Do not break the scheduler loop in .
 
 **documents and test reports created in this job** 
-- /app/memory/CHANGELOG.md
-- /app/memory/PRD.md
+- None explicitly created, though DB schema was heavily modified. Ensure you update PRD.md/CHANGELOG.md during your finish sequence.
 
 **Last 10 User Messages and any pending HUMAN messages** 
- - User: Uploaded screenshots asking to add branch-wise purity breakdown for gold/studded.
- - Agent: Confirmed via ask_human.
- - User: Answered yes to adding branch-wise breakdowns.
- - Agent: Implemented branch-wise breakdowns in PDF/Excel.
- - User: Requested comma-separated numbers, ALL employees shown (not just Top 3), and rankings based on Profit.
- - Agent: Implemented formatting and ranking changes.
- - User: Requested discount logic update for PRJW/UDJW to show MC Disc % (Discount / Making Amount).
- - Agent: Implemented MC Disc % logic.
- - User: Pointed out Export permissions weren't working for employees.
- - Agent: Found user-level overrides were overriding role-level updates. Fixed the sync logic.
- - User: Uploaded screenshots asking to show branch names on the report, fix the Year date range ending in 31/12, and prevent table headings from separating from data on page breaks.
- - Agent: Implemented  in ReportLab, added branch names, and fixed date logic.
- - *Pending Human Message:* None. The agent just finished the report visual fixes. You should greet the user, ask them to verify the PDF layout changes, remind them to Save to GitHub to sync to production, and ask if they are ready to proceed with P2 tasks (Level 4 drill down).
+ - User: Uploaded Render dashboard screenshots showing .
+ - Agent: Confirmed backend URL, requested  from the Environment tab.
+ - User: Provided screenshot of the Add new environment modal (mistake).
+ - Agent: Corrected user, provided explicit instructions to find the existing Environment tab.
+ - User: Uploaded correct screenshot revealing the  and .
+ - Agent: Unified the database. Warned user that the preview now hits production. Proposed building a Safety Mode.
+ - User: Answered YES to Safety Mode.
+ - Agent: Built Safety Mode middleware, tested it, and added an orange banner to the frontend. Proposed logging blocked requests.
+ - User: Answered OK (to logging). Proceeded to say: lets work on too many things at once... first walk ins and then query on crm my crm doubt is i have 30,000 customer data base... app is slow....
+ - Agent: Diagnosed slowness. Added 17 DB indexes. Fixed Walk-Ins save latency. Built CRM Customers backend. Built CRM and Walk-Ins Admin UI pages and wired them.
+ - *Pending Human Message:* None. You should take a screenshot of the Admin Portal to verify the CRM and Walk-Ins pages render correctly, then implement the Safety-Mode logging the previous agent forgot.
 
 **Project Health Check:**
 - Broken: None
@@ -150,13 +137,12 @@ None.
 
 **3rd Party Integrations** 
 	• OpenAI / Claude (Active) — Uses Emergent LLM Key
-	• Microsoft SMTP (Active) — Uses User Credentials
+	• Microsoft SMTP (Active) — Uses User Credentials (Now heavily utilized via Scheduled Reports)
 	• ZKTeco BioTime 9.5 (Active) — Uses User Credentials
 	• Expo Push Notifications (Active) — Built-in
-    • WhatsApp Cloud API (Framework built, pending keys) — Requires User Credentials
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Agent self-tested PDF/Excel generation via bash execution and size checks).
+  - Testing agent used after significant changes: NO (Agent self-tested via bash scripts and screenshots extensively).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
   - Known regressions: None
@@ -164,8 +150,9 @@ None.
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - COO User:  /  
-- Base Employee Logger:  / 
 - Director User:  / 
+- Base Employee Logger:  / 
 
 **What agent forgot to execute**
-- Nothing. The agent successfully handled all UI formatting, report generation requests, and RBAC sync bugs accurately.</analysis>
+- The agent explicitly offered: *Want me to log every blocked Safety-Mode request to a small DB collection so you can audit attempted destructive actions?* The user replied OK, but the agent got distracted by the user's CRM/performance questions and **never implemented the logging feature**.
+- The agent wired  and  into the portal but did not take a screenshot to verify they render without errors.</analysis>

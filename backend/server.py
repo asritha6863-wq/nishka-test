@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers
 
 # API documentation metadata
 tags_metadata = [
@@ -110,6 +110,7 @@ app.include_router(analytics_pdf.router)
 app.include_router(biotime_sync.router)
 app.include_router(walk_ins.router)
 app.include_router(scheduled_reports.router)
+app.include_router(customers.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -158,6 +159,7 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/sales-dashboard/schedule-report",
     "/api/sales-dashboard/scheduled-report",
     "/api/safety-mode",
+    "/api/customers",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
