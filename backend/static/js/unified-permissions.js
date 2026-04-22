@@ -936,13 +936,16 @@ function _renderDiffBody() {
   html += '</div></div>';
 
   // Search + status filter
-  html += '<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">';
+  html += '<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">';
   html += '<input data-testid="diff-search" type="text" placeholder="Search module..." value="'+_diffSearch.replace(/"/g,'&quot;')+'" oninput="_diffSearch=this.value;_diffRefreshBody()" style="flex:1;min-width:200px;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;outline:none">';
   ['all','inherited','added','removed','partial'].forEach(f => {
     const active = _diffStatusFilter === f;
     const color = {all:'#6B7280',inherited:'#10B981',added:'#F59E0B',removed:'#EF4444',partial:'#7C3AED'}[f];
     html += '<button data-testid="diff-filter-'+f+'" onclick="_diffStatusFilter=\''+f+'\';_diffRefreshBody()" style="padding:7px 14px;border:1.5px solid '+color+';border-radius:6px;background:'+(active?color:'#fff')+';color:'+(active?'#fff':color)+';font-size:11px;font-weight:600;cursor:pointer;text-transform:capitalize">'+f+'</button>';
   });
+  html += '<span style="width:1px;height:22px;background:#E5E7EB;margin:0 4px"></span>';
+  html += '<button data-testid="diff-export-csv" onclick="_diffExportCsv()" style="padding:7px 14px;border:1.5px solid #059669;border-radius:6px;background:#fff;color:#059669;font-size:11px;font-weight:600;cursor:pointer"><i class="fas fa-file-csv" style="margin-right:4px"></i>CSV</button>';
+  html += '<button data-testid="diff-export-pdf" onclick="_diffExportPdf()" style="padding:7px 14px;border:1.5px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:11px;font-weight:600;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:4px"></i>PDF</button>';
   html += '</div>';
 
   // Apply filters
@@ -991,6 +994,125 @@ function _renderDiffBody() {
 function _diffRefreshBody() {
   const body = document.getElementById('diff-body');
   if (body) body.innerHTML = _renderDiffBody();
+}
+
+function _diffBuildRows() {
+  // Returns the same enriched rows used by _renderDiffBody (unfiltered)
+  const data = _diffData;
+  if (!data) return [];
+  const overrides = data.override_permissions || {};
+  const roleDefaults = data.role_defaults || {};
+  const effective = data.effective_permissions || {};
+  const rows = [];
+  UPC_MODULES.forEach(mod => {
+    rows.push({key: mod.rbac, label: mod.label, parent: '', isSub: false});
+    const subs = UPC_SUB_MODULE_MAP[mod.rbac];
+    if (subs) subs.forEach(s => rows.push({key: s.key, label: s.label, parent: mod.label, isSub: true}));
+  });
+  return rows.map(r => {
+    const roleActs = roleDefaults[r.key] || [];
+    const effActs = effective[r.key] || [];
+    const hasOverrideKey = Object.prototype.hasOwnProperty.call(overrides, r.key);
+    const status = _diffClassify(roleActs, effActs, hasOverrideKey);
+    return {...r, roleActs, effActs, status};
+  });
+}
+
+function _diffExportCsv() {
+  if (!_diffData) { alert('Select an employee first'); return; }
+  const rows = _diffBuildRows();
+  const q = _diffSearch.trim().toLowerCase();
+  const filtered = rows.filter(r => {
+    if (_diffStatusFilter !== 'all' && r.status !== _diffStatusFilter) return false;
+    if (q) return (r.label + ' ' + (r.parent || '')).toLowerCase().indexOf(q) !== -1;
+    return true;
+  });
+  const statusLabel = {inherited:'Inherited from Role',added:'Added by Override',removed:'Removed by Override',partial:'Partial Override',none:'None'};
+  const header = ['Module', 'Parent', 'Is Sub-Module', 'Status', 'Role Grants', 'Effective Permissions'];
+  const body = filtered.map(r => [
+    r.label,
+    r.parent || '',
+    r.isSub ? 'Yes' : 'No',
+    statusLabel[r.status] || r.status,
+    r.roleActs.join('; '),
+    r.effActs.join('; '),
+  ]);
+  const all = [header, ...body];
+  const csv = '\ufeff' + all.map(row => row.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const eid = _diffData.employee_id || 'employee';
+  a.href = url; a.download = `permission_diff_${eid}.csv`; a.click();
+  URL.revokeObjectURL(url);
+}
+
+function _diffExportPdf() {
+  if (!_diffData) { alert('Select an employee first'); return; }
+  const rows = _diffBuildRows();
+  const q = _diffSearch.trim().toLowerCase();
+  const filtered = rows.filter(r => {
+    if (_diffStatusFilter !== 'all' && r.status !== _diffStatusFilter) return false;
+    if (q) return (r.label + ' ' + (r.parent || '')).toLowerCase().indexOf(q) !== -1;
+    return true;
+  });
+  const d = _diffData;
+  const statusColors = {inherited:'#10B981',added:'#F59E0B',removed:'#EF4444',partial:'#7C3AED',none:'#9CA3AF'};
+  const statusLabel = {inherited:'FROM ROLE',added:'ADDED',removed:'REMOVED',partial:'PARTIAL',none:'—'};
+  const counts = {inherited:0,added:0,removed:0,partial:0};
+  rows.forEach(r => { if (counts[r.status] !== undefined) counts[r.status]++; });
+  const esc = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const now = new Date().toLocaleString('en-GB', {timeZone:'Asia/Dubai'});
+
+  let html = '<!doctype html><html><head><meta charset="utf-8"><title>Permission Diff - '+esc(d.name)+'</title>';
+  html += '<style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:24px;color:#1E293B}';
+  html += 'h1{color:#C04365;margin:0 0 6px;font-size:22px}';
+  html += 'h2{color:#1E293B;margin:16px 0 8px;font-size:14px;font-weight:700}';
+  html += '.meta{color:#6B7280;font-size:11px;margin-bottom:14px}';
+  html += '.summary{display:flex;gap:14px;margin:10px 0 18px;flex-wrap:wrap}';
+  html += '.stat{padding:8px 14px;border-radius:6px;background:#F9FAFB;border-left:3px solid}';
+  html += '.stat .n{font-size:16px;font-weight:800} .stat .l{font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:0.3px}';
+  html += 'table{width:100%;border-collapse:collapse;font-size:10.5px}';
+  html += 'th{background:#F9FAFB;text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;font-size:10px;text-transform:uppercase;letter-spacing:0.3px;color:#374151}';
+  html += 'td{padding:5px 8px;border-bottom:1px solid #F0F0F0;vertical-align:top}';
+  html += '.sub{padding-left:18px;color:#6B7280} .sub i{color:#D1D5DB;margin-right:4px}';
+  html += '.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:9px;font-weight:700;color:#fff;letter-spacing:0.3px}';
+  html += '.muted{color:#D1D5DB}';
+  html += '@media print{.no-print{display:none}}';
+  html += '</style></head><body>';
+  html += '<button class="no-print" onclick="window.print()" style="float:right;padding:8px 16px;background:#C04365;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer">Print / Save as PDF</button>';
+  html += '<h1>Permission Audit — '+esc(d.name)+'</h1>';
+  html += '<div class="meta">Employee ID: <b>'+esc(d.employee_id)+'</b> &nbsp;•&nbsp; Role: <b>'+esc((d.role||'').toUpperCase())+'</b> &nbsp;•&nbsp; Designation: '+esc(d.designation||'—')+' &nbsp;•&nbsp; Generated: '+esc(now)+' UAE';
+  html += ' &nbsp;•&nbsp; Status: '+(d.has_override ? '<b style="color:#F59E0B">HAS OVERRIDES</b>' : '<b style="color:#10B981">ROLE DEFAULTS ONLY</b>')+'</div>';
+  html += '<div class="summary">';
+  html += '<div class="stat" style="border-color:#10B981"><div class="n" style="color:#10B981">'+counts.inherited+'</div><div class="l">From Role</div></div>';
+  html += '<div class="stat" style="border-color:#F59E0B"><div class="n" style="color:#F59E0B">'+counts.added+'</div><div class="l">Added</div></div>';
+  html += '<div class="stat" style="border-color:#EF4444"><div class="n" style="color:#EF4444">'+counts.removed+'</div><div class="l">Removed</div></div>';
+  html += '<div class="stat" style="border-color:#7C3AED"><div class="n" style="color:#7C3AED">'+counts.partial+'</div><div class="l">Partial</div></div>';
+  html += '</div>';
+  const filterTag = _diffStatusFilter !== 'all' || q ? ' <span style="font-size:11px;color:#6B7280">(filtered: '+(_diffStatusFilter!=='all'?_diffStatusFilter:'')+(q?' • search: "'+esc(q)+'"':'')+')</span>' : '';
+  html += '<h2>Module Breakdown'+filterTag+'</h2>';
+  html += '<table><thead><tr><th style="min-width:180px">Module</th><th>Status</th><th>Role Grants</th><th>Effective Permissions</th></tr></thead><tbody>';
+  filtered.forEach(r => {
+    const color = statusColors[r.status] || '#9CA3AF';
+    html += '<tr>';
+    html += '<td' + (r.isSub ? ' class="sub"' : ' style="font-weight:600;color:#C04365"') + '>';
+    if (r.isSub) html += '<i>↳</i>'+esc(r.label)+' <span style="color:#9CA3AF;font-size:9px">('+esc(r.parent)+')</span>';
+    else html += esc(r.label);
+    html += '</td>';
+    html += '<td><span class="badge" style="background:'+color+'">'+statusLabel[r.status]+'</span></td>';
+    html += '<td>'+(r.roleActs.length ? esc(r.roleActs.join(', ')) : '<span class="muted">—</span>')+'</td>';
+    html += '<td style="font-weight:500">'+(r.effActs.length ? esc(r.effActs.join(', ')) : '<span class="muted">—</span>')+'</td>';
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  html += '<div style="margin-top:10px;font-size:10px;color:#9CA3AF">Showing '+filtered.length+' of '+rows.length+' modules. Nishka One — Permission Audit</div>';
+  html += '<script>setTimeout(function(){window.print();},400)<\/script>';
+  html += '</body></html>';
+
+  const w = window.open('', '_blank', 'width=900,height=700');
+  if (!w) { alert('Please allow pop-ups to export the PDF.'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
 }
 
 
