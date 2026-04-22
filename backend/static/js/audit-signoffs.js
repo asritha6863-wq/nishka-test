@@ -345,6 +345,7 @@ function _asRender() {
     html += `<td style="padding:9px 12px;border-bottom:1px solid #F0F0F0;white-space:nowrap">`;
     html += `<a href="${API}/permission-audits/signoff/${r.token}" target="_blank" style="font-size:11px;color:#3B82F6;text-decoration:none;margin-right:8px" data-testid="as-view-${r.audit_ref}"><i class="fas fa-external-link-alt" style="font-size:9px"></i> View</a>`;
     html += `<a href="${API}/permission-audits/signoff/${r.token}/pdf" target="_blank" style="font-size:11px;color:#059669;text-decoration:none;margin-right:8px" data-testid="as-pdf-${r.audit_ref}"${r.storage_path ? '' : ' title="Regenerates on demand (not archived)"'}><i class="fas fa-file-pdf" style="font-size:10px"></i> ${r.storage_path ? 'PDF' : 'PDF*'}</a>`;
+    html += `<a href="javascript:void(0)" onclick="_asOpenDiff('${r.token}','${(r.audit_ref||'').replace(/'/g,"\\'")}')" style="font-size:11px;color:#7C3AED;text-decoration:none;margin-right:8px" data-testid="as-diff-${r.audit_ref}"><i class="fas fa-code-compare" style="font-size:10px"></i> Diff</a>`;
     if (r._state !== 'signed') {
       html += `<button onclick="_asSendReminder('${r.token}','${(r.audit_ref||'').replace(/'/g,"\\'")}')" data-testid="as-remind-${r.audit_ref}" style="padding:4px 10px;border:1px solid #F59E0B;border-radius:4px;background:#fff;color:#F59E0B;font-size:10px;font-weight:600;cursor:pointer"><i class="fas fa-bell" style="margin-right:3px"></i>Remind</button>`;
     }
@@ -370,4 +371,145 @@ async function _asSendReminder(token, ref) {
   } catch (e) {
     alert('Error: ' + e.message);
   }
+}
+
+// ============ DIFF MODAL ============
+
+async function _asOpenDiff(token, ref) {
+  // Show loading modal
+  const loadingHtml = `<div id="diff-modal-overlay" onclick="if(event.target===this)_asCloseDiff()" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px">
+    <div style="background:#fff;border-radius:12px;padding:40px;min-width:320px;text-align:center">
+      <div class="spinner"></div><p style="margin-top:10px;color:#6B7280;font-size:13px">Computing diff for ${ref}...</p>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', loadingHtml);
+  try {
+    const res = await fetch(API + '/permission-audits/signoff/' + token + '/diff');
+    if (!res.ok) {
+      const err = await res.json();
+      _asCloseDiff();
+      alert(err.detail || 'Failed to load diff');
+      return;
+    }
+    const d = await res.json();
+    _asCloseDiff();
+    _asRenderDiffModal(d, ref);
+  } catch (e) {
+    _asCloseDiff();
+    alert('Error: ' + e.message);
+  }
+}
+
+function _asCloseDiff() {
+  const m = document.getElementById('diff-modal-overlay');
+  if (m) m.remove();
+}
+
+function _asRenderDiffModal(d, ref) {
+  const added = d.added_employees || [];
+  const removed = d.removed_employees || [];
+  const changed = d.changed_employees || [];
+  const unchanged = d.unchanged_count || 0;
+
+  let html = '<div id="diff-modal-overlay" onclick="if(event.target===this)_asCloseDiff()" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:flex-start;justify-content:center;padding:30px;overflow-y:auto">';
+  html += '<div style="background:#fff;border-radius:12px;width:100%;max-width:960px;box-shadow:0 20px 60px rgba(0,0,0,0.3);margin:auto">';
+  html += '<div style="padding:18px 24px;border-bottom:1px solid #F0F0F0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">';
+  html += `<div><h3 style="margin:0;font-size:17px;color:#1E293B;font-weight:700"><i class="fas fa-code-compare" style="color:#7C3AED;margin-right:6px"></i>Month-over-Month Diff — ${ref}</h3>`;
+  if (d.previous_ref) {
+    const curDate = (d.current_generated_at||'').slice(0,10);
+    const prevDate = (d.previous_generated_at||'').slice(0,10);
+    html += `<p style="margin:4px 0 0;font-size:11px;color:#6B7280">Comparing <b>${d.current_ref}</b> (${curDate}) vs <b>${d.previous_ref}</b> (${prevDate})</p>`;
+  } else {
+    html += `<p style="margin:4px 0 0;font-size:11px;color:#9CA3AF">${d.message || 'First audit — nothing to compare.'}</p>`;
+  }
+  html += '</div>';
+  html += '<button onclick="_asCloseDiff()" style="background:none;border:none;font-size:22px;color:#9CA3AF;cursor:pointer"><i class="fas fa-times"></i></button></div>';
+
+  if (!d.previous_ref) {
+    html += '<div style="padding:40px;text-align:center;color:#9CA3AF"><i class="fas fa-info-circle" style="font-size:24px"></i><p style="margin-top:10px;font-size:13px">Run another monthly audit with the same roles to enable month-over-month comparison.</p></div>';
+    html += '</div></div>';
+    document.body.insertAdjacentHTML('beforeend', html);
+    return;
+  }
+
+  // Summary strip
+  html += '<div style="padding:14px 24px;display:flex;gap:12px;flex-wrap:wrap;border-bottom:1px solid #F0F0F0">';
+  const stats = [
+    {n: added.length, l: 'JOINED', c: '#10B981'},
+    {n: removed.length, l: 'LEFT', c: '#EF4444'},
+    {n: changed.length, l: 'CHANGED', c: '#F59E0B'},
+    {n: unchanged, l: 'UNCHANGED', c: '#6B7280'},
+  ];
+  stats.forEach(s => {
+    html += `<div style="flex:1;min-width:120px;padding:10px 14px;background:${s.c}10;border-left:3px solid ${s.c};border-radius:6px">
+      <div style="font-size:20px;font-weight:800;color:${s.c}">${s.n}</div>
+      <div style="font-size:10px;color:#6B7280;font-weight:600;letter-spacing:0.3px">${s.l}</div>
+    </div>`;
+  });
+  html += '</div>';
+
+  html += '<div style="padding:18px 24px;max-height:65vh;overflow-y:auto">';
+
+  // Added employees
+  if (added.length) {
+    html += '<h4 style="margin:0 0 8px;font-size:13px;color:#10B981"><i class="fas fa-user-plus" style="margin-right:5px"></i>New Employees (' + added.length + ')</h4>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px">';
+    added.forEach(e => {
+      html += `<span style="padding:5px 10px;background:#D1FAE5;border:1px solid #10B981;border-radius:16px;font-size:11px;color:#065F46"><b>${e.name || '—'}</b> <span style="color:#6B7280">(${e.employee_id}, ${(e.role||'').toUpperCase()})</span></span>`;
+    });
+    html += '</div>';
+  }
+
+  // Removed employees
+  if (removed.length) {
+    html += '<h4 style="margin:0 0 8px;font-size:13px;color:#EF4444"><i class="fas fa-user-minus" style="margin-right:5px"></i>Departed Employees (' + removed.length + ')</h4>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px">';
+    removed.forEach(e => {
+      html += `<span style="padding:5px 10px;background:#FEE2E2;border:1px solid #EF4444;border-radius:16px;font-size:11px;color:#991B1B"><b>${e.name || '—'}</b> <span style="color:#6B7280">(${e.employee_id}, ${(e.role||'').toUpperCase()})</span></span>`;
+    });
+    html += '</div>';
+  }
+
+  // Changed employees
+  if (changed.length) {
+    html += '<h4 style="margin:0 0 8px;font-size:13px;color:#F59E0B"><i class="fas fa-sliders-h" style="margin-right:5px"></i>Access Changes (' + changed.length + ')</h4>';
+    changed.forEach(c => {
+      html += `<div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:10px 14px;margin-bottom:8px">`;
+      html += `<div style="font-weight:700;color:#1E293B;font-size:12.5px"><b>${c.name || '—'}</b> <span style="color:#6B7280;font-weight:400">(${c.employee_id})</span>`;
+      if (c.role_changed) {
+        html += ` <span style="font-size:10px;background:#F59E0B;color:#fff;padding:2px 7px;border-radius:3px;margin-left:4px">ROLE: ${(c.previous_role||'').toUpperCase()} → ${(c.role||'').toUpperCase()}</span>`;
+      } else {
+        html += ` <span style="font-size:9px;padding:1px 6px;border-radius:3px;background:#FEF3C7;color:#92400E">${(c.role||'').toUpperCase()}</span>`;
+      }
+      html += `</div>`;
+      if (c.gained_modules && c.gained_modules.length) {
+        html += '<div style="margin-top:6px;font-size:11px"><span style="color:#10B981;font-weight:700">+ Gained:</span> ';
+        html += c.gained_modules.map(m => `<span style="background:#D1FAE5;padding:1px 6px;border-radius:3px;margin:0 2px;color:#065F46">${m.module}: ${m.actions.join(', ')}</span>`).join('');
+        html += '</div>';
+      }
+      if (c.lost_modules && c.lost_modules.length) {
+        html += '<div style="margin-top:4px;font-size:11px"><span style="color:#EF4444;font-weight:700">- Lost:</span> ';
+        html += c.lost_modules.map(m => `<span style="background:#FEE2E2;padding:1px 6px;border-radius:3px;margin:0 2px;color:#991B1B">${m.module}: ${m.actions.join(', ')}</span>`).join('');
+        html += '</div>';
+      }
+      if (c.tweaked_modules && c.tweaked_modules.length) {
+        c.tweaked_modules.forEach(m => {
+          html += `<div style="margin-top:4px;font-size:11px"><span style="color:#F59E0B;font-weight:700">~ ${m.module}:</span> `;
+          if (m.gained.length) html += `<span style="color:#10B981">+${m.gained.join(', ')}</span> `;
+          if (m.lost.length) html += `<span style="color:#EF4444">-${m.lost.join(', ')}</span>`;
+          html += '</div>';
+        });
+      }
+      html += '</div>';
+    });
+  }
+
+  if (!added.length && !removed.length && !changed.length) {
+    html += '<div style="text-align:center;padding:40px;color:#10B981"><i class="fas fa-check-circle" style="font-size:32px"></i><p style="margin-top:10px;font-size:13px;color:#374151"><b>No changes detected.</b> Every employee has identical permissions since the last audit.</p></div>';
+  }
+
+  html += '</div>';
+  html += '<div style="padding:12px 24px;border-top:1px solid #F0F0F0;text-align:right"><button onclick="_asCloseDiff()" style="padding:8px 18px;border:1px solid #D1D5DB;border-radius:6px;background:#fff;color:#374151;font-size:12px;font-weight:600;cursor:pointer">Close</button></div>';
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
 }

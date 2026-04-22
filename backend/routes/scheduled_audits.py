@@ -403,6 +403,15 @@ async def _build_and_send_audit(job: dict) -> dict:
         "signed_by_email": None,
         "signed_at": None,
         "signed_from_ip": None,
+        # Compact permissions snapshot for month-over-month diff
+        "permissions_snapshot": [
+            {
+                "employee_id": u["employee_id"],
+                "name": u.get("name"),
+                "role": u.get("role"),
+                "effective": u.get("effective_permissions", {}),
+            } for u in users_data
+        ],
     })
 
     pdf_bytes = await asyncio.to_thread(_build_pdf, users_data, roles, label, signoff_url, audit_ref)
@@ -1017,6 +1026,102 @@ async def test_escalation():
     """Manually trigger the escalation scan."""
     await _check_and_send_escalations()
     return {"message": "Escalation scan completed. Check /signoffs for updates."}
+
+
+@router.get("/signoff/{token}/diff")
+async def audit_diff(token: str):
+    """Diff this audit's permissions_snapshot vs the previous audit with the same roles set.
+
+    Returns:
+      - added_employees: in current, not in previous
+      - removed_employees: in previous, not in current
+      - changed_employees: same employee, diff in any module's actions
+      - unchanged_count: per-employee with identical snapshots
+    """
+    current = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
+    if not current:
+        raise HTTPException(404, detail="Audit not found")
+    if not current.get("permissions_snapshot"):
+        raise HTTPException(400, detail="This audit has no permissions_snapshot (legacy pre-archive audit)")
+
+    # Find previous audit with same roles (sorted by generated_at desc)
+    prev = await db.audit_signoffs.find_one(
+        {
+            "token": {"$ne": token},
+            "roles": current.get("roles"),
+            "generated_at": {"$lt": current.get("generated_at")},
+            "permissions_snapshot": {"$exists": True, "$ne": []},
+        },
+        {"_id": 0},
+        sort=[("generated_at", -1)],
+    )
+    if not prev:
+        return {
+            "current_ref": current.get("audit_ref"),
+            "previous_ref": None,
+            "message": "No prior audit with matching roles found — this is the first snapshot.",
+            "added_employees": [],
+            "removed_employees": [],
+            "changed_employees": [],
+            "unchanged_count": 0,
+        }
+
+    cur_map = {e["employee_id"]: e for e in current["permissions_snapshot"]}
+    prev_map = {e["employee_id"]: e for e in prev["permissions_snapshot"]}
+
+    cur_ids = set(cur_map.keys())
+    prev_ids = set(prev_map.keys())
+
+    added = [cur_map[eid] for eid in sorted(cur_ids - prev_ids)]
+    removed = [prev_map[eid] for eid in sorted(prev_ids - cur_ids)]
+
+    changed = []
+    unchanged = 0
+    for eid in sorted(cur_ids & prev_ids):
+        cur_eff = cur_map[eid].get("effective", {})
+        prev_eff = prev_map[eid].get("effective", {})
+        all_mods = set(cur_eff.keys()) | set(prev_eff.keys())
+        gained_mods, lost_mods, tweaked_mods = [], [], []
+        for mod in sorted(all_mods):
+            cur_acts = set(cur_eff.get(mod) or [])
+            prev_acts = set(prev_eff.get(mod) or [])
+            if cur_acts == prev_acts:
+                continue
+            gained = sorted(cur_acts - prev_acts)
+            lost = sorted(prev_acts - cur_acts)
+            if cur_acts and not prev_acts:
+                gained_mods.append({"module": mod, "actions": gained})
+            elif prev_acts and not cur_acts:
+                lost_mods.append({"module": mod, "actions": lost})
+            else:
+                tweaked_mods.append({"module": mod, "gained": gained, "lost": lost})
+        if gained_mods or lost_mods or tweaked_mods:
+            emp = cur_map[eid]
+            prev_role = prev_map[eid].get("role")
+            cur_role = emp.get("role")
+            changed.append({
+                "employee_id": eid,
+                "name": emp.get("name"),
+                "role": cur_role,
+                "role_changed": cur_role != prev_role,
+                "previous_role": prev_role if cur_role != prev_role else None,
+                "gained_modules": gained_mods,
+                "lost_modules": lost_mods,
+                "tweaked_modules": tweaked_mods,
+            })
+        else:
+            unchanged += 1
+
+    return {
+        "current_ref": current.get("audit_ref"),
+        "current_generated_at": current.get("generated_at"),
+        "previous_ref": prev.get("audit_ref"),
+        "previous_generated_at": prev.get("generated_at"),
+        "added_employees": added,
+        "removed_employees": removed,
+        "changed_employees": changed,
+        "unchanged_count": unchanged,
+    }
 
 
 @router.get("/signoff/{token}/pdf", include_in_schema=False)
