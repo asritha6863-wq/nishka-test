@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Icon } from '../../components/Icon';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
@@ -233,7 +234,7 @@ export default function AdminSettings() {
             branches.map((branch) => (
               <View key={branch.branch_id} style={styles.listItem}>
                 <View style={styles.listItemInfo}>
-                  <Ionicons name="business" size={24} color={Colors.primary} />
+                  <Icon name="business" tone="primary" size={24} />
                   <View style={styles.listItemText}>
                     <Text style={styles.listItemTitle}>{branch.name}</Text>
                     <Text style={styles.listItemSubtitle}>{branch.branch_id} • {branch.location}</Text>
@@ -243,7 +244,7 @@ export default function AdminSettings() {
                   style={styles.deleteBtn}
                   onPress={() => handleDeleteBranch(branch.branch_id)}
                 >
-                  <Ionicons name="trash-outline" size={20} color={Colors.error} />
+                  <Icon name="trash-outline" tone="danger" size={20} />
                 </TouchableOpacity>
               </View>
             ))
@@ -269,7 +270,7 @@ export default function AdminSettings() {
             departments.map((dept: any) => (
               <View key={dept.department_id} style={styles.listItem}>
                 <View style={styles.listItemInfo}>
-                  <Ionicons name="briefcase" size={24} color={Colors.primary} />
+                  <Icon name="briefcase" tone="primary" size={24} />
                   <View style={styles.listItemText}>
                     <Text style={styles.listItemTitle}>{dept.name}</Text>
                     <Text style={styles.listItemSubtitle}>{dept.department_id}</Text>
@@ -279,7 +280,7 @@ export default function AdminSettings() {
                   style={styles.deleteBtn}
                   onPress={() => handleDeleteDept(dept.department_id)}
                 >
-                  <Ionicons name="trash-outline" size={20} color={Colors.error} />
+                  <Icon name="trash-outline" tone="danger" size={20} />
                 </TouchableOpacity>
               </View>
             ))
