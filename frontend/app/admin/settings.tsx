@@ -12,9 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
-import { Ionicons } from '@expo/vector-icons';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -222,7 +222,7 @@ export default function AdminSettings() {
               style={styles.addBtn}
               onPress={() => setShowBranchModal(true)}
             >
-              <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
+              <Ionicons name="add" size={20} color={Colors.white} />
               <Text style={styles.addBtnText}>Add Branch</Text>
             </TouchableOpacity>
           </View>
@@ -233,7 +233,7 @@ export default function AdminSettings() {
             branches.map((branch) => (
               <View key={branch.branch_id} style={styles.listItem}>
                 <View style={styles.listItemInfo}>
-                  <Text style={{ fontSize: 24, color: Colors.primary }}>🏪</Text>
+                  <Ionicons name="business" size={24} color={Colors.primary} />
                   <View style={styles.listItemText}>
                     <Text style={styles.listItemTitle}>{branch.name}</Text>
                     <Text style={styles.listItemSubtitle}>{branch.branch_id} • {branch.location}</Text>
@@ -243,7 +243,7 @@ export default function AdminSettings() {
                   style={styles.deleteBtn}
                   onPress={() => handleDeleteBranch(branch.branch_id)}
                 >
-                  <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
+                  <Ionicons name="trash-outline" size={20} color={Colors.error} />
                 </TouchableOpacity>
               </View>
             ))
@@ -258,7 +258,7 @@ export default function AdminSettings() {
               style={styles.addBtn}
               onPress={() => setShowDeptModal(true)}
             >
-              <Text style={{ fontSize: 20, color: Colors.white }}>➕</Text>
+              <Ionicons name="add" size={20} color={Colors.white} />
               <Text style={styles.addBtnText}>Add Dept</Text>
             </TouchableOpacity>
           </View>
@@ -269,7 +269,7 @@ export default function AdminSettings() {
             departments.map((dept: any) => (
               <View key={dept.department_id} style={styles.listItem}>
                 <View style={styles.listItemInfo}>
-                  <Text style={{ fontSize: 24 }}>🏢</Text>
+                  <Ionicons name="briefcase" size={24} color={Colors.primary} />
                   <View style={styles.listItemText}>
                     <Text style={styles.listItemTitle}>{dept.name}</Text>
                     <Text style={styles.listItemSubtitle}>{dept.department_id}</Text>
@@ -279,7 +279,7 @@ export default function AdminSettings() {
                   style={styles.deleteBtn}
                   onPress={() => handleDeleteDept(dept.department_id)}
                 >
-                  <Text style={{ fontSize: 18, color: Colors.error }}>🗑️</Text>
+                  <Ionicons name="trash-outline" size={20} color={Colors.error} />
                 </TouchableOpacity>
               </View>
             ))
