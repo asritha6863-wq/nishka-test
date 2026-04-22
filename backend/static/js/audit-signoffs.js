@@ -21,7 +21,9 @@ async function renderAuditSignoffs(c) {
 
       <div id="as-escalation-card" data-testid="as-escalation-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #EF4444;border-radius:10px;padding:14px 18px;margin-bottom:12px"></div>
 
-      <div id="as-heatmap-card" data-testid="as-heatmap-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #F59E0B;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
+      <div id="as-heatmap-card" data-testid="as-heatmap-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #F59E0B;border-radius:10px;padding:14px 18px;margin-bottom:12px"></div>
+
+      <div id="as-triggers-card" data-testid="as-triggers-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #2563EB;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
 
       <div id="as-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
 
@@ -39,8 +41,138 @@ async function renderAuditSignoffs(c) {
   _asLoadSettings();
   _asLoadEscalation();
   _asLoadHeatmap();
+  _asLoadTriggers();
   _asLoadUsers();
   _asLoad();
+}
+
+async function _asLoadTriggers() {
+  try {
+    const [sres, lres] = await Promise.all([
+      fetch(API + '/permission-audits/review-trigger-settings'),
+      fetch(API + '/permission-audits/review-triggers?limit=20'),
+    ]);
+    const settings = await sres.json();
+    const list = (await lres.json()).triggers || [];
+    _asRenderTriggers(settings, list);
+  } catch (e) {
+    const card = document.getElementById('as-triggers-card');
+    if (card) card.innerHTML = '<span style="color:#EF4444;font-size:12px">Failed to load triggers: ' + e.message + '</span>';
+  }
+}
+
+function _asRenderTriggers(s, list) {
+  const card = document.getElementById('as-triggers-card');
+  if (!card) return;
+  const enabled = !!s.enabled;
+  const notifyIds = (s.notify_employee_ids || []);
+  const notifyChips = notifyIds.map(eid => {
+    const u = _asAllUsers.find(x => x.employee_id === eid);
+    const name = u ? u.name : eid;
+    return `<span style="padding:3px 8px;background:#DBEAFE;color:#1E40AF;border-radius:4px;font-size:10px;margin-right:4px"><b>${eid}</b> ${name} <a href="javascript:void(0)" onclick="_asRemoveNotifyId('${eid}')" style="color:#EF4444;margin-left:4px;text-decoration:none">×</a></span>`;
+  }).join('') || '<span style="color:#9CA3AF;font-size:11px">No recipients yet — add at least one HR/reviewer</span>';
+
+  let html = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <i class="fas fa-bullhorn" style="color:#2563EB;font-size:18px"></i>
+        <div>
+          <div style="font-weight:700;color:#1E293B;font-size:13px">Auto-Review Triggers</div>
+          <div style="color:#6B7280;font-size:11px;margin-top:2px">When any heatmap cell ≥ threshold, auto-create a high-priority notification for the configured HR reviewers.</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="padding:4px 10px;border-radius:12px;background:${enabled?'#DBEAFE':'#F3F4F6'};color:${enabled?'#1E40AF':'#6B7280'};font-size:10px;font-weight:700">${enabled?'ENABLED':'DISABLED'}</span>
+        <label style="font-size:11px;color:#6B7280">Threshold</label>
+        <input id="as-rt-threshold" data-testid="as-rt-threshold" type="number" min="1" max="100" value="${s.threshold}" style="width:72px;padding:6px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px;outline:none">
+        <label style="font-size:11px;color:#6B7280">Window (mo)</label>
+        <input id="as-rt-window" data-testid="as-rt-window" type="number" min="1" max="24" value="${s.window_months}" style="width:60px;padding:6px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px;outline:none">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:#374151">
+          <input id="as-rt-enabled" data-testid="as-rt-enabled" type="checkbox" ${enabled?'checked':''} style="width:16px;height:16px;accent-color:#2563EB"> Enable
+        </label>
+        <button data-testid="as-rt-save" onclick="_asSaveTriggers()" style="padding:7px 14px;border:none;border-radius:5px;background:#2563EB;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Save</button>
+      </div>
+    </div>
+    <div style="background:#FAFAFA;border-radius:8px;padding:12px 14px;margin-bottom:10px">
+      <div style="font-weight:600;color:#374151;font-size:11px;margin-bottom:6px">Notify these HR / reviewers</div>
+      <div id="as-rt-notify-list" style="margin-bottom:8px;min-height:22px">${notifyChips}</div>
+      <div style="position:relative;max-width:380px">
+        <input id="as-rt-add-search" type="text" placeholder="+ add reviewer (search name/ID)..." onfocus="_escOpenSearch('rt-add')" oninput="_escFilter('rt-add')" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:5px;width:100%;box-sizing:border-box;font-size:12px;outline:none">
+        <input type="hidden" id="as-rt-add-eid" value="" onchange="_asAddNotifyId(this.value)">
+        <div id="as-rt-add-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:200px;overflow-y:auto;background:#fff;border:1px solid #D1D5DB;border-radius:6px;margin-top:2px;z-index:30;box-shadow:0 8px 20px rgba(0,0,0,0.1)"></div>
+      </div>
+    </div>
+    <div style="margin-top:12px">
+      <div style="font-weight:600;color:#374151;font-size:11px;margin-bottom:6px">Recent triggers (${list.length})</div>`;
+  if (!list.length) {
+    html += `<div style="padding:14px;text-align:center;color:#9CA3AF;font-size:11px;background:#FAFAFA;border-radius:6px">No triggers fired yet. Once heatmap churn hits threshold, they will appear here.</div>`;
+  } else {
+    html += '<div style="max-height:200px;overflow-y:auto"><table style="width:100%;font-size:11px;border-collapse:collapse">';
+    html += '<thead><tr><th style="text-align:left;padding:6px 8px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Role × Module</th><th style="text-align:center;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Changes</th><th style="text-align:center;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Threshold</th><th style="text-align:left;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Fired</th><th style="text-align:center;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Notified</th></tr></thead><tbody>';
+    list.forEach(t => {
+      const color = UPC_ROLE_COLORS_FALLBACK[t.role] || '#6B7280';
+      const dt = (t.fired_at || '').slice(0, 10);
+      html += `<tr style="border-bottom:1px solid #F0F0F0">
+        <td style="padding:6px 8px"><span style="padding:1px 6px;background:${color};color:#fff;border-radius:3px;font-size:9px;font-weight:700">${t.role.toUpperCase()}</span> × <b>${t.module}</b></td>
+        <td style="padding:6px;text-align:center;font-weight:700;color:#EF4444">${t.churn_count}</td>
+        <td style="padding:6px;text-align:center;color:#6B7280">${t.threshold}</td>
+        <td style="padding:6px;color:#6B7280;font-size:10px">${dt} (${t.window_marker})</td>
+        <td style="padding:6px;text-align:center;color:#6B7280">${(t.notified_ids||[]).length}</td>
+      </tr>`;
+    });
+    html += '</tbody></table></div>';
+  }
+  html += '</div>';
+  card.innerHTML = html;
+}
+
+function _asAddNotifyId(eid) {
+  if (!eid) return;
+  const hidden = document.getElementById('as-rt-add-eid');
+  hidden.value = '';
+  document.getElementById('as-rt-add-search').value = '';
+  // Read current settings and add
+  fetch(API + '/permission-audits/review-trigger-settings').then(r=>r.json()).then(s => {
+    const ids = s.notify_employee_ids || [];
+    if (ids.includes(eid)) return;
+    ids.push(eid);
+    return fetch(API + '/permission-audits/review-trigger-settings', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...s, notify_employee_ids: ids}),
+    });
+  }).then(() => _asLoadTriggers());
+}
+
+function _asRemoveNotifyId(eid) {
+  fetch(API + '/permission-audits/review-trigger-settings').then(r=>r.json()).then(s => {
+    const ids = (s.notify_employee_ids || []).filter(x => x !== eid);
+    return fetch(API + '/permission-audits/review-trigger-settings', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...s, notify_employee_ids: ids}),
+    });
+  }).then(() => _asLoadTriggers());
+}
+
+async function _asSaveTriggers() {
+  const enabled = document.getElementById('as-rt-enabled').checked;
+  const threshold = parseInt(document.getElementById('as-rt-threshold').value, 10) || 3;
+  const window_months = parseInt(document.getElementById('as-rt-window').value, 10) || 6;
+  try {
+    // Get current notify_ids to preserve them
+    const cur = await (await fetch(API + '/permission-audits/review-trigger-settings')).json();
+    const res = await fetch(API + '/permission-audits/review-trigger-settings', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled, threshold, window_months, notify_employee_ids: cur.notify_employee_ids || []}),
+    });
+    const s = await res.json();
+    _asLoadTriggers();
+    alert('Auto-Review Trigger settings saved.');
+  } catch (e) {
+    alert('Save failed: ' + e.message);
+  }
 }
 
 let _as_heatmap_months = 6;
@@ -262,6 +394,8 @@ function _escPick(key, eid, name) {
   document.getElementById('as-esc-'+key+'-eid').value = eid;
   document.getElementById('as-esc-'+key+'-search').value = eid ? (name + ' (' + eid + ')') : '';
   document.getElementById('as-esc-'+key+'-list').style.display = 'none';
+  // Special handler for add-notify flow
+  if (key === 'rt-add' && eid) _asAddNotifyId(eid);
 }
 
 async function _asSaveEscalation() {

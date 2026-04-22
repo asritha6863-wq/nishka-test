@@ -485,6 +485,16 @@ class EscalationSettings(BaseModel):
     role_overrides: dict = Field(default_factory=dict)  # {"hr": "007", "director": "001"}
 
 
+class ReviewTriggerSettings(BaseModel):
+    enabled: bool = False
+    threshold: int = 3
+    window_months: int = 6
+    notify_employee_ids: List[str] = Field(default_factory=list)
+
+
+REVIEW_TRIGGERS_KEY = "audit_review_triggers"
+
+
 async def _get_reminder_settings() -> dict:
     rec = await db.app_settings.find_one({"key": SETTINGS_KEY}, {"_id": 0})
     if not rec:
@@ -554,6 +564,119 @@ async def _check_and_send_auto_reminders():
                     break
         except Exception as e:
             logger.error(f"Auto-reminder error for {rec.get('audit_ref')}: {e}")
+
+
+# ============ AUTO-REVIEW TRIGGERS ============
+
+async def _get_review_trigger_settings() -> dict:
+    rec = await db.app_settings.find_one({"key": REVIEW_TRIGGERS_KEY}, {"_id": 0})
+    if not rec:
+        return {"enabled": False, "threshold": 3, "window_months": 6, "notify_employee_ids": []}
+    return {
+        "enabled": bool(rec.get("enabled", False)),
+        "threshold": int(rec.get("threshold", 3) or 3),
+        "window_months": int(rec.get("window_months", 6) or 6),
+        "notify_employee_ids": rec.get("notify_employee_ids") or [],
+    }
+
+
+async def _compute_churn_matrix(months: int) -> dict:
+    """Shared churn computation used by heatmap endpoint + trigger scan."""
+    from datetime import timedelta
+    since = (datetime.now(timezone.utc) - timedelta(days=months * 31)).isoformat()
+    snaps = []
+    audit_refs = []
+    async for a in db.audit_signoffs.find(
+        {"generated_at": {"$gte": since}, "permissions_snapshot": {"$exists": True, "$ne": []}},
+        {"_id": 0, "audit_ref": 1, "permissions_snapshot": 1},
+    ).sort("generated_at", 1):
+        snaps.append({e["employee_id"]: {"role": (e.get("role") or "").lower(), "effective": e.get("effective") or {}}
+                      for e in a["permissions_snapshot"]})
+        audit_refs.append(a.get("audit_ref"))
+
+    churn = {}
+    for i in range(1, len(snaps)):
+        prev_map, cur_map = snaps[i - 1], snaps[i]
+        for eid in set(prev_map.keys()) & set(cur_map.keys()):
+            cur, prev = cur_map[eid], prev_map[eid]
+            role = cur["role"] or prev["role"] or "employee"
+            all_mods = set(cur["effective"].keys()) | set(prev["effective"].keys())
+            for mod in all_mods:
+                if set(cur["effective"].get(mod) or []) != set(prev["effective"].get(mod) or []):
+                    churn.setdefault(role, {}).setdefault(mod, 0)
+                    churn[role][mod] += 1
+    return {"churn": churn, "audit_count": len(snaps), "audit_refs": audit_refs}
+
+
+async def _check_and_fire_review_triggers():
+    """Scan the heatmap and create HR tasks + notifications for cells ≥ threshold.
+
+    Dedup key: (role, module, current_window_marker) — each window fires once per
+    calendar month. `audit_review_triggers_fired` tracks what was already emitted.
+    """
+    settings = await _get_review_trigger_settings()
+    if not settings["enabled"]:
+        return
+    churn_data = await _compute_churn_matrix(settings["window_months"])
+    if churn_data["audit_count"] < 2:
+        return
+
+    threshold = settings["threshold"]
+    notify_ids = settings["notify_employee_ids"] or []
+    window_marker = (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%Y-%m")
+
+    fired = 0
+    for role, mods in churn_data["churn"].items():
+        for mod, cnt in mods.items():
+            if cnt < threshold:
+                continue
+            dedup_key = f"{role}:{mod}:{window_marker}"
+            existing = await db.audit_review_triggers_fired.find_one({"dedup_key": dedup_key}, {"_id": 0})
+            if existing:
+                continue
+
+            trigger_id = uuid.uuid4().hex[:12]
+            title = f"Permission Review: {role.upper()} × {mod}"
+            message = f"{cnt} access changes in last {settings['window_months']} months (threshold {threshold}). Review access matrix for all {role.upper()} users on '{mod}' module."
+
+            # Insert notifications for each HR/reviewer
+            for rid in notify_ids:
+                try:
+                    await db.notifications.insert_one({
+                        "notification_id": str(uuid.uuid4()),
+                        "recipient_employee_id": rid,
+                        "title": title,
+                        "message": message,
+                        "type": "audit_review_trigger",
+                        "notification_type": "audit_review_trigger",
+                        "reference_type": "audit_review_trigger",
+                        "reference_id": trigger_id,
+                        "priority": "high",
+                        "is_read": False,
+                        "created_at": datetime.utcnow(),
+                    })
+                except Exception as ne:
+                    logger.warning(f"Notify fail for {rid}: {ne}")
+
+            # Also create an HR task (lightweight, just log to a collection for UI)
+            await db.audit_review_triggers_fired.insert_one({
+                "trigger_id": trigger_id,
+                "dedup_key": dedup_key,
+                "role": role,
+                "module": mod,
+                "churn_count": cnt,
+                "threshold": threshold,
+                "window_months": settings["window_months"],
+                "window_marker": window_marker,
+                "notified_ids": notify_ids,
+                "status": "pending",
+                "fired_at": datetime.now(timezone.utc).isoformat(),
+            })
+            logger.info(f"Auto-Review Trigger fired: {dedup_key} → {cnt} changes, notified {len(notify_ids)} users")
+            fired += 1
+
+    if fired:
+        logger.info(f"Auto-Review Triggers: fired {fired} new trigger(s) this scan")
 
 
 # ============ ESCALATION ============
@@ -753,6 +876,12 @@ async def _scheduler_loop():
             await _check_and_send_escalations()
         except Exception as es_e:
             logger.error(f"Escalation check error: {es_e}", exc_info=True)
+
+        # Auto-review triggers based on heatmap churn thresholds
+        try:
+            await _check_and_fire_review_triggers()
+        except Exception as rt_e:
+            logger.error(f"Review-trigger check error: {rt_e}", exc_info=True)
 
         await asyncio.sleep(60)
 
@@ -1026,6 +1155,44 @@ async def test_escalation():
     """Manually trigger the escalation scan."""
     await _check_and_send_escalations()
     return {"message": "Escalation scan completed. Check /signoffs for updates."}
+
+
+@router.get("/review-trigger-settings")
+async def get_review_trigger_settings_api():
+    return await _get_review_trigger_settings()
+
+
+@router.put("/review-trigger-settings")
+async def update_review_trigger_settings(settings: ReviewTriggerSettings):
+    await db.app_settings.update_one(
+        {"key": REVIEW_TRIGGERS_KEY},
+        {"$set": {
+            "key": REVIEW_TRIGGERS_KEY,
+            "enabled": settings.enabled,
+            "threshold": max(1, int(settings.threshold or 3)),
+            "window_months": max(1, int(settings.window_months or 6)),
+            "notify_employee_ids": settings.notify_employee_ids or [],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+        upsert=True,
+    )
+    return await _get_review_trigger_settings()
+
+
+@router.post("/review-trigger-settings/test")
+async def test_review_triggers():
+    """Manually run the review-trigger scan."""
+    await _check_and_fire_review_triggers()
+    return {"message": "Review-trigger scan completed."}
+
+
+@router.get("/review-triggers")
+async def list_review_triggers(limit: int = 100):
+    """List all historical review triggers."""
+    out = []
+    async for r in db.audit_review_triggers_fired.find({}, {"_id": 0}).sort("fired_at", -1).limit(limit):
+        out.append(r)
+    return {"triggers": out}
 
 
 @router.get("/churn-heatmap")
