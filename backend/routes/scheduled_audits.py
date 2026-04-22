@@ -730,3 +730,56 @@ async def list_signoffs(limit: int = 100):
     async for r in db.audit_signoffs.find({}, {"_id": 0}).sort("generated_at", -1).limit(limit):
         out.append(r)
     return {"signoffs": out}
+
+
+@router.post("/signoff/{token}/remind")
+async def signoff_remind(token: str):
+    """Send a reminder email to the audit recipients for a pending sign-off."""
+    rec = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
+    if not rec:
+        raise HTTPException(404, detail="Sign-off record not found")
+    if rec.get("status") == "signed":
+        return {"success": False, "error": "Audit is already signed off."}
+
+    to_emails = rec.get("recipients") or []
+    if not to_emails:
+        return {"success": False, "error": "No recipients recorded for this audit."}
+
+    public_base = os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or ""
+    signoff_url = f"{public_base}/api/permission-audits/signoff/{token}"
+    audit_ref = rec.get("audit_ref", "")
+    label = rec.get("label", "")
+    uae_now = (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%d/%m/%Y %H:%M")
+
+    # Compute days since generation
+    try:
+        gen = datetime.fromisoformat(rec["generated_at"].replace("Z","+00:00"))
+        age_days = (datetime.now(timezone.utc) - gen).days
+    except Exception:
+        age_days = 0
+
+    subject = f"[REMINDER] Permission audit sign-off still pending — {audit_ref}"
+    html_body = f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#111827">
+      <p><b style="color:#EF4444">Friendly reminder:</b> the permission audit <b>{audit_ref}</b> ({label}) is still awaiting your compliance sign-off — generated <b>{age_days} day{'s' if age_days != 1 else ''} ago</b>.</p>
+      <table style="border-collapse:collapse;margin:10px 0">
+        <tr><td style="padding:4px 10px;color:#6B7280">Audit Ref</td><td style="padding:4px 10px"><b>{audit_ref}</b></td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Roles audited</td><td style="padding:4px 10px">{', '.join(r.upper() for r in rec.get('roles', []))}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Employees</td><td style="padding:4px 10px">{rec.get('employee_count', 0)}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Reminder sent</td><td style="padding:4px 10px">{uae_now} UAE</td></tr>
+      </table>
+      <p style="margin:18px 0 8px">Please click the button below to review the audit and record your sign-off:</p>
+      <p style="margin:0 0 18px"><a href="{signoff_url}" style="display:inline-block;background:#C04365;color:#fff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:700;font-size:14px">Review &amp; Sign Off</a></p>
+      <p style="color:#6B7280;font-size:11px">Link: <span style="color:#C04365;word-break:break-all">{signoff_url}</span></p>
+      <p style="color:#6B7280;font-size:12px;margin-top:18px">This is an automated compliance reminder from Nishka One.</p>
+    </div>
+    """
+    from routes.scheduled_reports import _send_email
+    result = await _send_email(to_emails, subject, html_body)
+    if result.get("success"):
+        await db.audit_signoffs.update_one(
+            {"token": token},
+            {"$inc": {"reminder_count": 1}, "$set": {"last_reminder_at": datetime.now(timezone.utc).isoformat()}},
+        )
+    result["recipients"] = to_emails
+    return result

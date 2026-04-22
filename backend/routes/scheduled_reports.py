@@ -231,6 +231,44 @@ async def _build_and_send(job: dict) -> dict:
     return result
 
 
+async def _send_email(to_emails: List[str], subject: str, html_body: str) -> dict:
+    """Send a plain HTML email (no attachment) using configured SMTP."""
+    import smtplib, ssl
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    config = await get_email_config()
+    if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
+        return {"success": False, "error": "Email not configured"}
+    try:
+        msg = MIMEMultipart()
+        msg["Subject"] = subject
+        msg["From"] = f"{config.get('sender_name', 'Nishka One')} <{config['sender_email']}>"
+        msg["To"] = ", ".join(to_emails)
+        msg.attach(MIMEText(html_body, "html"))
+
+        def _send():
+            context = ssl.create_default_context()
+            with smtplib.SMTP(config["smtp_server"], config["smtp_port"], timeout=45) as server:
+                if config.get("use_tls", True):
+                    server.starttls(context=context)
+                server.login(config["sender_email"], config["sender_password"])
+                server.sendmail(config["sender_email"], to_emails, msg.as_string())
+
+        await asyncio.to_thread(_send)
+        await db["email_log"].insert_one({
+            "to": to_emails, "subject": subject, "status": "sent",
+            "has_attachment": False,
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return {"success": True, "message": f"Sent to {len(to_emails)} recipients"}
+    except smtplib.SMTPAuthenticationError:
+        return {"success": False, "error": "SMTP authentication failed"}
+    except Exception as e:
+        logger.error(f"Plain email send error: {e}", exc_info=True)
+        return {"success": False, "error": str(e)}
+
+
 async def _send_email_with_pdf(to_emails: List[str], subject: str, html_body: str, pdf_bytes: bytes, filename: str) -> dict:
     """Send an email with a PDF attachment using configured SMTP."""
     import smtplib, ssl
