@@ -47,7 +47,7 @@ export function BackButton({ onPress, label, variant = 'default', style, testID 
     <TouchableOpacity
       onPress={handlePress}
       style={[styles.container, style]}
-      data-testid={testID || 'back-button'}
+      testID={testID || 'back-button'}
       accessibilityLabel="Go back"
       accessibilityRole="button"
       activeOpacity={0.7}

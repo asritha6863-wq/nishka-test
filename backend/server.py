@@ -193,7 +193,7 @@ async def safety_mode_middleware(request: Request, call_next):
                 import uuid as _uuid
                 from datetime import datetime as _dt
                 from database import db as _db
-                await _db.safety_mode_audit.insert_one({
+                doc = {
                     "id": str(_uuid.uuid4()),
                     "method": method,
                     "path": path,
@@ -203,7 +203,9 @@ async def safety_mode_middleware(request: Request, call_next):
                     "user_agent": request.headers.get("user-agent", ""),
                     "actor_employee_id": request.headers.get("x-actor-employee-id") or request.headers.get("x-user-id") or None,
                     "blocked_at": _dt.utcnow().isoformat(),
-                })
+                }
+                # Non-blocking insert — don't add latency to the 403 response
+                asyncio.create_task(_db.safety_mode_audit.insert_one(doc))
             except Exception as _e:
                 logger.warning(f"Safety mode audit log failed: {_e}")
             return JSONResponse(

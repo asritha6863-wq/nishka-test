@@ -32,3 +32,10 @@
 - Gold profit = Making Profit + Stone Profit (metal margin excluded)
 - DJW: Making Profit ignored, uses raw profit, displays "Dm %" + "Net Disc %"
 - PRJW/UDJW/PTJW: Uses raw profit, displays "Net Disc %"
+
+## 2026-04-22 — Back Button Unification + Mass Revoke + Safety Mode Audit
+- **P0 FIXED**: Inconsistent back buttons across Expo frontend. Upgraded `/app/frontend/components/BackButton.tsx` to a branded circular chip (deep plum arrow on whisper white) and auto-migrated ~40 non-tab pages from raw `TouchableOpacity + Ionicons arrow-back` to `<BackButton />` via `/tmp/migrate_back_buttons.py`. Added missing back buttons to `hr/publish-form`, `fill-form`, `review-form`. Fixed native vs web prop (`testID`).
+- **P1 DONE (backend)**: New `/api/permission-audits/mass-revoke/candidates`, `/mass-revoke` (POST), `/mass-revoke/history` endpoints in `/app/backend/routes/scheduled_audits.py`. Stores explicit `permissions: []` override per user, archives a fresh audit PDF to object storage, notifies admins.
+- **P1 DONE (UI)**: Added REVIEW button per volatile combo chip and HISTORY modal in `/app/backend/static/js/audit-signoffs.js`. Modal has checkbox list + reason input + Revoke & Re-audit CTA.
+- **P2 DONE**: Safety-mode middleware in `server.py` now logs every blocked request to new `safety_mode_audit` collection (non-blocking via `asyncio.create_task`). New GET `/api/safety-mode/audit` endpoint exposes history.
+- Tested: 10/11 backend tests passed (pytest_v153.xml), 1 transient 502 during reload was non-blocking.

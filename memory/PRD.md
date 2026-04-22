@@ -53,18 +53,33 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] BioTime 9.5 integration
 - [x] Expo Push Notifications
 - [x] Admin Portal (vanilla JS)
+- [x] Unified Permission Center with Role vs Override diffs
+- [x] Scheduled Compliance Audits (monthly PDFs to object storage)
+- [x] Audit Sign-Off Dashboard with reminders + escalation
+- [x] Month-over-Month Audit Diff
+- [x] Permission Churn Risk Heatmap + Auto-Review Triggers
+- [x] Mass Revoke UI (modal + history) for auto-review enforcement (2026-04-22)
+- [x] Unified BackButton component across ~40 non-tab screens (2026-04-22)
+- [x] Safety-Mode audit logging to `safety_mode_audit` collection (2026-04-22)
 
 ## Backlog
 - 🔴 P1: WhatsApp/SMS Notifications (pending Meta Cloud API keys)
+- 🟡 P2: Dirham symbol rollout Phase 2 (Team, CRM, HR, Walk-Ins)
 - 🟡 P2: Gemstone Charge & Discount Type parsing for Excel upload
 - 🟡 P2: Scheme Management Module
+- 🟡 P2: Level 4 Sales drill-down (Category → Individual Invoices)
 - 🟢 P3: Custom Workflow Builder
 - 🟢 P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
 - 🟢 P3: Historical BioTime backfill (30 days)
-- 🟢 P4: Level 4 drill-down (Category → Individual Invoices)
+- 🟢 P3: Refactor `scheduled_audits.py` (~1712 lines) — extract mass-revoke into `routes/mass_revoke.py`
+- 🟢 P3: Fix pre-existing infinite render loop on `/walk-ins` (useAuthStore shallow selector pattern)
 - 🟢 P4: Walk-In Admin Portal page
 
 ## Key Files
+- `/app/frontend/components/BackButton.tsx` — Unified branded back button (circular chip)
+- `/app/backend/routes/scheduled_audits.py` — Audits + Mass Revoke endpoints
+- `/app/backend/static/js/audit-signoffs.js` — Admin dashboard JS (heatmap + mass revoke UI)
+- `/app/backend/server.py` — Safety-mode middleware with audit logging
 - `/app/backend/routes/sales_dashboard.py` — Dashboard API, profit calculations, exports
 - `/app/backend/routes/excel_upload.py` — Excel parsing, fix-all endpoint
 - `/app/frontend/app/(tabs)/sales.tsx` — Sales dashboard UI, breakdown modal, PurityTable
@@ -73,5 +88,6 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 ## Test Credentials
 - SuperAdmin: `superadmin` / `1`
 - COO: `006` / `1`
-- Employee Logger: `014` / `1`
+- HR: `110` / `1`
 - Director: `043` / `1`
+- Employee Logger: `014` / `1`

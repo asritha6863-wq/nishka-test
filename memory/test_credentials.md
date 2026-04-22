@@ -5,6 +5,8 @@
 |------|------------|----------|--------|
 | SuperAdmin | superadmin | 1 | ALL |
 | COO | 006 | 1 | HO |
+| Director | 043 | 1 | HO |
+| HR | 110 | 1 | HO |
 | Manager | 012 | 1 | BARSHA |
 
 ## API Testing
