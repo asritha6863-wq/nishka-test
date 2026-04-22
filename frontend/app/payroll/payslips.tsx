@@ -17,6 +17,8 @@ import { useAuthStore } from '../../store/authStore';
 import { payrollAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export default function MyPayslips() {
@@ -70,9 +72,7 @@ export default function MyPayslips() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => selectedPayslip ? setSelectedPayslip(null) : router.back()} data-testid="payslips-back-btn">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton onPress={() => selectedPayslip ? setSelectedPayslip(null) : router.back()} testID="payslips-back-btn" />
         <Text style={styles.headerTitle}>{selectedPayslip ? 'Payslip Details' : 'My Payslips'}</Text>
         <View style={{ width: 24 }} />
       </View>

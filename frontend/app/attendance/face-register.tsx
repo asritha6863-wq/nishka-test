@@ -9,6 +9,8 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
+import { BackButton } from '../../components/BackButton';
+
 declare const faceapi: any;
 
 const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
@@ -272,9 +274,7 @@ export default function FaceRegisterScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} data-testid="face-register-back">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton testID="face-register-back" />
         <Text style={styles.headerTitle}>Face Registration</Text>
         <View style={{ width: 24 }} />
       </View>

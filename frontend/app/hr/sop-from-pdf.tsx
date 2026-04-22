@@ -18,6 +18,8 @@ import { useAuthStore } from '../../store/authStore';
 import { sopAPI } from '../../services/api';
 import * as DocumentPicker from 'expo-document-picker';
 
+import { BackButton } from '../../components/BackButton';
+
 const CATEGORIES = [
   { key: 'store_operations', label: 'Store Operations' },
   { key: 'sales', label: 'Sales' },
@@ -228,9 +230,7 @@ export default function SOPFromPDFPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} data-testid="back-button">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton testID="back-button" />
         <Text style={styles.headerTitle}>Generate SOP from PDF</Text>
         <View style={{ width: 40 }} />
       </View>

@@ -15,6 +15,8 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface DashboardStats {
   totalUsers: number;
   totalForms: number;
@@ -215,12 +217,7 @@ export default function AdminDashboard() {
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <TouchableOpacity 
-            onPress={() => router.replace('/(tabs)')} 
-            style={styles.headerBackButton}
-          >
-            <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-          </TouchableOpacity>
+          <BackButton onPress={() => router.replace('/(tabs)')} />
           <View>
             <Text style={styles.headerTitle}>Admin Portal</Text>
             <Text style={styles.headerSubtitle}>Nishka One</Text>

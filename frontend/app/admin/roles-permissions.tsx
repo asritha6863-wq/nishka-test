@@ -17,6 +17,8 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 // Define all modules and their permissions
 const MODULES = [
   {
@@ -325,9 +327,7 @@ export default function RolesPermissionsPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.text} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Roles & Permissions</Text>
         <TouchableOpacity onPress={savePermissions} style={styles.saveButton} disabled={saving}>
           {saving ? (

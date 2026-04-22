@@ -16,6 +16,8 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 
+import { BackButton } from '../../components/BackButton';
+
 const ROLE_LABELS: Record<string, { title: string; self: string; reviewer_1: string; reviewer_2: string }> = {
   employee: { title: 'Employee', self: 'Self Assessment', reviewer_1: 'Manager Review', reviewer_2: 'Director Review' },
   manager: { title: 'Manager', self: 'Self Assessment', reviewer_1: 'Director Review', reviewer_2: 'COO Review' },
@@ -206,9 +208,7 @@ export default function AdminSettings() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Settings</Text>
         <View style={{ width: 40 }} />
       </View>

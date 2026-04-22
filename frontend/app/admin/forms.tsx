@@ -14,6 +14,8 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface Form {
   form_id: string;
   title: string;
@@ -97,9 +99,7 @@ export default function AdminForms() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Form Management</Text>
         <TouchableOpacity 
           onPress={() => router.push('/hr/create-form')} 

@@ -278,9 +278,7 @@ export default function BranchesScreen() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Branch Management</Text>
         {canAdd && (
           <TouchableOpacity onPress={() => setShowAddForm(!showAddForm)} style={styles.addBtn}>

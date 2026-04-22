@@ -16,6 +16,8 @@ import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 interface Question {
   question_id?: string;
   question_text: string;
@@ -244,9 +246,7 @@ export default function FormApprovalScreen() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton onPress={handleBack} />
         <Text style={styles.headerTitle}>Form Approvals</Text>
         <TouchableOpacity onPress={loadForms} style={styles.refreshButton}>
           <Text style={{ fontSize: 24, color: Colors.primary }}>🔄</Text>

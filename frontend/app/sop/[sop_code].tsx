@@ -15,6 +15,8 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface SOPStep {
   step_no: number;
   step_title: string;
@@ -147,9 +149,7 @@ export default function SOPDetailPage() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>SOP Not Found</Text>
         </View>
         <View style={styles.errorContainer}>
@@ -169,9 +169,7 @@ export default function SOPDetailPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <View style={styles.headerContent}>
           <Text style={styles.sopCode}>{sop.sop_code}</Text>
           <Text style={styles.headerTitle} numberOfLines={1}>{sop.title}</Text>

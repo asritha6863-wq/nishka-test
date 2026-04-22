@@ -17,6 +17,8 @@ import { useAuthStore } from '../../store/authStore';
 import { leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const LEAVE_TYPES = [
   { key: 'annual', label: 'Annual Leave', description: 'Paid vacation leave', color: '#3B82F6', icon: 'sunny-outline' },
   { key: 'sick', label: 'Sick Leave', description: 'Medical/health reasons', color: '#EF4444', icon: 'medical-outline' },
@@ -105,9 +107,7 @@ export default function RequestLeave() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Request Leave</Text>
         <View style={{ width: 40 }} />
       </View>

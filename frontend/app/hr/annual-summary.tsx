@@ -15,6 +15,8 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BarChart } from 'react-native-gifted-charts';
 
+import { BackButton } from '../../components/BackButton';
+
 interface EmployeeSummary {
   employee_id: string;
   name: string;
@@ -87,9 +89,7 @@ export default function AnnualSummary() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={{ fontSize: 18 }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <View>
           <Text style={styles.headerTitle}>Annual Summary Reports</Text>
           <Text style={styles.headerSubtitle}>Consolidated Performance Overview</Text>

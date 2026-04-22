@@ -10,6 +10,8 @@ import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
 
 
+import { BackButton } from '../../components/BackButton';
+
 const TABS = ['Personal', 'Work', 'Address', 'Documents', 'Financial', 'Emergency'];
 
 const COUNTRY_CODES = [
@@ -749,9 +751,7 @@ export default function CreateUser() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 22, color: Colors.textPrimary }}>{'<-'}</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Add New Employee</Text>
       </View>
 

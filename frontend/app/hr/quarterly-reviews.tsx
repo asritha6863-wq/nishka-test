@@ -15,6 +15,8 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 interface QuarterlyForm {
   form_id: string;
   title: string;
@@ -143,9 +145,7 @@ export default function QuarterlyReviews() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={{ fontSize: 18 }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <View>
           <Text style={styles.headerTitle}>Quarterly Performance Reviews</Text>
           <Text style={styles.headerSubtitle}>Comprehensive Performance Assessments</Text>

@@ -17,6 +17,8 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { sopAPI, designationAPI, userAPI } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface SOP {
   sop_code: string;
   title: string;
@@ -197,9 +199,7 @@ export default function SOPDesignationMatrixPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>SOP Assignment Matrix</Text>
         <View style={{ width: 40 }} />
       </View>

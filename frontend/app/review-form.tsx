@@ -16,6 +16,8 @@ import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { api } from '../services/api';
 
+import { BackButton } from '../components/BackButton';
+
 export default function ReviewForm() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -326,9 +328,7 @@ export default function ReviewForm() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-            <Text style={{ fontSize: 24, color: Colors.primary }}>←</Text>
-          </TouchableOpacity>
+          <BackButton onPress={handleBack} />
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle}>Review Assessment</Text>
             <Text style={styles.headerSubtitle}>{form?.title || 'Assessment Form'}</Text>

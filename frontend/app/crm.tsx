@@ -7,6 +7,8 @@ import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
+import { BackButton } from '../components/BackButton';
+
 type TabKey = 'dashboard' | 'leads' | 'contacts' | 'follow-ups';
 const TABS: { key: TabKey; label: string; icon: string }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: 'pulse-outline' },
@@ -474,9 +476,7 @@ export default function CRMPage() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>CRM</Text>
             <Text style={styles.headerSub}>Customer Relationship Manager</Text>

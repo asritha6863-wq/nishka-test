@@ -14,6 +14,8 @@ import { storeTargetAPI, employeeTargetAPI, formAPI, api } from '../../services/
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -173,9 +175,7 @@ export default function DistributeTargets() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton testID="back-button" />
         <Text style={styles.headerTitle}>Distribute Targets</Text>
         <View style={{ width: 40 }} />
       </View>

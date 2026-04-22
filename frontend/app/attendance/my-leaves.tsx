@@ -16,6 +16,8 @@ import { useAuthStore } from '../../store/authStore';
 import { leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
   sick: '#EF4444',
@@ -115,9 +117,7 @@ export default function MyLeaves() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>My Leave Requests</Text>
         <TouchableOpacity
           style={styles.addButton}

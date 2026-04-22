@@ -46,7 +46,7 @@
       "expo-router"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-crm-walkins.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-6.preview.emergentagent.com",
       "eas": {
         "projectId": "your-project-id"
       }

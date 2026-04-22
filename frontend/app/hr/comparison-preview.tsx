@@ -10,6 +10,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 // Side-by-side assessment comparison screen
 // Shows employee's self-rating and reviewer's rating together
 
@@ -85,9 +87,7 @@ export default function ComparisonPreview() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.white }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Assessment Comparison</Text>
         <View style={styles.placeholder} />
       </View>

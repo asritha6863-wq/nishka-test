@@ -16,6 +16,8 @@ import { api, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 interface MetricType {
   id: string;
   name: string;
@@ -169,9 +171,7 @@ export default function MetricsScreen() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Additional Metrics</Text>
         <TouchableOpacity onPress={() => setShowModal(true)} style={styles.addButton}>
           <Text style={{ fontSize: 24, color: Colors.primary }}>➕</Text>

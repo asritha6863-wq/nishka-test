@@ -16,6 +16,8 @@ import { formAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 interface CustomOption {
   label: string;
   marks: string;
@@ -336,9 +338,7 @@ export default function EditForm() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 20 }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>Edit Form</Text>
           {originalFormStatus && (

@@ -15,6 +15,8 @@ import { useAuthStore } from '../../store/authStore';
 import { attendanceAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const STATUS_STYLES: Record<string, { bg: string; text: string; icon: string }> = {
@@ -113,9 +115,7 @@ export default function AttendanceHistory() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Attendance History</Text>
         <View style={{ width: 40 }} />
       </View>

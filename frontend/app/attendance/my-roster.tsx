@@ -15,6 +15,8 @@ import { useAuthStore } from '../../store/authStore';
 import { rosterAPI, shiftAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const DAY_LABELS: Record<string, string> = {
   sunday: 'Sunday',
   monday: 'Monday',
@@ -104,9 +106,7 @@ export default function MyRoster() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} data-testid="roster-back-btn">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton testID="roster-back-btn" />
         <Text style={styles.headerTitle}>My Roster</Text>
         <View style={{ width: 24 }} />
       </View>

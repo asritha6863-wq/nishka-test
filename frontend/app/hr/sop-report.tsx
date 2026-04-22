@@ -16,6 +16,8 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface AcknowledgedUser {
   employee_id: string;
   name: string;
@@ -84,9 +86,7 @@ export default function SOPReportPage() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>Access Denied</Text>
         </View>
         <View style={styles.accessDenied}>
@@ -114,9 +114,7 @@ export default function SOPReportPage() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>Report Not Found</Text>
         </View>
         <View style={styles.errorContainer}>
@@ -150,9 +148,7 @@ export default function SOPReportPage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <View style={styles.headerContent}>
           <Text style={styles.sopCode}>{report.sop_code}</Text>
           <Text style={styles.headerTitle} numberOfLines={1}>Acknowledgment Report</Text>

@@ -16,6 +16,8 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 // Sales target categories
 const TARGET_CATEGORIES = [
   { key: 'gold', label: 'Gold Sales', unit: 'AED', icon: '🥇' },
@@ -145,9 +147,7 @@ export default function SalesTargets() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} data-testid="back-button">
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton testID="back-button" />
         <Text style={styles.headerTitle}>Store Sales Targets</Text>
         <View style={{ width: 40 }} />
       </View>

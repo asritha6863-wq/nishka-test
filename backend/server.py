@@ -188,6 +188,24 @@ async def safety_mode_middleware(request: Request, call_next):
             elif method == "POST" and any(sub in path for sub in _SAFETY_BLOCK_POST_SUBSTRINGS):
                 block, reason = True, "Bulk upload/restore is disabled in preview Safety Mode"
         if block:
+            # Log the blocked attempt for audit (fire-and-forget, never let it crash the response)
+            try:
+                import uuid as _uuid
+                from datetime import datetime as _dt
+                from database import db as _db
+                await _db.safety_mode_audit.insert_one({
+                    "id": str(_uuid.uuid4()),
+                    "method": method,
+                    "path": path,
+                    "query": str(request.url.query or ""),
+                    "reason": reason,
+                    "client_host": (request.client.host if request.client else None),
+                    "user_agent": request.headers.get("user-agent", ""),
+                    "actor_employee_id": request.headers.get("x-actor-employee-id") or request.headers.get("x-user-id") or None,
+                    "blocked_at": _dt.utcnow().isoformat(),
+                })
+            except Exception as _e:
+                logger.warning(f"Safety mode audit log failed: {_e}")
             return JSONResponse(
                 status_code=403,
                 content={
@@ -203,6 +221,16 @@ async def safety_mode_middleware(request: Request, call_next):
 async def get_safety_mode():
     """Check if preview safety mode is enabled."""
     return {"safety_mode": SAFETY_MODE_ENABLED, "enabled": SAFETY_MODE_ENABLED}
+
+
+@app.get("/api/safety-mode/audit")
+async def list_safety_mode_blocks(limit: int = 100):
+    """Return recent blocked safety-mode requests (most recent first)."""
+    from database import db as _db
+    out = []
+    async for r in _db.safety_mode_audit.find({}, {"_id": 0}).sort("blocked_at", -1).limit(max(1, min(limit, 500))):
+        out.append(r)
+    return {"count": len(out), "blocks": out}
 
 
 # Configure logging

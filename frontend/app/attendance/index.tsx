@@ -18,6 +18,8 @@ import { attendanceAPI, leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { getCurrentLocation } from '../../components/LocationGate';
 
+import { BackButton } from '../../components/BackButton';
+
 declare const faceapi: any;
 const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
 
@@ -356,13 +358,7 @@ export default function AttendanceHub() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity 
-          style={styles.backButton} 
-          onPress={() => router.back()}
-          data-testid="back-btn"
-        >
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton testID="back-btn" />
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>Attendance & Leave</Text>
           <Text style={styles.headerSubtitle}>

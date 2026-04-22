@@ -17,6 +17,8 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api, formAPI } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface ResponseData {
   employee_id: string;
   employee_name: string;
@@ -162,9 +164,7 @@ export default function FormResponsesPage() {
     <SafeAreaView style={styles.container} data-testid="form-responses-page">
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Form Responses</Text>
         <TouchableOpacity onPress={handleDownloadExcel} style={styles.downloadButton}>
           <Ionicons name="download-outline" size={22} color={Colors.primary} />

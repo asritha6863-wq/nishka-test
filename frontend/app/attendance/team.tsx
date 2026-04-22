@@ -16,6 +16,8 @@ import { useAuthStore } from '../../store/authStore';
 import { attendanceAPI, leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 export default function TeamAttendance() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
@@ -80,9 +82,7 @@ export default function TeamAttendance() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Team Attendance</Text>
         <View style={{ width: 40 }} />
       </View>

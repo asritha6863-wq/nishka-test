@@ -17,6 +17,8 @@ import { Colors } from '../constants/Colors';
 import { api } from '../services/api';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
+import { BackButton } from '../components/BackButton';
+
 export default function FillForm() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -314,9 +316,7 @@ export default function FillForm() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-            <Text style={{ fontSize: 24, color: Colors.primary }}>←</Text>
-          </TouchableOpacity>
+          <BackButton onPress={handleBack} />
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
             <Text style={styles.headerSubtitle}>Assessment Progress</Text>
@@ -379,9 +379,7 @@ export default function FillForm() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-            <Text style={{ fontSize: 24, color: Colors.primary }}>←</Text>
-          </TouchableOpacity>
+          <BackButton onPress={handleBack} />
           <View style={styles.headerInfo}>
             <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
             <Text style={styles.headerSubtitle}>Fill your assessment</Text>

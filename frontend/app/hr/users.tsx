@@ -23,6 +23,8 @@ import { SearchableDropdown } from '../../components/SearchableDropdown';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 
+import { BackButton } from '../../components/BackButton';
+
 interface User {
   id: string;
   employee_id: string;
@@ -565,9 +567,7 @@ export default function ManageUsers() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-          <Text style={{ fontSize: 24 }}>←</Text>
-        </TouchableOpacity>
+        <BackButton onPress={handleBack} />
         <Text style={styles.headerTitle}>Manage Users</Text>
         {canAdd ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>

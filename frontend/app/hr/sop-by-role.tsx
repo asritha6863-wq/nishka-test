@@ -15,6 +15,8 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface SOP {
   sop_code: string;
   title: string;
@@ -119,9 +121,7 @@ export default function SOPByRolePage() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>Access Denied</Text>
         </View>
         <View style={styles.accessDenied}>
@@ -151,9 +151,7 @@ export default function SOPByRolePage() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>SOPs by Role</Text>
           <Text style={styles.headerSubtitle}>View SOPs assigned to each role</Text>

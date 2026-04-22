@@ -16,6 +16,7 @@ import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { formAPI, userAPI, departmentsAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
 
 const AVAILABLE_ROLES = [
   { key: 'employee', label: 'Employee' },
@@ -324,9 +325,7 @@ export default function PublishForm() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={handleBack} style={styles.backButton} data-testid="publish-form-back-btn">
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>&#8592;</Text>
-        </TouchableOpacity>
+        <BackButton onPress={handleBack} testID="publish-form-back-btn" />
         <Text style={styles.headerTitle}>Publish Form</Text>
       </View>
 

@@ -13,6 +13,8 @@ import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 export default function AdminReports() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -67,9 +69,7 @@ export default function AdminReports() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Reports & Analytics</Text>
         <View style={{ width: 40 }} />
       </View>

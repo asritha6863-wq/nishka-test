@@ -234,10 +234,15 @@ function _asRenderHeatmap(d) {
   let topHtml = '';
   if (top.length) {
     topHtml = `<div style="margin-top:14px;padding:10px 12px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px">
-      <div style="font-size:11px;font-weight:700;color:#92400E;margin-bottom:6px"><i class="fas fa-exclamation-triangle"></i> TOP 5 VOLATILE COMBOS (Review Triggers)</div>
+      <div style="font-size:11px;font-weight:700;color:#92400E;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">
+        <span><i class="fas fa-exclamation-triangle"></i> TOP 5 VOLATILE COMBOS (Review Triggers)</span>
+        <button data-testid="as-mass-revoke-history-btn" onclick="_mrOpenHistory()" style="background:#fff;border:1px solid #FDE68A;color:#92400E;padding:3px 8px;border-radius:10px;font-size:10px;font-weight:700;cursor:pointer" title="View past mass-revoke actions"><i class="fas fa-history"></i> HISTORY</button>
+      </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">`;
-    top.slice(0, 5).forEach(t => {
-      topHtml += `<span style="padding:4px 9px;background:#F59E0B;color:#fff;border-radius:12px;font-size:10px;font-weight:700"><b>${t.role.toUpperCase()}</b> × ${t.module} — <b>${t.changes}×</b></span>`;
+    top.slice(0, 5).forEach((t, idx) => {
+      const safeRole = String(t.role).replace(/'/g, "\\'");
+      const safeMod = String(t.module).replace(/'/g, "\\'");
+      topHtml += `<span data-testid="as-volatile-combo-${idx}" style="display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 9px;background:#F59E0B;color:#fff;border-radius:12px;font-size:10px;font-weight:700"><b>${t.role.toUpperCase()}</b> × ${t.module} — <b>${t.changes}×</b><button data-testid="as-mass-revoke-open-${idx}" onclick="_mrOpen('${safeRole}','${safeMod}')" style="background:#fff;color:#92400E;border:none;border-radius:10px;padding:2px 7px;font-weight:700;font-size:9.5px;cursor:pointer" title="Review users and revoke access"><i class="fas fa-user-shield"></i> REVIEW</button></span>`;
     });
     topHtml += '</div></div>';
   }
@@ -748,3 +753,202 @@ function _asRenderDiffModal(d, ref) {
   html += '</div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
 }
+
+
+/* =========================================================================
+ * Mass Revoke UI — review which users hold a flagged permission and strip
+ * it in one shot, generating a fresh audit for the role.
+ * ========================================================================= */
+
+let _mrState = { role: null, module: null, users: [], selected: new Set(), loading: false };
+
+function _mrClose() {
+  const el = document.getElementById('mr-modal');
+  if (el) el.remove();
+}
+
+function _mrEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function _mrOpen(role, module) {
+  _mrClose();
+  _mrState = { role, module, users: [], selected: new Set(), loading: true };
+  const html = `
+  <div id="mr-modal" data-testid="mass-revoke-modal" style="position:fixed;inset:0;background:rgba(17,24,39,0.55);display:flex;align-items:center;justify-content:center;z-index:10000;padding:20px">
+    <div style="background:#fff;border-radius:12px;width:100%;max-width:760px;max-height:86vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.3)">
+      <div style="padding:18px 22px;border-bottom:1px solid #E5E7EB;display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+        <div>
+          <div style="font-size:11px;color:#92400E;font-weight:700;letter-spacing:0.5px;margin-bottom:2px"><i class="fas fa-user-shield"></i> MASS REVOKE · REVIEW</div>
+          <div style="font-size:16px;color:#111827;font-weight:700">${_mrEsc(role.toUpperCase())} × ${_mrEsc(module)}</div>
+          <div style="font-size:11px;color:#6B7280;margin-top:3px">Select users below to strip this module's access. A fresh audit will be archived for the role.</div>
+        </div>
+        <button data-testid="mr-close-btn" onclick="_mrClose()" style="background:none;border:none;color:#6B7280;font-size:18px;cursor:pointer"><i class="fas fa-times"></i></button>
+      </div>
+      <div id="mr-body" style="flex:1;overflow:auto;padding:16px 22px"><div style="text-align:center;color:#9CA3AF;padding:30px"><i class="fas fa-spinner fa-spin" style="font-size:18px"></i><div style="margin-top:8px;font-size:12px">Loading candidates…</div></div></div>
+      <div style="padding:14px 22px;border-top:1px solid #F0F0F0;background:#FAFAFA;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#374151;cursor:pointer"><input id="mr-select-all" type="checkbox" data-testid="mr-select-all-cb" onchange="_mrToggleAll(this.checked)" /> Select all</label>
+        <div style="display:flex;gap:8px">
+          <input id="mr-reason" type="text" data-testid="mr-reason-input" placeholder="Reason (optional, e.g. 'Role no longer needs CRM')" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;outline:none;width:280px" />
+          <button data-testid="mr-cancel-btn" onclick="_mrClose()" style="padding:7px 14px;background:#fff;border:1px solid #D1D5DB;color:#374151;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer">Cancel</button>
+          <button id="mr-confirm-btn" data-testid="mr-confirm-btn" onclick="_mrConfirm()" style="padding:7px 16px;background:#DC2626;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;opacity:0.5;pointer-events:none" disabled><i class="fas fa-ban"></i> Revoke &amp; Re-audit (0)</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+  try {
+    const res = await fetch(API + '/permission-audits/mass-revoke/candidates?role=' + encodeURIComponent(role) + '&module=' + encodeURIComponent(module));
+    const d = await res.json();
+    _mrState.users = d.users || [];
+    _mrState.loading = false;
+    _mrRenderList();
+  } catch (e) {
+    const body = document.getElementById('mr-body');
+    if (body) body.innerHTML = `<div style="color:#EF4444;font-size:12px;padding:20px;text-align:center">Failed to load users: ${_mrEsc(e.message)}</div>`;
+  }
+}
+
+function _mrRenderList() {
+  const body = document.getElementById('mr-body');
+  if (!body) return;
+  const users = _mrState.users;
+  if (!users.length) {
+    body.innerHTML = `<div style="text-align:center;color:#10B981;padding:40px"><i class="fas fa-check-circle" style="font-size:28px"></i><div style="margin-top:10px;font-size:13px;color:#374151"><b>No one holds this access.</b><br/>No users in role <b>${_mrEsc(_mrState.role)}</b> currently have any permissions in module <b>${_mrEsc(_mrState.module)}</b>.</div></div>`;
+    return;
+  }
+  let html = `<div style="border:1px solid #E5E7EB;border-radius:8px;overflow:hidden">
+    <div style="display:grid;grid-template-columns:40px 1fr 90px 120px 90px;padding:9px 12px;background:#F9FAFB;font-size:10px;color:#6B7280;font-weight:700;letter-spacing:0.3px">
+      <span></span><span>EMPLOYEE</span><span>ID</span><span>SOURCE</span><span style="text-align:right">ACTIONS</span>
+    </div>`;
+  users.forEach(u => {
+    const checked = _mrState.selected.has(u.employee_id) ? 'checked' : '';
+    const srcBadge = u.source === 'override'
+      ? `<span style="padding:2px 7px;background:#FEF3C7;color:#92400E;border-radius:8px;font-size:9.5px;font-weight:700">OVERRIDE</span>`
+      : `<span style="padding:2px 7px;background:#DBEAFE;color:#1E40AF;border-radius:8px;font-size:9.5px;font-weight:700">ROLE DEFAULT</span>`;
+    html += `<div style="display:grid;grid-template-columns:40px 1fr 90px 120px 90px;padding:9px 12px;border-top:1px solid #F0F0F0;align-items:center;font-size:12px">
+      <label style="cursor:pointer"><input type="checkbox" data-testid="mr-user-${_mrEsc(u.employee_id)}" ${checked} onchange="_mrToggleUser('${_mrEsc(u.employee_id)}', this.checked)" /></label>
+      <div><div style="font-weight:600;color:#111827">${_mrEsc(u.name)}</div><div style="font-size:10px;color:#9CA3AF">${_mrEsc(u.designation || '')}</div></div>
+      <span style="font-family:monospace;color:#6B7280;font-size:11px">${_mrEsc(u.employee_id)}</span>
+      <span>${srcBadge}</span>
+      <span style="text-align:right;font-size:10px;color:#6B7280" title="${_mrEsc((u.effective_actions||[]).join(', '))}">${(u.effective_actions||[]).length} action${(u.effective_actions||[]).length===1?'':'s'}</span>
+    </div>`;
+  });
+  html += '</div>';
+  body.innerHTML = html;
+  _mrRefreshButton();
+}
+
+function _mrToggleUser(eid, checked) {
+  if (checked) _mrState.selected.add(eid); else _mrState.selected.delete(eid);
+  _mrRefreshButton();
+  const sa = document.getElementById('mr-select-all');
+  if (sa) sa.checked = _mrState.selected.size === _mrState.users.length && _mrState.users.length > 0;
+}
+
+function _mrToggleAll(checked) {
+  if (checked) _mrState.users.forEach(u => _mrState.selected.add(u.employee_id));
+  else _mrState.selected.clear();
+  _mrRenderList();
+}
+
+function _mrRefreshButton() {
+  const btn = document.getElementById('mr-confirm-btn');
+  if (!btn) return;
+  const n = _mrState.selected.size;
+  btn.innerHTML = `<i class="fas fa-ban"></i> Revoke & Re-audit (${n})`;
+  if (n > 0) {
+    btn.style.opacity = '1';
+    btn.style.pointerEvents = 'auto';
+    btn.disabled = false;
+  } else {
+    btn.style.opacity = '0.5';
+    btn.style.pointerEvents = 'none';
+    btn.disabled = true;
+  }
+}
+
+async function _mrConfirm() {
+  const n = _mrState.selected.size;
+  if (!n) return;
+  if (!confirm(`Revoke '${_mrState.module}' access for ${n} user(s) in role '${_mrState.role}'?\n\nThis will persist an empty permission override and trigger a fresh audit PDF.`)) return;
+  const btn = document.getElementById('mr-confirm-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Revoking…'; }
+  try {
+    const actor = (window.LOGGED_IN_EMPLOYEE_ID || (window.currentUser && window.currentUser.employee_id) || 'superadmin');
+    const reasonEl = document.getElementById('mr-reason');
+    const reason = reasonEl ? reasonEl.value.trim() : '';
+    const res = await fetch(API + '/permission-audits/mass-revoke', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: _mrState.role, module: _mrState.module, employee_ids: Array.from(_mrState.selected), reason: reason || null, actor_employee_id: actor }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Revoke failed');
+    _mrClose();
+    const msg = `Revoked ${d.affected_count} user(s). New audit: ${d.audit_ref || 'queued'}.` + (d.skipped_employees && d.skipped_employees.length ? ` Skipped ${d.skipped_employees.length}.` : '');
+    alert(msg);
+    // refresh panels
+    if (typeof _asLoadHeatmap === 'function') _asLoadHeatmap();
+    if (typeof _asLoadSignoffs === 'function') _asLoadSignoffs();
+  } catch (e) {
+    alert('Revoke failed: ' + (e.message || e));
+    if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fas fa-ban"></i> Revoke & Re-audit (${n})`; }
+  }
+}
+
+async function _mrOpenHistory() {
+  _mrClose();
+  const html = `
+  <div id="mr-modal" data-testid="mass-revoke-history-modal" style="position:fixed;inset:0;background:rgba(17,24,39,0.55);display:flex;align-items:center;justify-content:center;z-index:10000;padding:20px">
+    <div style="background:#fff;border-radius:12px;width:100%;max-width:820px;max-height:86vh;display:flex;flex-direction:column;overflow:hidden">
+      <div style="padding:18px 22px;border-bottom:1px solid #E5E7EB;display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div style="font-size:11px;color:#92400E;font-weight:700;letter-spacing:0.5px;margin-bottom:2px"><i class="fas fa-history"></i> MASS REVOKE · HISTORY</div>
+          <div style="font-size:15px;color:#111827;font-weight:700">Recent revocation actions</div>
+        </div>
+        <button onclick="_mrClose()" data-testid="mr-history-close" style="background:none;border:none;color:#6B7280;font-size:18px;cursor:pointer"><i class="fas fa-times"></i></button>
+      </div>
+      <div id="mr-history-body" style="flex:1;overflow:auto;padding:16px 22px"><div style="text-align:center;color:#9CA3AF;padding:30px"><i class="fas fa-spinner fa-spin"></i></div></div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+  try {
+    const res = await fetch(API + '/permission-audits/mass-revoke/history?limit=50');
+    const d = await res.json();
+    const body = document.getElementById('mr-history-body');
+    if (!body) return;
+    const actions = d.actions || [];
+    if (!actions.length) {
+      body.innerHTML = `<div style="text-align:center;color:#9CA3AF;padding:40px;font-size:12px"><i class="fas fa-inbox" style="font-size:28px;display:block;margin-bottom:8px"></i>No mass-revoke actions recorded yet.</div>`;
+      return;
+    }
+    let html = '';
+    actions.forEach(a => {
+      const when = a.created_at ? new Date(a.created_at).toLocaleString() : '';
+      const names = (a.affected_employees || []).map(x => _mrEsc(x.name || x.employee_id)).slice(0, 5).join(', ');
+      const more = (a.affected_employees || []).length > 5 ? ` +${a.affected_employees.length - 5} more` : '';
+      html += `<div style="padding:12px;border:1px solid #E5E7EB;border-radius:8px;margin-bottom:8px;background:#FFFBEB">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:flex-start">
+          <div>
+            <div style="font-weight:700;color:#111827;font-size:13px"><span style="color:#92400E">${_mrEsc((a.role||'').toUpperCase())} × ${_mrEsc(a.module)}</span></div>
+            <div style="font-size:11px;color:#6B7280;margin-top:3px">${_mrEsc(a.affected_count || 0)} user(s) affected · by ${_mrEsc(a.actor_employee_id || '—')} · ${_mrEsc(when)}</div>
+            ${a.reason ? `<div style="font-size:11px;color:#374151;margin-top:4px;font-style:italic">"${_mrEsc(a.reason)}"</div>` : ''}
+            <div style="font-size:10.5px;color:#374151;margin-top:6px">${names}${more}</div>
+          </div>
+        </div>
+      </div>`;
+    });
+    body.innerHTML = html;
+  } catch (e) {
+    const body = document.getElementById('mr-history-body');
+    if (body) body.innerHTML = `<div style="color:#EF4444;font-size:12px">Failed to load history: ${_mrEsc(e.message)}</div>`;
+  }
+}
+
+// Expose for inline onclick attributes
+window._mrOpen = _mrOpen;
+window._mrClose = _mrClose;
+window._mrToggleUser = _mrToggleUser;
+window._mrToggleAll = _mrToggleAll;
+window._mrConfirm = _mrConfirm;
+window._mrOpenHistory = _mrOpenHistory;

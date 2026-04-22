@@ -17,6 +17,8 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 interface PriorityConfig {
   response_hours: number;
   resolution_hours: number;
@@ -146,9 +148,7 @@ export default function SLASettingsPage() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>SLA Settings</Text>
         <TouchableOpacity onPress={saveSettings} style={styles.saveButton} disabled={saving}>
           {saving ? (

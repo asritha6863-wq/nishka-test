@@ -18,6 +18,8 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 
+import { BackButton } from '../../components/BackButton';
+
 interface EmployeeSummary {
   employee_id: string;
   employee_name: string;
@@ -339,9 +341,7 @@ export default function SchemeIncentives() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          <BackButton />
           <Text style={styles.headerTitle}>Scheme Incentives</Text>
           <View style={{ width: 40 }} />
         </View>
@@ -357,9 +357,7 @@ export default function SchemeIncentives() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Scheme Incentives</Text>
         <TouchableOpacity 
           onPress={() => {

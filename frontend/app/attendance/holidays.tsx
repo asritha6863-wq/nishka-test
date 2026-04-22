@@ -14,6 +14,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { holidayAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 const TYPE_COLORS: Record<string, { bg: string; text: string }> = {
   national: { bg: '#FEE2E2', text: '#DC2626' },
   public: { bg: '#DBEAFE', text: '#2563EB' },
@@ -74,9 +76,7 @@ export default function HolidayList() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} data-testid="holidays-back-btn">
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton testID="holidays-back-btn" />
         <Text style={styles.headerTitle}>Public Holidays</Text>
         <View style={{ width: 24 }} />
       </View>

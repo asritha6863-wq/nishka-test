@@ -5,6 +5,8 @@ import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
+import { BackButton } from '../../components/BackButton';
+
 export default function ExcelUpload() {
   const router = useRouter();
   const portalUrl = `${api.defaults.baseURL}/portal`;
@@ -20,9 +22,7 @@ export default function ExcelUpload() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Text style={{ fontSize: 20, fontWeight: 'bold', color: Colors.primary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Excel Upload</Text>
       </View>
       <View style={styles.content}>

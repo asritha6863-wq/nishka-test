@@ -18,6 +18,8 @@ import { useAuthStore } from '../../store/authStore';
 import { api, branchAPI } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 
+import { BackButton } from '../../components/BackButton';
+
 const MONTHS = [
   { label: 'All Months', value: 0 },
   { label: 'January', value: 1 },
@@ -178,9 +180,7 @@ export default function DirectorSchemePerformancePage() {
     <SafeAreaView style={styles.container} data-testid="director-scheme-performance">
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>Branch Performance</Text>
         <View style={{ width: 40 }} />
       </View>

@@ -14,6 +14,8 @@ import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } 
 import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
 import { shallow } from 'zustand/shallow';
 
+import { BackButton } from '../components/BackButton';
+
 export default function WalkInsScreen() {
   // Use stable selectors to prevent infinite re-renders
   const user = useAuthStore((state) => state.user, shallow);
@@ -242,7 +244,7 @@ export default function WalkInsScreen() {
   return (
     <View style={styles.container} data-testid="walk-ins-screen">
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} data-testid="walk-ins-back"><Ionicons name="arrow-back" size={24} color={WColors.primary} /></TouchableOpacity>
+        <BackButton testID="walk-ins-back" />
         <Text style={styles.headerTitle}>Walk-In Tracker</Text>
         <TouchableOpacity onPress={doRefresh} data-testid="walk-ins-refresh"><Ionicons name="refresh" size={22} color={WColors.primary} /></TouchableOpacity>
       </View>

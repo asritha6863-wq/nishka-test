@@ -95,6 +95,15 @@ class ScheduleAuditRequest(BaseModel):
     note: Optional[str] = None
 
 
+class MassRevokeRequest(BaseModel):
+    role: str = Field(..., description="Target role, e.g. 'director'")
+    module: str = Field(..., description="Module key to revoke, e.g. 'crm'")
+    employee_ids: List[str] = Field(..., description="Specific employees to strip access from")
+    reason: Optional[str] = Field(None, description="Why the revoke was issued (for the audit log)")
+    actor_employee_id: Optional[str] = Field(None, description="Admin employee_id performing the action")
+
+
+
 # ============ PERMISSION DIFF HELPERS ============
 
 async def _compute_effective_for(user: dict) -> dict:
@@ -1450,3 +1459,253 @@ async def signoff_remind(token: str):
         )
     result["recipients"] = to_emails
     return result
+
+
+
+# ============ MASS REVOKE (auto-review triggers enforcement) ============
+
+@router.get("/mass-revoke/candidates")
+async def mass_revoke_candidates(role: str, module: str):
+    """List users with the given role that currently have any permission in the module.
+
+    Returns per-user effective permissions, override flag and the source
+    (role_default vs override), so the admin can review before revoking.
+    """
+    role_l = (role or "").lower()
+    if not role_l or not module:
+        raise HTTPException(400, detail="role and module are required")
+
+    users: List[dict] = []
+    async for u in db.users.find({"role": role_l}, {"_id": 0}).sort("name", 1):
+        users.append(u)
+
+    out = []
+    for u in users:
+        eff = await _compute_effective_for(u)
+        effective_acts = list(eff["effective_permissions"].get(module) or [])
+        if not effective_acts:
+            continue
+        override_acts = list(eff["override_permissions"].get(module) or []) if module in eff["override_permissions"] else None
+        role_acts = list(eff["role_defaults"].get(module) or [])
+        source = "override" if override_acts is not None else "role_default"
+        out.append({
+            "employee_id": u.get("employee_id"),
+            "name": u.get("name"),
+            "role": role_l,
+            "designation": u.get("designation"),
+            "department": u.get("department"),
+            "effective_actions": effective_acts,
+            "override_actions": override_acts,
+            "role_default_actions": role_acts,
+            "source": source,
+        })
+    return {
+        "role": role_l,
+        "module": module,
+        "count": len(out),
+        "users": out,
+    }
+
+
+@router.post("/mass-revoke")
+async def mass_revoke(req: MassRevokeRequest):
+    """Revoke a module's access for a list of users (role × module) and fire a fresh audit.
+
+    For each targeted user we write an explicit `user_rbac_overrides` entry that
+    sets the module's permission list to `[]`. This guarantees the revocation
+    persists even if the role default would otherwise grant access. A mass
+    revoke action is also logged to `mass_revoke_actions` for the audit trail.
+    """
+    role_l = (req.role or "").lower()
+    module = req.module
+    eids = [e for e in (req.employee_ids or []) if e]
+    if not role_l or not module or not eids:
+        raise HTTPException(400, detail="role, module and at least one employee_id are required")
+
+    affected: List[dict] = []
+    skipped: List[dict] = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for eid in eids:
+        user = await db.users.find_one({"employee_id": eid}, {"_id": 0})
+        if not user:
+            skipped.append({"employee_id": eid, "reason": "user not found"})
+            continue
+        if (user.get("role") or "").lower() != role_l:
+            skipped.append({"employee_id": eid, "reason": f"role mismatch (is {user.get('role')})"})
+            continue
+        if (user.get("role") or "").lower() == "superadmin":
+            skipped.append({"employee_id": eid, "reason": "superadmin cannot be revoked"})
+            continue
+
+        existing = await db.user_rbac_overrides.find_one({"employee_id": eid}, {"_id": 0}) or {}
+        existing_perms = dict(existing.get("permissions") or {})
+        previous_actions = list(existing_perms.get(module) or [])
+        # Explicit empty list blocks access even if role default grants it
+        existing_perms[module] = []
+
+        await db.user_rbac_overrides.update_one(
+            {"employee_id": eid},
+            {"$set": {
+                "employee_id": eid,
+                "permissions": existing_perms,
+                "updated_by": req.actor_employee_id or "mass_revoke",
+                "updated_at": now_iso,
+                "last_mass_revoke_at": now_iso,
+                "last_mass_revoke_module": module,
+            }},
+            upsert=True,
+        )
+
+        # Sync module visibility matrix as well (best-effort)
+        rbac_to_mod = {
+            "forms": "forms", "employees": "hr_team", "attendance": "attendance",
+            "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
+            "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
+            "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
+        }
+        if module in rbac_to_mod:
+            mod_key = rbac_to_mod[module]
+            em = await db.employee_module_overrides.find_one({"employee_id": eid})
+            current_mods = (em or {}).get("modules", {}) or {}
+            current_mods[mod_key] = False
+            await db.employee_module_overrides.update_one(
+                {"employee_id": eid},
+                {"$set": {
+                    "employee_id": eid,
+                    "modules": current_mods,
+                    "updated_by": req.actor_employee_id or "mass_revoke",
+                    "updated_at": now_iso,
+                }},
+                upsert=True,
+            )
+
+        affected.append({
+            "employee_id": eid,
+            "name": user.get("name"),
+            "previous_actions": previous_actions,
+        })
+
+    # Record the mass revoke action for the audit trail
+    action_id = str(uuid.uuid4())
+    await db.mass_revoke_actions.insert_one({
+        "id": action_id,
+        "role": role_l,
+        "module": module,
+        "reason": req.reason,
+        "actor_employee_id": req.actor_employee_id or "mass_revoke",
+        "affected_employees": affected,
+        "skipped_employees": skipped,
+        "affected_count": len(affected),
+        "created_at": now_iso,
+    })
+
+    # Fire a fresh consolidated audit for the role so the new state is archived.
+    audit_ref: Optional[str] = None
+    try:
+        if affected:
+            audit_ref = await _run_mass_revoke_audit(role_l, module, action_id)
+    except Exception as e:
+        logger.error("Mass revoke audit generation failed: %s", e)
+
+    # Notify compliance reviewers via in-app notifications
+    try:
+        review_settings = await _get_review_trigger_settings()
+        notify_ids = set(review_settings.get("notify_employee_ids") or [])
+        # Always include admin/HR actors for visibility
+        async for u in db.users.find({"role": {"$in": ["superadmin", "hr", "coo"]}}, {"_id": 0, "employee_id": 1}):
+            notify_ids.add(u.get("employee_id"))
+        notify_ids.discard(None)
+        for nid in notify_ids:
+            await db.notifications.insert_one({
+                "id": str(uuid.uuid4()),
+                "employee_id": nid,
+                "type": "mass_revoke",
+                "title": f"Mass Revoke Applied: {role_l.upper()} × {module}",
+                "message": f"{len(affected)} user(s) had '{module}' access stripped. Audit ref: {audit_ref or 'n/a'}.",
+                "priority": "high",
+                "read": False,
+                "created_at": now_iso,
+                "meta": {"action_id": action_id, "role": role_l, "module": module, "affected_count": len(affected)},
+            })
+    except Exception as e:
+        logger.error("Mass revoke notifications failed: %s", e)
+
+    return {
+        "action_id": action_id,
+        "role": role_l,
+        "module": module,
+        "affected_count": len(affected),
+        "affected_employees": affected,
+        "skipped_employees": skipped,
+        "audit_ref": audit_ref,
+    }
+
+
+async def _run_mass_revoke_audit(role: str, module: str, action_id: str) -> str:
+    """Generate a consolidated audit PDF for the role immediately after a mass revoke."""
+    users = []
+    async for u in db.users.find({"role": role}, {"_id": 0}).sort("name", 1):
+        users.append(u)
+    users_data = []
+    for u in users:
+        eff = await _compute_effective_for(u)
+        users_data.append({
+            "employee_id": u.get("employee_id"),
+            "name": u.get("name"),
+            "role": (u.get("role") or "employee").lower(),
+            "designation": u.get("designation"),
+            **eff,
+        })
+
+    label = f"Mass Revoke • {role.upper()} × {module}"
+    audit_ref = datetime.now(timezone.utc).strftime("MR-%Y%m%d-%H%M%S")
+    public_base = os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or ""
+    token = uuid.uuid4().hex[:16]
+    signoff_url = f"{public_base}/api/permission-audits/signoff/{token}" if public_base else None
+    pdf_bytes = await asyncio.to_thread(_build_pdf, users_data, [role], label, signoff_url, audit_ref)
+
+    # Archive to object storage (best-effort)
+    storage_path = None
+    try:
+        from helpers.object_storage import put_object
+        ym = (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%Y/%m")
+        path = f"nishka-one/audits/mass-revoke/{ym}/{audit_ref}.pdf"
+        result = await asyncio.to_thread(put_object, path, pdf_bytes, "application/pdf")
+        if result and result.get("path"):
+            storage_path = result["path"]
+    except Exception as e:
+        logger.warning("Mass revoke PDF archive failed: %s", e)
+
+    snapshot = [{
+        "employee_id": u["employee_id"], "name": u["name"], "role": u["role"],
+        "effective": u.get("effective_permissions") or {},
+        "override": u.get("override_permissions") or {},
+        "has_override": u.get("has_override", False),
+    } for u in users_data]
+
+    await db.audit_signoffs.insert_one({
+        "token": token,
+        "audit_ref": audit_ref,
+        "label": label,
+        "roles": [role],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "storage_path": storage_path,
+        "permissions_snapshot": snapshot,
+        "status": "signed",
+        "signed_at": datetime.now(timezone.utc).isoformat(),
+        "signed_by": "mass_revoke_auto",
+        "source": "mass_revoke",
+        "mass_revoke_action_id": action_id,
+        "mass_revoke_module": module,
+    })
+    return audit_ref
+
+
+@router.get("/mass-revoke/history")
+async def mass_revoke_history(limit: int = 50):
+    """Recent mass revoke actions, most recent first."""
+    out = []
+    async for r in db.mass_revoke_actions.find({}, {"_id": 0}).sort("created_at", -1).limit(limit):
+        out.append(r)
+    return {"actions": out, "count": len(out)}

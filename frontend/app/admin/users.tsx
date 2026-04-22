@@ -17,6 +17,8 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { BackButton } from '../../components/BackButton';
+
 interface User {
   employee_id: string;
   name: string;
@@ -189,9 +191,7 @@ export default function AdminUsers() {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={{ fontSize: 24, color: Colors.textPrimary }}>←</Text>
-        </TouchableOpacity>
+        <BackButton />
         <Text style={styles.headerTitle}>User Management</Text>
         <TouchableOpacity onPress={handleCreate} style={styles.addButton}>
           <Text style={{ fontSize: 24, color: Colors.white }}>➕</Text>
