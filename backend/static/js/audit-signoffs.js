@@ -17,7 +17,9 @@ async function renderAuditSignoffs(c) {
         <button onclick="_asLoad()" data-testid="as-refresh" style="padding:8px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#374151;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-sync" style="margin-right:4px"></i>Refresh</button>
       </div>
 
-      <div id="as-settings-card" data-testid="as-settings-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #7C3AED;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
+      <div id="as-settings-card" data-testid="as-settings-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #7C3AED;border-radius:10px;padding:14px 18px;margin-bottom:12px"></div>
+
+      <div id="as-escalation-card" data-testid="as-escalation-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #EF4444;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
 
       <div id="as-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
 
@@ -33,7 +35,155 @@ async function renderAuditSignoffs(c) {
     </div>
   `;
   _asLoadSettings();
+  _asLoadEscalation();
+  _asLoadUsers();
   _asLoad();
+}
+
+let _asAllUsers = [];
+
+async function _asLoadUsers() {
+  try {
+    const res = await fetch(API + '/users');
+    _asAllUsers = (await res.json()).filter(u => u.role !== 'superadmin');
+  } catch (e) { console.error('users load failed', e); }
+}
+
+async function _asLoadEscalation() {
+  try {
+    const res = await fetch(API + '/permission-audits/escalation-settings');
+    const s = await res.json();
+    _asRenderEscalation(s);
+  } catch (e) {
+    const card = document.getElementById('as-escalation-card');
+    if (card) card.innerHTML = '<span style="color:#EF4444;font-size:12px">Failed to load escalation settings: ' + e.message + '</span>';
+  }
+}
+
+function _escEmpLabel(eid) {
+  if (!eid) return '';
+  const u = _asAllUsers.find(x => x.employee_id === eid);
+  return u ? `${u.name} (${eid})` : eid;
+}
+
+function _asRenderEscalation(s) {
+  const card = document.getElementById('as-escalation-card');
+  if (!card) return;
+  const enabled = !!s.enabled;
+  const day = s.escalation_day || 14;
+  const def = s.default_escalator_employee_id || '';
+  const overrides = s.role_overrides || {};
+  const roleList = ['chairman','md','coo','director','hod','manager','hr','employee'];
+
+  let html = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <i class="fas fa-exclamation-triangle" style="color:#EF4444;font-size:18px"></i>
+        <div>
+          <div style="font-weight:700;color:#1E293B;font-size:13px">Escalation Rule</div>
+          <div style="color:#6B7280;font-size:11px;margin-top:2px">If still unsigned after Day ${day}, auto-CC the escalator(s). Per-role overrides win; default used otherwise.</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="padding:4px 10px;border-radius:12px;background:${enabled?'#FEE2E2':'#F3F4F6'};color:${enabled?'#991B1B':'#6B7280'};font-size:10px;font-weight:700;letter-spacing:0.3px">${enabled?'ENABLED':'DISABLED'}</span>
+        <label style="font-size:11px;color:#6B7280">After day</label>
+        <input data-testid="as-esc-day" id="as-esc-day" type="number" min="1" max="365" value="${day}" style="width:72px;padding:6px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px;outline:none">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:#374151">
+          <input data-testid="as-esc-enabled" id="as-esc-enabled" type="checkbox" ${enabled?'checked':''} style="width:16px;height:16px;accent-color:#EF4444">
+          Enable
+        </label>
+        <button data-testid="as-esc-save" onclick="_asSaveEscalation()" style="padding:7px 14px;border:none;border-radius:5px;background:#EF4444;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Save</button>
+      </div>
+    </div>
+    <div style="background:#FAFAFA;border-radius:8px;padding:12px 14px">
+      <div style="font-weight:600;color:#374151;font-size:11px;margin-bottom:8px">Default escalator <span style="color:#9CA3AF;font-weight:400">(used when role has no override)</span></div>
+      <div style="position:relative;max-width:380px;margin-bottom:14px">
+        <input id="as-esc-default-search" data-testid="as-esc-default" type="text" placeholder="Search by name or ID..." value="${_escEmpLabel(def).replace(/"/g,'&quot;')}" onfocus="_escOpenSearch('default')" oninput="_escFilter('default')" style="padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px;width:100%;box-sizing:border-box;font-size:12px;outline:none">
+        <input type="hidden" id="as-esc-default-eid" value="${def}">
+        <div id="as-esc-default-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:220px;overflow-y:auto;background:#fff;border:1px solid #D1D5DB;border-radius:6px;margin-top:2px;z-index:40;box-shadow:0 8px 20px rgba(0,0,0,0.1)"></div>
+      </div>
+
+      <div style="font-weight:600;color:#374151;font-size:11px;margin-bottom:8px">Per-role overrides</div>
+      <table style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0 6px">
+        <thead><tr><th style="text-align:left;padding:4px 8px;color:#6B7280;font-size:10px;text-transform:uppercase">Role</th><th style="text-align:left;padding:4px 8px;color:#6B7280;font-size:10px;text-transform:uppercase">Escalate To</th></tr></thead>
+        <tbody>
+  `;
+  roleList.forEach(r => {
+    const eid = overrides[r] || '';
+    html += `<tr>
+      <td style="padding:4px 8px;vertical-align:middle"><span style="padding:2px 8px;border-radius:4px;background:${UPC_ROLE_COLORS_FALLBACK[r]||'#6B7280'};color:#fff;font-size:10px;font-weight:700">${r.toUpperCase()}</span></td>
+      <td style="padding:4px 8px">
+        <div style="position:relative;max-width:320px">
+          <input id="as-esc-ov-${r}-search" data-testid="as-esc-ov-${r}" type="text" placeholder="— use default —" value="${_escEmpLabel(eid).replace(/"/g,'&quot;')}" onfocus="_escOpenSearch('ov-${r}')" oninput="_escFilter('ov-${r}')" style="padding:6px 10px;border:1px solid #E5E7EB;border-radius:5px;width:100%;box-sizing:border-box;font-size:11px;outline:none">
+          <input type="hidden" id="as-esc-ov-${r}-eid" value="${eid}">
+          <div id="as-esc-ov-${r}-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:180px;overflow-y:auto;background:#fff;border:1px solid #D1D5DB;border-radius:6px;margin-top:2px;z-index:30;box-shadow:0 8px 20px rgba(0,0,0,0.1)"></div>
+        </div>
+      </td>
+    </tr>`;
+  });
+  html += '</tbody></table></div>';
+  card.innerHTML = html;
+}
+
+const UPC_ROLE_COLORS_FALLBACK = {chairman:'#7C3AED',md:'#2563EB',coo:'#0891B2',director:'#059669',hod:'#D97706',manager:'#DC2626',hr:'#C04365',employee:'#6B7280'};
+
+function _escOpenSearch(key) {
+  _escFilter(key);
+  document.getElementById('as-esc-'+key+'-list').style.display = 'block';
+  setTimeout(() => { document.addEventListener('click', function closer(e) {
+    const list = document.getElementById('as-esc-'+key+'-list');
+    const input = document.getElementById('as-esc-'+key+'-search');
+    if (list && !list.contains(e.target) && e.target !== input) { list.style.display='none'; document.removeEventListener('click', closer); }
+  }); }, 100);
+}
+
+function _escFilter(key) {
+  const q = (document.getElementById('as-esc-'+key+'-search').value || '').trim().toLowerCase();
+  const list = document.getElementById('as-esc-'+key+'-list');
+  if (!list) return;
+  const filtered = _asAllUsers.filter(u => {
+    if (!q) return true;
+    return (u.employee_id + ' ' + (u.name||'').toLowerCase() + ' ' + (u.role||'')).indexOf(q) !== -1;
+  }).slice(0, 40);
+  let html = '<div style="padding:6px 10px;font-size:11px;color:#9CA3AF;border-bottom:1px solid #F3F4F6;cursor:pointer" onclick="_escPick(\''+key+'\',\'\',\'\')">— clear selection —</div>';
+  filtered.forEach(u => {
+    const color = UPC_ROLE_COLORS_FALLBACK[u.role] || '#6B7280';
+    html += '<div onclick="_escPick(\''+key+'\',\''+u.employee_id+'\',\''+(u.name||'').replace(/\'/g,"\\'")+'\')" style="padding:7px 10px;cursor:pointer;font-size:12px;border-bottom:1px solid #F3F4F6" onmouseenter="this.style.background=\'#FDF2F4\'" onmouseleave="this.style.background=\'#fff\'">';
+    html += '<b>'+u.employee_id+'</b> <span style="color:#6B7280">'+(u.name||'—')+'</span> <span style="font-size:9px;padding:1px 6px;border-radius:3px;background:'+color+'15;color:'+color+';font-weight:600;margin-left:4px">'+(u.role||'').toUpperCase()+'</span>';
+    html += '</div>';
+  });
+  if (!filtered.length) html += '<div style="padding:12px;color:#9CA3AF;font-size:11px;text-align:center">No matches</div>';
+  list.innerHTML = html;
+  list.style.display = 'block';
+}
+
+function _escPick(key, eid, name) {
+  document.getElementById('as-esc-'+key+'-eid').value = eid;
+  document.getElementById('as-esc-'+key+'-search').value = eid ? (name + ' (' + eid + ')') : '';
+  document.getElementById('as-esc-'+key+'-list').style.display = 'none';
+}
+
+async function _asSaveEscalation() {
+  const enabled = document.getElementById('as-esc-enabled').checked;
+  const day = parseInt(document.getElementById('as-esc-day').value, 10) || 14;
+  const def = document.getElementById('as-esc-default-eid').value || null;
+  const overrides = {};
+  ['chairman','md','coo','director','hod','manager','hr','employee'].forEach(r => {
+    const eid = (document.getElementById('as-esc-ov-'+r+'-eid')||{}).value;
+    if (eid) overrides[r] = eid;
+  });
+  try {
+    const res = await fetch(API + '/permission-audits/escalation-settings', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled, escalation_day: day, default_escalator_employee_id: def, role_overrides: overrides}),
+    });
+    const s = await res.json();
+    _asRenderEscalation(s);
+    alert('Escalation settings saved.');
+  } catch (e) {
+    alert('Save failed: ' + e.message);
+  }
 }
 
 async function _asLoadSettings() {

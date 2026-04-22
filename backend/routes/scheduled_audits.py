@@ -442,11 +442,19 @@ async def _build_and_send_audit(job: dict) -> dict:
 # ============ AUTO-REMINDER SETTINGS ============
 
 SETTINGS_KEY = "audit_reminders"
+ESCALATION_KEY = "audit_escalation"
 
 
 class AutoReminderSettings(BaseModel):
     enabled: bool = False
     reminder_days: List[int] = Field(default_factory=lambda: [3, 7])
+
+
+class EscalationSettings(BaseModel):
+    enabled: bool = False
+    escalation_day: int = 14
+    default_escalator_employee_id: Optional[str] = None
+    role_overrides: dict = Field(default_factory=dict)  # {"hr": "007", "director": "001"}
 
 
 async def _get_reminder_settings() -> dict:
@@ -518,6 +526,122 @@ async def _check_and_send_auto_reminders():
                     break
         except Exception as e:
             logger.error(f"Auto-reminder error for {rec.get('audit_ref')}: {e}")
+
+
+# ============ ESCALATION ============
+
+async def _get_escalation_settings() -> dict:
+    rec = await db.app_settings.find_one({"key": ESCALATION_KEY}, {"_id": 0})
+    if not rec:
+        return {"enabled": False, "escalation_day": 14, "default_escalator_employee_id": None, "role_overrides": {}}
+    return {
+        "enabled": bool(rec.get("enabled", False)),
+        "escalation_day": int(rec.get("escalation_day", 14) or 14),
+        "default_escalator_employee_id": rec.get("default_escalator_employee_id"),
+        "role_overrides": rec.get("role_overrides") or {},
+    }
+
+
+async def _resolve_escalators(roles: List[str], settings: dict) -> List[dict]:
+    """Return list of {employee_id, name, email} for the audited roles.
+
+    Per-role override wins; falls back to default escalator. Deduped by employee_id.
+    """
+    overrides = settings.get("role_overrides") or {}
+    default_eid = settings.get("default_escalator_employee_id")
+    seen = set()
+    picked = []
+    for role in roles or []:
+        eid = overrides.get(role.lower()) or default_eid
+        if not eid or eid in seen:
+            continue
+        seen.add(eid)
+        u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "email": 1, "work_email": 1, "personal_email": 1})
+        if not u:
+            continue
+        email = u.get("email") or u.get("work_email") or u.get("personal_email")
+        if email:
+            picked.append({"employee_id": u["employee_id"], "name": u.get("name"), "email": email})
+    return picked
+
+
+async def _send_escalation(rec: dict, settings: dict) -> dict:
+    """Send an escalation email CC'ing the escalation contacts."""
+    to_emails = rec.get("recipients") or []
+    escalators = await _resolve_escalators(rec.get("roles") or [], settings)
+    cc_emails = [e["email"] for e in escalators]
+    if not cc_emails:
+        return {"success": False, "error": "No escalators resolved"}
+
+    public_base = os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or ""
+    signoff_url = f"{public_base}/api/permission-audits/signoff/{rec['token']}"
+    audit_ref = rec.get("audit_ref", "")
+    label = rec.get("label", "")
+    uae_now = (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%d/%m/%Y %H:%M")
+    try:
+        gen = datetime.fromisoformat(rec["generated_at"].replace("Z", "+00:00"))
+        age_days = (datetime.now(timezone.utc) - gen).days
+    except Exception:
+        age_days = 0
+
+    esc_list = ", ".join(f"{e['name']} ({e['employee_id']})" for e in escalators) or "—"
+    subject = f"[ESCALATED — {age_days}d overdue] Permission audit sign-off — {audit_ref}"
+    html_body = f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#111827">
+      <div style="background:#FEE2E2;border-left:4px solid #EF4444;padding:14px 18px;border-radius:6px;margin-bottom:16px">
+        <b style="color:#991B1B">⚠ ESCALATED</b> — this permission audit has been pending sign-off for <b>{age_days} days</b>, exceeding the escalation threshold. Senior stakeholders have been CC'd on this notice.
+      </div>
+      <p>Permission audit <b>{audit_ref}</b> ({label}) requires compliance sign-off.</p>
+      <table style="border-collapse:collapse;margin:10px 0">
+        <tr><td style="padding:4px 10px;color:#6B7280">Audit Ref</td><td style="padding:4px 10px"><b>{audit_ref}</b></td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Roles</td><td style="padding:4px 10px">{', '.join(r.upper() for r in rec.get('roles', []))}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Employees</td><td style="padding:4px 10px">{rec.get('employee_count', 0)}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Days overdue</td><td style="padding:4px 10px"><b style="color:#EF4444">{age_days}</b></td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Primary reviewer</td><td style="padding:4px 10px">{', '.join(to_emails)}</td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Escalated to</td><td style="padding:4px 10px"><b>{esc_list}</b></td></tr>
+        <tr><td style="padding:4px 10px;color:#6B7280">Escalation time</td><td style="padding:4px 10px">{uae_now} UAE</td></tr>
+      </table>
+      <p style="margin:16px 0 8px">Sign off:</p>
+      <p style="margin:0 0 18px"><a href="{signoff_url}" style="display:inline-block;background:#C04365;color:#fff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:700;font-size:14px">Review &amp; Sign Off</a></p>
+      <p style="color:#6B7280;font-size:11px">Link: <span style="color:#C04365;word-break:break-all">{signoff_url}</span></p>
+    </div>
+    """
+    from routes.scheduled_reports import _send_email
+    # Send to primary recipients + cc to escalators
+    all_emails = list(dict.fromkeys((to_emails or []) + cc_emails))
+    result = await _send_email(all_emails, subject, html_body)
+    if result.get("success"):
+        await db.audit_signoffs.update_one(
+            {"token": rec["token"]},
+            {"$set": {
+                "escalated_at": datetime.now(timezone.utc).isoformat(),
+                "escalated_to": escalators,
+                "escalated_age_days": age_days,
+            }},
+        )
+    return result
+
+
+async def _check_and_send_escalations():
+    """Scan pending sign-offs and escalate any overdue."""
+    settings = await _get_escalation_settings()
+    if not settings["enabled"]:
+        return
+    threshold = settings["escalation_day"]
+    now = datetime.now(timezone.utc)
+    cursor = db.audit_signoffs.find(
+        {"status": "pending", "escalated_at": {"$exists": False}},
+        {"_id": 0},
+    )
+    async for rec in cursor:
+        try:
+            gen = datetime.fromisoformat(rec["generated_at"].replace("Z", "+00:00"))
+            age_days = (now - gen).days
+            if age_days >= threshold:
+                result = await _send_escalation(rec, settings)
+                logger.info(f"Escalation for {rec.get('audit_ref')} (age={age_days}d): {result}")
+        except Exception as e:
+            logger.error(f"Escalation error for {rec.get('audit_ref')}: {e}")
 
 
 # ============ BACKGROUND LOOP ============
@@ -595,6 +719,12 @@ async def _scheduler_loop():
             await _check_and_send_auto_reminders()
         except Exception as ar_e:
             logger.error(f"Auto-reminder check error: {ar_e}", exc_info=True)
+
+        # Escalation for overdue sign-offs
+        try:
+            await _check_and_send_escalations()
+        except Exception as es_e:
+            logger.error(f"Escalation check error: {es_e}", exc_info=True)
 
         await asyncio.sleep(60)
 
@@ -835,6 +965,39 @@ async def test_auto_reminders():
     """Manually trigger the auto-reminder scan (useful for testing)."""
     await _check_and_send_auto_reminders()
     return {"message": "Auto-reminder scan completed. Check /signoffs for updates."}
+
+
+@router.get("/escalation-settings")
+async def get_escalation_settings_api():
+    """Return current escalation settings."""
+    return await _get_escalation_settings()
+
+
+@router.put("/escalation-settings")
+async def update_escalation_settings(settings: EscalationSettings):
+    """Enable/disable escalation, set day threshold, default escalator, and per-role overrides."""
+    day = max(1, int(settings.escalation_day or 14))
+    overrides = {k.lower(): v for k, v in (settings.role_overrides or {}).items() if k and v}
+    await db.app_settings.update_one(
+        {"key": ESCALATION_KEY},
+        {"$set": {
+            "key": ESCALATION_KEY,
+            "enabled": settings.enabled,
+            "escalation_day": day,
+            "default_escalator_employee_id": settings.default_escalator_employee_id or None,
+            "role_overrides": overrides,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+        upsert=True,
+    )
+    return await _get_escalation_settings()
+
+
+@router.post("/escalation-settings/test")
+async def test_escalation():
+    """Manually trigger the escalation scan."""
+    await _check_and_send_escalations()
+    return {"message": "Escalation scan completed. Check /signoffs for updates."}
 
 
 @router.get("/signoffs")
