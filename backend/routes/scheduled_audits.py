@@ -407,6 +407,25 @@ async def _build_and_send_audit(job: dict) -> dict:
 
     pdf_bytes = await asyncio.to_thread(_build_pdf, users_data, roles, label, signoff_url, audit_ref)
 
+    # ── Archive the PDF to object storage (UAE 5-year retention compliance) ──
+    try:
+        from helpers.object_storage import put_object
+        ym = (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%Y/%m")
+        storage_path = f"nishka-one/audits/{ym}/{audit_ref}.pdf"
+        result = await asyncio.to_thread(put_object, storage_path, pdf_bytes, "application/pdf")
+        if result and result.get("path"):
+            await db.audit_signoffs.update_one(
+                {"token": signoff_token},
+                {"$set": {
+                    "storage_path": result["path"],
+                    "storage_size": result.get("size"),
+                    "storage_etag": result.get("etag"),
+                }},
+            )
+            logger.info(f"Audit PDF archived: {result['path']} ({result.get('size')} bytes)")
+    except Exception as e:
+        logger.warning(f"Audit PDF archive failed (non-fatal): {e}")
+
     # Resolve recipients
     to_emails = await _resolve_recipients(job)
     if not to_emails:
@@ -998,6 +1017,41 @@ async def test_escalation():
     """Manually trigger the escalation scan."""
     await _check_and_send_escalations()
     return {"message": "Escalation scan completed. Check /signoffs for updates."}
+
+
+@router.get("/signoff/{token}/pdf", include_in_schema=False)
+async def download_signoff_pdf(token: str):
+    """Download the archived audit PDF from object storage."""
+    from fastapi.responses import Response as FAResponse
+    rec = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
+    if not rec:
+        raise HTTPException(404, detail="Audit not found")
+    storage_path = rec.get("storage_path")
+    if not storage_path:
+        # Not archived — regenerate on the fly
+        job = await db[COL].find_one({"id": rec.get("job_id")}, {"_id": 0}) if rec.get("job_id") else None
+        if not job:
+            raise HTTPException(404, detail="Audit PDF not available (not archived and source job missing)")
+        users = []
+        async for u in db.users.find({"role": {"$in": job.get("roles") or []}}, {"_id": 0}).sort("name", 1):
+            users.append(u)
+        users_data = []
+        for u in users:
+            eff = await _compute_effective_for(u)
+            users_data.append({"employee_id": u.get("employee_id"), "name": u.get("name"),
+                               "role": (u.get("role") or "employee").lower(), "designation": u.get("designation"), **eff})
+        public_base = os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or ""
+        pdf_bytes = await asyncio.to_thread(_build_pdf, users_data, job.get("roles") or [], rec.get("label", ""),
+                                             f"{public_base}/api/permission-audits/signoff/{token}", rec.get("audit_ref", ""))
+    else:
+        from helpers.object_storage import get_object
+        got = await asyncio.to_thread(get_object, storage_path)
+        if not got:
+            raise HTTPException(500, detail="Failed to retrieve archived PDF")
+        pdf_bytes, _ = got
+    filename = f"{rec.get('audit_ref', 'audit')}.pdf"
+    return FAResponse(content=pdf_bytes, media_type="application/pdf",
+                      headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.get("/signoffs")

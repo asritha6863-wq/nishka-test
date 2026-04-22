@@ -310,6 +310,13 @@ async def startup_db_client():
         # Start Scheduled Permission Audits scheduler (polls every minute)
         from routes.scheduled_audits import start_scheduler as start_scheduled_audits
         start_scheduled_audits()
+
+        # Initialize Emergent Object Storage for audit archives
+        try:
+            from helpers.object_storage import init_storage
+            init_storage()
+        except Exception as _se:
+            logger.warning(f"Object storage init skipped: {_se}")
         
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")

@@ -344,6 +344,7 @@ function _asRender() {
     html += `<td style="padding:9px 12px;border-bottom:1px solid #F0F0F0;max-width:180px;font-size:11px;color:#6B7280">${r.notes ? r.notes.replace(/</g,'&lt;').slice(0,100)+(r.notes.length>100?'…':'') : '<span style="color:#D1D5DB">—</span>'}</td>`;
     html += `<td style="padding:9px 12px;border-bottom:1px solid #F0F0F0;white-space:nowrap">`;
     html += `<a href="${API}/permission-audits/signoff/${r.token}" target="_blank" style="font-size:11px;color:#3B82F6;text-decoration:none;margin-right:8px" data-testid="as-view-${r.audit_ref}"><i class="fas fa-external-link-alt" style="font-size:9px"></i> View</a>`;
+    html += `<a href="${API}/permission-audits/signoff/${r.token}/pdf" target="_blank" style="font-size:11px;color:#059669;text-decoration:none;margin-right:8px" data-testid="as-pdf-${r.audit_ref}"${r.storage_path ? '' : ' title="Regenerates on demand (not archived)"'}><i class="fas fa-file-pdf" style="font-size:10px"></i> ${r.storage_path ? 'PDF' : 'PDF*'}</a>`;
     if (r._state !== 'signed') {
       html += `<button onclick="_asSendReminder('${r.token}','${(r.audit_ref||'').replace(/'/g,"\\'")}')" data-testid="as-remind-${r.audit_ref}" style="padding:4px 10px;border:1px solid #F59E0B;border-radius:4px;background:#fff;color:#F59E0B;font-size:10px;font-weight:600;cursor:pointer"><i class="fas fa-bell" style="margin-right:3px"></i>Remind</button>`;
     }
