@@ -85,6 +85,7 @@ function _renderPermCenter(c) {
   html += _upcTab('matrix', 'Role Permissions', 'fa-th');
   html += _upcTab('store', 'Store Visibility', 'fa-store');
   html += _upcTab('employee', 'Employee Overrides', 'fa-user-edit');
+  html += _upcTab('diff', 'Role vs Override', 'fa-balance-scale');
   html += _upcTab('audit', 'Audit Log', 'fa-history');
   html += '</div>';
 
@@ -94,6 +95,8 @@ function _renderPermCenter(c) {
     html += _renderStoreVisibilityTab();
   } else if (_upcActiveTab === 'employee') {
     html += _renderEmployeeOverrides();
+  } else if (_upcActiveTab === 'diff') {
+    html += _renderDiffTab();
   } else if (_upcActiveTab === 'audit') {
     html += _renderAuditLogTab();
   }
@@ -772,6 +775,224 @@ async function _svSaveBranches(eid, ownBranch) {
     }
   } catch(e) { alert('Error: '+e.message); }
 }
+
+
+// ==================== ROLE vs OVERRIDE DIFF TAB ====================
+let _diffEmployeeId = '';
+let _diffData = null;
+let _diffSearch = '';
+let _diffStatusFilter = 'all'; // all | inherited | added | removed | none
+
+function _renderDiffTab() {
+  let html = '<div class="card" data-testid="diff-card" style="padding:20px">';
+  html += '<div style="margin-bottom:12px">';
+  html += '<h3 style="margin:0;color:#1E293B;font-size:16px;font-weight:700">Role vs Override Diff</h3>';
+  html += '<p style="color:#6B7280;font-size:12px;margin:2px 0 0">See exactly which permissions an employee inherits from their role, and which are added/removed by overrides.</p>';
+  html += '</div>';
+
+  // Employee picker
+  html += '<div style="margin-bottom:14px;max-width:450px">';
+  html += '<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:4px">Select Employee</label>';
+  html += '<div style="position:relative" class="search-select-wrap">';
+  html += '<input type="text" id="diff-emp-search" autocomplete="off" placeholder="Search by name or ID..." onfocus="openSearchSelect(\'diff-emp\')" oninput="filterSearchSelect(\'diff-emp\')" data-testid="diff-emp-search" style="padding:10px 12px;border:1.5px solid #D1D5DB;border-radius:8px;width:100%;font-size:13px;box-sizing:border-box;outline:none">';
+  html += '<input type="hidden" id="diff-emp" value="'+_diffEmployeeId+'">';
+  html += '<div id="diff-emp-list" class="search-select-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:250px;overflow-y:auto;background:#fff;border:1.5px solid #D1D5DB;border-radius:8px;z-index:50;margin-top:2px;box-shadow:0 8px 24px rgba(0,0,0,0.12)">';
+  html += '<div class="ss-opt" data-value="" onclick="_diffPickEmp(\'\',\'\')" style="padding:10px 12px;cursor:pointer;font-size:13px;color:#9CA3AF;border-bottom:1px solid #F3F4F6">-- Choose an employee --</div>';
+  _upcUsers.filter(u => u.role !== 'superadmin').sort((a,b) => a.name.localeCompare(b.name)).forEach(u => {
+    const color = UPC_ROLE_COLORS[u.role] || '#6B7280';
+    const label = u.employee_id + ' - ' + (u.name||'Unknown') + ' (' + (u.role||'employee').toUpperCase() + ')';
+    html += '<div class="ss-opt" data-value="'+u.employee_id+'" data-search="'+u.employee_id+' '+(u.name||'').toLowerCase()+' '+(u.role||'')+'" onclick="_diffPickEmp(\''+u.employee_id+'\',\''+label.replace(/'/g,"\\'")+'\')" style="padding:10px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #F3F4F6" onmouseenter="this.style.background=\'#FDF2F4\'" onmouseleave="this.style.background=\'#fff\'">';
+    html += '<span style="font-weight:600;color:#1E293B">'+u.employee_id+'</span>';
+    html += ' <span style="color:#6B7280">'+u.name+'</span>';
+    html += ' <span style="font-size:10px;padding:1px 6px;border-radius:3px;background:'+color+'15;color:'+color+';font-weight:600">'+u.role.toUpperCase()+'</span>';
+    html += '</div>';
+  });
+  html += '</div></div></div>';
+
+  html += '<div id="diff-body" data-testid="diff-body">';
+  if (!_diffEmployeeId) {
+    html += '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px"><i class="fas fa-balance-scale" style="font-size:32px;display:block;margin-bottom:8px"></i>Select an employee to view their permission diff</div>';
+  } else if (!_diffData) {
+    html += '<div style="text-align:center;padding:30px"><div class="spinner"></div></div>';
+  } else {
+    html += _renderDiffBody();
+  }
+  html += '</div></div>';
+
+  // Hook up search input value after render
+  setTimeout(() => {
+    const emp = _diffEmployeeId;
+    if (emp) {
+      const u = _upcUsers.find(x => x.employee_id === emp);
+      const lbl = u ? (u.employee_id + ' - ' + u.name + ' (' + (u.role||'').toUpperCase() + ')') : emp;
+      const el = document.getElementById('diff-emp-search');
+      if (el && !el.value) el.value = lbl;
+    }
+  }, 0);
+
+  return html;
+}
+
+function _diffPickEmp(eid, label) {
+  _diffEmployeeId = eid;
+  _diffData = null;
+  document.getElementById('diff-emp').value = eid;
+  document.getElementById('diff-emp-search').value = eid ? label : '';
+  document.getElementById('diff-emp-list').style.display = 'none';
+  _renderPermCenter(document.getElementById('content'));
+  if (eid) _diffLoad(eid);
+}
+
+async function _diffLoad(eid) {
+  try {
+    const res = await fetch(API+'/user-rbac/'+eid);
+    _diffData = await res.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch (e) {
+    const body = document.getElementById('diff-body');
+    if (body) body.innerHTML = '<p style="color:#EF4444;padding:16px">Error loading diff: '+e.message+'</p>';
+  }
+}
+
+function _diffClassify(roleActs, effActs, hasOverrideKey) {
+  // Returns: 'inherited' | 'added' | 'removed' | 'none' | 'partial'
+  const roleSet = new Set(roleActs || []);
+  const effSet = new Set(effActs || []);
+  const roleCount = roleSet.size;
+  const effCount = effSet.size;
+  if (!hasOverrideKey) {
+    return roleCount === 0 ? 'none' : 'inherited';
+  }
+  // Override is explicitly set
+  if (effCount === 0 && roleCount > 0) return 'removed';
+  if (roleCount === 0 && effCount > 0) return 'added';
+  // Compare sets
+  const same = roleCount === effCount && [...roleSet].every(a => effSet.has(a));
+  if (same) return roleCount === 0 ? 'none' : 'inherited';
+  return 'partial';
+}
+
+function _diffBadge(status) {
+  const map = {
+    inherited: {c:'#10B981', bg:'#D1FAE5', icon:'fa-circle', label:'ROLE'},
+    added: {c:'#F59E0B', bg:'#FEF3C7', icon:'fa-plus-circle', label:'ADDED'},
+    removed: {c:'#EF4444', bg:'#FEE2E2', icon:'fa-minus-circle', label:'REMOVED'},
+    partial: {c:'#7C3AED', bg:'#EDE9FE', icon:'fa-adjust', label:'PARTIAL'},
+    none: {c:'#9CA3AF', bg:'#F3F4F6', icon:'fa-circle', label:'—'},
+  };
+  const m = map[status] || map.none;
+  return '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:12px;background:'+m.bg+';color:'+m.c+';font-size:10px;font-weight:700;letter-spacing:0.3px"><i class="fas '+m.icon+'" style="font-size:8px"></i>'+m.label+'</span>';
+}
+
+function _renderDiffBody() {
+  const data = _diffData;
+  if (!data) return '';
+  const overrides = data.override_permissions || {};
+  const roleDefaults = data.role_defaults || {};
+  const effective = data.effective_permissions || {};
+  const roleColor = UPC_ROLE_COLORS[data.role] || '#6B7280';
+
+  // Build full module list (parents + subs)
+  const rows = [];
+  UPC_MODULES.forEach(mod => {
+    rows.push({key: mod.rbac, label: mod.label, isSub: false});
+    const subs = UPC_SUB_MODULE_MAP[mod.rbac];
+    if (subs) subs.forEach(s => rows.push({key: s.key, label: s.label, parent: mod.label, isSub: true}));
+  });
+
+  // Compute status for each
+  const enriched = rows.map(r => {
+    const roleActs = roleDefaults[r.key] || [];
+    const effActs = effective[r.key] || [];
+    const hasOverrideKey = Object.prototype.hasOwnProperty.call(overrides, r.key);
+    const status = _diffClassify(roleActs, effActs, hasOverrideKey);
+    return {...r, roleActs, effActs, status, hasOverrideKey};
+  });
+
+  // Summary counts (skip 'none')
+  const inheritedCount = enriched.filter(r => r.status === 'inherited').length;
+  const addedCount = enriched.filter(r => r.status === 'added').length;
+  const removedCount = enriched.filter(r => r.status === 'removed').length;
+  const partialCount = enriched.filter(r => r.status === 'partial').length;
+
+  let html = '';
+  // User header card
+  html += '<div style="background:linear-gradient(135deg,#F9FAFB 0%,#FDF2F4 100%);border-radius:10px;padding:14px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
+  html += '<div style="display:flex;align-items:center;gap:10px">';
+  html += '<div style="width:36px;height:36px;border-radius:50%;background:'+roleColor+';display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px">'+(data.name||'?').charAt(0)+'</div>';
+  html += '<div>';
+  html += '<div style="font-weight:700;color:#1E293B;font-size:14px">'+data.name+' <span style="color:#6B7280;font-weight:400">('+data.employee_id+')</span></div>';
+  html += '<div style="display:flex;gap:6px;margin-top:2px;flex-wrap:wrap">';
+  html += '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:'+roleColor+';color:#fff;font-weight:600">'+(data.role||'').toUpperCase()+'</span>';
+  html += data.has_override
+    ? '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#F59E0B;color:#fff;font-weight:600">HAS OVERRIDES</span>'
+    : '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#10B981;color:#fff;font-weight:600">ROLE DEFAULTS ONLY</span>';
+  html += '</div></div></div>';
+  html += '<div style="display:flex;gap:12px;flex-wrap:wrap">';
+  html += '<div style="text-align:center"><div style="font-size:18px;font-weight:800;color:#10B981">'+inheritedCount+'</div><div style="font-size:10px;color:#6B7280;font-weight:600">FROM ROLE</div></div>';
+  html += '<div style="text-align:center"><div style="font-size:18px;font-weight:800;color:#F59E0B">'+addedCount+'</div><div style="font-size:10px;color:#6B7280;font-weight:600">ADDED</div></div>';
+  html += '<div style="text-align:center"><div style="font-size:18px;font-weight:800;color:#EF4444">'+removedCount+'</div><div style="font-size:10px;color:#6B7280;font-weight:600">REMOVED</div></div>';
+  html += '<div style="text-align:center"><div style="font-size:18px;font-weight:800;color:#7C3AED">'+partialCount+'</div><div style="font-size:10px;color:#6B7280;font-weight:600">PARTIAL</div></div>';
+  html += '</div></div>';
+
+  // Search + status filter
+  html += '<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">';
+  html += '<input data-testid="diff-search" type="text" placeholder="Search module..." value="'+_diffSearch.replace(/"/g,'&quot;')+'" oninput="_diffSearch=this.value;_diffRefreshBody()" style="flex:1;min-width:200px;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;outline:none">';
+  ['all','inherited','added','removed','partial'].forEach(f => {
+    const active = _diffStatusFilter === f;
+    const color = {all:'#6B7280',inherited:'#10B981',added:'#F59E0B',removed:'#EF4444',partial:'#7C3AED'}[f];
+    html += '<button data-testid="diff-filter-'+f+'" onclick="_diffStatusFilter=\''+f+'\';_diffRefreshBody()" style="padding:7px 14px;border:1.5px solid '+color+';border-radius:6px;background:'+(active?color:'#fff')+';color:'+(active?'#fff':color)+';font-size:11px;font-weight:600;cursor:pointer;text-transform:capitalize">'+f+'</button>';
+  });
+  html += '</div>';
+
+  // Apply filters
+  const q = _diffSearch.trim().toLowerCase();
+  const filtered = enriched.filter(r => {
+    if (_diffStatusFilter !== 'all' && r.status !== _diffStatusFilter) return false;
+    if (q) {
+      const hay = (r.label + ' ' + (r.parent || '')).toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  });
+
+  // Table
+  html += '<div style="overflow-x:auto"><table data-testid="diff-table" style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0">';
+  html += '<thead><tr>';
+  html += '<th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:220px">Module</th>';
+  html += '<th style="text-align:center;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:100px">Status</th>';
+  html += '<th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:180px">Role Grants</th>';
+  html += '<th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:180px">Effective</th>';
+  html += '</tr></thead><tbody>';
+
+  if (!filtered.length) {
+    html += '<tr><td colspan="4" style="padding:30px;text-align:center;color:#9CA3AF;font-size:12px">No modules match your filter.</td></tr>';
+  }
+
+  filtered.forEach((r, i) => {
+    const bg = i % 2 === 0 ? '#fff' : '#FAFBFC';
+    html += '<tr style="background:'+bg+'">';
+    if (r.isSub) {
+      html += '<td style="padding:8px 10px 8px 30px;border-bottom:1px solid #F0F0F0;color:#6B7280;font-size:12px"><i class="fas fa-level-up-alt fa-rotate-90" style="font-size:9px;color:#D1D5DB;margin-right:4px"></i>'+r.label+' <span style="color:#9CA3AF;font-size:10px">('+r.parent+')</span></td>';
+    } else {
+      html += '<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;font-weight:600;color:#C04365">'+r.label+'</td>';
+    }
+    html += '<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:center">'+_diffBadge(r.status)+'</td>';
+    html += '<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;color:#6B7280">'+(r.roleActs.length ? r.roleActs.join(', ') : '<span style="color:#D1D5DB">—</span>')+'</td>';
+    html += '<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;color:#1E293B;font-weight:500">'+(r.effActs.length ? r.effActs.join(', ') : '<span style="color:#D1D5DB">—</span>')+'</td>';
+    html += '</tr>';
+  });
+
+  html += '</tbody></table></div>';
+  html += '<div style="margin-top:10px;font-size:11px;color:#6B7280">Showing '+filtered.length+' of '+enriched.length+' modules.</div>';
+  return html;
+}
+
+function _diffRefreshBody() {
+  const body = document.getElementById('diff-body');
+  if (body) body.innerHTML = _renderDiffBody();
+}
+
 
 
 // ==================== AUDIT LOG TAB ====================
