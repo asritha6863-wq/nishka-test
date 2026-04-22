@@ -14,6 +14,9 @@ import io
 import uuid
 import logging
 import calendar
+import os
+from dotenv import load_dotenv
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"), override=False)
 
 from database import db
 from routes.scheduled_reports import _send_email_with_pdf
@@ -156,7 +159,7 @@ def _build_enriched(data: dict) -> List[dict]:
 
 # ============ PDF BUILDER ============
 
-def _build_pdf(users_data: List[dict], roles: List[str], label: str) -> bytes:
+def _build_pdf(users_data: List[dict], roles: List[str], label: str, signoff_url: Optional[str] = None, audit_ref: Optional[str] = None) -> bytes:
     """Build the consolidated audit PDF using reportlab."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -300,6 +303,31 @@ def _build_pdf(users_data: List[dict], roles: List[str], label: str) -> bytes:
             story.append(detail_tbl)
         story.append(Spacer(1, 4*mm))
 
+    # Compliance Sign-off block
+    if signoff_url and audit_ref:
+        story.append(Spacer(1, 8*mm))
+        signoff_data = [[
+            Paragraph(
+                f"<b><font size=11 color='#C04365'>COMPLIANCE SIGN-OFF REQUIRED</font></b><br/>"
+                f"<font size=9 color='#374151'>Audit ref: <b>{audit_ref}</b></font><br/><br/>"
+                f"<font size=9 color='#374151'>I, the reviewer, confirm I have reviewed this permission audit and accept the current access matrix.</font><br/><br/>"
+                f"<font size=8 color='#6B7280'>Reviewer name: __________________________________________</font><br/><br/>"
+                f"<font size=8 color='#6B7280'>Signature: __________________________ &nbsp; Date: ____/____/________</font><br/><br/>"
+                f"<font size=9 color='#1E293B'>► Or sign off digitally (timestamped, no PDF printing needed):<br/>"
+                f"<font color='#C04365'><b>{signoff_url}</b></font></font>",
+                small)
+        ]]
+        signoff_tbl = Table(signoff_data, colWidths=[172*mm])
+        signoff_tbl.setStyle(TableStyle([
+            ("BOX", (0,0), (-1,-1), 1.5, colors.HexColor("#C04365")),
+            ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#FDF2F4")),
+            ("LEFTPADDING", (0,0), (-1,-1), 12),
+            ("RIGHTPADDING", (0,0), (-1,-1), 12),
+            ("TOPPADDING", (0,0), (-1,-1), 10),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 12),
+        ]))
+        story.append(signoff_tbl)
+
     # Footer
     story.append(Spacer(1, 6*mm))
     story.append(Paragraph(f"<i>Nishka One — Bulk Permission Audit • Generated {now} UAE</i>", small))
@@ -353,7 +381,31 @@ async def _build_and_send_audit(job: dict) -> dict:
         })
 
     label = job.get("label") or (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%B %Y")
-    pdf_bytes = await asyncio.to_thread(_build_pdf, users_data, roles, label)
+
+    # Create signoff record — unique token acts as bearer for public sign-off page
+    import os as _os
+    signoff_token = uuid.uuid4().hex
+    audit_ref = "AUDIT-" + (datetime.now(timezone.utc) + UAE_OFFSET).strftime("%Y%m") + "-" + signoff_token[:6].upper()
+    public_base = _os.environ.get("PUBLIC_BASE_URL") or _os.environ.get("REACT_APP_BACKEND_URL") or ""
+    signoff_url = f"{public_base}/api/permission-audits/signoff/{signoff_token}"
+
+    await db.audit_signoffs.insert_one({
+        "token": signoff_token,
+        "audit_ref": audit_ref,
+        "job_id": job.get("id"),
+        "label": label,
+        "roles": roles,
+        "employee_count": len(users_data),
+        "recipients": await _resolve_recipients(job),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "status": "pending",
+        "signed_by_name": None,
+        "signed_by_email": None,
+        "signed_at": None,
+        "signed_from_ip": None,
+    })
+
+    pdf_bytes = await asyncio.to_thread(_build_pdf, users_data, roles, label, signoff_url, audit_ref)
 
     # Resolve recipients
     to_emails = await _resolve_recipients(job)
@@ -367,15 +419,24 @@ async def _build_and_send_audit(job: dict) -> dict:
       <p>Hello,</p>
       <p>Please find attached the scheduled permission audit for <b>{label}</b>.</p>
       <table style="border-collapse:collapse;margin:10px 0">
+        <tr><td style="padding:4px 10px;color:#6B7280">Audit Ref</td><td style="padding:4px 10px"><b>{audit_ref}</b></td></tr>
         <tr><td style="padding:4px 10px;color:#6B7280">Roles audited</td><td style="padding:4px 10px"><b>{', '.join(r.upper() for r in roles)}</b></td></tr>
         <tr><td style="padding:4px 10px;color:#6B7280">Employees</td><td style="padding:4px 10px">{len(users_data)}</td></tr>
         <tr><td style="padding:4px 10px;color:#6B7280">Generated</td><td style="padding:4px 10px">{uae_now} UAE</td></tr>
       </table>
-      <p style="color:#6B7280;font-size:12px">This is an automated audit from Nishka One. Reply to this email if you notice any discrepancies.</p>
+      <p style="margin:18px 0 8px"><b>Compliance sign-off required.</b> Please review the attached PDF and click the button below to record your digital sign-off (timestamped for audit trail).</p>
+      <p style="margin:0 0 18px"><a href="{signoff_url}" style="display:inline-block;background:#C04365;color:#fff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:700;font-size:14px">Review &amp; Sign Off</a></p>
+      <p style="color:#6B7280;font-size:11px">If the button does not work, copy this URL into your browser:<br/><span style="color:#C04365;word-break:break-all">{signoff_url}</span></p>
+      <p style="color:#6B7280;font-size:12px;margin-top:20px">This is an automated audit from Nishka One. Reply to this email if you notice any discrepancies.</p>
     </div>
     """
-    filename = f"Permission_Audit_{label.replace(' ','_')}.pdf"
-    return await _send_email_with_pdf(to_emails, subject, html_body, pdf_bytes, filename=filename)
+    filename = f"Permission_Audit_{label.replace(' ','_')}_{audit_ref}.pdf"
+    result = await _send_email_with_pdf(to_emails, subject, html_body, pdf_bytes, filename=filename)
+    if isinstance(result, dict):
+        result["audit_ref"] = audit_ref
+        result["signoff_token"] = signoff_token
+        result["signoff_url"] = signoff_url
+    return result
 
 
 # ============ BACKGROUND LOOP ============
@@ -525,3 +586,147 @@ async def run_now(job_id: str):
         }},
     )
     return result
+
+
+# ============ SIGN-OFF (public) ============
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse
+
+
+class SignoffSubmit(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    email: Optional[str] = None
+    notes: Optional[str] = None
+
+
+def _signoff_page(record: dict, message: Optional[str] = None, is_success: bool = False) -> str:
+    """Render a simple sign-off HTML page."""
+    already = record.get("status") == "signed"
+    label = record.get("label", "")
+    ref = record.get("audit_ref", "")
+    roles = ", ".join(r.upper() for r in record.get("roles", []))
+    emp_count = record.get("employee_count", 0)
+    gen_at = record.get("generated_at", "")[:19].replace("T", " ")
+
+    banner = ""
+    if message:
+        color = "#10B981" if is_success else "#EF4444"
+        banner = f'<div style="padding:14px 18px;border-radius:8px;background:{color}15;border:1.5px solid {color};color:{color};font-weight:600;margin-bottom:20px">{message}</div>'
+
+    if already:
+        signed_by = record.get("signed_by_name") or "—"
+        signed_email = record.get("signed_by_email") or ""
+        signed_at = record.get("signed_at", "")[:19].replace("T", " ")
+        notes = record.get("notes") or ""
+        form_section = f'''
+        <div style="padding:20px;background:#F0FDF4;border:1.5px solid #10B981;border-radius:10px;margin-top:20px">
+          <div style="font-weight:800;color:#065F46;font-size:14px;margin-bottom:10px">&#10004; SIGNED OFF</div>
+          <table style="border-collapse:collapse;font-size:13px;color:#1F2937">
+            <tr><td style="padding:4px 12px 4px 0;color:#6B7280">Signed by</td><td style="padding:4px 0"><b>{signed_by}</b> {f"&lt;{signed_email}&gt;" if signed_email else ""}</td></tr>
+            <tr><td style="padding:4px 12px 4px 0;color:#6B7280">Signed at</td><td style="padding:4px 0"><b>{signed_at} UTC</b></td></tr>
+            {('<tr><td style="padding:4px 12px 4px 0;color:#6B7280;vertical-align:top">Notes</td><td style="padding:4px 0;color:#374151">' + notes + '</td></tr>') if notes else ''}
+          </table>
+          <p style="color:#6B7280;font-size:12px;margin-top:12px;margin-bottom:0">This sign-off is timestamped and recorded in the audit trail. No further action needed.</p>
+        </div>'''
+    else:
+        form_section = f'''
+        <form method="POST" action="" style="padding:22px;background:#F9FAFB;border:1.5px solid #E5E7EB;border-radius:10px;margin-top:20px" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').innerText='Submitting...';">
+          <div style="margin-bottom:14px">
+            <label style="display:block;font-weight:600;color:#374151;font-size:12px;margin-bottom:5px">Reviewer Name <span style="color:#EF4444">*</span></label>
+            <input name="name" required minlength="2" maxlength="120" placeholder="e.g. Jiji Sajitha" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #D1D5DB;border-radius:6px;font-size:14px;outline:none">
+          </div>
+          <div style="margin-bottom:14px">
+            <label style="display:block;font-weight:600;color:#374151;font-size:12px;margin-bottom:5px">Email (optional)</label>
+            <input name="email" type="email" placeholder="you@nishkajewellery.com" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #D1D5DB;border-radius:6px;font-size:14px;outline:none">
+          </div>
+          <div style="margin-bottom:18px">
+            <label style="display:block;font-weight:600;color:#374151;font-size:12px;margin-bottom:5px">Notes (optional)</label>
+            <textarea name="notes" rows="3" placeholder="Any concerns or observations..." style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #D1D5DB;border-radius:6px;font-size:14px;outline:none;font-family:inherit;resize:vertical"></textarea>
+          </div>
+          <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:#FDF2F4;border:1px solid #FCE7EB;border-radius:6px;margin-bottom:16px;cursor:pointer">
+            <input type="checkbox" required style="margin-top:2px"> <span style="font-size:12px;color:#374151;line-height:1.4">I confirm I have reviewed the attached permission audit PDF and accept the current access matrix. I understand this sign-off is timestamped and retained for compliance records.</span>
+          </label>
+          <button type="submit" style="background:#C04365;color:#fff;border:none;padding:12px 24px;border-radius:6px;font-size:14px;font-weight:700;cursor:pointer">Confirm Sign-Off</button>
+        </form>'''
+
+    return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Permission Audit Sign-Off — {ref}</title>
+<style>body{{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#FDF2F4;min-height:100vh}}
+.wrap{{max-width:620px;margin:40px auto;background:#fff;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,0.08);overflow:hidden}}
+.hdr{{background:linear-gradient(135deg,#C04365 0%,#8B2A45 100%);color:#fff;padding:22px 26px}}
+.hdr h1{{margin:0;font-size:20px}}.hdr .sub{{font-size:12px;opacity:0.9;margin-top:4px}}
+.body{{padding:26px}}
+.meta{{background:#F9FAFB;border-radius:8px;padding:14px 18px;margin-bottom:18px}}
+.meta table{{border-collapse:collapse;font-size:13px;color:#374151}}
+.meta td{{padding:3px 14px 3px 0}}.meta td:first-child{{color:#6B7280;font-weight:500}}
+.foot{{text-align:center;padding:14px;font-size:11px;color:#9CA3AF;background:#FAFAFA;border-top:1px solid #F0F0F0}}
+</style></head><body><div class="wrap">
+<div class="hdr"><h1>Permission Audit — Compliance Sign-Off</h1><div class="sub">Nishka Jewellery • Audit ref <b>{ref}</b></div></div>
+<div class="body">
+  {banner}
+  <div class="meta"><table>
+    <tr><td>Audit period</td><td><b>{label}</b></td></tr>
+    <tr><td>Roles audited</td><td><b>{roles}</b></td></tr>
+    <tr><td>Employees</td><td><b>{emp_count}</b></td></tr>
+    <tr><td>Generated</td><td>{gen_at} UTC</td></tr>
+  </table></div>
+  <p style="color:#374151;font-size:13px;line-height:1.6">Review the attached PDF audit report before signing off. Your confirmation is timestamped and retained for compliance records (ISO 27001 / SOC 2 style audit trail).</p>
+  {form_section}
+</div>
+<div class="foot">Powered by Nishka One • Bearer token: {record.get("token","")[:8]}…</div>
+</div></body></html>'''
+
+
+@router.get("/signoff/{token}", response_class=HTMLResponse, include_in_schema=False)
+async def signoff_page(token: str):
+    rec = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
+    if not rec:
+        return HTMLResponse('<html><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>Invalid sign-off link</h2><p>This audit token does not exist or has expired.</p></body></html>', status_code=404)
+    return HTMLResponse(_signoff_page(rec))
+
+
+@router.post("/signoff/{token}", response_class=HTMLResponse, include_in_schema=False)
+async def signoff_submit(token: str, request: Request):
+    rec = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
+    if not rec:
+        return HTMLResponse('<html><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>Invalid sign-off link</h2></body></html>', status_code=404)
+    if rec.get("status") == "signed":
+        return HTMLResponse(_signoff_page(rec, "This audit has already been signed off.", False))
+
+    form = await request.form()
+    name = (form.get("name") or "").strip()
+    email = (form.get("email") or "").strip() or None
+    notes = (form.get("notes") or "").strip() or None
+    if len(name) < 2:
+        return HTMLResponse(_signoff_page(rec, "Please enter a reviewer name (at least 2 characters).", False))
+
+    client_host = request.client.host if request.client else None
+    forwarded = request.headers.get("x-forwarded-for")
+    ip = (forwarded.split(",")[0].strip() if forwarded else client_host) or "unknown"
+
+    await db.audit_signoffs.update_one(
+        {"token": token},
+        {"$set": {
+            "status": "signed",
+            "signed_by_name": name,
+            "signed_by_email": email,
+            "notes": notes,
+            "signed_at": datetime.now(timezone.utc).isoformat(),
+            "signed_from_ip": ip,
+            "signed_user_agent": request.headers.get("user-agent", ""),
+        }},
+    )
+    logger.info(f"Audit signoff recorded: ref={rec.get('audit_ref')} by={name} ip={ip}")
+
+    updated = await db.audit_signoffs.find_one({"token": token}, {"_id": 0})
+    return HTMLResponse(_signoff_page(updated, "Sign-off recorded successfully. Thank you.", True))
+
+
+@router.get("/signoffs")
+async def list_signoffs(limit: int = 100):
+    """Admin-facing list of all audit sign-off records."""
+    out = []
+    async for r in db.audit_signoffs.find({}, {"_id": 0}).sort("generated_at", -1).limit(limit):
+        out.append(r)
+    return {"signoffs": out}
