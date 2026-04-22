@@ -29,6 +29,16 @@ const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',a
 const UPC_ROLES = ['chairman','md','coo','director','hod','manager','hr','employee'];
 const UPC_ROLE_COLORS = {chairman:'#7C3AED',md:'#2563EB',coo:'#0891B2',director:'#059669',hod:'#D97706',manager:'#DC2626',hr:'#C04365',employee:'#6B7280'};
 
+// Shared sub-module map used by both Role Matrix and Employee Overrides UIs
+const UPC_SUB_MODULE_MAP = {
+  'sop': [{key:'sop_library',label:'SOP Library'},{key:'sop_daily',label:'Daily SOP Checklist'},{key:'sop_generate',label:'Generate / Create SOP'}],
+  'helpdesk': [{key:'helpdesk_my_tickets',label:'My Tickets'},{key:'helpdesk_pending',label:'Pending Approval'},{key:'helpdesk_it_queue',label:'IT Queue'},{key:'helpdesk_all',label:'All Tickets'}],
+  'task_management': [{key:'task_my_tasks',label:'My Tasks'},{key:'task_assign',label:'Assign Tasks'},{key:'task_all',label:'All Tasks'}],
+  'employees': [{key:'hr_employee_directory',label:'Employee Directory'},{key:'hr_departments',label:'Departments'},{key:'hr_create_employee',label:'Create Employee'},{key:'hr_forms',label:'Forms Management'}],
+  'sales_reports': [{key:'reports_store_ranking',label:'Store Ranking'},{key:'reports_consolidated',label:'Consolidated Report'},{key:'reports_hr_completed',label:'HR Completed Reviews'},{key:'reports_task_compliance',label:'Task Compliance'}],
+  'appraisals': [{key:'appraisals_self',label:'Self Appraisals'},{key:'appraisals_manager',label:'Manager Reviews'},{key:'appraisals_director',label:'Director Reviews'}],
+};
+
 let _upcModMap = {};
 let _upcRbacMap = {};
 let _upcExpanded = {};
@@ -200,6 +210,39 @@ function _renderRoleMatrix() {
         html += '</tr>';
       });
     }
+
+    // Always-visible sub-module rows (e.g. HR & Team → Employee Directory, Forms Management, …)
+    const subs = UPC_SUB_MODULE_MAP[mod.rbac];
+    if (subs) {
+      subs.forEach(sub => {
+        html += '<tr data-testid="submod-'+sub.key+'" style="background:#FEFCFD">';
+        html += '<td style="padding:6px 12px 6px 46px;border-bottom:1px solid #F8F0F2;color:#6B7280;font-size:12px;white-space:nowrap">';
+        html += '<i class="fas fa-level-up-alt fa-rotate-90" style="width:12px;font-size:9px;color:#D1D5DB;margin-right:4px"></i>';
+        html += sub.label;
+        html += '</td>';
+        UPC_ROLES.forEach(role => {
+          const subActions = (_upcRbacMap[role] || {})[sub.key] || [];
+          const activeCount = mod.actions.filter(a => subActions.includes(a)).length;
+          const totalCount = mod.actions.length;
+          let cellContent = ''; let cellBg = '';
+          if (activeCount === totalCount && totalCount > 0) {
+            cellBg = 'rgba(34,197,94,0.06)';
+            cellContent = '<span style="color:#22c55e;font-size:14px;font-weight:700">&#10003;</span>';
+          } else if (activeCount > 0) {
+            cellBg = 'rgba(245,158,11,0.06)';
+            cellContent = '<span style="color:#f59e0b;font-size:11px;font-weight:600">'+activeCount+'/'+totalCount+'</span>';
+          } else {
+            cellContent = '<span style="color:#E5E7EB;font-size:13px">&#8212;</span>';
+          }
+          html += '<td onclick="event.stopPropagation();_upcToggleAll(\''+role+'\',\''+sub.key+'\',\''+sub.key+'\')" data-testid="cell-'+role+'-'+sub.key+'" ';
+          html += 'style="padding:5px;text-align:center;border-bottom:1px solid #F8F0F2;background:'+cellBg+';cursor:pointer;transition:all 0.15s" ';
+          html += 'title="'+role.toUpperCase()+' / '+sub.label+': '+activeCount+'/'+totalCount+' actions">';
+          html += cellContent;
+          html += '</td>';
+        });
+        html += '</tr>';
+      });
+    }
   });
 
   html += '</tbody></table>';
@@ -235,24 +278,27 @@ function _upcToggleExpand(modKey) {
 
 async function _upcToggleAll(role, modKey, rbacKey) {
   const mod = UPC_MODULES.find(m => m.key === modKey);
-  if (!mod) return;
+  // Sub-module (e.g. hr_employee_directory) uses the full action set
+  const actions = mod ? mod.actions : ['view','add','update','delete','export','approve','publish','assign'];
   const rbacActions = (_upcRbacMap[role] || {})[rbacKey] || [];
-  const allOn = mod.actions.every(a => rbacActions.includes(a));
+  const allOn = actions.every(a => rbacActions.includes(a));
 
   try {
     // Toggle: if all ON → turn all OFF. Otherwise → turn all ON.
     const permRes = await fetch(API+'/permissions/'+role);
     const permData = await permRes.json();
     const perms = permData.permissions || {};
-    perms[rbacKey] = allOn ? [] : [...mod.actions];
+    perms[rbacKey] = allOn ? [] : [...actions];
     await fetch(API+'/permissions/'+role+'?changed_by='+(currentUser?.employee_id||'system'), {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(perms)});
 
-    // Sync module visibility
-    const modRes = await fetch(API+'/module-permissions/'+role);
-    const modData = await modRes.json();
-    const modules = modData.modules || {};
-    modules[modKey] = !allOn;
-    await fetch(API+'/module-permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({modules})});
+    // Sync module visibility (only for top-level modules)
+    if (mod) {
+      const modRes = await fetch(API+'/module-permissions/'+role);
+      const modData = await modRes.json();
+      const modules = modData.modules || {};
+      modules[modKey] = !allOn;
+      await fetch(API+'/module-permissions/'+role, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({modules})});
+    }
 
     // Refresh
     const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
@@ -345,14 +391,7 @@ async function _upcResetRole(role) {
 
 // ==================== EMPLOYEE OVERRIDES TAB ====================
 function _renderEmployeeOverrides() {
-  const subModuleMap = {
-    'sop': [{key:'sop_library',label:'SOP Library'},{key:'sop_daily',label:'Daily SOP Checklist'},{key:'sop_generate',label:'Generate / Create SOP'}],
-    'helpdesk': [{key:'helpdesk_my_tickets',label:'My Tickets'},{key:'helpdesk_pending',label:'Pending Approval'},{key:'helpdesk_it_queue',label:'IT Queue'},{key:'helpdesk_all',label:'All Tickets'}],
-    'task_management': [{key:'task_my_tasks',label:'My Tasks'},{key:'task_assign',label:'Assign Tasks'},{key:'task_all',label:'All Tasks'}],
-    'employees': [{key:'hr_employee_directory',label:'Employee Directory'},{key:'hr_departments',label:'Departments'},{key:'hr_create_employee',label:'Create Employee'},{key:'hr_forms',label:'Forms Management'}],
-    'sales_reports': [{key:'reports_store_ranking',label:'Store Ranking'},{key:'reports_consolidated',label:'Consolidated Report'},{key:'reports_hr_completed',label:'HR Completed Reviews'},{key:'reports_task_compliance',label:'Task Compliance'}],
-  };
-  window._upcSubModuleMap = subModuleMap;
+  window._upcSubModuleMap = UPC_SUB_MODULE_MAP;
 
   // Use same module definitions as Role Permissions tab for consistency
   // All 8 actions shown for every module as requested
