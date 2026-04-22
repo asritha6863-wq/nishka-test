@@ -21,6 +21,9 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **UDJW (Uncut Diamond)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
+## Recent Changes
+- 2026-04-22: Walk-In Entry page simplified — Employee Stats + Hourly Groups moved out of Entry tab and into the Daily tab (backend `/walk-ins/analytics/daily` extended with `employees` + `hourly_groups` fields).
+
 ## Completed Features
 - [x] Sales Dashboard V2 with flexible date filtering (Custom/Month/Year)
 - [x] Drill-down: Purity → Products → Categories (3 levels)

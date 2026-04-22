@@ -1478,6 +1478,56 @@ async def daily_analytics(
             "conversion_rate": round(c / w * 100, 1) if w > 0 else 0,
         })
 
+    # ── Per-employee breakdown & hourly groups from live entries ──
+    live_match = {"date": date}
+    if match.get("branch"):
+        live_match["branch"] = match["branch"]
+
+    emp_pipeline = [
+        {"$match": live_match},
+        {"$group": {
+            "_id": {"emp_id": "$employee_id", "emp_name": "$employee_name"},
+            "groups": {"$sum": 1},
+            "customers": {"$sum": "$group_size"},
+            "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}},
+            "purchase_customers": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, "$group_size", 0]}},
+            "scheme_groups": {"$sum": {"$cond": [{"$eq": ["$category", "scheme"]}, 1, 0]}},
+            "scheme_customers": {"$sum": {"$cond": [{"$eq": ["$category", "scheme"]}, "$group_size", 0]}},
+        }},
+        {"$sort": {"customers": -1}},
+    ]
+    emp_results = await db.walk_in_live_entries.aggregate(emp_pipeline).to_list(100)
+    employees = [{
+        "employee_id": e["_id"]["emp_id"],
+        "employee_name": e["_id"]["emp_name"],
+        "groups": e["groups"],
+        "customers": e["customers"],
+        "purchase_groups": e["purchase_groups"],
+        "purchase_customers": e["purchase_customers"],
+        "scheme_groups": e["scheme_groups"],
+        "scheme_customers": e["scheme_customers"],
+    } for e in emp_results]
+
+    live_hour_pipeline = [
+        {"$match": live_match},
+        {"$group": {"_id": "$hour_slot", "groups": {"$sum": 1}, "customers": {"$sum": "$group_size"}}},
+        {"$sort": {"_id": 1}},
+    ]
+    live_hour_results = await db.walk_in_live_entries.aggregate(live_hour_pipeline).to_list(24)
+    live_hour_map = {r["_id"]: r for r in live_hour_results}
+    hourly_groups = []
+    for h in range(9, 23):
+        data = live_hour_map.get(h)
+        g = data["groups"] if data else 0
+        c = data["customers"] if data else 0
+        if h < 12:
+            label = f"{h}-{h+1}"
+        elif h == 12:
+            label = "12-1"
+        else:
+            label = f"{h-12}-{h-11}"
+        hourly_groups.append({"hour": h, "label": label, "groups": g, "customers": c})
+
     return {
         "date": date,
         "hourly": hourly,
@@ -1486,6 +1536,8 @@ async def daily_analytics(
         "conversion_rate": round(total_conversions / total_walk_ins * 100, 1) if total_walk_ins > 0 else 0,
         "peak_hour": f"{peak_hour:02d}:00",
         "peak_count": peak_count,
+        "employees": employees,
+        "hourly_groups": hourly_groups,
     }
 
 

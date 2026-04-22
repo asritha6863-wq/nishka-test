@@ -3,7 +3,7 @@ import { View, Text, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart } from 'react-native-gifted-charts';
 import { WColors } from './constants';
-import { styles } from './styles';
+import { styles, liveStyles } from './styles';
 
 const renderKPI = (label: string, value: string | number, icon: string, color: string) => (
   <View style={[styles.kpiCard, { borderLeftColor: color }]} key={label}>
@@ -39,6 +39,8 @@ const renderChart = (data: any[], valueKey: string, labelKey: string, color: str
 
 export const DailyView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No data for this date</Text>;
+  const employees = data.employees || [];
+  const hourlyGroups = data.hourly_groups || [];
   return (
     <View>
       <View style={styles.kpiRow}>
@@ -47,6 +49,48 @@ export const DailyView: React.FC<{ data: any }> = ({ data }) => {
         {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.accent)}
         {renderKPI('Peak Hour', data.peak_hour, 'time-outline', WColors.warning)}
       </View>
+
+      {employees.length > 0 && (
+        <View style={liveStyles.leaderboard} data-testid="daily-employee-leaderboard">
+          <Text style={liveStyles.feedTitle}>Employee Stats</Text>
+          {employees.map((emp: any, i: number) => (
+            <View style={liveStyles.leaderRow} key={emp.employee_id}>
+              <View style={liveStyles.leaderRank}>
+                <Text style={liveStyles.leaderRankText}>{i + 1}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={liveStyles.leaderName}>{emp.employee_name}</Text>
+                <Text style={liveStyles.leaderDetail}>
+                  {emp.groups} groups, {emp.customers} people
+                  {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} sales</Text>}
+                  {emp.scheme_customers > 0 && <Text style={{ color: '#3B82F6' }}>{' | '}{emp.scheme_customers} scheme</Text>}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {hourlyGroups.some((h: any) => h.groups > 0) && (
+        <View style={[liveStyles.feedSection, { marginBottom: 12 }]} data-testid="daily-hourly-groups">
+          <Text style={liveStyles.feedTitle}>Hourly Groups</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <BarChart
+              data={hourlyGroups.filter((h: any) => h.groups > 0).map((h: any) => ({
+                value: h.groups, label: h.label, frontColor: '#3B82F6',
+                topLabelComponent: () => <Text style={{ fontSize: 10, color: WColors.text, marginBottom: 2, fontWeight: '700' }}>{h.groups}</Text>,
+              }))}
+              barWidth={32} spacing={14} noOfSections={4}
+              maxValue={Math.ceil(Math.max(...hourlyGroups.map((h: any) => h.groups), 1) * 1.3)}
+              yAxisThickness={1} xAxisThickness={1}
+              xAxisLabelTextStyle={{ fontSize: 10, color: WColors.textLight }}
+              yAxisTextStyle={{ fontSize: 10, color: WColors.textLight }}
+              isAnimated barBorderRadius={4} height={140}
+            />
+          </ScrollView>
+        </View>
+      )}
+
       {renderChart(data.hourly?.filter((h: any) => h.walk_ins > 0), 'walk_ins', 'label', '#3B82F6', 'Hourly Walk-Ins')}
     </View>
   );

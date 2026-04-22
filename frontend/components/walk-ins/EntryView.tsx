@@ -1,7 +1,6 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Platform, Vibration } from 'react-native';
+import { View, Text, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BarChart } from 'react-native-gifted-charts';
 import { WColors, formatTimestamp } from './constants';
 import { liveStyles } from './styles';
 
@@ -189,47 +188,6 @@ export const EntryView: React.FC<EntryViewProps> = ({
           <Text style={liveStyles.loggerBarText}>
             Today's loggers: {todayLoggers.map((l: any) => l.name?.split(' ')[0]).join(', ')}
           </Text>
-        </View>
-      )}
-
-      {!isBasicEmployee && isManager && s?.employees?.length > 0 && (
-        <View style={liveStyles.leaderboard} data-testid="employee-leaderboard">
-          <Text style={liveStyles.feedTitle}>Employee Stats Today</Text>
-          {s.employees.map((emp: any, i: number) => (
-            <View style={liveStyles.leaderRow} key={emp.employee_id}>
-              <View style={liveStyles.leaderRank}>
-                <Text style={liveStyles.leaderRankText}>{i + 1}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={liveStyles.leaderName}>{emp.employee_name}</Text>
-                <Text style={liveStyles.leaderDetail}>
-                  {emp.groups} groups, {emp.customers} people
-                  {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} sales</Text>}
-                  {emp.scheme_customers > 0 && <Text style={{ color: '#3B82F6' }}>{' | '}{emp.scheme_customers} scheme</Text>}
-                </Text>
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {!isBasicEmployee && s?.hourly && s.hourly.some((h: any) => h.groups > 0) && (
-        <View style={[liveStyles.feedSection, { marginBottom: 12 }]} data-testid="hourly-chart">
-          <Text style={liveStyles.feedTitle}>Hourly Groups</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <BarChart
-              data={s.hourly.filter((h: any) => h.groups > 0).map((h: any) => ({
-                value: h.groups, label: h.label, frontColor: '#3B82F6',
-                topLabelComponent: () => <Text style={{ fontSize: 10, color: WColors.text, marginBottom: 2, fontWeight: '700' }}>{h.groups}</Text>,
-              }))}
-              barWidth={32} spacing={14} noOfSections={4}
-              maxValue={Math.ceil(Math.max(...s.hourly.map((h: any) => h.groups), 1) * 1.3)}
-              yAxisThickness={1} xAxisThickness={1}
-              xAxisLabelTextStyle={{ fontSize: 10, color: WColors.textLight }}
-              yAxisTextStyle={{ fontSize: 10, color: WColors.textLight }}
-              isAnimated barBorderRadius={4} height={140}
-            />
-          </ScrollView>
         </View>
       )}
     </View>
