@@ -1028,6 +1028,70 @@ async def test_escalation():
     return {"message": "Escalation scan completed. Check /signoffs for updates."}
 
 
+@router.get("/churn-heatmap")
+async def churn_heatmap(months: int = 6):
+    """Analyze permission churn across recent audits.
+
+    Returns a matrix {role -> {module -> change_count}} aggregated over audits
+    in the given window. Change = any action added/removed for any employee of
+    that role in that module between consecutive audits.
+    """
+    from datetime import timedelta
+    since = (datetime.now(timezone.utc) - timedelta(days=months * 31)).isoformat()
+    audits = []
+    async for a in db.audit_signoffs.find(
+        {"generated_at": {"$gte": since}, "permissions_snapshot": {"$exists": True, "$ne": []}},
+        {"_id": 0, "audit_ref": 1, "generated_at": 1, "permissions_snapshot": 1, "roles": 1},
+    ).sort("generated_at", 1):
+        audits.append(a)
+
+    if len(audits) < 2:
+        return {"months": months, "audit_count": len(audits), "roles": [], "modules": [], "matrix": {}, "top_volatile": [], "note": "Need at least 2 audits for churn analysis."}
+
+    # Build per-audit {employee_id -> {role, effective}}
+    snaps = []
+    for a in audits:
+        m = {e["employee_id"]: {"role": (e.get("role") or "").lower(), "effective": e.get("effective") or {}} for e in a["permissions_snapshot"]}
+        snaps.append(m)
+
+    # Walk consecutive pairs, count changes per (role, module)
+    churn = {}  # {role: {module: count}}
+    for i in range(1, len(snaps)):
+        prev_map, cur_map = snaps[i - 1], snaps[i]
+        common_ids = set(prev_map.keys()) & set(cur_map.keys())
+        for eid in common_ids:
+            cur = cur_map[eid]; prev = prev_map[eid]
+            role = cur["role"] or prev["role"] or "employee"
+            cur_eff, prev_eff = cur["effective"], prev["effective"]
+            all_mods = set(cur_eff.keys()) | set(prev_eff.keys())
+            for mod in all_mods:
+                if set(cur_eff.get(mod) or []) != set(prev_eff.get(mod) or []):
+                    churn.setdefault(role, {}).setdefault(mod, 0)
+                    churn[role][mod] += 1
+
+    # Flatten top 5 volatile cells
+    volatile = []
+    for role, mods in churn.items():
+        for mod, cnt in mods.items():
+            volatile.append({"role": role, "module": mod, "changes": cnt})
+    volatile.sort(key=lambda x: x["changes"], reverse=True)
+
+    # Collect unique roles & modules for the UI grid
+    roles_out = sorted(churn.keys())
+    modules_out = sorted({m for mods in churn.values() for m in mods.keys()})
+
+    return {
+        "months": months,
+        "audit_count": len(audits),
+        "window_start": audits[0]["generated_at"],
+        "window_end": audits[-1]["generated_at"],
+        "roles": roles_out,
+        "modules": modules_out,
+        "matrix": churn,
+        "top_volatile": volatile[:10],
+    }
+
+
 @router.get("/signoff/{token}/diff")
 async def audit_diff(token: str):
     """Diff this audit's permissions_snapshot vs the previous audit with the same roles set.

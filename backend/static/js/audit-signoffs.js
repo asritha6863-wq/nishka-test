@@ -19,7 +19,9 @@ async function renderAuditSignoffs(c) {
 
       <div id="as-settings-card" data-testid="as-settings-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #7C3AED;border-radius:10px;padding:14px 18px;margin-bottom:12px"></div>
 
-      <div id="as-escalation-card" data-testid="as-escalation-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #EF4444;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
+      <div id="as-escalation-card" data-testid="as-escalation-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #EF4444;border-radius:10px;padding:14px 18px;margin-bottom:12px"></div>
+
+      <div id="as-heatmap-card" data-testid="as-heatmap-card" style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid #F59E0B;border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
 
       <div id="as-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
 
@@ -36,8 +38,107 @@ async function renderAuditSignoffs(c) {
   `;
   _asLoadSettings();
   _asLoadEscalation();
+  _asLoadHeatmap();
   _asLoadUsers();
   _asLoad();
+}
+
+let _as_heatmap_months = 6;
+
+async function _asLoadHeatmap() {
+  try {
+    const res = await fetch(API + '/permission-audits/churn-heatmap?months=' + _as_heatmap_months);
+    const d = await res.json();
+    _asRenderHeatmap(d);
+  } catch (e) {
+    const card = document.getElementById('as-heatmap-card');
+    if (card) card.innerHTML = '<span style="color:#EF4444;font-size:12px">Failed to load heatmap: ' + e.message + '</span>';
+  }
+}
+
+function _heatColor(n, max) {
+  if (!n) return {bg: '#F9FAFB', fg: '#D1D5DB'};
+  const pct = Math.min(1, n / Math.max(max, 1));
+  // Yellow (low) → Orange → Red (high)
+  if (pct < 0.33) return {bg: '#FEF3C7', fg: '#92400E'};
+  if (pct < 0.66) return {bg: '#FED7AA', fg: '#9A3412'};
+  return {bg: '#FECACA', fg: '#991B1B'};
+}
+
+function _asRenderHeatmap(d) {
+  const card = document.getElementById('as-heatmap-card');
+  if (!card) return;
+  const matrix = d.matrix || {};
+  const roles = d.roles || [];
+  const modules = d.modules || [];
+  const top = d.top_volatile || [];
+
+  let header = `<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+    <div style="display:flex;align-items:center;gap:10px">
+      <i class="fas fa-fire" style="color:#F59E0B;font-size:18px"></i>
+      <div>
+        <div style="font-weight:700;color:#1E293B;font-size:13px">Risk Heatmap — Permission Churn</div>
+        <div style="color:#6B7280;font-size:11px;margin-top:2px">${d.audit_count} audits analyzed over last ${d.months} months. Higher counts = more access changes = review trigger.</div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <label style="font-size:11px;color:#6B7280">Window:</label>
+      <select data-testid="as-heatmap-months" onchange="_as_heatmap_months=parseInt(this.value,10);_asLoadHeatmap()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px;outline:none">
+        ${[3,6,12,24].map(m => `<option value="${m}"${m===_as_heatmap_months?' selected':''}>${m} months</option>`).join('')}
+      </select>
+    </div>
+  </div>`;
+
+  if (!roles.length || !modules.length) {
+    card.innerHTML = header + `<div style="padding:24px;text-align:center;color:#9CA3AF;font-size:12px"><i class="fas fa-info-circle" style="font-size:20px;display:block;margin-bottom:6px"></i>${d.note || 'Not enough audit data yet. Run at least 2 audits to build the heatmap.'}</div>`;
+    return;
+  }
+
+  // Compute max for color scale
+  let maxVal = 0;
+  Object.values(matrix).forEach(modMap => Object.values(modMap).forEach(v => { if (v > maxVal) maxVal = v; }));
+
+  // Top volatile sidebar
+  let topHtml = '';
+  if (top.length) {
+    topHtml = `<div style="margin-top:14px;padding:10px 12px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px">
+      <div style="font-size:11px;font-weight:700;color:#92400E;margin-bottom:6px"><i class="fas fa-exclamation-triangle"></i> TOP 5 VOLATILE COMBOS (Review Triggers)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">`;
+    top.slice(0, 5).forEach(t => {
+      topHtml += `<span style="padding:4px 9px;background:#F59E0B;color:#fff;border-radius:12px;font-size:10px;font-weight:700"><b>${t.role.toUpperCase()}</b> × ${t.module} — <b>${t.changes}×</b></span>`;
+    });
+    topHtml += '</div></div>';
+  }
+
+  // Grid (rows = roles, cols = modules) — scrollable
+  let grid = '<div style="overflow-x:auto;border:1px solid #F0F0F0;border-radius:8px"><table style="border-collapse:collapse;font-size:10.5px;min-width:100%">';
+  grid += '<thead><tr><th style="padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;text-align:left;position:sticky;left:0;z-index:2;min-width:100px">ROLE</th>';
+  modules.forEach(m => {
+    grid += `<th style="padding:6px 8px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;border-left:1px solid #F0F0F0;font-size:9px;white-space:nowrap;text-transform:none" title="${m}">${m.length > 18 ? m.slice(0,16)+'…' : m}</th>`;
+  });
+  grid += '</tr></thead><tbody>';
+  roles.forEach(role => {
+    const color = UPC_ROLE_COLORS_FALLBACK[role] || '#6B7280';
+    grid += `<tr><td style="padding:6px 10px;border-bottom:1px solid #F0F0F0;position:sticky;left:0;background:#fff;z-index:1"><span style="padding:2px 8px;border-radius:4px;background:${color};color:#fff;font-size:9px;font-weight:700">${role.toUpperCase()}</span></td>`;
+    modules.forEach(m => {
+      const n = (matrix[role] || {})[m] || 0;
+      const {bg, fg} = _heatColor(n, maxVal);
+      grid += `<td style="padding:0;border-left:1px solid #F0F0F0;border-bottom:1px solid #F0F0F0;background:${bg};color:${fg};text-align:center;font-weight:${n?700:400};width:56px" title="${role.toUpperCase()} × ${m}: ${n} change${n===1?'':'s'}">${n || '—'}</td>`;
+    });
+    grid += '</tr>';
+  });
+  grid += '</tbody></table></div>';
+
+  // Legend
+  const legend = `<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:8px;font-size:10px;color:#6B7280">
+    <span>Scale:</span>
+    <span style="padding:2px 8px;background:#F9FAFB;color:#D1D5DB;border-radius:3px">0</span>
+    <span style="padding:2px 8px;background:#FEF3C7;color:#92400E;border-radius:3px">Low</span>
+    <span style="padding:2px 8px;background:#FED7AA;color:#9A3412;border-radius:3px">Med</span>
+    <span style="padding:2px 8px;background:#FECACA;color:#991B1B;border-radius:3px">High</span>
+  </div>`;
+
+  card.innerHTML = header + topHtml + grid + legend;
 }
 
 let _asAllUsers = [];
