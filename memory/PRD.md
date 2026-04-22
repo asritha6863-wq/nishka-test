@@ -22,6 +22,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-04-22: **CRITICAL BUG FIX — Role casing mismatch wiping permissions**. `users.role` was stored as uppercase (e.g. `DIRECTOR`) while `rbac_permissions`/`DEFAULT_RBAC_PERMISSIONS` use lowercase keys (`director`), causing role-level permissions to silently return empty for 12 users (Directors, COOs, Chairman, etc.). Fixed in 3 lookup sites (`routes/permissions.py::get_user_rbac`, `helpers/permissions.py::verify_permission` + `get_user_permissions`) to `.lower()` role before querying. Also migrated 12 user docs to lowercase role. PUT `/user-rbac/{eid}` now prunes override entries that match role defaults (prevents future pollution). Cleaned up 13 polluted override docs; removed 6 all-empty overrides that were accidentally denying role defaults.
 - 2026-04-22: Walk-In Entry page simplified — Employee Stats + Hourly Groups moved out of Entry tab and into the Daily tab (backend `/walk-ins/analytics/daily` extended with `employees` + `hourly_groups` fields).
 
 ## Completed Features

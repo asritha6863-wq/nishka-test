@@ -557,7 +557,7 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return False
-    role = user.get("role", "employee")
+    role = (user.get("role") or "employee").lower()
     if role == "superadmin":
         return True
     user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
@@ -580,7 +580,7 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return []
-    role = user.get("role", "employee")
+    role = (user.get("role") or "employee").lower()
     if role == "superadmin":
         return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
     user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})

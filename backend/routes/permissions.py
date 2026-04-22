@@ -139,7 +139,7 @@ async def get_user_rbac(employee_id: str):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    role = user.get("role", "employee")
+    role = (user.get("role") or "employee").lower()
     override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     
     # Get role defaults: START with hardcoded defaults, then overlay admin-configured
@@ -183,23 +183,51 @@ async def get_user_rbac(employee_id: str):
 
 @router.put("/user-rbac/{employee_id}")
 async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_by: str = "superadmin"):
-    """Set per-user RBAC permission overrides (action-level control per module)"""
+    """Set per-user RBAC permission overrides (action-level control per module).
+
+    Prunes modules whose permissions exactly match role defaults, so role-level
+    changes propagate naturally to users without stale overrides blocking them.
+    """
     user = await db.users.find_one({"employee_id": employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    if user.get("role") == "superadmin":
+    role = (user.get("role") or "employee").lower()
+    if role == "superadmin":
         raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be overridden")
-    
-    await db.user_rbac_overrides.update_one(
-        {"employee_id": employee_id},
-        {"$set": {
-            "employee_id": employee_id,
-            "permissions": update.permissions,
-            "updated_by": updated_by,
-            "updated_at": datetime.utcnow().isoformat()
-        }},
-        upsert=True
-    )
+
+    # Build role defaults (DEFAULT_RBAC + saved role perms) to compare against
+    role_defaults = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    saved_role_perms = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
+    if saved_role_perms and saved_role_perms.get("permissions"):
+        for mod, perms in saved_role_perms["permissions"].items():
+            if isinstance(perms, dict):
+                role_defaults[mod] = [k for k, v in perms.items() if v]
+            elif isinstance(perms, list):
+                role_defaults[mod] = perms
+            else:
+                role_defaults[mod] = []
+
+    # Prune modules that match role defaults (no need to persist redundant state)
+    pruned_perms = {}
+    for mod, acts in (update.permissions or {}).items():
+        default_acts = set(role_defaults.get(mod, []))
+        if set(acts) != default_acts:
+            pruned_perms[mod] = acts
+
+    if pruned_perms:
+        await db.user_rbac_overrides.update_one(
+            {"employee_id": employee_id},
+            {"$set": {
+                "employee_id": employee_id,
+                "permissions": pruned_perms,
+                "updated_by": updated_by,
+                "updated_at": datetime.utcnow().isoformat()
+            }},
+            upsert=True
+        )
+    else:
+        # User's permissions exactly match role defaults — drop override entirely
+        await db.user_rbac_overrides.delete_one({"employee_id": employee_id})
     
     # ---- Sync per-user RBAC → employee_module_overrides ----
     rbac_to_mod = {
