@@ -12,6 +12,7 @@ async function renderNotificationCenter(container) {
     <div class="tabs" id="notif-tabs" data-testid="notif-tabs">
       <button class="tab-btn active" data-testid="tab-credentials" onclick="switchNotifTab('credentials')">Credentials</button>
       <button class="tab-btn" data-testid="tab-enable-disable" onclick="switchNotifTab('enable-disable')">Enable / Disable Notifications</button>
+      <button class="tab-btn" data-testid="tab-rules" onclick="switchNotifTab('rules')">Rules &amp; Recipients</button>
       <button class="tab-btn" data-testid="tab-templates" onclick="switchNotifTab('templates')">Notification Templates</button>
       <button class="tab-btn" data-testid="tab-log" onclick="switchNotifTab('log')">Notification Log</button>
     </div>
@@ -28,6 +29,7 @@ function switchNotifTab(tab) {
   document.querySelector(`#notif-tabs .tab-btn[data-testid="tab-${tab}"]`).classList.add('active');
   if (tab === 'credentials') loadNotifCredentialsTab();
   else if (tab === 'enable-disable') loadNotifEnableDisableTab();
+  else if (tab === 'rules') loadNotifRulesTab();
   else if (tab === 'templates') loadNotifTemplatesTab();
   else if (tab === 'log') loadNotifLogTab();
 }
@@ -627,4 +629,371 @@ async function loadNotifLogTab() {
   } catch (e) {
     content.innerHTML = '<p style="color:red">Error: ' + e.message + '</p>';
   }
+}
+
+// ==================== RULES & RECIPIENTS TAB ====================
+// Centralised admin UI to configure recipients & notification rules for all
+// automated alerts (GP Alerts, Daily Target Digest, Audit Reminders, SLA
+// Alerts, Overdue Task Alerts). No more hunting across pages to change "who
+// gets which email".
+
+async function loadNotifRulesTab() {
+  const content = document.getElementById('notif-tab-content');
+  content.innerHTML = '<div style="text-align:center;padding:40px"><span class="loading" style="border-color:#C04365;border-top-color:transparent;width:24px;height:24px"></span></div>';
+
+  try {
+    const [gpRes, digestRes, alertRes, remRes, escRes, revRes] = await Promise.all([
+      fetch(API + '/gp-alerts/settings').then(r => r.json()).catch(() => ({})),
+      fetch(API + '/target-digest/settings').then(r => r.json()).catch(() => ({})),
+      fetch(API + '/alerts/config').then(r => r.json()).catch(() => ({})),
+      fetch(API + '/permission-audits/reminder-settings').then(r => r.json()).catch(() => ({})),
+      fetch(API + '/permission-audits/escalation-settings').then(r => r.json()).catch(() => ({})),
+      fetch(API + '/permission-audits/review-trigger-settings').then(r => r.json()).catch(() => ({})),
+    ]);
+
+    window._notifRules = {
+      gp: gpRes || {},
+      digest: digestRes || {},
+      alertCfg: alertRes.config || {},
+      auditReminder: remRes || {},
+      auditEscalation: escRes || {},
+      auditReview: revRes || {},
+    };
+
+    renderRulesUI();
+  } catch (e) {
+    content.innerHTML = '<p style="color:red">Error loading rules: ' + e.message + '</p>';
+  }
+}
+
+function renderRulesUI() {
+  const r = window._notifRules || {};
+  const content = document.getElementById('notif-tab-content');
+
+  content.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:16px">
+
+      ${ruleCard({
+        id: 'gp',
+        title: 'Gold GP Alerts',
+        subtitle: 'Triggered when gold gross-profit % breaches floor or ceiling for any branch × purity. Also included in the Home Leadership Alerts card.',
+        icon: '&#128200;',
+        iconBg: '#FEE2E2',
+        iconColor: '#DC2626',
+        enabled: r.gp.enabled !== false,
+        fields: [
+          { type: 'emails', label: 'Email Recipients', key: 'recipients', value: r.gp.recipients || [], placeholder: 'coo@nishka.ae' },
+          { type: 'emp_ids', label: 'In-App Notify Employees', key: 'notify_employee_ids', value: r.gp.notify_employee_ids || [], placeholder: '006' },
+          { type: 'purity_floors', label: 'Purity Floors (GP%)', key: 'floors', value: r.gp.floors || { '22K': 2, '24K': 0.5, '18K': 5, '14K': 5 } },
+          { type: 'number', label: 'Ceiling GP %', key: 'ceiling_pct', value: r.gp.ceiling_pct ?? 60, min: 0, max: 100, step: 0.5 },
+        ],
+        saveFn: 'saveGPRules',
+      })}
+
+      ${ruleCard({
+        id: 'digest',
+        title: 'Daily Target Digest',
+        subtitle: 'Daily achievement summary emailed to leadership. Fires at the configured UAE time.',
+        icon: '&#128205;',
+        iconBg: '#FEF3C7',
+        iconColor: '#D97706',
+        enabled: r.digest.enabled === true,
+        fields: [
+          { type: 'emails', label: 'Email Recipients', key: 'recipients', value: r.digest.recipients || [] },
+          { type: 'emp_ids', label: 'In-App Notify Employees', key: 'employee_ids', value: r.digest.employee_ids || [] },
+          { type: 'time', label: 'Send Time (UAE)', hourKey: 'hour_uae', minuteKey: 'minute_uae', hour: r.digest.hour_uae ?? 21, minute: r.digest.minute_uae ?? 0 },
+          { type: 'number', label: 'Amber Threshold %', key: 'amber_threshold_pct', value: r.digest.amber_threshold_pct ?? 70, min: 0, max: 100 },
+          { type: 'number', label: 'Green Threshold %', key: 'green_threshold_pct', value: r.digest.green_threshold_pct ?? 95, min: 0, max: 100 },
+        ],
+        saveFn: 'saveDigestRules',
+        testBtn: { label: 'Send Test Digest Now', fn: 'testDigest' },
+      })}
+
+      ${ruleCard({
+        id: 'alertCfg',
+        title: 'Overdue Task / SLA Alerts',
+        subtitle: 'Drives overdue-task reminders and helpdesk SLA breach notifications. Escalates through Level 1 → 2 → 3.',
+        icon: '&#9203;',
+        iconBg: '#DBEAFE',
+        iconColor: '#2563EB',
+        enabled: r.alertCfg.escalation_enabled !== false,
+        fields: [
+          { type: 'roles', label: 'Notify Roles', key: 'notify_roles', value: r.alertCfg.notify_roles || [] },
+          { type: 'number', label: 'Level 1 Trigger (days overdue)', key: 'level1_days', value: r.alertCfg.level1_days ?? 0 },
+          { type: 'number', label: 'Level 2 Trigger (days overdue)', key: 'level2_days', value: r.alertCfg.level2_days ?? 3 },
+          { type: 'number', label: 'Level 3 Trigger (days overdue)', key: 'level3_days', value: r.alertCfg.level3_days ?? 7 },
+          { type: 'number', label: 'Active Hours Start (UAE)', key: 'active_hours_start', value: r.alertCfg.active_hours_start ?? 7, min: 0, max: 23 },
+          { type: 'number', label: 'Active Hours End (UAE)', key: 'active_hours_end', value: r.alertCfg.active_hours_end ?? 22, min: 0, max: 23 },
+          { type: 'toggle', label: 'SLA Breach Alerts', key: 'sla_check_enabled', value: r.alertCfg.sla_check_enabled !== false },
+        ],
+        saveFn: 'saveAlertCfgRules',
+      })}
+
+      ${ruleCard({
+        id: 'auditReminder',
+        title: 'Audit Reminders',
+        subtitle: 'Pre-due reminders sent to branch managers for scheduled audits.',
+        icon: '&#128231;',
+        iconBg: '#E0E7FF',
+        iconColor: '#4F46E5',
+        enabled: r.auditReminder.enabled !== false,
+        fields: [
+          { type: 'emp_ids', label: 'Notify Employees (Branch Managers)', key: 'notify_employee_ids', value: r.auditReminder.notify_employee_ids || [] },
+          { type: 'number', label: 'Days Before Due', key: 'days_before', value: r.auditReminder.days_before ?? 3, min: 0, max: 30 },
+        ],
+        saveFn: 'saveAuditReminderRules',
+      })}
+
+      ${ruleCard({
+        id: 'auditEscalation',
+        title: 'Audit Escalations',
+        subtitle: 'When audits go unresolved, escalate to leadership.',
+        icon: '&#128680;',
+        iconBg: '#FEE2E2',
+        iconColor: '#DC2626',
+        enabled: r.auditEscalation.enabled !== false,
+        fields: [
+          { type: 'emp_ids', label: 'Escalate To (Employee IDs)', key: 'notify_employee_ids', value: r.auditEscalation.notify_employee_ids || [] },
+          { type: 'number', label: 'Escalate After Days', key: 'days_after_due', value: r.auditEscalation.days_after_due ?? 2, min: 1, max: 30 },
+        ],
+        saveFn: 'saveAuditEscalationRules',
+      })}
+
+    </div>
+  `;
+}
+
+// Generic card renderer
+function ruleCard(cfg) {
+  return `
+    <div class="card" data-testid="rule-card-${cfg.id}" style="padding:20px;border:1px solid #F0D4DB">
+      <div style="display:flex;align-items:flex-start;gap:14px;margin-bottom:16px">
+        <div style="width:44px;height:44px;border-radius:12px;background:${cfg.iconBg};color:${cfg.iconColor};display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">${cfg.icon}</div>
+        <div style="flex:1">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+            <h3 style="margin:0;font-size:16px;font-weight:700;color:#1F2937">${cfg.title}</h3>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;background:${cfg.enabled ? '#D1FAE5' : '#FEE2E2'};color:${cfg.enabled ? '#065F46' : '#991B1B'};padding:3px 10px;border-radius:12px;font-weight:600">
+              <input type="checkbox" ${cfg.enabled ? 'checked' : ''} onchange="setRuleEnabled('${cfg.id}', this.checked)" data-testid="rule-enabled-${cfg.id}" style="margin:0">
+              ${cfg.enabled ? 'ENABLED' : 'DISABLED'}
+            </label>
+          </div>
+          <p style="margin:0;font-size:12px;color:#6B7280;line-height:1.5">${cfg.subtitle}</p>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:14px">
+        ${cfg.fields.map(f => renderRuleField(cfg.id, f)).join('')}
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #F3E7EC;padding-top:12px">
+        <button onclick="${cfg.saveFn}()" data-testid="rule-save-${cfg.id}" style="background:#C04365;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer">
+          <i class="fa fa-save"></i> Save Changes
+        </button>
+        ${cfg.testBtn ? `<button onclick="${cfg.testBtn.fn}()" data-testid="rule-test-${cfg.id}" style="background:#fff;color:#C04365;border:1px solid #C04365;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer"><i class="fa fa-paper-plane"></i> ${cfg.testBtn.label}</button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderRuleField(cardId, f) {
+  const label = `<label style="display:block;font-size:11px;text-transform:uppercase;color:#6B7280;font-weight:700;letter-spacing:0.5px;margin-bottom:4px">${f.label}</label>`;
+
+  if (f.type === 'emails' || f.type === 'emp_ids' || f.type === 'roles') {
+    const items = Array.isArray(f.value) ? f.value : [];
+    const ph = f.placeholder || (f.type === 'emails' ? 'user@example.com' : f.type === 'roles' ? 'hr, coo, superadmin' : 'Employee ID');
+    return `
+      <div>
+        ${label}
+        <div id="chips-${cardId}-${f.key}" style="min-height:38px;border:1px solid #E5E7EB;border-radius:6px;padding:4px;display:flex;flex-wrap:wrap;gap:4px;background:#fff">
+          ${items.map(v => `<span style="background:#FCE7F3;color:#9D174D;padding:4px 8px;border-radius:12px;font-size:12px;display:inline-flex;align-items:center;gap:6px">${escapeHtml(v)}<button onclick="removeChip('${cardId}','${f.key}','${escapeHtml(v)}')" style="background:none;border:none;color:#9D174D;cursor:pointer;padding:0;font-size:14px;font-weight:700">&times;</button></span>`).join('')}
+          <input type="text" placeholder="${ph}" style="border:none;outline:none;flex:1;min-width:120px;padding:4px" data-testid="chip-input-${cardId}-${f.key}" onkeydown="if(event.key==='Enter'||event.key===','){event.preventDefault();addChip('${cardId}','${f.key}',this)}" onblur="if(this.value.trim())addChip('${cardId}','${f.key}',this)">
+        </div>
+        <div style="font-size:10px;color:#9CA3AF;margin-top:3px">Press Enter or comma to add</div>
+      </div>
+    `;
+  }
+
+  if (f.type === 'number') {
+    return `
+      <div>
+        ${label}
+        <input type="number" value="${f.value}" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.max !== undefined ? `max="${f.max}"` : ''} ${f.step ? `step="${f.step}"` : ''} onchange="setRuleField('${cardId}','${f.key}',parseFloat(this.value))" data-testid="field-${cardId}-${f.key}" style="width:100%;padding:8px;border:1px solid #E5E7EB;border-radius:6px;font-size:13px">
+      </div>
+    `;
+  }
+
+  if (f.type === 'toggle') {
+    return `
+      <div>
+        ${label}
+        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin-top:6px">
+          <input type="checkbox" ${f.value ? 'checked' : ''} onchange="setRuleField('${cardId}','${f.key}',this.checked)" data-testid="field-${cardId}-${f.key}">
+          <span style="font-size:13px">${f.value ? 'On' : 'Off'}</span>
+        </label>
+      </div>
+    `;
+  }
+
+  if (f.type === 'time') {
+    return `
+      <div>
+        ${label}
+        <div style="display:flex;gap:6px;align-items:center">
+          <input type="number" min="0" max="23" value="${f.hour}" onchange="setRuleField('${cardId}','${f.hourKey}',parseInt(this.value)||0)" data-testid="field-${cardId}-${f.hourKey}" style="width:60px;padding:8px;border:1px solid #E5E7EB;border-radius:6px;text-align:center">
+          <span style="font-weight:700;color:#6B7280">:</span>
+          <input type="number" min="0" max="59" value="${f.minute}" onchange="setRuleField('${cardId}','${f.minuteKey}',parseInt(this.value)||0)" data-testid="field-${cardId}-${f.minuteKey}" style="width:60px;padding:8px;border:1px solid #E5E7EB;border-radius:6px;text-align:center">
+          <span style="font-size:11px;color:#6B7280">UAE</span>
+        </div>
+      </div>
+    `;
+  }
+
+  if (f.type === 'purity_floors') {
+    const floors = f.value || {};
+    const purities = ['24K', '22K', '21K', '18K', '14K'];
+    return `
+      <div style="grid-column:1/-1">
+        ${label}
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px">
+          ${purities.map(p => `
+            <div style="border:1px solid #E5E7EB;border-radius:6px;padding:6px">
+              <div style="font-size:11px;color:#6B7280;font-weight:600">${p}</div>
+              <input type="number" step="0.5" value="${floors[p] ?? ''}" placeholder="—" onchange="setFloorField('${cardId}','${p}',this.value)" data-testid="floor-${cardId}-${p}" style="width:100%;padding:4px;border:none;outline:none;font-size:14px;font-weight:700;color:#C04365">
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  return '';
+}
+
+// ---------- State helpers ----------
+
+function _rulesState(id) {
+  const map = { gp: 'gp', digest: 'digest', alertCfg: 'alertCfg', auditReminder: 'auditReminder', auditEscalation: 'auditEscalation', auditReview: 'auditReview' };
+  return window._notifRules[map[id]];
+}
+
+function setRuleEnabled(id, enabled) {
+  const s = _rulesState(id);
+  if (id === 'alertCfg') s.escalation_enabled = enabled;
+  else s.enabled = enabled;
+  renderRulesUI();
+}
+
+function setRuleField(id, key, value) {
+  _rulesState(id)[key] = value;
+}
+
+function setFloorField(id, purity, value) {
+  const s = _rulesState(id);
+  s.floors = s.floors || {};
+  const v = parseFloat(value);
+  if (isNaN(v)) { delete s.floors[purity]; } else { s.floors[purity] = v; }
+}
+
+function addChip(id, key, input) {
+  const val = input.value.trim().replace(/,$/, '');
+  if (!val) return;
+  const s = _rulesState(id);
+  s[key] = s[key] || [];
+  if (!s[key].includes(val)) s[key].push(val);
+  input.value = '';
+  renderRulesUI();
+}
+
+function removeChip(id, key, val) {
+  const s = _rulesState(id);
+  s[key] = (s[key] || []).filter(x => x !== val);
+  renderRulesUI();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ---------- Save handlers ----------
+
+async function _saveRules(url, payload, okMsg) {
+  try {
+    const res = await fetch(API + url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new Error(t || ('HTTP ' + res.status));
+    }
+    showToast(okMsg, 'success');
+  } catch (e) {
+    showToast('Save failed: ' + e.message, 'error');
+  }
+}
+
+async function saveGPRules() {
+  const s = window._notifRules.gp;
+  await _saveRules('/gp-alerts/settings', {
+    enabled: s.enabled !== false,
+    floors: s.floors || {},
+    ceiling_pct: s.ceiling_pct ?? 60,
+    notify_employee_ids: s.notify_employee_ids || [],
+    recipients: s.recipients || [],
+    years_to_check: s.years_to_check || [],
+  }, 'GP Alert rules saved');
+}
+
+async function saveDigestRules() {
+  const s = window._notifRules.digest;
+  await _saveRules('/target-digest/settings', {
+    enabled: s.enabled === true,
+    hour_uae: s.hour_uae ?? 21,
+    minute_uae: s.minute_uae ?? 0,
+    recipients: s.recipients || [],
+    employee_ids: s.employee_ids || [],
+    amber_threshold_pct: s.amber_threshold_pct ?? 70,
+    green_threshold_pct: s.green_threshold_pct ?? 95,
+  }, 'Daily digest rules saved');
+}
+
+async function saveAlertCfgRules() {
+  const s = window._notifRules.alertCfg;
+  await _saveRules('/alerts/config', { config: s }, 'Alert config saved');
+}
+
+async function saveAuditReminderRules() {
+  const s = window._notifRules.auditReminder;
+  await _saveRules('/permission-audits/reminder-settings', s, 'Audit reminder rules saved');
+}
+
+async function saveAuditEscalationRules() {
+  const s = window._notifRules.auditEscalation;
+  await _saveRules('/permission-audits/escalation-settings', s, 'Audit escalation rules saved');
+}
+
+async function testDigest() {
+  try {
+    const res = await fetch(API + '/target-digest/test', { method: 'POST' });
+    const j = await res.json();
+    if (res.ok) {
+      showToast(`Test digest sent. Email: ${j.email?.success ? 'OK' : 'failed'}, In-App: ${j.in_app_count || 0}`, 'success');
+    } else throw new Error(j.detail || 'Failed');
+  } catch (e) {
+    showToast('Test failed: ' + e.message, 'error');
+  }
+}
+
+function showToast(msg, type) {
+  const existing = document.getElementById('rules-toast');
+  if (existing) existing.remove();
+  const bg = type === 'error' ? '#DC2626' : '#059669';
+  const el = document.createElement('div');
+  el.id = 'rules-toast';
+  el.setAttribute('data-testid', 'rules-toast');
+  el.style.cssText = `position:fixed;top:24px;right:24px;background:${bg};color:#fff;padding:12px 18px;border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,0.15);z-index:9999;font-size:13px;font-weight:600`;
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 3500);
 }

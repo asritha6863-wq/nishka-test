@@ -1,4 +1,36 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm) — Central "Rules & Recipients" Admin Hub
+
+### What the user wanted
+A single place in the **web admin portal** to configure who gets which alert/report — instead of hunting across multiple settings pages.
+
+### Shipped
+New **"Rules & Recipients"** tab added to the Notification Center (portal → Notification Center → Rules & Recipients). Lets superadmin configure everything in one view:
+
+| Card | What you can set |
+|------|-----------------|
+| **Gold GP Alerts** | enable/disable, email recipients (chips), in-app notify employee IDs (chips), purity floors (24K/22K/21K/18K/14K), ceiling GP% |
+| **Daily Target Digest** | enable, send time (UAE hh:mm), email recipients, in-app notify employees, amber/green thresholds, "Send Test Now" button |
+| **Overdue Task / SLA Alerts** | enable, notify roles, Level 1/2/3 day triggers, active hours (UAE), SLA breach toggle |
+| **Audit Reminders** | enable, employees to notify, days-before-due |
+| **Audit Escalations** | enable, escalation recipients, days-after-due |
+
+### Backed by existing APIs (no new routes needed)
+- `PUT /api/gp-alerts/settings`
+- `PUT /api/target-digest/settings` + `POST /api/target-digest/test`
+- `PUT /api/alerts/config`
+- `PUT /api/permission-audits/reminder-settings`
+- `PUT /api/permission-audits/escalation-settings`
+
+### Files
+- `/app/backend/static/js/notification-center.js` — added 5th tab + `loadNotifRulesTab`, `renderRulesUI`, `ruleCard`, `renderRuleField`, chip add/remove helpers, save handlers for all 5 endpoints, toast feedback.
+
+### Verified
+- Login as superadmin → Notification Center → Rules & Recipients tab renders all 5 cards with existing saved data (coo@nishka.ae, 006, rahul@nishka.ae, 007/043, purity floors 1/5/7/5, ceiling 40, digest 21:00, thresholds 70/95, roles hr/superadmin/coo).
+
+---
+
+
 ## 2026-04-23 (pm) — Leadership In-App Surfaces
 
 ### New In-App Screens (mobile + web)
