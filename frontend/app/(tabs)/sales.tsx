@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
+import { NishkaHeatmap } from '../../components/NishkaHeatmap';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -187,6 +188,9 @@ export default function SalesTab() {
         </View>
 
         {error ? <Text style={s.errorText}>{error}</Text> : null}
+
+        {/* Nishka Branch Target Heatmap — monthly/weekly/daily/weekday/weekend toggle */}
+        <NishkaHeatmap year={year} month={period === 'month' ? month : (new Date().getMonth() + 1)} />
 
         {/* KPI Row 1: Turnover */}
         <View style={s.kpiGrid} data-testid="kpi-row-turnover">
