@@ -892,6 +892,13 @@ async def _scheduler_loop():
         except Exception as rt_e:
             logger.error(f"Review-trigger check error: {rt_e}", exc_info=True)
 
+        # Daily target achievement digest (configurable in admin portal)
+        try:
+            from routes.reports import _maybe_send_target_digest
+            await _maybe_send_target_digest()
+        except Exception as td_e:
+            logger.error(f"Target digest error: {td_e}", exc_info=True)
+
         await asyncio.sleep(60)
 
 

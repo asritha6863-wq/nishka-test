@@ -45,3 +45,8 @@
 - **Target Upload** (`POST /api/excel/upload-nishka-targets`): parses 4-sheet "Target Branch Wise - YYYY.xlsx" format into `branch_annual_targets` & `branch_monthly_targets` using `bulk_write` (80 + 768 upserts in ~30s). Supports gold/diamond × sales/gp.
 - **Target vs Actual Heatmap** (`GET /api/branch-targets/achievement?year&month`): aggregates `sales_invoices` vs loaded targets, colour-tiers each branch (green ≥95%, amber 70-94%, red <70%), with per-product (gold/diamond) breakdown.
 - **Admin UI**: Nishka Heatmap widget + in-place Excel upload modal added to sales dashboard (`static/js/sales-dashboard.js`).
+
+## 2026-04-23 (v2) — Daily Target Digest with Admin Settings
+- **Backend scheduler**: `_maybe_send_target_digest()` wired into `scheduled_audits` loop (60s poll). Fires once per day at a configurable UAE time (default 21:00), builds branded HTML table of branch-wise sales vs target, sends via SMTP + writes in-app notifications.
+- **Settings API**: `GET/PUT /api/target-digest/settings` (persisted in `app_settings`), `POST /api/target-digest/test` for manual fire.
+- **Admin UI**: "Digest Settings" button on the Nishka Heatmap toolbar → modal with enable toggle, hour/minute, recipients (email), in-app employee IDs, amber/green thresholds, and "Send Test Now" button.

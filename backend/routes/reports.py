@@ -1465,3 +1465,188 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
         "has_targets": True,
         "branches": branches_out,
     }
+
+# ==============================================================================
+# DAILY TARGET DIGEST
+# ==============================================================================
+# Configurable daily digest that emails leadership (e.g. Chairman, COO) with
+# the latest branch target vs actual achievement summary. Fires once per day
+# at a user-configured UAE time (default 21:00) via the scheduled_audits loop.
+# ==============================================================================
+
+from datetime import timezone as _tz, timedelta as _td
+_DIGEST_SETTINGS_KEY = "target_digest"
+_UAE_OFFSET = _td(hours=4)
+
+
+class TargetDigestSettings(BaseModel):
+    enabled: bool = False
+    hour_uae: int = Field(21, ge=0, le=23, description="Hour of day in UAE (0-23) to send the digest")
+    minute_uae: int = Field(0, ge=0, le=59)
+    recipients: List[str] = Field(default_factory=list, description="Email addresses")
+    employee_ids: List[str] = Field(default_factory=list, description="In-app notify these employee IDs")
+    amber_threshold_pct: int = Field(70, ge=0, le=100)
+    green_threshold_pct: int = Field(95, ge=0, le=100)
+
+
+async def get_target_digest_settings() -> dict:
+    rec = await db.app_settings.find_one({"key": _DIGEST_SETTINGS_KEY}, {"_id": 0})
+    if not rec:
+        return TargetDigestSettings().dict()
+    return {
+        "enabled": bool(rec.get("enabled", False)),
+        "hour_uae": int(rec.get("hour_uae", 21)),
+        "minute_uae": int(rec.get("minute_uae", 0)),
+        "recipients": list(rec.get("recipients") or []),
+        "employee_ids": list(rec.get("employee_ids") or []),
+        "amber_threshold_pct": int(rec.get("amber_threshold_pct", 70)),
+        "green_threshold_pct": int(rec.get("green_threshold_pct", 95)),
+        "last_sent_date": rec.get("last_sent_date"),
+    }
+
+
+@router.get("/target-digest/settings")
+async def api_get_target_digest_settings():
+    return await get_target_digest_settings()
+
+
+@router.put("/target-digest/settings")
+async def api_put_target_digest_settings(payload: TargetDigestSettings):
+    doc = payload.dict()
+    await db.app_settings.update_one(
+        {"key": _DIGEST_SETTINGS_KEY},
+        {"$set": {**doc, "key": _DIGEST_SETTINGS_KEY, "updated_at": datetime.utcnow().isoformat()}},
+        upsert=True,
+    )
+    return await get_target_digest_settings()
+
+
+async def _build_digest_html(year: int, month: int) -> tuple[str, dict]:
+    """Build the HTML body + raw achievement payload for the digest."""
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    uae_today_day = (datetime.utcnow() + _UAE_OFFSET).day
+    days_left = max(0, last_day - uae_today_day)
+
+    # Reuse the achievement endpoint logic
+    from routes.reports import branch_target_achievement as _bta
+    data = await _bta(year=year, month=month, metric="sales")
+
+    month_label = datetime(year, month, 1).strftime("%B %Y")
+    if not data.get("has_targets"):
+        return (f"<p>No targets loaded for {month_label}. Upload via the Nishka target system.</p>", data)
+
+    rows = []
+    for b in data["branches"]:
+        tier = b["tier"]
+        color = "#16A34A" if tier == "green" else ("#F59E0B" if tier == "amber" else "#DC2626")
+        actual = int(b["actual"])
+        target = int(b["target"])
+        rows.append(
+            f'<tr>'
+            f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;font-weight:700;text-transform:uppercase">{b["branch"]}</td>'
+            f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:right">AED {target:,}</td>'
+            f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:right">AED {actual:,}</td>'
+            f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:right;font-weight:700;color:{color}">{b["achievement_pct"]}%</td>'
+            f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:center"><span style="display:inline-block;padding:3px 10px;background:{color};color:#fff;border-radius:10px;font-size:11px;font-weight:700">{tier.upper()}</span></td>'
+            f'</tr>'
+        )
+
+    html = f"""
+<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:720px">
+  <div style="padding:18px 22px;background:linear-gradient(90deg,#8B1A3A,#C04365);color:#fff;border-radius:12px 12px 0 0">
+    <div style="font-size:11px;letter-spacing:2px;opacity:0.9">NISHKA ONE · DAILY DIGEST</div>
+    <div style="font-size:22px;font-weight:700;margin-top:3px">Branch Target Achievement</div>
+    <div style="font-size:13px;opacity:0.9;margin-top:2px">{month_label} · {days_left} days left in month</div>
+  </div>
+  <table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #E5E7EB;border-top:none;border-radius:0 0 12px 12px;overflow:hidden">
+    <thead>
+      <tr style="background:#FDF2F4;font-size:11px;color:#8B1A3A;text-transform:uppercase;letter-spacing:0.5px">
+        <th style="padding:10px;text-align:left">Branch</th>
+        <th style="padding:10px;text-align:right">Target</th>
+        <th style="padding:10px;text-align:right">Actual MTD</th>
+        <th style="padding:10px;text-align:right">% Achieved</th>
+        <th style="padding:10px;text-align:center">Status</th>
+      </tr>
+    </thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+  <p style="font-size:11px;color:#6B7280;margin-top:12px;text-align:center">Generated automatically by Nishka One · {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}</p>
+</div>
+"""
+    return html, data
+
+
+async def _maybe_send_target_digest() -> dict:
+    """Check if we should send the digest now and do so. Idempotent per UAE day."""
+    s = await get_target_digest_settings()
+    if not s.get("enabled"):
+        return {"skipped": "disabled"}
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+    uae_date = uae_now.strftime("%Y-%m-%d")
+    if s.get("last_sent_date") == uae_date:
+        return {"skipped": "already_sent", "date": uae_date}
+    # Fire within a 5-minute window of configured time
+    if uae_now.hour != int(s["hour_uae"]):
+        return {"skipped": "wrong_hour", "uae_hour": uae_now.hour, "want": s["hour_uae"]}
+    if abs(uae_now.minute - int(s["minute_uae"])) > 5:
+        return {"skipped": "wrong_minute", "uae_minute": uae_now.minute, "want": s["minute_uae"]}
+
+    # Build and send
+    html, data = await _build_digest_html(uae_now.year, uae_now.month)
+    subject = f"[Nishka Digest] Branch achievement — {uae_now.strftime('%d %b %Y')}"
+    email_result = {"success": False, "reason": "no_recipients"}
+    if s.get("recipients"):
+        try:
+            from routes.scheduled_reports import _send_email
+            email_result = await _send_email(s["recipients"], subject, html)
+        except Exception as e:
+            email_result = {"success": False, "error": str(e)}
+
+    # In-app notifications
+    notify_ids = list({*(s.get("employee_ids") or []), *[u.get("employee_id") async for u in db.users.find({"role": {"$in": ["superadmin", "coo"]}}, {"_id": 0, "employee_id": 1})]})
+    for eid in notify_ids:
+        if not eid:
+            continue
+        worst = (data.get("branches") or [{}])[0]
+        msg = (
+            f"{worst.get('branch','').upper()} at {worst.get('achievement_pct',0)}% for "
+            f"{uae_now.strftime('%b')} — see Nishka heatmap"
+            if worst else "Daily digest generated."
+        )
+        await db.notifications.insert_one({
+            "id": str(uuid.uuid4()),
+            "employee_id": eid,
+            "type": "target_digest",
+            "title": f"Target Digest · {uae_now.strftime('%d %b')}",
+            "message": msg,
+            "priority": "high" if worst and worst.get("tier") == "red" else "medium",
+            "read": False,
+            "created_at": datetime.utcnow().isoformat(),
+            "meta": {"year": uae_now.year, "month": uae_now.month, "branch_count": len(data.get("branches", []))},
+        })
+
+    # Mark as sent
+    await db.app_settings.update_one(
+        {"key": _DIGEST_SETTINGS_KEY},
+        {"$set": {"last_sent_date": uae_date, "last_sent_at": datetime.utcnow().isoformat(), "last_result": email_result}},
+    )
+    return {"sent": True, "date": uae_date, "email": email_result, "in_app_count": len(notify_ids)}
+
+
+@router.post("/target-digest/test")
+async def api_test_target_digest():
+    """Send the digest now, bypassing the time check. Useful from the admin UI."""
+    s = await get_target_digest_settings()
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+    html, data = await _build_digest_html(uae_now.year, uae_now.month)
+    subject = f"[Nishka Digest · TEST] Branch achievement — {uae_now.strftime('%d %b %Y')}"
+    email_result = {"success": False, "reason": "no_recipients"}
+    if s.get("recipients"):
+        try:
+            from routes.scheduled_reports import _send_email
+            email_result = await _send_email(s["recipients"], subject, html)
+        except Exception as e:
+            email_result = {"success": False, "error": str(e)}
+    return {"preview_html": html, "email": email_result, "branches": len(data.get("branches", []))}
+

@@ -140,6 +140,7 @@ async function renderNishkaHeatmap(month, year) {
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#F59E0B;border-radius:2px"></span>70–94%</span>
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#DC2626;border-radius:2px"></span>&lt; 70%</span>
           <button onclick="openNishkaTargetUpload()" data-testid="nishka-heatmap-upload-btn" style="margin-left:6px;background:#C04365;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-upload"></i> Upload Targets</button>
+          <button onclick="openDigestSettings()" data-testid="digest-settings-btn" style="background:#fff;color:#C04365;border:1px solid #C04365;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-cog"></i> Digest Settings</button>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px">`;
@@ -230,6 +231,103 @@ window.renderNishkaHeatmap = renderNishkaHeatmap;
 window.openNishkaTargetUpload = openNishkaTargetUpload;
 window._nhToggle = _nhToggle;
 window._nishkaUploadSubmit = _nishkaUploadSubmit;
+
+
+/* -------------------------------------------------------------------
+ * Daily Target Digest Settings (admin-configurable schedule & recipients)
+ * ------------------------------------------------------------------- */
+async function openDigestSettings() {
+  const existing = document.getElementById('digest-settings-modal');
+  if (existing) existing.remove();
+  let s = { enabled: false, hour_uae: 21, minute_uae: 0, recipients: [], employee_ids: [], amber_threshold_pct: 70, green_threshold_pct: 95 };
+  try {
+    const r = await fetch(`${API}/target-digest/settings`);
+    if (r.ok) s = await r.json();
+  } catch (e) { /* fall through to defaults */ }
+
+  const modal = document.createElement('div');
+  modal.id = 'digest-settings-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.55);display:flex;align-items:center;justify-content:center;z-index:10001;padding:20px';
+  modal.innerHTML = `
+    <div style="background:#fff;border-radius:12px;width:100%;max-width:600px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,0.3);max-height:88vh;overflow:auto">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">
+        <div>
+          <div style="font-size:10px;font-weight:800;color:#C04365;letter-spacing:1px">NISHKA DIGEST</div>
+          <div style="font-size:17px;font-weight:700;color:#111827">Daily Target Achievement Digest</div>
+          <div style="font-size:11px;color:#6B7280;margin-top:3px">Sends the branch-wise sales vs target heatmap every day to the chosen recipients.${s.last_sent_date ? ` Last sent: <b>${s.last_sent_date}</b>.` : ''}</div>
+        </div>
+        <button onclick="document.getElementById('digest-settings-modal').remove()" style="background:none;border:none;color:#6B7280;font-size:18px;cursor:pointer"><i class="fa fa-times"></i></button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+        <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid #E5E7EB;border-radius:8px;cursor:pointer;grid-column:span 2">
+          <input id="ds-enabled" data-testid="ds-enabled" type="checkbox" ${s.enabled?'checked':''} style="transform:scale(1.15)" />
+          <span><b>Enable daily digest</b><br/><span style="font-size:11px;color:#6B7280">Digest will fire at the configured UAE time, once per day.</span></span>
+        </label>
+        <label style="font-size:12px;color:#374151"><div style="font-weight:600;margin-bottom:3px">Hour (UAE, 0-23)</div><input id="ds-hour" data-testid="ds-hour" type="number" min="0" max="23" value="${s.hour_uae}" style="width:100%;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" /></label>
+        <label style="font-size:12px;color:#374151"><div style="font-weight:600;margin-bottom:3px">Minute</div><input id="ds-minute" data-testid="ds-minute" type="number" min="0" max="59" value="${s.minute_uae}" style="width:100%;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" /></label>
+        <label style="font-size:12px;color:#374151;grid-column:span 2"><div style="font-weight:600;margin-bottom:3px">Email recipients (comma separated)</div><input id="ds-recipients" data-testid="ds-recipients" type="text" value="${(s.recipients||[]).join(', ')}" placeholder="chairman@nishka.ae, coo@nishka.ae" style="width:100%;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" /></label>
+        <label style="font-size:12px;color:#374151;grid-column:span 2"><div style="font-weight:600;margin-bottom:3px">In-app notify employee IDs (comma separated)</div><input id="ds-empids" data-testid="ds-empids" type="text" value="${(s.employee_ids||[]).join(', ')}" placeholder="007, 043, 110" style="width:100%;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" /></label>
+        <label style="font-size:12px;color:#374151"><div style="font-weight:600;margin-bottom:3px">Amber threshold % (below → red)</div><input id="ds-amber" data-testid="ds-amber" type="number" min="0" max="100" value="${s.amber_threshold_pct}" style="width:100%;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" /></label>
+        <label style="font-size:12px;color:#374151"><div style="font-weight:600;margin-bottom:3px">Green threshold % (above → healthy)</div><input id="ds-green" data-testid="ds-green" type="number" min="0" max="100" value="${s.green_threshold_pct}" style="width:100%;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" /></label>
+      </div>
+      <div id="ds-status" style="font-size:12px;color:#6B7280;min-height:18px;margin-bottom:10px"></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <button onclick="_sendTestDigest()" data-testid="ds-send-test" style="padding:7px 14px;background:#fff;border:1px solid #F59E0B;color:#92400E;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer"><i class="fa fa-paper-plane"></i> Send Test Now</button>
+        <div style="display:flex;gap:8px">
+          <button onclick="document.getElementById('digest-settings-modal').remove()" style="padding:7px 14px;background:#fff;border:1px solid #D1D5DB;color:#374151;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer">Cancel</button>
+          <button onclick="_saveDigestSettings()" data-testid="ds-save" style="padding:7px 16px;background:#C04365;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer"><i class="fa fa-save"></i> Save Settings</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+}
+
+function _parseList(s) { return (s || '').split(',').map(x => x.trim()).filter(Boolean); }
+
+async function _saveDigestSettings() {
+  const body = {
+    enabled: document.getElementById('ds-enabled').checked,
+    hour_uae: parseInt(document.getElementById('ds-hour').value) || 21,
+    minute_uae: parseInt(document.getElementById('ds-minute').value) || 0,
+    recipients: _parseList(document.getElementById('ds-recipients').value),
+    employee_ids: _parseList(document.getElementById('ds-empids').value),
+    amber_threshold_pct: parseInt(document.getElementById('ds-amber').value) || 70,
+    green_threshold_pct: parseInt(document.getElementById('ds-green').value) || 95,
+  };
+  const status = document.getElementById('ds-status');
+  status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving…';
+  try {
+    const res = await fetch(`${API}/target-digest/settings`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Save failed');
+    status.innerHTML = `<span style="color:#166534">✔ Saved. Digest ${d.enabled ? 'will fire at ' + String(d.hour_uae).padStart(2,'0') + ':' + String(d.minute_uae).padStart(2,'0') + ' UAE daily.' : 'is disabled.'}</span>`;
+    setTimeout(() => { const m = document.getElementById('digest-settings-modal'); if (m) m.remove(); }, 1200);
+  } catch (e) {
+    status.innerHTML = `<span style="color:#DC2626">Error: ${e.message}</span>`;
+  }
+}
+
+async function _sendTestDigest() {
+  const status = document.getElementById('ds-status');
+  status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Sending test digest…';
+  try {
+    const res = await fetch(`${API}/target-digest/test`, { method: 'POST' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Test failed');
+    const emailResult = d.email || {};
+    if (emailResult.success) {
+      status.innerHTML = `<span style="color:#166534">✔ Test email sent (${d.branches} branches). Check your inbox.</span>`;
+    } else {
+      status.innerHTML = `<span style="color:#F59E0B">Preview generated (${d.branches} branches) but email ${emailResult.error ? 'failed: ' + emailResult.error : 'skipped (no recipients)'}</span>`;
+    }
+  } catch (e) {
+    status.innerHTML = `<span style="color:#DC2626">Error: ${e.message}</span>`;
+  }
+}
+
+window.openDigestSettings = openDigestSettings;
+window._saveDigestSettings = _saveDigestSettings;
+window._sendTestDigest = _sendTestDigest;
 
 
 function renderDashboardContent(data, month, year) {
