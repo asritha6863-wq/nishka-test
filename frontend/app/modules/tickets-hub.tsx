@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
+import { Chip } from '../../components/Chip';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -246,11 +247,10 @@ export default function TicketsHubPage() {
         </View>
         
         <View style={styles.ticketFooter}>
-          <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLORS[ticket.status]}20` }]}>
-            <Text style={[styles.statusText, { color: STATUS_COLORS[ticket.status] }]}>
-              {ticket.status.replace('_', ' ').toUpperCase()}
-            </Text>
-          </View>
+          <Chip
+            status={ticket.status}
+            label={ticket.status.replace('_', ' ').toUpperCase()}
+          />
           
           {ticket.assigned_to_name && (
             <View style={styles.assignee}>

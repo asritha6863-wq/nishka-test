@@ -18,6 +18,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
 import { ticketAPI, api } from '../../services/api';
 
@@ -556,12 +557,12 @@ export default function TicketDetailPage() {
           <View style={styles.detailsContent}>
             {/* Status & Priority Header */}
             <View style={styles.statusHeader}>
-              <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLORS[ticket.status]}20` }]}>
-                <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[ticket.status] }]} />
-                <Text style={[styles.statusText, { color: STATUS_COLORS[ticket.status] }]}>
-                  {STATUS_LABELS[ticket.status] || ticket.status}
-                </Text>
-              </View>
+              <Chip
+                status={ticket.status}
+                label={STATUS_LABELS[ticket.status] || ticket.status}
+                dot
+                testID={`ticket-status-${ticket.status}`}
+              />
               <View style={[styles.priorityBadge, { backgroundColor: PRIORITY_COLORS[ticket.priority] }]}>
                 <Text style={styles.priorityText}>{ticket.priority.toUpperCase()}</Text>
               </View>

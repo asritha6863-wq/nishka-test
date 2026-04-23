@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
+import { Chip } from '../../components/Chip';
 import Colors from '../../constants/Colors';
 
 type ProfileRequest = {
@@ -173,9 +174,7 @@ export default function ProfileRequests() {
                       ID: {req.employee_id} | {req.department || 'N/A'} | {req.branch_id || 'N/A'}
                     </Text>
                   </View>
-                  <View style={[styles.statusBadge, { backgroundColor: config.bg }]}>
-                    <Text style={[styles.statusText, { color: config.text }]}>{config.label}</Text>
-                  </View>
+                  <Chip status={req.status} label={config.label} size="sm" />
                 </View>
 
                 {/* Changes */}

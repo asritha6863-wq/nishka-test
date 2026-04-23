@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { Chip } from '../../components/Chip';
 import { Ionicons } from '@expo/vector-icons';
 
 interface Question {
@@ -210,17 +211,6 @@ export default function FormApprovalScreen() {
     setEditQuestions(updated);
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'pending_approval': return '#FFA726';
-      case 'approved': return '#4CAF50';
-      case 'rejected': return '#F44336';
-      case 'published': return '#2196F3';
-      case 'recalled': return '#9C27B0';
-      default: return Colors.textSecondary;
-    }
-  };
-
   const getStatusLabel = (status: string) => {
     switch (status) {
       case 'pending_approval': return 'Pending Approval';
@@ -300,11 +290,7 @@ export default function FormApprovalScreen() {
                 <View style={styles.formHeader}>
                   <View style={styles.formTitleRow}>
                     <Text style={styles.formTitle}>{form.title}</Text>
-                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
-                      <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
-                        {getStatusLabel(form.status)}
-                      </Text>
-                    </View>
+                    <Chip status={form.status} label={getStatusLabel(form.status)} />
                   </View>
                   <Text style={styles.formType}>{form.form_type.toUpperCase()}</Text>
                 </View>
@@ -380,11 +366,7 @@ export default function FormApprovalScreen() {
                 <View style={styles.formHeader}>
                   <View style={styles.formTitleRow}>
                     <Text style={styles.formTitle}>{form.title}</Text>
-                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
-                      <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
-                        {getStatusLabel(form.status)}
-                      </Text>
-                    </View>
+                    <Chip status={form.status} label={getStatusLabel(form.status)} />
                   </View>
                   <Text style={styles.formType}>{form.form_type.toUpperCase()}</Text>
                 </View>

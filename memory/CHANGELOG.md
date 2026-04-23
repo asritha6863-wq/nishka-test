@@ -1,4 +1,26 @@
 # Nishka One - Changelog
+## 2026-04-23 — MoM GP Alerts Verified + Unified Chip Component
+
+### Verified
+- **MoM GP Alerts**: Confirmed `POST /api/gp-alerts/evaluate` returns 200 with correct Month-over-Month enrichment. Sample output: `"↓ 3.22pts MoM (prev 7.58%)"`. Monthly persistence path (`gold_sales_gp_monthly`) is wired in `analyze-gold-sales` upload; once user re-uploads the Gold Sales Excel, all alert notifications will include MoM context automatically.
+
+### New Component
+- **`<Chip>` primitive** at `/app/frontend/components/Chip.tsx` — unifies pill-badge styling across the app. Status → tone auto-mapping (success / warning / error / info / brand / neutral / muted) covers approved, pending, rejected, escalated, open, closed, resolved, in_progress, draft, revoked, active, inactive, paid, signed, etc. Supports `label`, `icon`, `dot`, and `size` (sm/md).
+
+### Migrated to `<Chip>`
+- `/app/frontend/app/tickets/[ticket_id].tsx` — ticket status header
+- `/app/frontend/app/modules/tickets-hub.tsx` — ticket list row status
+- `/app/frontend/app/coo/form-approvals.tsx` — pending/approved form badges (2 call sites)
+- `/app/frontend/app/(tabs)/assessments.tsx` — assessment status badge
+- `/app/frontend/app/hr/profile-requests.tsx` — profile change-request status
+- `/app/frontend/app/admin/roles-permissions.tsx` — role Active/Inactive badge
+
+### Notes
+- Web admin (HTML/JS) pages under `/app/backend/static/js/` still use inline badges — out of scope for this refactor (separate runtime). Can be addressed with a JS helper in a future pass.
+
+---
+
+
 
 ## 2026-04-20 — Bug Fixes, Permission Enforcement & Report Enhancements
 

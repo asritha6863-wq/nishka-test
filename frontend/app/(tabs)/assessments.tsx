@@ -14,6 +14,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
+import { Chip } from '../../components/Chip';
 
 // Status colors
 const getStatusColor = (status: string) => {
@@ -279,11 +280,10 @@ export default function Assessments() {
                         {form.period || `${form.month}/${form.year}` || 'Current Period'}
                       </Text>
                     </View>
-                    <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) + '20' }]}>
-                      <Text style={[styles.statusText, { color: getStatusColor(form.status) }]}>
-                        {getStatusText(form.status || 'pending')}
-                      </Text>
-                    </View>
+                    <Chip
+                      status={form.status}
+                      label={getStatusText(form.status || 'pending')}
+                    />
                   </View>
                   
                   {form.due_date && (

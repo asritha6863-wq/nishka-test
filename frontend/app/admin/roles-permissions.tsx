@@ -18,6 +18,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { Chip } from '../../components/Chip';
 
 // Define all modules and their permissions
 const MODULES = [
@@ -389,11 +390,10 @@ export default function RolesPermissionsPage() {
                 </View>
               </View>
               <View style={styles.roleActions}>
-                <View style={[styles.statusBadge, { backgroundColor: role.is_active ? '#D1FAE5' : '#FEE2E2' }]}>
-                  <Text style={[styles.statusText, { color: role.is_active ? '#10B981' : '#EF4444' }]}>
-                    {role.is_active ? 'Active' : 'Inactive'}
-                  </Text>
-                </View>
+                <Chip
+                  status={role.is_active ? 'active' : 'inactive'}
+                  size="sm"
+                />
                 <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
               </View>
             </TouchableOpacity>

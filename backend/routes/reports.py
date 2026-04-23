@@ -1809,10 +1809,14 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
     if missing:
         raise HTTPException(400, detail=f"Missing columns: {missing}. Headers found: {list(headers.keys())[:15]}")
 
-    # Aggregate
+    # Aggregate — both annual (existing) AND monthly (for MoM trend)
     from collections import defaultdict
     net_by_by = defaultdict(float)
     purity_metrics = defaultdict(lambda: {
+        "net": 0.0, "making_profit": 0.0, "stone_profit": 0.0, "gold_gp": 0.0,
+    })
+    # Monthly buckets: (branch, year, month, purity) → metrics
+    purity_monthly = defaultdict(lambda: {
         "net": 0.0, "making_profit": 0.0, "stone_profit": 0.0, "gold_gp": 0.0,
     })
     rows_processed = 0
@@ -1824,6 +1828,7 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
             continue
         try:
             year = date_val.year if hasattr(date_val, "year") else int(str(date_val)[:4])
+            month = date_val.month if hasattr(date_val, "month") else int(str(date_val)[5:7])
         except Exception:
             continue
         net_amt = float(ws.cell(r, col_net_amount).value or 0)
@@ -1848,6 +1853,11 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
                 purity_metrics[key]["making_profit"] += making_profit
                 purity_metrics[key]["stone_profit"] += stone_profit
                 purity_metrics[key]["gold_gp"] += gold_gp
+                mkey = (branch_u, year, month, pk)
+                purity_monthly[mkey]["net"] += net_amt
+                purity_monthly[mkey]["making_profit"] += making_profit
+                purity_monthly[mkey]["stone_profit"] += stone_profit
+                purity_monthly[mkey]["gold_gp"] += gold_gp
         rows_processed += 1
 
     # Shape output
@@ -1904,6 +1914,25 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
                 {"$set": {**row, "source_file": file.filename, "updated_at": now_iso}},
                 upsert=True,
             ))
+        # Monthly GP rows for MoM trend analysis
+        monthly_ops = []
+        for (b, y, mo, pk), m in purity_monthly.items():
+            if m["net"] == 0:
+                continue
+            gp_pct = round((m["gold_gp"] / m["net"]) * 100, 2)
+            monthly_ops.append(UpdateOne(
+                {"branch": b, "year": y, "month": mo, "purity": pk},
+                {"$set": {
+                    "branch": b, "year": y, "month": mo, "purity": pk,
+                    "net_amount": round(m["net"], 2),
+                    "making_profit": round(m["making_profit"], 2),
+                    "stone_profit": round(m["stone_profit"], 2),
+                    "gold_gp": round(m["gold_gp"], 2),
+                    "gp_percent": gp_pct,
+                    "source_file": file.filename, "updated_at": now_iso,
+                }},
+                upsert=True,
+            ))
         try:
             if net_ops:
                 res = await db.gold_sales_net.bulk_write(net_ops, ordered=False)
@@ -1911,6 +1940,9 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
             if gp_ops:
                 res = await db.gold_sales_gp.bulk_write(gp_ops, ordered=False)
                 persisted["gp_rows"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+            if monthly_ops:
+                res = await db.gold_sales_gp_monthly.bulk_write(monthly_ops, ordered=False)
+                persisted["monthly_rows"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
         except Exception as e:
             logger.error("gold sales persist failed: %s", e)
 
@@ -2014,7 +2046,9 @@ async def api_put_gp_alert_settings(payload: GPAlertSettings):
 async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
     """Compare stored gold_sales_gp rows against configured floors/ceiling
     and persist any violations to `gp_alerts`. Also fires in-app notifications
-    for the configured employees."""
+    for the configured employees. Enriches each violation with a MoM trend
+    computed from `gold_sales_gp_monthly` — shows whether the GP% is rising,
+    steady, or deteriorating vs the previous month for the same branch × purity."""
     s = await get_gp_alert_settings()
     if not s.get("enabled"):
         return []
@@ -2036,24 +2070,41 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
             problem = "below_floor"
         elif gp > ceiling:
             problem = "above_ceiling"
-        if problem:
-            violations.append({
-                "id": str(uuid.uuid4()),
-                "branch": row["branch"], "year": row["year"], "purity": purity,
-                "gp_percent": gp, "net_amount": row.get("net_amount", 0),
-                "gold_gp": row.get("gold_gp", 0),
-                "threshold": floor if problem == "below_floor" else ceiling,
-                "problem": problem,
-                "trigger": trigger,
-                "created_at": datetime.utcnow().isoformat(),
-                "resolved": False,
-            })
+        if not problem:
+            continue
+
+        # MoM enrichment — find the latest two monthly buckets for this branch × purity
+        mom_delta: Optional[float] = None
+        mom_note = ""
+        latest_two: List[dict] = []
+        async for m in db.gold_sales_gp_monthly.find(
+            {"branch": row["branch"], "purity": purity},
+            {"_id": 0, "year": 1, "month": 1, "gp_percent": 1},
+        ).sort([("year", -1), ("month", -1)]).limit(2):
+            latest_two.append(m)
+        if len(latest_two) == 2:
+            current = latest_two[0]
+            prev = latest_two[1]
+            mom_delta = round(float(current["gp_percent"]) - float(prev["gp_percent"]), 2)
+            arrow = "↓" if mom_delta < 0 else ("↑" if mom_delta > 0 else "→")
+            mom_note = f"{arrow} {abs(mom_delta)}pts MoM (prev {prev['gp_percent']}%)"
+
+        violations.append({
+            "id": str(uuid.uuid4()),
+            "branch": row["branch"], "year": row["year"], "purity": purity,
+            "gp_percent": gp, "net_amount": row.get("net_amount", 0),
+            "gold_gp": row.get("gold_gp", 0),
+            "threshold": floor if problem == "below_floor" else ceiling,
+            "problem": problem,
+            "mom_delta_pts": mom_delta,
+            "mom_note": mom_note,
+            "trigger": trigger,
+            "created_at": datetime.utcnow().isoformat(),
+            "resolved": False,
+        })
 
     if violations:
-        # Insert a shallow copy so MongoDB doesn't mutate our response docs with _id
         await db.gp_alerts.insert_many([dict(v) for v in violations])
-
-        # Build one summary notification per affected branch
         now_iso = datetime.utcnow().isoformat()
         branch_summary: dict = {}
         for v in violations:
@@ -2065,9 +2116,10 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
         for nid in notify_ids:
             for b, vs in branch_summary.items():
                 worst = min(vs, key=lambda x: x["gp_percent"])
+                mom_suffix = f" — {worst.get('mom_note')}" if worst.get("mom_note") else ""
                 msg = (
                     f"{b} has {len(vs)} GP alert(s). Worst: {worst['purity']} at {worst['gp_percent']}% "
-                    f"(floor {worst['threshold']}%)."
+                    f"(floor {worst['threshold']}%){mom_suffix}."
                 )
                 await db.notifications.insert_one({
                     "id": str(uuid.uuid4()),
@@ -2078,7 +2130,7 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
                     "priority": "high",
                     "read": False,
                     "created_at": now_iso,
-                    "meta": {"branch": b, "count": len(vs), "trigger": trigger},
+                    "meta": {"branch": b, "count": len(vs), "trigger": trigger, "worst": worst.get("mom_delta_pts")},
                 })
 
     await db.app_settings.update_one(
