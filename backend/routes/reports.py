@@ -2104,6 +2104,13 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
         })
 
     if violations:
+        # Idempotent: clear prior UNRESOLVED alerts for the branch/year/purity combos
+        # we're about to write, then insert the current batch. Keeps resolved history intact.
+        keys = [
+            {"branch": v["branch"], "year": v["year"], "purity": v["purity"], "resolved": False}
+            for v in violations
+        ]
+        await db.gp_alerts.delete_many({"$or": keys})
         await db.gp_alerts.insert_many([dict(v) for v in violations])
         now_iso = datetime.utcnow().isoformat()
         branch_summary: dict = {}

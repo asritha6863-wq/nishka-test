@@ -211,6 +211,24 @@ export default function AdminDashboard() {
       stat: null,
       statLabel: 'Access Control',
     },
+    {
+      title: 'GP Alerts Center',
+      description: 'Gold gross-profit anomalies & MoM trends',
+      icon: 'alert-circle',
+      route: '/leadership/gp-alerts',
+      color: '#EF4444',
+      stat: null,
+      statLabel: 'Anomalies',
+    },
+    {
+      title: 'Gold Sales Analysis',
+      description: 'GP% by branch × purity × year',
+      icon: 'analytics',
+      route: '/leadership/gold-analysis',
+      color: '#D4AF37',
+      stat: null,
+      statLabel: 'Analytics',
+    },
   ];
 
   return (

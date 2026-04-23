@@ -18,6 +18,7 @@ import { api } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
+import { LeadershipAlertsCard } from '../../components/LeadershipAlertsCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -318,6 +319,13 @@ export default function Home() {
                 </View>
               </View>
             </LinearGradient>
+          </View>
+        )}
+
+        {/* Leadership Alerts — Gold GP anomalies (leadership roles only) */}
+        {['superadmin', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <LeadershipAlertsCard />
           </View>
         )}
 

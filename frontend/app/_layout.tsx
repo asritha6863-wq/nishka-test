@@ -165,6 +165,8 @@ export default function RootLayout() {
         <Stack.Screen name="director/scheme-performance" />
         <Stack.Screen name="admin/index" />
         <Stack.Screen name="admin/roles-permissions" />
+        <Stack.Screen name="leadership/gp-alerts" />
+        <Stack.Screen name="leadership/gold-analysis" />
         <Stack.Screen name="modules/tickets-hub" />
         <Stack.Screen name="modules/sop-hub" />
         <Stack.Screen name="modules/hr-hub" />

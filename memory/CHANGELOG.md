@@ -1,4 +1,31 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm) — Leadership In-App Surfaces
+
+### New In-App Screens (mobile + web)
+- **GP Alerts Center** (`/leadership/gp-alerts`) — lists unresolved gold GP anomalies grouped by branch, with MoM trend, 1-tap "Mark Resolved", and "Re-evaluate" button. Uses `/api/gp-alerts`, `/api/gp-alerts/evaluate`, `/api/gp-alerts/{id}/resolve`.
+- **Gold Sales Analysis** (`/leadership/gold-analysis`) — KPI strip (Net, Gold GP, Avg GP%, Alerts), year filter pills, per-branch tables with color-coded purity chips. Uses `/api/gold-sales/gp`, `/api/gold-sales/net`, `/api/gp-alerts/settings`.
+- **Leadership Alerts Card** on Home tab — gradient card for superadmin/chairman/coo/md/director roles showing top-3 worst unresolved anomalies with MoM trend inline; taps deep-link to full center. Shows "All Clear" state when zero anomalies. Component: `/app/frontend/components/LeadershipAlertsCard.tsx`.
+
+### Backend Fixes
+- **Idempotent GP evaluation**: `/api/gp-alerts/evaluate` now deletes matching unresolved alerts before inserting the fresh batch (previously appended duplicates on each run).
+
+### Verified
+- Login as superadmin → Home shows "Leadership Alerts · 12 unresolved GP anomalies" card with top 3 worst (HAMDAN 22K 2.81%, HAMDAN 24K 41.54%, KARAMA 22K 3.81%).
+- Gold Analysis KPI strip: Net AED 104.1M / Gold GP AED 4.33M / Avg GP% 4.16% / 12 Alerts.
+
+### Files
+- `/app/frontend/app/leadership/_layout.tsx` (new)
+- `/app/frontend/app/leadership/gp-alerts.tsx` (new)
+- `/app/frontend/app/leadership/gold-analysis.tsx` (new)
+- `/app/frontend/components/LeadershipAlertsCard.tsx` (new)
+- `/app/frontend/app/(tabs)/index.tsx` — Home injects the Leadership Alerts card
+- `/app/frontend/app/admin/index.tsx` — Admin menu adds "GP Alerts Center" + "Gold Sales Analysis" tiles
+- `/app/frontend/app/_layout.tsx` — registers new routes
+- `/app/backend/routes/reports.py` — idempotent `_evaluate_gp_alerts`
+
+---
+
+
 ## 2026-04-23 — MoM GP Alerts Verified + Unified Chip Component
 
 ### Verified
