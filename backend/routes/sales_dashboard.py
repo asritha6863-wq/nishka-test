@@ -3084,6 +3084,12 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         ws.column_dimensions[col_letter].width = min(max_len + 3, 30)
 
     buf = io.BytesIO()
+    # Apply Nishka branding to all sheets before save
+    try:
+        from helpers.excel_branding import brand_all_sheets
+        brand_all_sheets(wb, title=f"Sales Report — {period_info.get('label', '')}", subtitle="Nishka Jewellery · UAE", span_cols=max(ws.max_column, 10))
+    except Exception:
+        pass
     wb.save(buf)
     buf.seek(0)
 

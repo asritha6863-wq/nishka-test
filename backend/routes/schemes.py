@@ -898,6 +898,11 @@ async def download_scheme_template():
     
     # Save to bytes
     output = io.BytesIO()
+    try:
+        from helpers.excel_branding import brand_all_sheets
+        brand_all_sheets(wb, title="Scheme Incentive Template", subtitle="Nishka Jewellery · UAE", span_cols=13)
+    except Exception:
+        pass
     wb.save(output)
     output.seek(0)
     
@@ -1129,6 +1134,11 @@ async def download_payment_template(branch_id: Optional[str] = None):
     ws.cell(row=row_idx, column=6, value=pending_data["summary"]["grand_total_balance"]).font = Font(bold=True)
     
     output = io.BytesIO()
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title="Bulk Payment Template", subtitle=f"Branch: {branch_id or 'All'}", span_cols=max(ws.max_column, 10))
+    except Exception:
+        pass
     wb.save(output)
     output.seek(0)
     

@@ -444,6 +444,11 @@ async def download_template(template_type: str, branch_id: str = None):
         ws.column_dimensions[col[0].column_letter].width = min(max_length + 3, 30)
     
     output = io.BytesIO()
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title=f"{template_type.title()} Template", subtitle=f"Branch: {branch_label}", span_cols=max(ws.max_column, 8))
+    except Exception:
+        pass
     wb.save(output)
     output.seek(0)
     
@@ -785,6 +790,11 @@ async def download_submissions_excel(form_id: str):
         ws.column_dimensions[col[0].column_letter].width = min(max_length + 2, 30)
     
     output = io.BytesIO()
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title=f"Form Submissions — {form.get('title', 'Form')}", subtitle="Nishka Jewellery · UAE", span_cols=max(ws.max_column, 10))
+    except Exception:
+        pass
     wb.save(output)
     output.seek(0)
     
@@ -978,3 +988,345 @@ async def get_annual_summary(year: int = None):
     return summaries
 
 
+
+
+# ==============================================================================
+# NISHKA BRANCH-WISE TARGET UPLOAD (multi-sheet annual plan)
+# ==============================================================================
+# Matches the "Target Branch Wise - YYYY.xlsx" format with 4 sheets:
+#   1) Gold Target       — yearly & monthly sales targets for Gold categories
+#   2) Gold gp Target    — gross profit targets for Gold
+#   3) Diamond           — yearly & monthly sales targets for Diamond/Platinum/etc.
+#   4) Diamond Gp Target — gross profit targets for Diamond/Platinum/etc.
+#
+# Structure per sheet:
+#   Row 1:   Sheet title (merged)            e.g. "BRANCH WISE GOLD TARGET (AED) - 2026"
+#   Row 3:   Target year line                e.g. "TARGET YEAR - 2026"
+#   Row 4:   "Particulars | Karama | Barsha | Musaffah | Hamdan | Total"
+#   Rows 5-8: Category yearly target rows    (Gold 22K, 18K, Coins 22k, Bullion & 24)
+#   Row 9:   Total row
+#   Rows 11+: Per-branch monthly breakdown blocks. The "Weightage" row after each
+#            branch header carries the 12 monthly weights; the "Avg /Month" rows
+#            under each category carry the monthly sales amount per category.
+# ==============================================================================
+
+import re as _re
+
+_NISHKA_SHEET_MAP = {
+    "gold target":       {"product": "gold",    "metric": "sales"},
+    "gold gp target":    {"product": "gold",    "metric": "gp"},
+    "diamond":           {"product": "diamond", "metric": "sales"},
+    "diamond gp target": {"product": "diamond", "metric": "gp"},
+}
+
+_MONTH_HEADERS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def _norm(v) -> str:
+    if v is None:
+        return ""
+    return _re.sub(r"\s+", " ", str(v)).strip().lower()
+
+
+def _to_float(v) -> float:
+    if v is None or v == "":
+        return 0.0
+    try:
+        if isinstance(v, (int, float)):
+            return float(v)
+        return float(str(v).replace(",", "").strip())
+    except Exception:
+        return 0.0
+
+
+def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
+    """Parse a single Nishka target sheet and return structured data.
+
+    Returns:
+        {
+            "year": 2026,
+            "branches": ["karama", "barsha", "musaffah", "hamdan", "total"],
+            "category_totals": [  # yearly totals (rows 5-9)
+                {"category": "gold_22k_ornaments", "label": "Gold 22K Ornaments",
+                 "per_branch": {"karama": 81328117.44, ...}, "total": 323479005.0}, ...
+            ],
+            "monthly_targets": {
+                "karama": {
+                    "weightage": [0.10, 0.08, 0.06, ...],  # 12 floats
+                    "categories": {
+                        "gold_22k_ornaments": [7973344.85, 6378675.88, ...]  # 12 months
+                    }
+                }, ...
+            }
+        }
+    """
+    result = {"year": None, "branches": [], "category_totals": [], "monthly_targets": {}}
+
+    # Grid dims
+    max_row = ws.max_row
+    max_col = ws.max_column
+
+    # Find year
+    for r in range(1, min(6, max_row + 1)):
+        for c in range(1, max_col + 1):
+            v = _norm(ws.cell(r, c).value)
+            m = _re.search(r"target\s*year\s*-?\s*(\d{4})", v)
+            if m:
+                result["year"] = int(m.group(1))
+                break
+        if result["year"]:
+            break
+
+    # Find header row ("Particulars | Karama | Barsha | ...")
+    header_row = None
+    branch_cols: dict[str, int] = {}
+    for r in range(1, min(20, max_row + 1)):
+        for c in range(1, max_col + 1):
+            if _norm(ws.cell(r, c).value) == "particulars":
+                header_row = r
+                # Read branches in following columns
+                for cc in range(c + 1, max_col + 1):
+                    name = _norm(ws.cell(r, cc).value)
+                    if not name:
+                        continue
+                    branch_cols[name] = cc
+                break
+        if header_row:
+            break
+    if not header_row:
+        return result
+    result["branches"] = list(branch_cols.keys())
+
+    # Yearly category totals (rows header+1 to header+5 usually)
+    # Scan down until we hit an empty Particulars cell twice (block end)
+    particulars_col = None
+    for c in range(1, max_col + 1):
+        if _norm(ws.cell(header_row, c).value) == "particulars":
+            particulars_col = c
+            break
+    assert particulars_col
+
+    for r in range(header_row + 1, header_row + 7):
+        label = ws.cell(r, particulars_col).value
+        if label is None:
+            continue
+        label_s = str(label).strip()
+        label_l = _norm(label)
+        # Stop if we hit a monthly block marker
+        if ":" in label_s and _norm(label_s.split(":")[0]) in branch_cols:
+            break
+        category_key = _re.sub(r"[^a-z0-9]+", "_", label_l).strip("_")
+        per_branch: dict[str, float] = {}
+        for b, col in branch_cols.items():
+            per_branch[b] = _to_float(ws.cell(r, col).value)
+        result["category_totals"].append({
+            "category": category_key[:80],
+            "label": label_s,
+            "per_branch": per_branch,
+        })
+
+    # Monthly breakdown blocks — each branch block starts with a row whose
+    # Particulars cell contains just the branch name (optionally with a ":" suffix).
+    # KARAMA may be "KARAMA :", later ones are typically just "BARSHA" / "MUSAFFAH".
+    branch_blocks: dict[str, int] = {}  # branch_name_lower → start_row
+    for r in range(header_row + 6, max_row + 1):
+        v = _norm(ws.cell(r, particulars_col).value)
+        if not v:
+            continue
+        bn = v.rstrip(":").strip()
+        if bn in branch_cols and bn != "total":
+            # Avoid counting the yearly header again by requiring r > header_row + 6
+            branch_blocks[bn] = r
+
+    # For each branch, locate the "Month" row (with Jan..Dec) and "Weightage" row
+    for bn, start_row in branch_blocks.items():
+        block = {"weightage": [0.0] * 12, "categories": {}}
+        # Find "month" row within 5 rows after start
+        month_cols: list[int] = []
+        month_row = None
+        for r in range(start_row, min(start_row + 8, max_row + 1)):
+            # collect up to 12 month-like cells in this row
+            cols = []
+            for c in range(particulars_col + 1, max_col + 1):
+                nv = _norm(ws.cell(r, c).value)
+                if nv[:3] in _MONTH_HEADERS:
+                    cols.append(c)
+            if len(cols) >= 12:
+                month_row = r
+                month_cols = cols[:12]
+                break
+        if not month_row:
+            result["monthly_targets"][bn] = block
+            continue
+
+        # Weightage is in the row immediately below month_row (common) or 1 row below that
+        for r in range(month_row + 1, min(month_row + 4, max_row + 1)):
+            if _norm(ws.cell(r, particulars_col).value).startswith("weightage"):
+                for i, c in enumerate(month_cols):
+                    block["weightage"][i] = _to_float(ws.cell(r, c).value)
+                break
+
+        # Scan downward for category rows with "Avg /Month" sub-rows
+        current_category: Optional[str] = None
+        for r in range(month_row + 1, min(start_row + 40, max_row + 1)):
+            label = ws.cell(r, particulars_col).value
+            if label is None:
+                continue
+            label_s = str(label).strip()
+            label_l = _norm(label)
+            # next branch block start?
+            if _norm(label_s.rstrip(":").strip()) in branch_cols and _norm(label_s.rstrip(":").strip()) != "total" and r > start_row + 1:
+                break
+            if label_l.startswith("avg") and current_category:
+                if label_l.startswith("avg /month") or label_l == "avg/month":
+                    vals = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                    block["categories"][current_category] = vals
+                continue
+            # otherwise it's likely a category header row (e.g. "Gold 22K Ornaments")
+            if label_l and not label_l.startswith(("avg", "weightage", "month", "total")):
+                current_category = _re.sub(r"[^a-z0-9]+", "_", label_l).strip("_")[:80]
+        result["monthly_targets"][bn] = block
+
+    return result
+
+
+@router.post("/excel/upload-nishka-targets")
+async def upload_nishka_targets_excel(file: UploadFile = File(...)):
+    """Parse the Nishka "Target Branch Wise - YYYY.xlsx" file (4 sheets) and save
+    branch-wise annual + monthly sales/GP targets to the database.
+
+    Persists to:
+      - `branch_annual_targets`: one doc per (year, branch, category, metric)
+      - `branch_monthly_targets`: one doc per (year, month, branch, category, metric)
+    Both support `metric` = "sales" | "gp" and `product` = "gold" | "diamond".
+    """
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not open Excel file: {e}")
+
+    from pymongo import UpdateOne
+
+    summary = {
+        "year": None,
+        "sheets_processed": [],
+        "sheets_skipped": [],
+        "annual_upserts": 0,
+        "monthly_upserts": 0,
+        "errors": [],
+    }
+    annual_ops: list = []
+    monthly_ops: list = []
+    now_iso = datetime.utcnow().isoformat()
+
+    for sheet_name in wb.sheetnames:
+        key = _norm(sheet_name)
+        if key not in _NISHKA_SHEET_MAP:
+            summary["sheets_skipped"].append(sheet_name)
+            continue
+        product = _NISHKA_SHEET_MAP[key]["product"]
+        metric = _NISHKA_SHEET_MAP[key]["metric"]
+        try:
+            data = _parse_nishka_target_sheet(wb[sheet_name], product, metric)
+        except Exception as e:
+            summary["errors"].append(f"{sheet_name}: {e}")
+            continue
+        if not summary["year"] and data["year"]:
+            summary["year"] = data["year"]
+        year = data["year"] or summary["year"] or datetime.utcnow().year
+
+        # Yearly category totals
+        for cat in data["category_totals"]:
+            for branch, amount in cat["per_branch"].items():
+                if branch == "total":
+                    continue
+                annual_ops.append(UpdateOne(
+                    {"year": year, "branch": branch.lower(), "product": product,
+                     "metric": metric, "category": cat["category"]},
+                    {"$set": {
+                        "year": year, "branch": branch.lower(), "product": product,
+                        "metric": metric, "category": cat["category"],
+                        "label": cat["label"], "amount": float(amount or 0),
+                        "source_sheet": sheet_name, "updated_at": now_iso,
+                    }},
+                    upsert=True,
+                ))
+
+        # Monthly targets
+        for branch, block in data["monthly_targets"].items():
+            if branch == "total":
+                continue
+            weights = block.get("weightage") or []
+            for cat_key, values in (block.get("categories") or {}).items():
+                for month_idx in range(12):
+                    amount = values[month_idx] if month_idx < len(values) else 0.0
+                    weight = weights[month_idx] if month_idx < len(weights) else 0.0
+                    monthly_ops.append(UpdateOne(
+                        {"year": year, "month": month_idx + 1, "branch": branch.lower(),
+                         "product": product, "metric": metric, "category": cat_key},
+                        {"$set": {
+                            "year": year, "month": month_idx + 1,
+                            "branch": branch.lower(), "product": product,
+                            "metric": metric, "category": cat_key,
+                            "amount": float(amount or 0),
+                            "weightage": float(weight or 0),
+                            "source_sheet": sheet_name, "updated_at": now_iso,
+                        }},
+                        upsert=True,
+                    ))
+
+        summary["sheets_processed"].append({
+            "sheet": sheet_name, "product": product, "metric": metric,
+            "categories": len(data["category_totals"]),
+            "branches": len(data["monthly_targets"]),
+        })
+
+    # Execute in two bulk writes — orders of magnitude faster than sequential await
+    try:
+        if annual_ops:
+            res = await db.branch_annual_targets.bulk_write(annual_ops, ordered=False)
+            summary["annual_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+        if monthly_ops:
+            res = await db.branch_monthly_targets.bulk_write(monthly_ops, ordered=False)
+            summary["monthly_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+    except Exception as e:
+        summary["errors"].append(f"bulk_write: {e}")
+
+    return summary
+
+
+@router.get("/branch-targets/annual")
+async def get_branch_annual_targets(year: int, product: Optional[str] = None, metric: Optional[str] = None):
+    q: dict = {"year": year}
+    if product:
+        q["product"] = product.lower()
+    if metric:
+        q["metric"] = metric.lower()
+    out = []
+    async for r in db.branch_annual_targets.find(q, {"_id": 0}).sort([("product", 1), ("metric", 1), ("branch", 1)]):
+        out.append(r)
+    return {"count": len(out), "targets": out}
+
+
+@router.get("/branch-targets/monthly")
+async def get_branch_monthly_targets(
+    year: int,
+    month: Optional[int] = None,
+    branch: Optional[str] = None,
+    product: Optional[str] = None,
+    metric: Optional[str] = None,
+):
+    q: dict = {"year": year}
+    if month:
+        q["month"] = month
+    if branch:
+        q["branch"] = branch.lower()
+    if product:
+        q["product"] = product.lower()
+    if metric:
+        q["metric"] = metric.lower()
+    out = []
+    async for r in db.branch_monthly_targets.find(q, {"_id": 0}).sort([("month", 1), ("branch", 1), ("category", 1)]):
+        out.append(r)
+    return {"count": len(out), "targets": out}
