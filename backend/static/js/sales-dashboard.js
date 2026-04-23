@@ -106,6 +106,7 @@ async function loadDashboard() {
  * Click a chip to reveal gold + diamond sub-tiers for that branch.
  * ------------------------------------------------------------------- */
 let _nhGranularity = 'monthly';
+let _nhMetric = 'sales';
 
 async function renderNishkaHeatmap(month, year) {
   const content = document.getElementById('dash-content');
@@ -119,7 +120,7 @@ async function renderNishkaHeatmap(month, year) {
   }
   host.innerHTML = `<div style="padding:12px 14px;background:#FFF8F9;border:1px solid #F3C3D0;border-radius:10px;display:flex;align-items:center;gap:10px;font-size:12px;color:#8B1A3A"><i class="fa fa-spinner fa-spin"></i> Loading Nishka branch heatmap…</div>`;
   try {
-    const res = await fetch(`${API}/branch-targets/achievement?year=${year}&month=${month}&granularity=${_nhGranularity}`);
+    const res = await fetch(`${API}/branch-targets/achievement?year=${year}&month=${month}&metric=${_nhMetric}&granularity=${_nhGranularity}`);
     const d = await res.json();
     if (!d.has_targets) {
       host.innerHTML = `<div data-testid="nishka-heatmap-empty" style="padding:10px 14px;background:#F8F9FB;border:1px dashed #D1D5DB;border-radius:10px;font-size:12px;color:#6B7280"><i class="fa fa-info-circle" style="margin-right:6px;color:#C04365"></i><b>No Nishka targets loaded for ${year}-${String(month).padStart(2,'0')}.</b> <a href="#" onclick="openNishkaTargetUpload();return false" style="color:#C04365;text-decoration:underline;font-weight:600">Upload Target Branch Wise file</a> to enable this view.</div>`;
@@ -137,7 +138,7 @@ async function renderNishkaHeatmap(month, year) {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
         <div>
           <div style="font-size:10px;font-weight:800;color:#C04365;letter-spacing:1px">NISHKA BRANCH TARGET HEATMAP</div>
-          <div style="font-size:14px;color:#36121B;font-weight:700">${monthNames[month]} ${year} · ${granLabel[_nhGranularity]||_nhGranularity} vs Actual</div>
+          <div style="font-size:14px;color:#36121B;font-weight:700">${monthNames[month]} ${year} · ${_nhMetric === 'gp' ? 'GP' : 'Sales'} ${granLabel[_nhGranularity]||_nhGranularity} vs Actual</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6B7280;flex-wrap:wrap">
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#22C55E;border-radius:2px"></span>≥ 95%</span>
@@ -148,7 +149,11 @@ async function renderNishkaHeatmap(month, year) {
           <button onclick="openGPAlertSettings()" data-testid="gp-alerts-btn" style="background:#fff;color:#8B1A3A;border:1px solid #F59E0B;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-bell"></i> GP Alerts</button>
         </div>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px dashed #F3C3D0">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px dashed #F3C3D0;align-items:center">
+        <div style="display:inline-flex;border:1px solid #8B1A3A;border-radius:8px;overflow:hidden;margin-right:8px">
+          <button data-testid="nh-metric-sales" onclick="_nhSetMetric('sales')" style="padding:5px 14px;background:${_nhMetric==='sales'?'#8B1A3A':'#fff'};color:${_nhMetric==='sales'?'#fff':'#8B1A3A'};border:none;font-size:11px;font-weight:700;cursor:pointer;letter-spacing:0.5px">SALES</button>
+          <button data-testid="nh-metric-gp" onclick="_nhSetMetric('gp')" style="padding:5px 14px;background:${_nhMetric==='gp'?'#8B1A3A':'#fff'};color:${_nhMetric==='gp'?'#fff':'#8B1A3A'};border:none;font-size:11px;font-weight:700;cursor:pointer;letter-spacing:0.5px">GP</button>
+        </div>
         ${tabBtn('monthly','Monthly')}
         ${tabBtn('weekly','Weekly')}
         ${tabBtn('daily','Daily avg')}
@@ -180,6 +185,13 @@ async function renderNishkaHeatmap(month, year) {
 
 function _nhSetGranularity(g) {
   _nhGranularity = g;
+  const month = parseInt(document.getElementById('dash-month').value);
+  const year = parseInt(document.getElementById('dash-year').value);
+  renderNishkaHeatmap(month, year);
+}
+
+function _nhSetMetric(m) {
+  _nhMetric = m;
   const month = parseInt(document.getElementById('dash-month').value);
   const year = parseInt(document.getElementById('dash-year').value);
   renderNishkaHeatmap(month, year);

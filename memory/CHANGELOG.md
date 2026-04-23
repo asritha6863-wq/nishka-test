@@ -1,4 +1,29 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-6) — Sales ↔ GP Toggle on Heatmap
+
+### What was missing
+The uploaded Target Excel has **4 sheets**: `Gold Target`, `Gold gp Target`, `Diamond`, `Diamond Gp Target`. The GP sheets were parsed into `branch_monthly_targets` with `metric="gp"`, and the backend `/api/branch-targets/achievement` already accepted `metric=gp`. But both the **web heatmap** and **mobile heatmap** had no UI to switch views — only Sales was visible.
+
+### Added
+**Sales / GP pill toggle** in the heatmap (both web and mobile). Clicking **GP** re-queries with `metric=gp` and shows GP target vs GP achievement.
+
+### Verified on preview
+`GET /api/branch-targets/achievement?year=2026&month=4&metric=gp&granularity=monthly`:
+- HAMDAN: GP target 1,020,571 · actual 185,903 · **18.2%**
+- BARSHA: GP target 712,328 · actual 286,131 · **40.2%**
+- MUSAFFAH: GP target 785,814 · actual 521,402 · **66.4%**
+- KARAMA: GP target 864,509 · actual 611,235 · **70.7%**
+
+### Files
+- `/app/backend/static/js/sales-dashboard.js` — `_nhMetric` state + Sales/GP pill buttons + label updates
+- `/app/frontend/components/NishkaHeatmap.tsx` — `metric` state (seeded from prop), pill toggle UI + styles
+
+### ⚠ Render deploy required
+Save to GitHub → Render auto-deploys backend (if any field mapping is needed) + frontend (for the new toggle). Data already exists — just UI surface.
+
+---
+
+
 ## 2026-04-23 (pm-5) — Heatmap Actuals = 0 Fix
 
 ### Bug reported

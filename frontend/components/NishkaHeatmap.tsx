@@ -51,8 +51,9 @@ const fmt = (n: number) => Math.round(n).toLocaleString();
  *
  * Driven by: GET /branch-targets/achievement
  */
-export function NishkaHeatmap({ year, month, metric = 'sales' }: { year: number; month: number; metric?: 'sales' | 'gp' }) {
+export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { year: number; month: number; metric?: 'sales' | 'gp' }) {
   const [granularity, setGranularity] = useState<Granularity>('monthly');
+  const [metric, setMetric] = useState<'sales' | 'gp'>(metricProp);
   const [loading, setLoading] = useState(true);
   const [hasTargets, setHasTargets] = useState(false);
   const [branches, setBranches] = useState<BranchRow[]>([]);
@@ -113,7 +114,7 @@ export function NishkaHeatmap({ year, month, metric = 'sales' }: { year: number;
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>NISHKA BRANCH TARGET HEATMAP</Text>
           <Text style={styles.title}>
-            {MONTH_NAMES[month]} {year} · {GRANULARITY_TABS.find(t => t.key === granularity)?.label} vs Actual
+            {MONTH_NAMES[month]} {year} · {metric === 'gp' ? 'GP' : 'Sales'} {GRANULARITY_TABS.find(t => t.key === granularity)?.label} vs Actual
           </Text>
         </View>
         <View style={styles.legend}>
@@ -121,6 +122,25 @@ export function NishkaHeatmap({ year, month, metric = 'sales' }: { year: number;
           <LegendDot color="#F59E0B" label="70-94%" />
           <LegendDot color="#DC2626" label="<70%" />
         </View>
+      </View>
+
+      {/* Metric toggle: Sales vs GP */}
+      <View style={styles.metricRow}>
+        {(['sales', 'gp'] as const).map(m => {
+          const active = metric === m;
+          return (
+            <TouchableOpacity
+              key={m}
+              onPress={() => setMetric(m)}
+              style={[styles.metricBtn, active && styles.metricBtnActive]}
+              data-testid={`nishka-metric-${m}`}
+            >
+              <Text style={[styles.metricLabel, active && styles.metricLabelActive]}>
+                {m === 'sales' ? 'SALES' : 'GP'}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {/* Granularity tabs */}
@@ -246,6 +266,32 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F3C3D0',
     borderStyle: 'dashed',
     marginBottom: 10,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderColor: Colors.primaryDark,
+    borderRadius: 8,
+    overflow: 'hidden',
+    alignSelf: 'flex-start',
+    marginBottom: 10,
+  },
+  metricBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 18,
+    backgroundColor: '#fff',
+  },
+  metricBtnActive: {
+    backgroundColor: Colors.primaryDark,
+  },
+  metricLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primaryDark,
+    letterSpacing: 0.5,
+  },
+  metricLabelActive: {
+    color: '#fff',
   },
   tab: {
     paddingVertical: 5,
