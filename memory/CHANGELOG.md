@@ -1,4 +1,27 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-2) — Preview & Test for every alert type
+
+### Added
+- **Generic preview endpoint**: `GET /api/notifications/preview/{type}` where type ∈ `gp_alert`, `digest`, `overdue_sla`, `audit_reminder`, `audit_escalation`. Returns `{subject, html, recipients, employee_ids, enabled, ...extras}` — uses real configured recipients & real data (live unresolved GP alerts, latest branch achievement). Does NOT send, just previews.
+- **"Preview & Test" button** on each of the 5 rule cards. Opens a slide-in right-drawer modal showing:
+  - Status badges (Enabled/Disabled, next fire time, counts)
+  - Subject line
+  - Email recipients as chips
+  - In-app notify recipients as chips
+  - Full HTML email preview rendered inside an iframe
+  - (Digest only) "Send Real Test Email Now" button that actually triggers SMTP for verification
+
+### Verified
+- All 5 preview endpoints return 200 OK (tested via curl for gp_alert, digest, overdue_sla, audit_reminder, audit_escalation).
+- Screenshot confirms modal renders correctly: gradient header, enable badge, 21:00 UAE schedule, 4-branch table (BARSHA/HAMDAN/KARAMA/MUSAFFAH), real recipients (rahul@nishka.ae, 007, 043).
+
+### Files
+- `/app/backend/routes/reports.py` — new `preview_notification()` endpoint (5-type switch with real HTML).
+- `/app/backend/static/js/notification-center.js` — `previewNotification()` slide-in modal, chip renderers, iframe-based HTML preview.
+
+---
+
+
 ## 2026-04-23 (pm) — Central "Rules & Recipients" Admin Hub
 
 ### What the user wanted

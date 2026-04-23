@@ -2172,3 +2172,129 @@ async def resolve_gp_alert(alert_id: str):
     if not res.matched_count:
         raise HTTPException(404, detail="Alert not found")
     return {"resolved": True, "id": alert_id}
+
+
+
+# ==============================================================================
+# NOTIFICATION PREVIEW — Preview the exact email HTML + recipient routing for
+# any of the 5 configured alert/report types without actually sending.
+# Powers the "Test & Preview" button on each Rules & Recipients card.
+# ==============================================================================
+
+@router.get("/notifications/preview/{alert_type}")
+async def preview_notification(alert_type: str):
+    """Return the rendered HTML + recipient routing for any alert type.
+
+    Supported types: gp_alert, digest, overdue_sla, audit_reminder, audit_escalation
+    """
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+
+    if alert_type == "digest":
+        s = await get_target_digest_settings()
+        html, data = await _build_digest_html(uae_now.year, uae_now.month)
+        return {
+            "subject": f"[Nishka Digest] Branch achievement — {uae_now.strftime('%d %b %Y')}",
+            "html": html,
+            "recipients": s.get("recipients") or [],
+            "employee_ids": s.get("employee_ids") or [],
+            "enabled": bool(s.get("enabled")),
+            "next_fire": f"{s.get('hour_uae', 21):02d}:{s.get('minute_uae', 0):02d} UAE daily",
+            "branches": len(data.get("branches", [])),
+        }
+
+    if alert_type == "gp_alert":
+        gp_rec = await db.app_settings.find_one({"key": "gp_alerts"}, {"_id": 0}) or {}
+        alerts = [a async for a in db.gp_alerts.find({"resolved": False}, {"_id": 0}).sort("gp_percent", 1).limit(5)]
+        if not alerts:
+            html = '<div style="font-family:Arial;padding:20px"><h3 style="color:#16A34A">All Clear</h3><p>No unresolved GP anomalies at this time.</p></div>'
+        else:
+            rows = []
+            for a in alerts:
+                is_below = a.get("problem") == "below_floor"
+                color = "#DC2626" if is_below else "#D97706"
+                rows.append(
+                    f'<tr>'
+                    f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;font-weight:700">{a.get("branch","")}</td>'
+                    f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0">{a.get("purity","")} · {a.get("year","")}</td>'
+                    f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:right;color:{color};font-weight:700">{float(a.get("gp_percent",0)):.2f}%</td>'
+                    f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;text-align:right;color:#6B7280">Threshold: {float(a.get("threshold",0)):.2f}%</td>'
+                    f'<td style="padding:8px 10px;border-bottom:1px solid #F0F0F0;color:{color};font-size:11px">{a.get("mom_note") or "—"}</td>'
+                    f'</tr>'
+                )
+            html = (
+                f'<div style="font-family:Arial;color:#111827;max-width:720px">'
+                f'<div style="padding:18px 22px;background:linear-gradient(90deg,#8B1A3A,#C04365);color:#fff;border-radius:12px 12px 0 0">'
+                f'<div style="font-size:11px;letter-spacing:2px;opacity:0.9">NISHKA ONE · GOLD GP ALERTS</div>'
+                f'<div style="font-size:22px;font-weight:700;margin-top:3px">{len(alerts)} Anomal{"y" if len(alerts)==1 else "ies"} Detected</div>'
+                f'</div>'
+                f'<table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #E5E7EB;border-top:none;border-radius:0 0 12px 12px">'
+                f'<thead><tr style="background:#FDF2F4;font-size:11px;color:#8B1A3A;text-transform:uppercase"><th style="padding:10px;text-align:left">Branch</th><th style="padding:10px;text-align:left">Purity · Year</th><th style="padding:10px;text-align:right">GP%</th><th style="padding:10px;text-align:right">Limit</th><th style="padding:10px;text-align:left">Trend</th></tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table>'
+                f'<p style="font-size:11px;color:#6B7280;margin-top:12px;text-align:center">Nishka One · {uae_now.strftime("%d %b %Y %H:%M UAE")}</p>'
+                f'</div>'
+            )
+        return {
+            "subject": f"[Nishka Alert] Gold GP Anomalies — {uae_now.strftime('%d %b %Y')}",
+            "html": html,
+            "recipients": gp_rec.get("recipients") or [],
+            "employee_ids": gp_rec.get("notify_employee_ids") or [],
+            "enabled": gp_rec.get("enabled") is not False,
+            "alert_count": len(alerts),
+        }
+
+    if alert_type == "overdue_sla":
+        cfg = await db.settings.find_one({"setting_type": "alert_scheduler_config"}, {"_id": 0}) or {}
+        config = cfg.get("config") or {}
+        roles = config.get("notify_roles") or ["hr", "superadmin", "coo"]
+        # Resolve role → emails
+        users = [u async for u in db.users.find({"role": {"$in": roles}}, {"_id": 0, "employee_id": 1, "email": 1, "role": 1})]
+        sample_html = (
+            f'<div style="font-family:Arial;color:#111827;max-width:680px">'
+            f'<div style="padding:18px 22px;background:linear-gradient(90deg,#1E40AF,#3B82F6);color:#fff;border-radius:12px 12px 0 0">'
+            f'<div style="font-size:11px;letter-spacing:2px;opacity:0.9">NISHKA ONE · SLA BREACH</div>'
+            f'<div style="font-size:20px;font-weight:700;margin-top:3px">Ticket overdue — escalation L2</div>'
+            f'</div>'
+            f'<div style="padding:16px 22px;background:#fff;border:1px solid #E5E7EB;border-top:none;border-radius:0 0 12px 12px">'
+            f'<p>Ticket <strong>#INC-0042</strong> assigned to Branch Ops has been overdue for <strong>{config.get("level2_days", 3)}+ days</strong>.</p>'
+            f'<p style="font-size:11px;color:#6B7280">Active hours: {config.get("active_hours_start", 7)}:00 – {config.get("active_hours_end", 22)}:00 UAE · L1 interval: {config.get("level1_interval_hours", 24)}h</p>'
+            f'</div></div>'
+        )
+        return {
+            "subject": "[Nishka Alert] SLA Breach · L2 Escalation",
+            "html": sample_html,
+            "recipients": [u.get("email") for u in users if u.get("email")],
+            "employee_ids": [u.get("employee_id") for u in users if u.get("employee_id")],
+            "enabled": config.get("escalation_enabled") is not False,
+            "notify_roles": roles,
+        }
+
+    if alert_type in ("audit_reminder", "audit_escalation"):
+        key = "reminder_settings" if alert_type == "audit_reminder" else "escalation_settings"
+        rec = await db.app_settings.find_one({"key": key}, {"_id": 0}) or {}
+        emp_ids = rec.get("notify_employee_ids") or []
+        users = []
+        if emp_ids:
+            users = [u async for u in db.users.find({"employee_id": {"$in": emp_ids}}, {"_id": 0, "employee_id": 1, "email": 1, "name": 1})]
+        title = "Audit Reminder · Due in {n} Days" if alert_type == "audit_reminder" else "Audit ESCALATION · Past Due"
+        days = rec.get("days_before" if alert_type == "audit_reminder" else "days_after_due", 3)
+        accent = "#4F46E5" if alert_type == "audit_reminder" else "#DC2626"
+        sample_html = (
+            f'<div style="font-family:Arial;color:#111827;max-width:640px">'
+            f'<div style="padding:18px 22px;background:{accent};color:#fff;border-radius:12px 12px 0 0">'
+            f'<div style="font-size:11px;letter-spacing:2px;opacity:0.9">NISHKA ONE · SCHEDULED AUDIT</div>'
+            f'<div style="font-size:20px;font-weight:700;margin-top:3px">{title.replace("{n}", str(days))}</div>'
+            f'</div>'
+            f'<div style="padding:16px 22px;background:#fff;border:1px solid #E5E7EB;border-top:none;border-radius:0 0 12px 12px">'
+            f'<p>Branch audit <strong>BARSHA · April 2026</strong> requires action.</p>'
+            f'<p style="font-size:12px;color:#6B7280">Rule: triggers {days} day(s) {"before due" if alert_type == "audit_reminder" else "after due date"}.</p>'
+            f'</div></div>'
+        )
+        return {
+            "subject": f"[Nishka Audit] {'Reminder' if alert_type == 'audit_reminder' else 'Escalation'} · BARSHA",
+            "html": sample_html,
+            "recipients": [u.get("email") for u in users if u.get("email")],
+            "employee_ids": emp_ids,
+            "enabled": rec.get("enabled") is not False,
+        }
+
+    raise HTTPException(400, detail=f"Unknown alert type: {alert_type}")

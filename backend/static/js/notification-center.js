@@ -681,6 +681,7 @@ function renderRulesUI() {
         iconBg: '#FEE2E2',
         iconColor: '#DC2626',
         enabled: r.gp.enabled !== false,
+        previewType: 'gp_alert',
         fields: [
           { type: 'emails', label: 'Email Recipients', key: 'recipients', value: r.gp.recipients || [], placeholder: 'coo@nishka.ae' },
           { type: 'emp_ids', label: 'In-App Notify Employees', key: 'notify_employee_ids', value: r.gp.notify_employee_ids || [], placeholder: '006' },
@@ -698,6 +699,7 @@ function renderRulesUI() {
         iconBg: '#FEF3C7',
         iconColor: '#D97706',
         enabled: r.digest.enabled === true,
+        previewType: 'digest',
         fields: [
           { type: 'emails', label: 'Email Recipients', key: 'recipients', value: r.digest.recipients || [] },
           { type: 'emp_ids', label: 'In-App Notify Employees', key: 'employee_ids', value: r.digest.employee_ids || [] },
@@ -717,6 +719,7 @@ function renderRulesUI() {
         iconBg: '#DBEAFE',
         iconColor: '#2563EB',
         enabled: r.alertCfg.escalation_enabled !== false,
+        previewType: 'overdue_sla',
         fields: [
           { type: 'roles', label: 'Notify Roles', key: 'notify_roles', value: r.alertCfg.notify_roles || [] },
           { type: 'number', label: 'Level 1 Trigger (days overdue)', key: 'level1_days', value: r.alertCfg.level1_days ?? 0 },
@@ -737,6 +740,7 @@ function renderRulesUI() {
         iconBg: '#E0E7FF',
         iconColor: '#4F46E5',
         enabled: r.auditReminder.enabled !== false,
+        previewType: 'audit_reminder',
         fields: [
           { type: 'emp_ids', label: 'Notify Employees (Branch Managers)', key: 'notify_employee_ids', value: r.auditReminder.notify_employee_ids || [] },
           { type: 'number', label: 'Days Before Due', key: 'days_before', value: r.auditReminder.days_before ?? 3, min: 0, max: 30 },
@@ -752,6 +756,7 @@ function renderRulesUI() {
         iconBg: '#FEE2E2',
         iconColor: '#DC2626',
         enabled: r.auditEscalation.enabled !== false,
+        previewType: 'audit_escalation',
         fields: [
           { type: 'emp_ids', label: 'Escalate To (Employee IDs)', key: 'notify_employee_ids', value: r.auditEscalation.notify_employee_ids || [] },
           { type: 'number', label: 'Escalate After Days', key: 'days_after_due', value: r.auditEscalation.days_after_due ?? 2, min: 1, max: 30 },
@@ -788,6 +793,9 @@ function ruleCard(cfg) {
       <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #F3E7EC;padding-top:12px">
         <button onclick="${cfg.saveFn}()" data-testid="rule-save-${cfg.id}" style="background:#C04365;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer">
           <i class="fa fa-save"></i> Save Changes
+        </button>
+        <button onclick="previewNotification('${cfg.previewType}','${cfg.title.replace(/'/g, "&#39;")}')" data-testid="rule-preview-${cfg.id}" style="background:#fff;color:#4F46E5;border:1px solid #4F46E5;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer">
+          <i class="fa fa-envelope-open-o"></i> Preview &amp; Test
         </button>
         ${cfg.testBtn ? `<button onclick="${cfg.testBtn.fn}()" data-testid="rule-test-${cfg.id}" style="background:#fff;color:#C04365;border:1px solid #C04365;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer"><i class="fa fa-paper-plane"></i> ${cfg.testBtn.label}</button>` : ''}
       </div>
@@ -997,3 +1005,116 @@ function showToast(msg, type) {
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 3500);
 }
+
+
+// ==================== PREVIEW & TEST MODAL ====================
+// Opens a side-drawer modal that shows the exact HTML email that will be
+// sent, the resolved recipient list, and optionally a "Send Real Test Email"
+// button (digest only — the others are not wired to SMTP for test sends yet).
+
+async function previewNotification(type, title) {
+  // Close any existing modal
+  const existing = document.getElementById('preview-modal');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'preview-modal';
+  overlay.setAttribute('data-testid', `preview-modal-${type}`);
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.45);z-index:9998;display:flex;justify-content:flex-end;animation:fadeIn 0.18s ease-out';
+  overlay.innerHTML = `
+    <div style="background:#fff;width:min(720px,100%);height:100%;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,0.18);animation:slideIn 0.22s ease-out">
+      <div style="padding:18px 22px;border-bottom:1px solid #E5E7EB;display:flex;align-items:center;gap:12px;background:linear-gradient(90deg,#8B1A3A,#C04365);color:#fff">
+        <i class="fa fa-envelope-open-o" style="font-size:18px"></i>
+        <div style="flex:1">
+          <div style="font-size:10px;letter-spacing:2px;opacity:0.85">PREVIEW &amp; TEST</div>
+          <div style="font-size:16px;font-weight:700;margin-top:2px">${title}</div>
+        </div>
+        <button onclick="document.getElementById('preview-modal').remove()" data-testid="preview-close" style="background:rgba(255,255,255,0.18);color:#fff;border:none;width:32px;height:32px;border-radius:16px;cursor:pointer;font-size:18px">×</button>
+      </div>
+      <div id="preview-body" style="flex:1;overflow:auto;padding:16px;background:#FAFAFA">
+        <div style="text-align:center;padding:40px;color:#6B7280"><span class="loading" style="border-color:#C04365;border-top-color:transparent;width:24px;height:24px;display:inline-block"></span><div style="margin-top:12px;font-size:12px">Loading preview…</div></div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) overlay.remove();
+  });
+
+  try {
+    const res = await fetch(API + '/notifications/preview/' + type);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+
+    const body = document.getElementById('preview-body');
+    const emailChips = (data.recipients || []).length
+      ? data.recipients.map(e => `<span style="background:#FCE7F3;color:#9D174D;padding:3px 9px;border-radius:10px;font-size:11px;margin:2px;display:inline-block">${escapeHtml(e)}</span>`).join('')
+      : '<span style="color:#DC2626;font-size:11px;font-style:italic">⚠ No email recipients configured</span>';
+    const empChips = (data.employee_ids || []).length
+      ? data.employee_ids.map(e => `<span style="background:#E0E7FF;color:#4338CA;padding:3px 9px;border-radius:10px;font-size:11px;margin:2px;display:inline-block">${escapeHtml(e)}</span>`).join('')
+      : '<span style="color:#6B7280;font-size:11px;font-style:italic">No in-app recipients</span>';
+
+    body.innerHTML = `
+      <!-- Status badges -->
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <span style="background:${data.enabled ? '#D1FAE5' : '#FEE2E2'};color:${data.enabled ? '#065F46' : '#991B1B'};padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700;text-transform:uppercase">${data.enabled ? '✓ Enabled' : '⊘ Disabled'}</span>
+        ${data.next_fire ? `<span style="background:#F3E8FF;color:#6B21A8;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:600">⏱ ${escapeHtml(data.next_fire)}</span>` : ''}
+        ${data.alert_count !== undefined ? `<span style="background:#FEE2E2;color:#991B1B;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:600">${data.alert_count} anomalies</span>` : ''}
+        ${data.branches ? `<span style="background:#DBEAFE;color:#1E3A8A;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:600">${data.branches} branches</span>` : ''}
+        ${data.notify_roles ? `<span style="background:#FEF3C7;color:#78350F;padding:4px 12px;border-radius:12px;font-size:11px;font-weight:600">Roles: ${escapeHtml((data.notify_roles || []).join(', '))}</span>` : ''}
+      </div>
+
+      <!-- Subject -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;margin-bottom:10px">
+        <div style="font-size:10px;color:#6B7280;text-transform:uppercase;font-weight:700;letter-spacing:0.5px">Subject</div>
+        <div style="font-size:14px;color:#111827;margin-top:2px;font-weight:600">${escapeHtml(data.subject || '')}</div>
+      </div>
+
+      <!-- Email Recipients -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;margin-bottom:10px">
+        <div style="font-size:10px;color:#6B7280;text-transform:uppercase;font-weight:700;letter-spacing:0.5px;margin-bottom:6px">Email Recipients (${(data.recipients || []).length})</div>
+        <div>${emailChips}</div>
+      </div>
+
+      <!-- In-App Recipients -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;margin-bottom:14px">
+        <div style="font-size:10px;color:#6B7280;text-transform:uppercase;font-weight:700;letter-spacing:0.5px;margin-bottom:6px">In-App Notify (${(data.employee_ids || []).length})</div>
+        <div>${empChips}</div>
+      </div>
+
+      <!-- HTML Preview -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:8px;overflow:hidden">
+        <div style="padding:8px 12px;background:#F9FAFB;border-bottom:1px solid #E5E7EB;font-size:10px;color:#6B7280;text-transform:uppercase;font-weight:700;letter-spacing:0.5px">Email Preview</div>
+        <iframe id="preview-iframe" data-testid="preview-iframe" style="width:100%;height:520px;border:none;background:#fff"></iframe>
+      </div>
+
+      ${type === 'digest' ? `
+        <div style="margin-top:14px;padding:12px;background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px">
+          <div style="font-size:12px;color:#78350F;margin-bottom:8px">⚡ This will actually email the digest to all recipients above (subject tagged <strong>[TEST]</strong>).</div>
+          <button onclick="testDigest()" data-testid="preview-send-test" style="background:#D97706;color:#fff;border:none;padding:8px 16px;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer">
+            <i class="fa fa-paper-plane"></i> Send Real Test Email Now
+          </button>
+        </div>
+      ` : ''}
+    `;
+
+    // Inject HTML into iframe
+    const iframe = document.getElementById('preview-iframe');
+    if (iframe && iframe.contentWindow) {
+      iframe.contentWindow.document.open();
+      iframe.contentWindow.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:16px;font-family:Arial,sans-serif;background:#F3F4F6">${data.html || '<p style="color:#6B7280">No preview HTML.</p>'}</body></html>`);
+      iframe.contentWindow.document.close();
+    }
+  } catch (e) {
+    document.getElementById('preview-body').innerHTML = `<div style="padding:40px;text-align:center;color:#DC2626">Failed to load preview: ${e.message}</div>`;
+  }
+}
+
+// Animation keyframes (inject once)
+if (!document.getElementById('rules-anim-style')) {
+  const st = document.createElement('style');
+  st.id = 'rules-anim-style';
+  st.textContent = '@keyframes fadeIn{from{opacity:0}to{opacity:1}}@keyframes slideIn{from{transform:translateX(60px);opacity:0}to{transform:translateX(0);opacity:1}}';
+  document.head.appendChild(st);
+}
+
