@@ -1330,3 +1330,138 @@ async def get_branch_monthly_targets(
     async for r in db.branch_monthly_targets.find(q, {"_id": 0}).sort([("month", 1), ("branch", 1), ("category", 1)]):
         out.append(r)
     return {"count": len(out), "targets": out}
+
+
+# ==============================================================================
+# TARGET vs ACTUAL HEATMAP — branch achievement for a given month
+# ==============================================================================
+# Aggregates `sales_invoices` against `branch_monthly_targets` and returns a
+# per-branch achievement payload suitable for a Sales Dashboard heatmap.
+# ==============================================================================
+
+# How article_type in sales_invoices maps to our target "product" buckets.
+_ARTICLE_TO_PRODUCT = {
+    "GJW": "gold",      # Gold Jewellery
+    "GCGB": "gold",     # Gold Coins / Gold Bullion
+    "DJW": "diamond",   # Diamond Jewellery
+    "PRJW": "diamond",  # Precious stone Jewellery
+    "UDJW": "diamond",  # Uncut Diamond Jewellery
+}
+
+
+def _classify_tier(pct: float) -> str:
+    if pct >= 95:
+        return "green"
+    if pct >= 70:
+        return "amber"
+    return "red"
+
+
+def _normalize_branch_name(name: str) -> str:
+    """Fold 'AL KARAMA' / 'KARAMA' / 'Karama' to one key 'karama'."""
+    if not name:
+        return ""
+    s = str(name).upper().replace("AL ", "").replace("AL-", "").strip()
+    # Collapse double letters (MUSSAFAH → MUSAFAH, but target uses MUSAFFAH so keep)
+    return s.lower()
+
+
+@router.get("/branch-targets/achievement")
+async def branch_target_achievement(year: int, month: int, metric: str = "sales"):
+    """Compute per-branch target achievement for a given month.
+
+    Returns per-branch: target, actual, achievement_pct, tier (green/amber/red),
+    plus a per-product breakdown so a heatmap can colour individual cells.
+    """
+    if metric not in ("sales", "gp"):
+        raise HTTPException(400, detail="metric must be 'sales' or 'gp'")
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    date_from = f"{year}-{month:02d}-01"
+    date_to = f"{year}-{month:02d}-{last_day}"
+
+    # 1) Load monthly targets for the month
+    targets_by_branch: dict[str, dict[str, float]] = {}  # branch → {product: total_amount}
+    total_targets_by_branch: dict[str, float] = {}
+    async for t in db.branch_monthly_targets.find(
+        {"year": year, "month": month, "metric": metric},
+        {"_id": 0},
+    ):
+        b = _normalize_branch_name(t.get("branch"))
+        p = (t.get("product") or "").lower()
+        amt = float(t.get("amount") or 0)
+        targets_by_branch.setdefault(b, {"gold": 0.0, "diamond": 0.0})
+        targets_by_branch[b][p] = targets_by_branch[b].get(p, 0.0) + amt
+        total_targets_by_branch[b] = total_targets_by_branch.get(b, 0.0) + amt
+
+    if not targets_by_branch:
+        return {"year": year, "month": month, "metric": metric, "branches": [], "has_targets": False,
+                "message": "No monthly targets loaded. Upload targets via /api/excel/upload-nishka-targets first."}
+
+    # 2) Aggregate actual sales for the month grouped by branch + article_type
+    # Only 'sales' metric maps to net_amount; 'gp' would map to gross_profit.
+    amount_field = "$net_amount" if metric == "sales" else "$gross_profit"
+    pipeline = [
+        {"$match": {
+            "invoice_date": {"$gte": date_from, "$lte": date_to},
+        }},
+        {"$group": {
+            "_id": {"branch": "$branch", "article_type": "$article_type"},
+            "amount": {"$sum": amount_field},
+        }},
+    ]
+    actuals_by_branch: dict[str, dict[str, float]] = {}
+    total_actuals_by_branch: dict[str, float] = {}
+    async for row in db["sales_invoices"].aggregate(pipeline):
+        b_raw = row["_id"].get("branch") or ""
+        b = _normalize_branch_name(b_raw)
+        at = str(row["_id"].get("article_type") or "").upper()
+        product = _ARTICLE_TO_PRODUCT.get(at)
+        if not product:
+            continue
+        amt = float(row.get("amount") or 0)
+        actuals_by_branch.setdefault(b, {"gold": 0.0, "diamond": 0.0})
+        actuals_by_branch[b][product] += amt
+        total_actuals_by_branch[b] = total_actuals_by_branch.get(b, 0.0) + amt
+
+    # 3) Assemble output
+    branches_out = []
+    for branch, target_map in sorted(targets_by_branch.items()):
+        actual_map = actuals_by_branch.get(branch, {"gold": 0.0, "diamond": 0.0})
+        target_total = total_targets_by_branch.get(branch, 0.0)
+        actual_total = total_actuals_by_branch.get(branch, 0.0)
+        pct = round((actual_total / target_total) * 100, 1) if target_total else 0.0
+
+        products_out = []
+        for product in ("gold", "diamond"):
+            pt = target_map.get(product, 0.0)
+            pa = actual_map.get(product, 0.0)
+            ppct = round((pa / pt) * 100, 1) if pt else 0.0
+            products_out.append({
+                "product": product,
+                "target": pt,
+                "actual": pa,
+                "achievement_pct": ppct,
+                "tier": _classify_tier(ppct),
+            })
+
+        branches_out.append({
+            "branch": branch,
+            "target": target_total,
+            "actual": actual_total,
+            "achievement_pct": pct,
+            "tier": _classify_tier(pct),
+            "products": products_out,
+        })
+
+    # Sort with worst performers first — that's what the user likely wants to notice
+    branches_out.sort(key=lambda x: x["achievement_pct"])
+
+    return {
+        "year": year,
+        "month": month,
+        "metric": metric,
+        "date_range": {"from": date_from, "to": date_to},
+        "has_targets": True,
+        "branches": branches_out,
+    }

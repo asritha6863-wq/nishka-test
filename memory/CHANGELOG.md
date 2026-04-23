@@ -39,3 +39,9 @@
 - **P1 DONE (UI)**: Added REVIEW button per volatile combo chip and HISTORY modal in `/app/backend/static/js/audit-signoffs.js`. Modal has checkbox list + reason input + Revoke & Re-audit CTA.
 - **P2 DONE**: Safety-mode middleware in `server.py` now logs every blocked request to new `safety_mode_audit` collection (non-blocking via `asyncio.create_task`). New GET `/api/safety-mode/audit` endpoint exposes history.
 - Tested: 10/11 backend tests passed (pytest_v153.xml), 1 transient 502 during reload was non-blocking.
+
+## 2026-04-23 — Nishka Branch Target System + Excel Branding
+- **Excel Branding** (`helpers/excel_branding.py`): Nishka emblem + title band on 5 export endpoints (sales report, form templates, submissions, scheme template, payment template). Freezes header on scroll.
+- **Target Upload** (`POST /api/excel/upload-nishka-targets`): parses 4-sheet "Target Branch Wise - YYYY.xlsx" format into `branch_annual_targets` & `branch_monthly_targets` using `bulk_write` (80 + 768 upserts in ~30s). Supports gold/diamond × sales/gp.
+- **Target vs Actual Heatmap** (`GET /api/branch-targets/achievement?year&month`): aggregates `sales_invoices` vs loaded targets, colour-tiers each branch (green ≥95%, amber 70-94%, red <70%), with per-product (gold/diamond) breakdown.
+- **Admin UI**: Nishka Heatmap widget + in-place Excel upload modal added to sales dashboard (`static/js/sales-dashboard.js`).
