@@ -1741,3 +1741,118 @@ async def api_test_target_digest():
             email_result = {"success": False, "error": str(e)}
     return {"preview_html": html, "email": email_result, "branches": len(data.get("branches", []))}
 
+
+
+# ==============================================================================
+# GOLD SALES ANALYSIS (ad-hoc) — upload "Gold_Sales_Analysis" file and get
+# per-branch × year Net Sale + GP% by purity (22K, 24K, 18K, 14K).
+# ==============================================================================
+
+_PURITY_RE = _re.compile(r"(\d+)\s*K", _re.IGNORECASE)
+
+
+@router.post("/excel/analyze-gold-sales")
+async def analyze_gold_sales(file: UploadFile = File(...)):
+    """Parse the 'Gold_Sales_Analysis' export and compute:
+      - Net Sale (GOLD) by Branch × Year
+      - GP % by Purity × Branch × Year (22K/24K/18K/14K)
+
+    The file must have columns: Branch, Date, Purity, Net Amount, Profit
+    (standard export layout). We read them positionally to match the template.
+    """
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
+    except Exception as e:
+        raise HTTPException(400, detail=f"Could not open Excel file: {e}")
+
+    # Pick the first sheet that looks like the sales analysis
+    target_sheet = None
+    for sn in wb.sheetnames:
+        if "sales" in sn.lower() or "analysis" in sn.lower():
+            target_sheet = sn
+            break
+    if not target_sheet:
+        target_sheet = wb.sheetnames[0]
+    ws = wb[target_sheet]
+
+    # Detect column indices from header row (1-indexed)
+    headers = {str(ws.cell(1, c).value or "").strip().lower(): c for c in range(1, ws.max_column + 1)}
+    col_branch = headers.get("branch")
+    col_date = headers.get("date")
+    col_purity = headers.get("purity")
+    col_net_amount = headers.get("net amount")
+    col_profit = headers.get("profit")
+    missing = [name for name, idx in [
+        ("Branch", col_branch), ("Date", col_date), ("Purity", col_purity),
+        ("Net Amount", col_net_amount), ("Profit", col_profit),
+    ] if idx is None]
+    if missing:
+        raise HTTPException(400, detail=f"Missing columns: {missing}. Headers found: {list(headers.keys())[:15]}")
+
+    # Aggregate
+    from collections import defaultdict
+    net_by_by = defaultdict(float)                               # (branch, year) → net
+    purity_metrics = defaultdict(lambda: {"net": 0.0, "profit": 0.0})  # (branch, year, purity) → {net,profit}
+    rows_processed = 0
+
+    for r in range(2, ws.max_row + 1):
+        branch = ws.cell(r, col_branch).value
+        date_val = ws.cell(r, col_date).value
+        purity = ws.cell(r, col_purity).value
+        net_amt = ws.cell(r, col_net_amount).value
+        profit = ws.cell(r, col_profit).value
+        if not branch or not date_val:
+            continue
+        try:
+            year = date_val.year if hasattr(date_val, "year") else int(str(date_val)[:4])
+        except Exception:
+            continue
+        branch_u = str(branch).upper().strip()
+        net = float(net_amt or 0)
+        prof = float(profit or 0)
+        net_by_by[(branch_u, year)] += net
+        if purity:
+            m = _PURITY_RE.search(str(purity).upper())
+            if m:
+                pk = f"{m.group(1)}K"
+                purity_metrics[(branch_u, year, pk)]["net"] += net
+                purity_metrics[(branch_u, year, pk)]["profit"] += prof
+        rows_processed += 1
+
+    # Shape output
+    branches = sorted({k[0] for k in net_by_by.keys()})
+    years = sorted({k[1] for k in net_by_by.keys()})
+
+    net_sale_out = []
+    for b in branches:
+        row = {"branch": b, "total": 0.0}
+        for y in years:
+            v = round(float(net_by_by.get((b, y), 0)), 2)
+            row[f"net_{y}"] = v
+            row["total"] = round(row["total"] + v, 2)
+        net_sale_out.append(row)
+
+    gp_out = []
+    for b in branches:
+        for y in years:
+            for pk in ("22K", "24K", "18K", "14K"):
+                m = purity_metrics.get((b, y, pk))
+                if not m or m["net"] == 0:
+                    continue
+                gp_pct = round((m["profit"] / m["net"]) * 100, 2)
+                gp_out.append({
+                    "branch": b, "year": y, "purity": pk,
+                    "net_amount": round(m["net"], 2),
+                    "profit": round(m["profit"], 2),
+                    "gp_percent": gp_pct,
+                })
+
+    return {
+        "rows_processed": rows_processed,
+        "sheet": target_sheet,
+        "branches": branches,
+        "years": years,
+        "net_sale_by_branch_year": net_sale_out,
+        "gp_percent_by_purity": gp_out,
+    }
