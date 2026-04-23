@@ -1,4 +1,28 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-3) — Robust Excel Header Detection
+
+### Bug reported
+Sales Analysis → "Upload Gold Excel" failed with *"Could not find header row (expecting 'Branch' and 'Date' columns)"* because the user's workbook had extra title rows at the top OR data on a non-default sheet OR variant column names like "Branch Name" / "Inv. Date".
+
+### Fix
+**`/app/backend/routes/excel_upload.py`** — header detection is now robust:
+1. **`find_header_row`** scans up to **50 rows** (was 10), uses **substring matching** for branch/store/outlet + date variants (inv date, invoice date, inv. date, trans date, bill date).
+2. **`find_header_anywhere`** (new) scans **every sheet** in the workbook — active first, then all others. Users can now put data on "Sheet2", "Details", etc.
+3. **`get_cell`** now falls back to **fuzzy substring matching** when the exact key isn't found, so "Branch Name" matches lookup `"Branch"`, "Inv. Date" matches `"Date"`, etc.
+4. Error message now lists the sheets that were scanned for easier debugging.
+5. Applied to both `POST /api/upload` (persistent) and `POST /api/parse` (preview) endpoints.
+
+### Verified (unit tests)
+- Header detected on **non-active sheet "Data"** after **6 junk rows**, with variant column names. ✅
+- `get_cell(row, map, "Branch")` returns `"BARSHA"` from a row with `Branch Name` column. ✅
+- `get_cell(row, map, "Date")` returns date from `Inv. Date` column. ✅
+
+### ⚠ Important
+User is currently on **production Render deployment** (`nishka-backend.onrender.com`). This fix lives on the Emergent preview; **the user needs to push + redeploy to Render** for it to take effect there.
+
+---
+
+
 ## 2026-04-23 (pm-2) — Preview & Test for every alert type
 
 ### Added

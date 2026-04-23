@@ -164,19 +164,53 @@ def parse_excel_date(val) -> str:
     return None
 
 
-def find_header_row(ws):
-    for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
-        cells = [str(c).strip().lower() if c else "" for c in row]
-        has_branch = "branch" in cells
-        has_date = "date" in cells or "inv date" in cells or "invoice date" in cells or "inv. date" in cells or "trans date" in cells
+def find_header_row(ws, max_rows: int = 50):
+    """Find the header row in a single worksheet. Returns (row_idx, headers) or (None, None).
+
+    Robust to extra title/logo/blank rows at the top — scans up to `max_rows` rows and
+    uses substring matching so variants like 'Branch Name', 'Store Branch', 'Inv. Date'
+    all match.
+    """
+    def _has(cells, needles):
+        return any(any(n in c for n in needles) for c in cells if c)
+
+    for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=max_rows, values_only=True), start=1):
+        cells = [str(c).strip().lower() if c is not None else "" for c in row]
+        has_branch = _has(cells, ["branch", "store", "outlet"])
+        has_date = _has(cells, ["date", "inv date", "invoice date", "inv. date", "trans date", "bill date"])
         if has_branch and has_date:
-            return row_idx, [str(c).strip() if c else "" for c in row]
-    # Fallback: just look for "branch" without requiring "date"
-    for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
-        cells = [str(c).strip().lower() if c else "" for c in row]
-        if "branch" in cells and ("invoice" in cells or "sales person" in cells or "sales_person" in cells):
-            return row_idx, [str(c).strip() if c else "" for c in row]
+            return row_idx, [str(c).strip() if c is not None else "" for c in row]
+
+    # Fallback: branch + invoice/salesperson (no explicit date)
+    for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=max_rows, values_only=True), start=1):
+        cells = [str(c).strip().lower() if c is not None else "" for c in row]
+        has_branch = _has(cells, ["branch", "store", "outlet"])
+        has_other = _has(cells, ["invoice", "sales person", "sales_person", "salesman", "bill no"])
+        if has_branch and has_other:
+            return row_idx, [str(c).strip() if c is not None else "" for c in row]
     return None, None
+
+
+def find_header_anywhere(wb):
+    """Scan every worksheet in the workbook for a header row. Returns (ws, row_idx, headers).
+
+    Lets users upload workbooks where the data lives on a non-default sheet or where
+    logo/title blocks push headers past the first 10 rows.
+    """
+    # Prefer the active sheet first
+    try:
+        active = wb.active
+        row_idx, headers = find_header_row(active)
+        if headers:
+            return active, row_idx, headers
+    except Exception:
+        pass
+    for name in wb.sheetnames:
+        ws = wb[name]
+        row_idx, headers = find_header_row(ws)
+        if headers:
+            return ws, row_idx, headers
+    return None, None, None
 
 
 def build_col_map(headers: list) -> dict:
@@ -195,6 +229,16 @@ def get_cell(row, col_map, *keys, default=None):
             idx = col_map[normalized]
             if idx < len(row):
                 return row[idx]
+    # Fuzzy fallback: header variants like "Branch Name", "Branch Code", "Inv. Date",
+    # "Invoice Date" should match the logical key "branch" / "date" via substring.
+    for key in keys:
+        needle = key.strip().lower().replace(".", "").replace(" ", "_")
+        if not needle:
+            continue
+        for mapped_key, idx in col_map.items():
+            if needle in mapped_key or mapped_key in needle:
+                if idx < len(row):
+                    return row[idx]
     return default
 
 
@@ -217,11 +261,14 @@ async def upload_and_save(
         from openpyxl import load_workbook
         content = await file.read()
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        ws = wb.active
 
-        header_row_idx, headers = find_header_row(ws)
+        ws, header_row_idx, headers = find_header_anywhere(wb)
         if not headers:
-            raise HTTPException(status_code=400, detail="Could not find header row (expecting 'Branch' and 'Date' columns)")
+            tried = ", ".join(wb.sheetnames) or "(no sheets)"
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}. Tip: the parser now auto-detects the header in any sheet and up to 50 rows deep — check that the workbook actually has a 'Branch' column somewhere."
+            )
 
         col_map = build_col_map(headers)
         file_type = detect_file_type(headers)
@@ -1130,11 +1177,14 @@ async def parse_excel(
         from openpyxl import load_workbook
         content = await file.read()
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        ws = wb.active
 
-        header_row_idx, headers = find_header_row(ws)
+        ws, header_row_idx, headers = find_header_anywhere(wb)
         if not headers:
-            raise HTTPException(status_code=400, detail="Could not find header row (expecting 'Branch' and 'Date' columns)")
+            tried = ", ".join(wb.sheetnames) or "(no sheets)"
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}."
+            )
 
         col_map = build_col_map(headers)
         file_type = detect_file_type(headers)
