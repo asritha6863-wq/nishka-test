@@ -12,6 +12,7 @@ export default function LeadershipLayout() {
     >
       <Stack.Screen name="gp-alerts" />
       <Stack.Screen name="gold-analysis" />
+      <Stack.Screen name="gp-trend" />
     </Stack>
   );
 }

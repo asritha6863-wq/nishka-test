@@ -1,4 +1,37 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-8) — Clickable GP Sparkline → Fullscreen GP Trend (web + mobile)
+
+### Shipped
+Both the web and mobile heatmaps now have tappable sparklines that open a dedicated **12-month GP% trend chart** with per-purity breakdown, reference floors/ceiling, and key deltas.
+
+### New backend endpoint
+`GET /api/gp-alerts/trend/branch/{branch}?months=12` returns:
+- `window` — month labels for the X axis
+- `overall` — overall GP% per month
+- `purities` — { "22K": [...], "24K": [...], "18K": [...] } per-purity series
+- `floors` — configured floor per purity (dashed reference lines)
+- `ceiling` — configured ceiling
+
+### Web UI (`/app/backend/static/js/sales-dashboard.js`)
+- Sparkline inside each heatmap tile is now clickable (separate click zone so it doesn't fire the tile-expand)
+- Opens `openGpTrend(branch)` — centered modal with multi-line SVG chart, legend, KPIs (Latest / Delta / Purity count), threshold reference lines
+
+### Mobile UI
+- **Sparkline in `NishkaHeatmap.tsx`** — rendered via `react-native-svg`, shows inline trend arrow + last value, tapping navigates to `/leadership/gp-trend?branch=...`
+- **New screen `/app/frontend/app/leadership/gp-trend.tsx`** — fullscreen per-purity chart with KPI strip, legend, threshold chips. Responsive width via `Dimensions.get('window').width`.
+- Routes registered in `/app/frontend/app/leadership/_layout.tsx` + root `/app/frontend/app/_layout.tsx`.
+
+### Verified
+- Endpoint returns 200 with proper per-purity series.
+- Mobile screen rendered with test data: LATEST 5.32% · DELTA ▲ +1.14 pts · 3 purities tracked · 3 coloured lines + Overall line across 12 months (May 25 → Apr 26).
+- When no data exists: graceful "No Gold Sales GP history yet. Upload the Gold Sales Excel to populate this trend." message.
+
+### ⚠ Render deploy required
+Save to GitHub → Render auto-deploys backend + frontend. New endpoint + new mobile screen activate on next deploy. Sparkline arrow + click area also go live.
+
+---
+
+
 ## 2026-04-23 (pm-7) — GP% Sparkline + Banner Date Fix
 
 ### Two things in one pass:

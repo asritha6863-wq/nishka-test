@@ -2235,6 +2235,117 @@ async def gp_trend(months: int = 6):
 
 
 
+@router.get("/gp-alerts/trend/branch/{branch}")
+async def gp_trend_branch(branch: str, months: int = 12):
+    """Per-purity monthly GP% series for a single branch (12-month window).
+
+    Returns:
+      {
+        "branch": "BARSHA",
+        "window": [{year, month, label}, ...],
+        "purities": {"22K": [{"label": "Jan 2026", "pct": 5.4, "net": 1.2M, "gp": 64800}, ...], ...},
+        "overall": [...],
+        "floors": {"22K": 2.0, ...},
+        "ceiling": 60.0
+      }
+    """
+    months = max(3, min(int(months or 12), 24))
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+    cur_y, cur_m = uae_now.year, uae_now.month
+    window = []
+    y, m = cur_y, cur_m
+    for _ in range(months):
+        window.insert(0, (y, m))
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    y_lo, m_lo = window[0]
+    y_hi, m_hi = window[-1]
+    match_or = (
+        [{"year": y_lo, "month": {"$gte": m_lo, "$lte": m_hi}}]
+        if y_lo == y_hi
+        else [
+            {"year": {"$gt": y_lo, "$lt": y_hi}},
+            {"year": y_lo, "month": {"$gte": m_lo}},
+            {"year": y_hi, "month": {"$lte": m_hi}},
+        ]
+    )
+    docs = [d async for d in db.gold_sales_gp_monthly.find(
+        {"branch": branch.upper(), "$or": match_or},
+        {"_id": 0}
+    )]
+
+    # month_labels for display
+    _MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+    labels = [{"year": y, "month": m, "label": f"{_MONTHS[m-1]} {str(y)[2:]}"} for (y, m) in window]
+
+    # Aggregate per (purity, year, month)
+    buckets: dict = {}
+    for d in docs:
+        p = str(d.get("purity") or "").upper()
+        yy = int(d.get("year") or 0)
+        mm = int(d.get("month") or 0)
+        k = (p, yy, mm)
+        if k not in buckets:
+            buckets[k] = {"net": 0.0, "gp": 0.0}
+        buckets[k]["net"] += float(d.get("net_amount") or 0)
+        buckets[k]["gp"] += float(d.get("gold_gp") or 0)
+
+    purities: dict = {}
+    overall_by_month: dict = {}
+    for (p, yy, mm), v in buckets.items():
+        pct = (v["gp"] / v["net"] * 100) if v["net"] else None
+        purities.setdefault(p, {})[(yy, mm)] = {"pct": pct, "net": v["net"], "gp": v["gp"]}
+        if (yy, mm) not in overall_by_month:
+            overall_by_month[(yy, mm)] = {"net": 0.0, "gp": 0.0}
+        overall_by_month[(yy, mm)]["net"] += v["net"]
+        overall_by_month[(yy, mm)]["gp"] += v["gp"]
+
+    # Build series in window order
+    def _series(map_):
+        return [
+            {
+                "label": f"{_MONTHS[mm-1]} {str(yy)[2:]}",
+                "year": yy,
+                "month": mm,
+                "pct": round(map_[(yy, mm)]["pct"], 2) if (yy, mm) in map_ and map_[(yy, mm)]["pct"] is not None else None,
+                "net": round(map_[(yy, mm)]["net"], 2) if (yy, mm) in map_ else None,
+                "gp": round(map_[(yy, mm)]["gp"], 2) if (yy, mm) in map_ else None,
+            }
+            for (yy, mm) in window
+        ]
+
+    purity_series = {p: _series(map_) for p, map_ in sorted(purities.items())}
+
+    overall_series = []
+    for (yy, mm) in window:
+        b = overall_by_month.get((yy, mm))
+        if b and b["net"]:
+            overall_series.append({
+                "label": f"{_MONTHS[mm-1]} {str(yy)[2:]}",
+                "year": yy, "month": mm,
+                "pct": round(b["gp"] / b["net"] * 100, 2),
+                "net": round(b["net"], 2),
+                "gp": round(b["gp"], 2),
+            })
+        else:
+            overall_series.append({"label": f"{_MONTHS[mm-1]} {str(yy)[2:]}", "year": yy, "month": mm, "pct": None})
+
+    # Include configured floors + ceiling for reference lines
+    gp_rec = await db.app_settings.find_one({"key": "gp_alerts"}, {"_id": 0}) or {}
+    return {
+        "branch": branch.upper(),
+        "months": months,
+        "window": labels,
+        "purities": purity_series,
+        "overall": overall_series,
+        "floors": gp_rec.get("floors") or {},
+        "ceiling": gp_rec.get("ceiling_pct", 60),
+    }
+
+
+
 # ==============================================================================
 # NOTIFICATION PREVIEW — Preview the exact email HTML + recipient routing for
 # any of the 5 configured alert/report types without actually sending.

@@ -148,6 +148,106 @@ async function renderNishkaHeatmap(month, year) {
   const content = document.getElementById('dash-content');
   if (!content) return;
   let host = document.getElementById('nishka-heatmap-host');
+
+// ============== GP TREND MODAL (clickable from heatmap sparkline) ==============
+async function openGpTrend(branch) {
+  const existing = document.getElementById('gp-trend-modal');
+  if (existing) existing.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'gp-trend-modal';
+  overlay.setAttribute('data-testid', `gp-trend-${branch}`);
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.55);z-index:9998;display:flex;align-items:center;justify-content:center;animation:fadeIn 0.18s ease-out';
+  overlay.innerHTML = `<div style="background:#fff;width:min(860px,92vw);max-height:90vh;overflow:auto;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,0.3)">
+    <div style="padding:16px 20px;background:linear-gradient(90deg,#8B1A3A,#C04365);color:#fff;display:flex;align-items:center;gap:12px">
+      <i class="fa fa-line-chart" style="font-size:18px"></i>
+      <div style="flex:1">
+        <div style="font-size:10px;letter-spacing:2px;opacity:0.85">GP% TREND · 12 MONTHS</div>
+        <div style="font-size:18px;font-weight:700">${branch}</div>
+      </div>
+      <button onclick="document.getElementById('gp-trend-modal').remove()" style="background:rgba(255,255,255,0.18);color:#fff;border:none;width:32px;height:32px;border-radius:16px;cursor:pointer;font-size:18px">×</button>
+    </div>
+    <div id="gp-trend-body" style="padding:20px"><div style="text-align:center;padding:40px;color:#6B7280"><span class="loading" style="border-color:#C04365;border-top-color:transparent;width:24px;height:24px;display:inline-block"></span></div></div>
+  </div>`;
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  try {
+    const res = await fetch(`${API}/gp-alerts/trend/branch/${branch}?months=12`);
+    const d = await res.json();
+    const body = document.getElementById('gp-trend-body');
+    const colors = { '22K':'#C04365', '24K':'#D97706', '18K':'#2563EB', '21K':'#7C3AED', '14K':'#059669', 'ALL':'#111827' };
+    const overall = d.overall || [];
+    const purities = d.purities || {};
+
+    // Build multi-line SVG chart
+    const W = 760, H = 280, pad = { l: 40, r: 20, t: 20, b: 30 };
+    const allPts = [...overall, ...Object.values(purities).flat()].map(p => p.pct).filter(v => v !== null && v !== undefined);
+    const minV = Math.min(...allPts, 0);
+    const maxV = Math.max(...allPts, d.ceiling || 0, ...Object.values(d.floors || {}));
+    const yMin = Math.floor(minV - 1), yMax = Math.ceil(maxV + 1);
+    const span = yMax - yMin || 1;
+    const n = (d.window || []).length;
+    const xStep = n > 1 ? (W - pad.l - pad.r) / (n - 1) : 0;
+    const toY = v => pad.t + (H - pad.t - pad.b) * (1 - (v - yMin) / span);
+    const toX = i => pad.l + i * xStep;
+
+    // Reference lines (floors)
+    const refLines = Object.entries(d.floors || {}).map(([p, v]) => {
+      const y = toY(v);
+      return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="${colors[p] || '#9CA3AF'}" stroke-width="1" stroke-dasharray="4 4" opacity="0.35"/><text x="${W - pad.r - 4}" y="${y - 3}" text-anchor="end" font-size="9" fill="${colors[p] || '#9CA3AF'}">${p} floor ${v}%</text>`;
+    }).join('');
+
+    // Overall line
+    const overallPath = overall.map((p, i) => p.pct === null ? null : `${i === 0 ? 'M' : 'L'}${toX(i)},${toY(p.pct)}`).filter(Boolean).join(' ');
+    // Purity lines
+    const purityPaths = Object.entries(purities).map(([p, series]) => {
+      let path = '';
+      let pen = false;
+      series.forEach((pt, i) => {
+        if (pt.pct === null || pt.pct === undefined) { pen = false; return; }
+        path += pen ? ` L${toX(i)},${toY(pt.pct)}` : `M${toX(i)},${toY(pt.pct)}`;
+        pen = true;
+      });
+      const dots = series.map((pt, i) => pt.pct === null ? '' : `<circle cx="${toX(i)}" cy="${toY(pt.pct)}" r="3" fill="${colors[p] || '#6B7280'}"/>`).join('');
+      return `<path d="${path}" stroke="${colors[p] || '#6B7280'}" stroke-width="2" fill="none"/>${dots}`;
+    }).join('');
+
+    // X-axis labels
+    const xLabels = (d.window || []).map((w, i) => `<text x="${toX(i)}" y="${H - 10}" text-anchor="middle" font-size="9" fill="#6B7280">${w.label}</text>`).join('');
+    // Y-axis ticks
+    const yTicks = [yMin, Math.round((yMin + yMax) / 2), yMax].map(v => `<text x="${pad.l - 6}" y="${toY(v) + 3}" text-anchor="end" font-size="9" fill="#6B7280">${v}%</text><line x1="${pad.l}" y1="${toY(v)}" x2="${W - pad.r}" y2="${toY(v)}" stroke="#F3F4F6"/>`).join('');
+
+    // Legend
+    const legend = [
+      `<span style="display:inline-flex;align-items:center;gap:4px;margin:0 8px 4px 0"><span style="width:18px;height:2px;background:#111827;display:inline-block"></span><span style="font-size:11px;color:#111827;font-weight:600">Overall</span></span>`,
+      ...Object.keys(purities).map(p => `<span style="display:inline-flex;align-items:center;gap:4px;margin:0 8px 4px 0"><span style="width:18px;height:2px;background:${colors[p] || '#6B7280'};display:inline-block"></span><span style="font-size:11px;color:${colors[p] || '#6B7280'};font-weight:600">${p}</span></span>`)
+    ].join('');
+
+    // Summary
+    const last = overall.filter(p => p.pct !== null).slice(-1)[0];
+    const first = overall.filter(p => p.pct !== null)[0];
+    const delta = (last && first) ? (last.pct - first.pct) : null;
+    const deltaColor = delta > 0 ? '#16A34A' : delta < 0 ? '#DC2626' : '#6B7280';
+    const deltaTxt = delta !== null ? `${delta > 0 ? '+' : ''}${delta.toFixed(2)} pts over window` : 'Insufficient data';
+
+    body.innerHTML = `
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+        <div style="padding:10px 14px;background:#FDF2F4;border:1px solid #F3C3D0;border-radius:8px"><div style="font-size:10px;color:#8B1A3A;text-transform:uppercase;font-weight:700">Latest</div><div style="font-size:18px;font-weight:700;color:#C04365">${last ? last.pct.toFixed(2) + '%' : '—'}</div><div style="font-size:10px;color:#6B7280">${last ? last.label : ''}</div></div>
+        <div style="padding:10px 14px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px"><div style="font-size:10px;color:#6B7280;text-transform:uppercase;font-weight:700">Delta</div><div style="font-size:18px;font-weight:700;color:${deltaColor}">${delta !== null ? (delta > 0 ? '▲' : delta < 0 ? '▼' : '▬') : ''} ${deltaTxt}</div></div>
+        <div style="padding:10px 14px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px"><div style="font-size:10px;color:#6B7280;text-transform:uppercase;font-weight:700">Purities</div><div style="font-size:18px;font-weight:700;color:#111827">${Object.keys(purities).length}</div></div>
+      </div>
+      <div style="padding:10px;border:1px solid #E5E7EB;border-radius:10px;background:#fff">
+        <svg width="100%" viewBox="0 0 ${W} ${H}" style="display:block">${yTicks}${refLines}${overallPath ? `<path d="${overallPath}" stroke="#111827" stroke-width="2.5" fill="none"/>` : ''}${purityPaths}${xLabels}</svg>
+      </div>
+      <div style="margin-top:10px;font-size:11px">${legend}</div>
+      ${!allPts.length ? '<div style="margin-top:16px;padding:12px;background:#FEF3C7;border-radius:8px;font-size:12px;color:#78350F">No Gold Sales GP history yet. Upload the Gold Sales Excel via <strong>Sales Analysis</strong> to populate trend.</div>' : ''}
+    `;
+  } catch (e) {
+    document.getElementById('gp-trend-body').innerHTML = `<div style="padding:40px;text-align:center;color:#DC2626">Failed to load trend: ${e.message}</div>`;
+  }
+}
+window.openGpTrend = openGpTrend;
+
+
   if (!host) {
     host = document.createElement('div');
     host.id = 'nishka-heatmap-host';
@@ -203,13 +303,13 @@ async function renderNishkaHeatmap(month, year) {
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px">`;
     d.branches.forEach((b, idx) => {
       const ts = tierStyle(b.tier);
-      html += `<div data-testid="nishka-branch-${b.branch}" onclick="_nhToggle(${idx})" style="cursor:pointer;padding:10px 12px;background:${ts.bg};border:1px solid ${ts.border};border-radius:8px;transition:transform 0.15s">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
+      html += `<div data-testid="nishka-branch-${b.branch}" style="padding:10px 12px;background:${ts.bg};border:1px solid ${ts.border};border-radius:8px;transition:transform 0.15s">
+        <div onclick="_nhToggle(${idx})" style="cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
           <span style="font-weight:700;color:${ts.text};font-size:12px;text-transform:uppercase">${b.branch}</span>
           <span style="font-weight:800;color:${ts.text};font-size:18px">${b.achievement_pct}%</span>
         </div>
-        <div style="font-size:10px;color:${ts.text};opacity:0.8">AED ${Math.round(b.actual).toLocaleString()} / ${Math.round(b.target).toLocaleString()}</div>
-        ${_nhSparkline((_nhTrend && _nhTrend.branches) ? _nhTrend.branches[b.branch.toUpperCase()] : null, ts.border)}
+        <div onclick="_nhToggle(${idx})" style="cursor:pointer;font-size:10px;color:${ts.text};opacity:0.8">AED ${Math.round(b.actual).toLocaleString()} / ${Math.round(b.target).toLocaleString()}</div>
+        <div onclick="event.stopPropagation();openGpTrend('${b.branch.toUpperCase()}')" style="cursor:pointer" title="Click for 12-month GP trend">${_nhSparkline((_nhTrend && _nhTrend.branches) ? _nhTrend.branches[b.branch.toUpperCase()] : null, ts.border)}</div>
         <div id="nh-detail-${idx}" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed ${ts.border}">`;
       (b.products || []).forEach(p => {
         const pt = tierStyle(p.tier);

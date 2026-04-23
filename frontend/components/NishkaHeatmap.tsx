@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
+import { useRouter } from 'expo-router';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
+
+type TrendPoint = { pct: number | null };
+type TrendMap = Record<string, TrendPoint[]>;
 
 type Granularity = 'monthly' | 'weekly' | 'daily' | 'weekday' | 'weekend';
 
@@ -52,6 +57,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString();
  * Driven by: GET /branch-targets/achievement
  */
 export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { year: number; month: number; metric?: 'sales' | 'gp' }) {
+  const router = useRouter();
   const [granularity, setGranularity] = useState<Granularity>('monthly');
   const [metric, setMetric] = useState<'sales' | 'gp'>(metricProp);
   const [loading, setLoading] = useState(true);
@@ -59,6 +65,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
   const [branches, setBranches] = useState<BranchRow[]>([]);
   const [error, setError] = useState('');
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+  const [trend, setTrend] = useState<TrendMap>({});
 
   const load = useCallback(async () => {
     try {
@@ -77,6 +84,18 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
   }, [year, month, metric, granularity]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Fetch 6-month GP trend once for sparklines (no need to refetch on granularity/metric switches).
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data } = await api.get('/gp-alerts/trend', { params: { months: 6 } });
+        setTrend(data?.branches || {});
+      } catch {
+        setTrend({});
+      }
+    })();
+  }, []);
 
   if (loading) {
     return (
@@ -180,6 +199,11 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
               <Text style={[styles.tileAed, { color: ts.text }]}>
                 AED {fmt(b.actual)} / {fmt(b.target)}
               </Text>
+              <Sparkline
+                data={trend[b.branch.toUpperCase()] || null}
+                color={ts.border}
+                onPress={() => router.push({ pathname: '/leadership/gp-trend', params: { branch: b.branch.toUpperCase() } })}
+              />
               {expanded && (
                 <View style={[styles.divider, { borderTopColor: ts.border }]}>
                   {b.products.map(p => {
@@ -419,3 +443,44 @@ const styles = StyleSheet.create({
 });
 
 export default NishkaHeatmap;
+
+// ==================== Sparkline subcomponent ====================
+function Sparkline({ data, color, onPress }: { data: TrendPoint[] | null; color: string; onPress?: () => void }) {
+  if (!data || data.length < 2) return null;
+  const vals = data.map(d => (d && d.pct !== null && d.pct !== undefined ? d.pct : null));
+  const nums = vals.filter((v): v is number => v !== null);
+  if (nums.length < 2) return null;
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const W = 80, H = 22;
+  const step = data.length > 1 ? W / (data.length - 1) : 0;
+  let path = '';
+  let pen = false;
+  vals.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    const x = i * step;
+    const y = H - ((v - min) / span) * (H - 4) - 2;
+    path += pen ? ` L${x.toFixed(1)},${y.toFixed(1)}` : `M${x.toFixed(1)},${y.toFixed(1)}`;
+    pen = true;
+  });
+  const first = nums[0];
+  const last = nums[nums.length - 1];
+  const delta = last - first;
+  const arrow = delta > 0.5 ? '▲' : delta < -0.5 ? '▼' : '▬';
+  const arrowColor = delta > 0.5 ? '#16A34A' : delta < -0.5 ? '#DC2626' : '#9CA3AF';
+  return (
+    <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} data-testid="sparkline">
+      <Svg width={W} height={H}>
+        <Path d={path} stroke={color} strokeWidth={1.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+      <Text style={[sparkStyles.arrow, { color: arrowColor }]}>{arrow} {last.toFixed(1)}%</Text>
+    </TouchableOpacity>
+  );
+}
+
+const sparkStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  arrow: { fontSize: 9, fontWeight: '700' },
+});
+
