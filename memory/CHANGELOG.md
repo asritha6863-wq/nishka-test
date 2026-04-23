@@ -1,4 +1,32 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-4) — Sales Dashboard honours Nishka Target Excel
+
+### Bug reported
+User uploaded `Target Branch Wise - 2026.xlsx` (4 sheets: Gold Target / Gold gp Target / Diamond / Diamond Gp Target) — the **Nishka Heatmap** row at the top showed targets correctly (BARSHA 2,071,152, HAMDAN 2,851,895, etc.) but the **lower branch performance cards** kept saying **"Target: AED 0.00"**.
+
+### Root cause
+The parser + heatmap worked fine — all 4 sheets parsed, 160 annual + 2,016 monthly upserts persisted to `branch_monthly_targets`. But the legacy `/api/sales-dashboard/performance` endpoint (powering the lower branch cards) ONLY read from the old `branch_sales_targets` collection (manual data-entry), never from the new Excel-populated `branch_monthly_targets`.
+
+### Fix (`routes/sales_dashboard.py`)
+`get_performance_dashboard` now falls back: if `branch_sales_targets` is empty for the month, it sums all sales-metric rows across categories × products from `branch_monthly_targets` per branch. The lower branch cards now agree with the heatmap.
+
+### Verified
+- Uploaded the user's real file → `{annual_upserts: 160, monthly_upserts: 2016, sheets_processed: 4}`.
+- `GET /api/sales-dashboard/performance?month=4&year=2026` now returns:
+  - MUSAFFAH target **AED 23,450,844** · sales 4,677,570 · **19.9%**
+  - KARAMA target **AED 19,750,965** · sales 3,821,295 · **19.3%**
+  - HAMDAN target **AED 23,039,234** · sales 1,810,575 · **7.9%**
+  - BARSHA target **AED 16,731,945** · sales 1,597,868 · **9.5%**
+- Heatmap (weekly view) matches the user's screenshot: BARSHA 2,071,152 / HAMDAN 2,851,895 / KARAMA 2,431,957 / MUSAFFAH 2,813,297.
+
+### ⚠ Production deploy required
+User is on **Render production** (`nishka-backend.onrender.com`). To see this on their live portal:
+1. **Save to GitHub** → push triggers Render auto-deploy (~5 min)
+2. After deploy, the existing uploaded targets will immediately surface in the lower cards (no re-upload needed).
+
+---
+
+
 ## 2026-04-23 (pm-3) — Robust Excel Header Detection
 
 ### Bug reported

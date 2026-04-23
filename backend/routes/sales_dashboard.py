@@ -343,6 +343,20 @@ async def get_performance_dashboard(
     async for t in db[TARGETS_COL].find(btq, {"_id": 0}):
         branch_targets[t["branch"]] = t.get("target_amount", 0)
 
+    # Fallback: if no legacy `branch_sales_targets` entries, pull from
+    # `branch_monthly_targets` populated by the Nishka "Target Branch Wise" Excel
+    # upload (/api/excel/upload-nishka-targets). Sums all categories × products
+    # for metric=sales so the dashboard agrees with the Nishka heatmap.
+    if not branch_targets:
+        mtq = {"year": year, "month": month, "metric": "sales"}
+        if branch:
+            mtq["branch"] = branch.lower()
+        async for t in db["branch_monthly_targets"].find(mtq, {"_id": 0}):
+            br = (t.get("branch") or "").upper()
+            if not br:
+                continue
+            branch_targets[br] = branch_targets.get(br, 0) + float(t.get("amount") or 0)
+
     # Get incentive slabs
     slabs = await get_incentive_slabs()
 
