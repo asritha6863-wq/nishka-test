@@ -1,4 +1,40 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-5) — Heatmap Actuals = 0 Fix
+
+### Bug reported
+User's screenshot: the top **Nishka Branch Target Heatmap** showed **0%** for BARSHA / HAMDAN / KARAMA / MUSAFFAH across all 5 granularities (Monthly / Weekly / Daily / Weekday / Weekend), even though the **lower performance cards** showed actuals (Sales: AED 4.67M, 3.82M, 1.81M, 1.60M etc.).
+
+### Root cause
+`/api/branch-targets/achievement` (in `routes/reports.py`) was aggregating `sales_invoices` using `$match: {invoice_date: ...}` and summing `$gross_profit` — but the collection stores those fields as **`date`** and **`profit`**. Every match returned zero rows, so actual = 0 for every branch.
+
+### Fix
+Changed the match/sum to use the correct field names:
+- `$match: {date: ...}` (was `invoice_date`)
+- `$sum: $profit` for gp metric (was `gross_profit`)
+
+### Also explained
+The banner **"Data available till 30/04/2026"** just shows the **latest date found in `sales_invoices`** — i.e. how far your uploaded sales data covers. Not an error.
+
+### Verified on preview
+| Granularity | BARSHA | HAMDAN | KARAMA | MUSAFFAH |
+|---|---|---|---|---|
+| Monthly | **17.2%** (1.53M / 8.88M) | **14.2%** | **35.2%** | **37.1%** |
+| Weekly | 73.9% (amber) | 60.7% | 150.8% (green) | 159.0% (green) |
+| Weekday | 123.1% (green) | 101.1% (green) | 251.3% | 265.0% |
+| Weekend | 184.7% | 151.7% | 377.0% | 397.4% |
+
+### ⚠ Known non-blocker (not part of this fix)
+Daily/Weekly/Weekday/Weekend granularities compare **MTD actual** against a **per-period target**, which skews percentages high. Better logic would prorate actuals (e.g. for Daily: actual ÷ elapsed days). Left for a follow-up so we don't derail the hot-fix.
+
+### Files
+- `/app/backend/routes/reports.py` — `branch_target_achievement` endpoint, 2 field name fixes.
+
+### ⚠ Render production deploy required
+Save to GitHub → push triggers Render auto-deploy. No data re-upload needed.
+
+---
+
+
 ## 2026-04-23 (pm-4) — Sales Dashboard honours Nishka Target Excel
 
 ### Bug reported

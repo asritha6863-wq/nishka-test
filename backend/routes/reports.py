@@ -1489,11 +1489,12 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
                 "message": "No monthly targets loaded. Upload targets via /api/excel/upload-nishka-targets first."}
 
     # 2) Aggregate actual sales for the month grouped by branch + article_type
-    # Only 'sales' metric maps to net_amount; 'gp' would map to gross_profit.
-    amount_field = "$net_amount" if metric == "sales" else "$gross_profit"
+    # Only 'sales' metric maps to net_amount; 'gp' would map to profit.
+    # NOTE: sales_invoices stores the day as `date` (YYYY-MM-DD string), NOT `invoice_date`.
+    amount_field = "$net_amount" if metric == "sales" else "$profit"
     pipeline = [
         {"$match": {
-            "invoice_date": {"$gte": date_from, "$lte": date_to},
+            "date": {"$gte": date_from, "$lte": date_to},
         }},
         {"$group": {
             "_id": {"branch": "$branch", "article_type": "$article_type"},
