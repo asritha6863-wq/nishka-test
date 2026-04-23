@@ -56,3 +56,13 @@
 - **Collection fields added**: `branch_monthly_targets` now stores `daily_avg`, `weekly_avg`, `weekday_avg`, `weekend_avg` alongside monthly `amount`.
 - **Achievement endpoint** (`GET /api/branch-targets/achievement`): new `granularity` param (`monthly` | `daily` | `weekly` | `weekday` | `weekend`) switches the target denominator used to compute achievement %.
 - **Admin UI**: Heatmap now has 5 pill tabs (Monthly / Weekly / Daily avg / Weekday / Weekend) — clicking switches the target comparison lens in-place.
+
+## 2026-04-23 (v4) — Gold Sales Persistence + GP Alerts
+- **Formula correction**: `POST /api/excel/analyze-gold-sales` now uses the Nishka formula from the FORMULA sheet — `GOLD GP = (Collected Making - Making Cost) + (Stone Charge - Stone Cost)`. Previous use of raw `Profit` column produced bogus -283% numbers.
+- **Persistence**: Upload now persists to `gold_sales_net` (branch × year) and `gold_sales_gp` (branch × year × purity) via `bulk_write`. Read-back endpoints: `GET /gold-sales/net` + `GET /gold-sales/gp`.
+- **GP Alert system**:
+  - Settings model `GPAlertSettings` with per-purity floors (22K/24K/18K/14K) + ceiling + recipients
+  - `GET/PUT /api/gp-alerts/settings`, `POST /api/gp-alerts/evaluate`, `GET /api/gp-alerts`, `POST /api/gp-alerts/{id}/resolve`
+  - Auto-evaluates right after each upload; logs violations to `gp_alerts` collection; fires in-app notifications to COO + HR + configured employee IDs
+- **Admin UI** (`sales-dashboard.js`): New "GP Alerts" button on heatmap toolbar → modal with per-purity floor inputs + ceiling + notify list + live alert table with "Resolve" action.
+- Verified: tightening floors to 22K≥5%, 24K≥1%, 18K≥7% produced 12 valid violations including HAMDAN 2025 24K at 41.54% flagged as above-ceiling.

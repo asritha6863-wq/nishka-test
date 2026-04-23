@@ -145,6 +145,7 @@ async function renderNishkaHeatmap(month, year) {
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#DC2626;border-radius:2px"></span>&lt; 70%</span>
           <button onclick="openNishkaTargetUpload()" data-testid="nishka-heatmap-upload-btn" style="margin-left:6px;background:#C04365;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-upload"></i> Upload Targets</button>
           <button onclick="openDigestSettings()" data-testid="digest-settings-btn" style="background:#fff;color:#C04365;border:1px solid #C04365;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-cog"></i> Digest Settings</button>
+          <button onclick="openGPAlertSettings()" data-testid="gp-alerts-btn" style="background:#fff;color:#8B1A3A;border:1px solid #F59E0B;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-bell"></i> GP Alerts</button>
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px dashed #F3C3D0">
@@ -347,6 +348,129 @@ async function _sendTestDigest() {
 window.openDigestSettings = openDigestSettings;
 window._saveDigestSettings = _saveDigestSettings;
 window._sendTestDigest = _sendTestDigest;
+
+
+/* -------------------------------------------------------------------
+ * GP Alert Settings — configurable floors per purity.
+ * ------------------------------------------------------------------- */
+async function openGPAlertSettings() {
+  const existing = document.getElementById('gp-alert-modal');
+  if (existing) existing.remove();
+  let s = { enabled: true, floors: { '22K': 2, '24K': 0.5, '18K': 5, '14K': 5 }, ceiling_pct: 60, notify_employee_ids: [], recipients: [] };
+  try {
+    const r = await fetch(`${API}/gp-alerts/settings`);
+    if (r.ok) s = await r.json();
+  } catch (e) {}
+
+  let alerts = { count: 0, alerts: [] };
+  try {
+    const r = await fetch(`${API}/gp-alerts?resolved=false&limit=50`);
+    if (r.ok) alerts = await r.json();
+  } catch (e) {}
+
+  const alertRows = alerts.alerts.map(a => {
+    const badgeColor = a.problem === 'below_floor' ? '#DC2626' : '#F59E0B';
+    return `<tr style="border-bottom:1px solid #F0F0F0">
+      <td style="padding:6px 8px;font-weight:600;color:#36121B">${a.branch}</td>
+      <td style="padding:6px 8px;color:#6B7280">${a.year}</td>
+      <td style="padding:6px 8px">${a.purity}</td>
+      <td style="padding:6px 8px;text-align:right;font-weight:700;color:${badgeColor}">${a.gp_percent}%</td>
+      <td style="padding:6px 8px;text-align:right;color:#6B7280">${a.threshold}%</td>
+      <td style="padding:6px 8px;text-align:center"><span style="padding:2px 8px;border-radius:10px;background:${badgeColor};color:#fff;font-size:9.5px;font-weight:700">${a.problem==='below_floor'?'LOW':'HIGH'}</span></td>
+      <td style="padding:6px 8px;text-align:right"><button data-testid="gp-resolve-${a.id}" onclick="_gpResolve('${a.id}')" style="padding:3px 8px;background:#fff;border:1px solid #D1D5DB;color:#374151;border-radius:4px;font-size:10px;cursor:pointer">Resolve</button></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="7" style="padding:20px;text-align:center;color:#9CA3AF;font-size:11px">No active alerts. Set floors below and click "Re-evaluate".</td></tr>';
+
+  const modal = document.createElement('div');
+  modal.id = 'gp-alert-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.55);display:flex;align-items:center;justify-content:center;z-index:10001;padding:20px';
+  modal.innerHTML = `
+    <div style="background:#fff;border-radius:12px;width:100%;max-width:760px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,0.3);max-height:90vh;overflow:auto">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">
+        <div>
+          <div style="font-size:10px;font-weight:800;color:#C04365;letter-spacing:1px">NISHKA GP ALERTS</div>
+          <div style="font-size:17px;font-weight:700;color:#111827">Gold GP Anomaly Detection</div>
+          <div style="font-size:11px;color:#6B7280;margin-top:3px">Auto-flags branch × purity combos whose GP% breaches your floors or ceiling${s.last_evaluated_at ? ` · Last eval: <b>${new Date(s.last_evaluated_at).toLocaleString()}</b>` : ''}.</div>
+        </div>
+        <button onclick="document.getElementById('gp-alert-modal').remove()" style="background:none;border:none;color:#6B7280;font-size:18px;cursor:pointer"><i class="fa fa-times"></i></button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px">
+        <label style="font-size:11px;color:#374151;grid-column:span 5;display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid #E5E7EB;border-radius:6px;cursor:pointer"><input id="gp-enabled" data-testid="gp-enabled" type="checkbox" ${s.enabled?'checked':''} /><b>Enable GP Alerts</b> — fire whenever an uploaded Gold Sales file shows breaches</label>
+        ${['22K','24K','18K','14K'].map(p => `<label style="font-size:11px;color:#374151"><div style="font-weight:600;margin-bottom:3px">${p} floor %</div><input id="gp-floor-${p}" data-testid="gp-floor-${p}" type="number" step="0.1" value="${(s.floors||{})[p]??0}" style="width:100%;padding:6px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px" /></label>`).join('')}
+        <label style="font-size:11px;color:#374151"><div style="font-weight:600;margin-bottom:3px">Ceiling %</div><input id="gp-ceiling" data-testid="gp-ceiling" type="number" step="0.1" value="${s.ceiling_pct??60}" style="width:100%;padding:6px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px" /></label>
+        <label style="font-size:11px;color:#374151;grid-column:span 3"><div style="font-weight:600;margin-bottom:3px">Notify employee IDs (comma separated)</div><input id="gp-empids" data-testid="gp-empids" type="text" value="${(s.notify_employee_ids||[]).join(', ')}" placeholder="006, 007" style="width:100%;padding:6px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px" /></label>
+        <label style="font-size:11px;color:#374151;grid-column:span 2"><div style="font-weight:600;margin-bottom:3px">Email recipients</div><input id="gp-recipients" data-testid="gp-recipients" type="text" value="${(s.recipients||[]).join(', ')}" placeholder="coo@nishka.ae" style="width:100%;padding:6px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px" /></label>
+      </div>
+      <div id="gp-status" style="font-size:12px;color:#6B7280;min-height:18px;margin-bottom:10px"></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <button onclick="_gpEvaluate()" data-testid="gp-eval-btn" style="padding:7px 14px;background:#fff;border:1px solid #F59E0B;color:#92400E;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer"><i class="fa fa-bolt"></i> Re-evaluate Now</button>
+        <div style="display:flex;gap:8px">
+          <button onclick="document.getElementById('gp-alert-modal').remove()" style="padding:7px 14px;background:#fff;border:1px solid #D1D5DB;color:#374151;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer">Close</button>
+          <button onclick="_gpSaveSettings()" data-testid="gp-save-btn" style="padding:7px 16px;background:#C04365;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer"><i class="fa fa-save"></i> Save Settings</button>
+        </div>
+      </div>
+      <div style="font-size:11px;font-weight:700;color:#8B1A3A;letter-spacing:0.5px;margin-bottom:6px">ACTIVE ALERTS (${alerts.count || 0})</div>
+      <table style="width:100%;border-collapse:collapse;border:1px solid #E5E7EB;border-radius:6px;overflow:hidden">
+        <thead><tr style="background:#FDF2F4;font-size:10px;color:#8B1A3A;text-transform:uppercase">
+          <th style="padding:8px;text-align:left">Branch</th><th style="padding:8px">Year</th>
+          <th style="padding:8px">Purity</th><th style="padding:8px;text-align:right">GP %</th>
+          <th style="padding:8px;text-align:right">Threshold</th><th style="padding:8px;text-align:center">Status</th>
+          <th style="padding:8px;text-align:right">Action</th></tr></thead>
+        <tbody id="gp-alerts-body">${alertRows}</tbody>
+      </table>
+    </div>`;
+  document.body.appendChild(modal);
+}
+
+async function _gpSaveSettings() {
+  const body = {
+    enabled: document.getElementById('gp-enabled').checked,
+    floors: {
+      '22K': parseFloat(document.getElementById('gp-floor-22K').value) || 0,
+      '24K': parseFloat(document.getElementById('gp-floor-24K').value) || 0,
+      '18K': parseFloat(document.getElementById('gp-floor-18K').value) || 0,
+      '14K': parseFloat(document.getElementById('gp-floor-14K').value) || 0,
+    },
+    ceiling_pct: parseFloat(document.getElementById('gp-ceiling').value) || 60,
+    notify_employee_ids: _parseList(document.getElementById('gp-empids').value),
+    recipients: _parseList(document.getElementById('gp-recipients').value),
+  };
+  const status = document.getElementById('gp-status');
+  status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving…';
+  try {
+    const res = await fetch(`${API}/gp-alerts/settings`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error('save failed');
+    status.innerHTML = '<span style="color:#166534">✔ Saved. Future uploads will auto-evaluate against these floors.</span>';
+  } catch (e) {
+    status.innerHTML = `<span style="color:#DC2626">Error: ${e.message}</span>`;
+  }
+}
+
+async function _gpEvaluate() {
+  const status = document.getElementById('gp-status');
+  status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Evaluating…';
+  try {
+    const res = await fetch(`${API}/gp-alerts/evaluate`, { method: 'POST' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'eval failed');
+    status.innerHTML = `<span style="color:#166534">✔ ${d.count} alert(s) recorded. Reloading list…</span>`;
+    setTimeout(() => openGPAlertSettings(), 600);
+  } catch (e) {
+    status.innerHTML = `<span style="color:#DC2626">Error: ${e.message}</span>`;
+  }
+}
+
+async function _gpResolve(id) {
+  try {
+    await fetch(`${API}/gp-alerts/${id}/resolve`, { method: 'POST' });
+    openGPAlertSettings();
+  } catch (e) { alert('Resolve failed: ' + e.message); }
+}
+
+window.openGPAlertSettings = openGPAlertSettings;
+window._gpSaveSettings = _gpSaveSettings;
+window._gpEvaluate = _gpEvaluate;
+window._gpResolve = _gpResolve;
 
 
 function renderDashboardContent(data, month, year) {

@@ -1752,7 +1752,7 @@ _PURITY_RE = _re.compile(r"(\d+)\s*K", _re.IGNORECASE)
 
 
 @router.post("/excel/analyze-gold-sales")
-async def analyze_gold_sales(file: UploadFile = File(...)):
+async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True):
     """Parse the 'Gold_Sales_Analysis' export and compute:
       - Net Sale (GOLD) by Branch × Year
       - GP % by Purity × Branch × Year (22K/24K/18K/14K)
@@ -1763,8 +1763,13 @@ async def analyze_gold_sales(file: UploadFile = File(...)):
         GOLD GP       = Making Profit + Stone Profit
         GP %          = (GOLD GP / Net Amount) × 100
 
-    Columns required: Branch, Date, Purity, Net Amount, Making Cost,
-    Stone Charge, Stone Cost, Collected Making Amount.
+    Persists the aggregated rows to:
+      - `gold_sales_net`  (branch × year)        upsert key: branch, year
+      - `gold_sales_gp`   (branch × year × purity) upsert key: branch, year, purity
+
+    And automatically evaluates GP Alerts against the configured thresholds.
+
+    Set `persist=false` to run in preview mode without touching the DB.
     """
     try:
         contents = await file.read()
@@ -1875,6 +1880,46 @@ async def analyze_gold_sales(file: UploadFile = File(...)):
                     "gp_percent": gp_pct,
                 })
 
+    # Persist to MongoDB
+    persisted = {"net_rows": 0, "gp_rows": 0}
+    alerts: List[dict] = []
+    if persist and (net_sale_out or gp_out):
+        from pymongo import UpdateOne
+        now_iso = datetime.utcnow().isoformat()
+
+        net_ops = []
+        for b in branches:
+            for y in years:
+                amt = float(net_by_by.get((b, y), 0))
+                net_ops.append(UpdateOne(
+                    {"branch": b, "year": y},
+                    {"$set": {"branch": b, "year": y, "net_amount": round(amt, 2),
+                              "source_file": file.filename, "updated_at": now_iso}},
+                    upsert=True,
+                ))
+        gp_ops = []
+        for row in gp_out:
+            gp_ops.append(UpdateOne(
+                {"branch": row["branch"], "year": row["year"], "purity": row["purity"]},
+                {"$set": {**row, "source_file": file.filename, "updated_at": now_iso}},
+                upsert=True,
+            ))
+        try:
+            if net_ops:
+                res = await db.gold_sales_net.bulk_write(net_ops, ordered=False)
+                persisted["net_rows"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+            if gp_ops:
+                res = await db.gold_sales_gp.bulk_write(gp_ops, ordered=False)
+                persisted["gp_rows"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+        except Exception as e:
+            logger.error("gold sales persist failed: %s", e)
+
+        # Evaluate alerts right after persistence so violations show up immediately
+        try:
+            alerts = await _evaluate_gp_alerts(trigger=f"upload:{file.filename}")
+        except Exception as e:
+            logger.error("gp alert eval failed: %s", e)
+
     return {
         "rows_processed": rows_processed,
         "sheet": target_sheet,
@@ -1883,4 +1928,188 @@ async def analyze_gold_sales(file: UploadFile = File(...)):
         "years": years,
         "net_sale_by_branch_year": net_sale_out,
         "gp_percent_by_purity": gp_out,
+        "persisted": persisted,
+        "alerts_triggered": len(alerts),
+        "alerts": alerts[:10],
     }
+
+
+@router.get("/gold-sales/net")
+async def get_gold_sales_net(year: Optional[int] = None, branch: Optional[str] = None):
+    """Stored Net Sale (Gold) rows by branch × year."""
+    q: dict = {}
+    if year is not None: q["year"] = year
+    if branch: q["branch"] = branch.upper().strip()
+    out = []
+    async for r in db.gold_sales_net.find(q, {"_id": 0}).sort([("branch", 1), ("year", 1)]):
+        out.append(r)
+    return {"count": len(out), "rows": out}
+
+
+@router.get("/gold-sales/gp")
+async def get_gold_sales_gp(
+    year: Optional[int] = None, branch: Optional[str] = None, purity: Optional[str] = None
+):
+    """Stored GP % rows by branch × year × purity."""
+    q: dict = {}
+    if year is not None: q["year"] = year
+    if branch: q["branch"] = branch.upper().strip()
+    if purity: q["purity"] = purity.upper().strip()
+    out = []
+    async for r in db.gold_sales_gp.find(q, {"_id": 0}).sort([("branch", 1), ("year", 1), ("purity", 1)]):
+        out.append(r)
+    return {"count": len(out), "rows": out}
+
+
+# ==============================================================================
+# GP ALERT SYSTEM — configurable floor per purity, auto-evaluates on upload
+# ==============================================================================
+
+_GP_ALERT_SETTINGS_KEY = "gp_alert"
+
+
+class GPAlertSettings(BaseModel):
+    enabled: bool = True
+    # Minimum acceptable GP% per purity. Anything below triggers an alert.
+    floors: dict = Field(default_factory=lambda: {"22K": 2.0, "24K": 0.5, "18K": 5.0, "14K": 5.0})
+    # If GP% exceeds this, it's flagged as "suspiciously high" (likely data error)
+    ceiling_pct: float = 60.0
+    notify_employee_ids: List[str] = Field(default_factory=list)
+    recipients: List[str] = Field(default_factory=list)
+    # Only alert for the latest year unless override
+    years_to_check: Optional[List[int]] = None
+
+
+async def get_gp_alert_settings() -> dict:
+    rec = await db.app_settings.find_one({"key": _GP_ALERT_SETTINGS_KEY}, {"_id": 0})
+    if not rec:
+        return GPAlertSettings().dict()
+    return {
+        "enabled": bool(rec.get("enabled", True)),
+        "floors": rec.get("floors") or {"22K": 2.0, "24K": 0.5, "18K": 5.0, "14K": 5.0},
+        "ceiling_pct": float(rec.get("ceiling_pct", 60.0)),
+        "notify_employee_ids": list(rec.get("notify_employee_ids") or []),
+        "recipients": list(rec.get("recipients") or []),
+        "years_to_check": rec.get("years_to_check"),
+        "last_evaluated_at": rec.get("last_evaluated_at"),
+        "last_alert_count": rec.get("last_alert_count"),
+    }
+
+
+@router.get("/gp-alerts/settings")
+async def api_get_gp_alert_settings():
+    return await get_gp_alert_settings()
+
+
+@router.put("/gp-alerts/settings")
+async def api_put_gp_alert_settings(payload: GPAlertSettings):
+    await db.app_settings.update_one(
+        {"key": _GP_ALERT_SETTINGS_KEY},
+        {"$set": {**payload.dict(), "key": _GP_ALERT_SETTINGS_KEY, "updated_at": datetime.utcnow().isoformat()}},
+        upsert=True,
+    )
+    return await get_gp_alert_settings()
+
+
+async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
+    """Compare stored gold_sales_gp rows against configured floors/ceiling
+    and persist any violations to `gp_alerts`. Also fires in-app notifications
+    for the configured employees."""
+    s = await get_gp_alert_settings()
+    if not s.get("enabled"):
+        return []
+    floors = s.get("floors") or {}
+    ceiling = float(s.get("ceiling_pct") or 60.0)
+    years_filter = s.get("years_to_check") or None
+
+    q: dict = {}
+    if years_filter:
+        q["year"] = {"$in": years_filter}
+
+    violations: List[dict] = []
+    async for row in db.gold_sales_gp.find(q, {"_id": 0}):
+        purity = row.get("purity")
+        gp = float(row.get("gp_percent") or 0)
+        floor = float(floors.get(purity, 0))
+        problem = None
+        if gp < floor:
+            problem = "below_floor"
+        elif gp > ceiling:
+            problem = "above_ceiling"
+        if problem:
+            violations.append({
+                "id": str(uuid.uuid4()),
+                "branch": row["branch"], "year": row["year"], "purity": purity,
+                "gp_percent": gp, "net_amount": row.get("net_amount", 0),
+                "gold_gp": row.get("gold_gp", 0),
+                "threshold": floor if problem == "below_floor" else ceiling,
+                "problem": problem,
+                "trigger": trigger,
+                "created_at": datetime.utcnow().isoformat(),
+                "resolved": False,
+            })
+
+    if violations:
+        # Insert a shallow copy so MongoDB doesn't mutate our response docs with _id
+        await db.gp_alerts.insert_many([dict(v) for v in violations])
+
+        # Build one summary notification per affected branch
+        now_iso = datetime.utcnow().isoformat()
+        branch_summary: dict = {}
+        for v in violations:
+            branch_summary.setdefault(v["branch"], []).append(v)
+        notify_ids = set(s.get("notify_employee_ids") or [])
+        async for u in db.users.find({"role": {"$in": ["superadmin", "coo", "hr"]}}, {"_id": 0, "employee_id": 1}):
+            notify_ids.add(u.get("employee_id"))
+        notify_ids.discard(None)
+        for nid in notify_ids:
+            for b, vs in branch_summary.items():
+                worst = min(vs, key=lambda x: x["gp_percent"])
+                msg = (
+                    f"{b} has {len(vs)} GP alert(s). Worst: {worst['purity']} at {worst['gp_percent']}% "
+                    f"(floor {worst['threshold']}%)."
+                )
+                await db.notifications.insert_one({
+                    "id": str(uuid.uuid4()),
+                    "employee_id": nid,
+                    "type": "gp_alert",
+                    "title": f"GP Alert · {b}",
+                    "message": msg,
+                    "priority": "high",
+                    "read": False,
+                    "created_at": now_iso,
+                    "meta": {"branch": b, "count": len(vs), "trigger": trigger},
+                })
+
+    await db.app_settings.update_one(
+        {"key": _GP_ALERT_SETTINGS_KEY},
+        {"$set": {"last_evaluated_at": datetime.utcnow().isoformat(), "last_alert_count": len(violations)}},
+    )
+    return violations
+
+
+@router.post("/gp-alerts/evaluate")
+async def api_evaluate_gp_alerts():
+    """Run GP alert evaluation now (manual trigger from admin UI)."""
+    alerts = await _evaluate_gp_alerts(trigger="manual")
+    return {"count": len(alerts), "alerts": alerts}
+
+
+@router.get("/gp-alerts")
+async def list_gp_alerts(resolved: bool = False, limit: int = 100):
+    """List recent GP alerts (unresolved by default)."""
+    q: dict = {"resolved": resolved}
+    out = []
+    async for r in db.gp_alerts.find(q, {"_id": 0}).sort("created_at", -1).limit(max(1, min(limit, 500))):
+        out.append(r)
+    return {"count": len(out), "alerts": out}
+
+
+@router.post("/gp-alerts/{alert_id}/resolve")
+async def resolve_gp_alert(alert_id: str):
+    res = await db.gp_alerts.update_one(
+        {"id": alert_id}, {"$set": {"resolved": True, "resolved_at": datetime.utcnow().isoformat()}}
+    )
+    if not res.matched_count:
+        raise HTTPException(404, detail="Alert not found")
+    return {"resolved": True, "id": alert_id}
