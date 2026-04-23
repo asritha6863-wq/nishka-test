@@ -1757,8 +1757,14 @@ async def analyze_gold_sales(file: UploadFile = File(...)):
       - Net Sale (GOLD) by Branch × Year
       - GP % by Purity × Branch × Year (22K/24K/18K/14K)
 
-    The file must have columns: Branch, Date, Purity, Net Amount, Profit
-    (standard export layout). We read them positionally to match the template.
+    GP formula (from the workbook's FORMULA sheet):
+        Making Profit = Collected Making Amount - Making Cost
+        Stone Profit  = Stone Charge - Stone Cost
+        GOLD GP       = Making Profit + Stone Profit
+        GP %          = (GOLD GP / Net Amount) × 100
+
+    Columns required: Branch, Date, Purity, Net Amount, Making Cost,
+    Stone Charge, Stone Cost, Collected Making Amount.
     """
     try:
         contents = await file.read()
@@ -1766,58 +1772,77 @@ async def analyze_gold_sales(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(400, detail=f"Could not open Excel file: {e}")
 
-    # Pick the first sheet that looks like the sales analysis
+    # Pick the sheet that holds transactional data (not the FORMULA sheet)
     target_sheet = None
     for sn in wb.sheetnames:
-        if "sales" in sn.lower() or "analysis" in sn.lower():
+        snl = sn.lower()
+        if "formula" in snl:
+            continue
+        if "sales" in snl or "analysis" in snl:
             target_sheet = sn
             break
     if not target_sheet:
         target_sheet = wb.sheetnames[0]
     ws = wb[target_sheet]
 
-    # Detect column indices from header row (1-indexed)
+    # Detect column indices from header row (case-insensitive match)
     headers = {str(ws.cell(1, c).value or "").strip().lower(): c for c in range(1, ws.max_column + 1)}
     col_branch = headers.get("branch")
     col_date = headers.get("date")
     col_purity = headers.get("purity")
     col_net_amount = headers.get("net amount")
-    col_profit = headers.get("profit")
+    col_making_cost = headers.get("making cost")
+    col_stone_charge = headers.get("stone charge")
+    col_stone_cost = headers.get("stone cost")
+    col_collected_making = headers.get("collected making amount")
     missing = [name for name, idx in [
         ("Branch", col_branch), ("Date", col_date), ("Purity", col_purity),
-        ("Net Amount", col_net_amount), ("Profit", col_profit),
+        ("Net Amount", col_net_amount), ("Making Cost", col_making_cost),
+        ("Stone Charge", col_stone_charge), ("Stone Cost", col_stone_cost),
+        ("Collected Making Amount", col_collected_making),
     ] if idx is None]
     if missing:
         raise HTTPException(400, detail=f"Missing columns: {missing}. Headers found: {list(headers.keys())[:15]}")
 
     # Aggregate
     from collections import defaultdict
-    net_by_by = defaultdict(float)                               # (branch, year) → net
-    purity_metrics = defaultdict(lambda: {"net": 0.0, "profit": 0.0})  # (branch, year, purity) → {net,profit}
+    net_by_by = defaultdict(float)
+    purity_metrics = defaultdict(lambda: {
+        "net": 0.0, "making_profit": 0.0, "stone_profit": 0.0, "gold_gp": 0.0,
+    })
     rows_processed = 0
 
     for r in range(2, ws.max_row + 1):
         branch = ws.cell(r, col_branch).value
         date_val = ws.cell(r, col_date).value
-        purity = ws.cell(r, col_purity).value
-        net_amt = ws.cell(r, col_net_amount).value
-        profit = ws.cell(r, col_profit).value
         if not branch or not date_val:
             continue
         try:
             year = date_val.year if hasattr(date_val, "year") else int(str(date_val)[:4])
         except Exception:
             continue
+        net_amt = float(ws.cell(r, col_net_amount).value or 0)
+        making_cost = float(ws.cell(r, col_making_cost).value or 0)
+        stone_charge = float(ws.cell(r, col_stone_charge).value or 0)
+        stone_cost = float(ws.cell(r, col_stone_cost).value or 0)
+        collected_making = float(ws.cell(r, col_collected_making).value or 0)
+        purity = ws.cell(r, col_purity).value
+
+        making_profit = collected_making - making_cost
+        stone_profit = stone_charge - stone_cost
+        gold_gp = making_profit + stone_profit
+
         branch_u = str(branch).upper().strip()
-        net = float(net_amt or 0)
-        prof = float(profit or 0)
-        net_by_by[(branch_u, year)] += net
+        net_by_by[(branch_u, year)] += net_amt
         if purity:
             m = _PURITY_RE.search(str(purity).upper())
             if m:
                 pk = f"{m.group(1)}K"
-                purity_metrics[(branch_u, year, pk)]["net"] += net
-                purity_metrics[(branch_u, year, pk)]["profit"] += prof
+                key = (branch_u, year, pk)
+                purity_metrics[key]["net"] += net_amt
+                purity_metrics[key]["making_profit"] += making_profit
+                purity_metrics[key]["stone_profit"] += stone_profit
+                purity_metrics[key]["gold_gp"] += gold_gp
         rows_processed += 1
 
     # Shape output
@@ -1840,17 +1865,20 @@ async def analyze_gold_sales(file: UploadFile = File(...)):
                 m = purity_metrics.get((b, y, pk))
                 if not m or m["net"] == 0:
                     continue
-                gp_pct = round((m["profit"] / m["net"]) * 100, 2)
+                gp_pct = round((m["gold_gp"] / m["net"]) * 100, 2)
                 gp_out.append({
                     "branch": b, "year": y, "purity": pk,
                     "net_amount": round(m["net"], 2),
-                    "profit": round(m["profit"], 2),
+                    "making_profit": round(m["making_profit"], 2),
+                    "stone_profit": round(m["stone_profit"], 2),
+                    "gold_gp": round(m["gold_gp"], 2),
                     "gp_percent": gp_pct,
                 })
 
     return {
         "rows_processed": rows_processed,
         "sheet": target_sheet,
+        "formula": "GOLD GP = (Collected Making Amount - Making Cost) + (Stone Charge - Stone Cost)",
         "branches": branches,
         "years": years,
         "net_sale_by_branch_year": net_sale_out,
