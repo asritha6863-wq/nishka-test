@@ -423,7 +423,13 @@ async def get_performance_dashboard(
         "salespeople": results,
         "branch_summary": list(branch_summary.values()),
         "slabs_used": slabs,
-        "last_data_date": to_date
+        # Actual latest invoice date for the queried window (not the end-of-month).
+        # Prevents the dashboard from claiming "data till 30/04/2026" when the
+        # most recent invoice is actually dated 22/04.
+        "last_data_date": (
+            (await db[SALES_COL].find_one(match_filter, {"_id": 0, "date": 1}, sort=[("date", -1)]) or {}).get("date")
+            or to_date
+        ),
     }
 
 

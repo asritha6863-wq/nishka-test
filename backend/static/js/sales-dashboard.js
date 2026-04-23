@@ -107,6 +107,42 @@ async function loadDashboard() {
  * ------------------------------------------------------------------- */
 let _nhGranularity = 'monthly';
 let _nhMetric = 'sales';
+let _nhTrend = null;
+
+function _nhSparkline(data, color) {
+  if (!data || !data.length) return '';
+  const vals = data.map(d => (d && d.pct !== null && d.pct !== undefined) ? d.pct : null);
+  const nums = vals.filter(v => v !== null);
+  if (nums.length < 2) return '';
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const W = 60, H = 18;
+  const step = data.length > 1 ? W / (data.length - 1) : 0;
+  const pts = vals.map((v, i) => {
+    if (v === null) return null;
+    const x = i * step;
+    const y = H - ((v - min) / span) * (H - 2) - 1;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  // Build a path that skips nulls
+  let path = '';
+  let pen = false;
+  pts.forEach(p => {
+    if (p === null) { pen = false; return; }
+    path += pen ? ` L${p}` : `M${p}`;
+    pen = true;
+  });
+  const last = nums[nums.length - 1];
+  const first = nums[0];
+  const delta = last - first;
+  const arrow = delta > 0.5 ? '▲' : delta < -0.5 ? '▼' : '▬';
+  const arrowColor = delta > 0.5 ? '#16A34A' : delta < -0.5 ? '#DC2626' : '#9CA3AF';
+  return `<div style="display:flex;align-items:center;gap:4px;margin-top:4px">
+    <svg width="${W}" height="${H}" style="flex:0 0 auto"><path d="${path}" stroke="${color}" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span style="font-size:9px;color:${arrowColor};font-weight:700">${arrow} ${last.toFixed(1)}%</span>
+  </div>`;
+}
 
 async function renderNishkaHeatmap(month, year) {
   const content = document.getElementById('dash-content');
@@ -120,6 +156,10 @@ async function renderNishkaHeatmap(month, year) {
   }
   host.innerHTML = `<div style="padding:12px 14px;background:#FFF8F9;border:1px solid #F3C3D0;border-radius:10px;display:flex;align-items:center;gap:10px;font-size:12px;color:#8B1A3A"><i class="fa fa-spinner fa-spin"></i> Loading Nishka branch heatmap…</div>`;
   try {
+    // Fetch GP trend in parallel (for sparklines). Cached on the module to avoid refetch during tab switches.
+    if (!_nhTrend) {
+      fetch(`${API}/gp-alerts/trend?months=6`).then(r => r.json()).then(t => { _nhTrend = t; renderNishkaHeatmap(month, year); }).catch(() => { _nhTrend = { branches: {} }; });
+    }
     const res = await fetch(`${API}/branch-targets/achievement?year=${year}&month=${month}&metric=${_nhMetric}&granularity=${_nhGranularity}`);
     const d = await res.json();
     if (!d.has_targets) {
@@ -169,6 +209,7 @@ async function renderNishkaHeatmap(month, year) {
           <span style="font-weight:800;color:${ts.text};font-size:18px">${b.achievement_pct}%</span>
         </div>
         <div style="font-size:10px;color:${ts.text};opacity:0.8">AED ${Math.round(b.actual).toLocaleString()} / ${Math.round(b.target).toLocaleString()}</div>
+        ${_nhSparkline((_nhTrend && _nhTrend.branches) ? _nhTrend.branches[b.branch.toUpperCase()] : null, ts.border)}
         <div id="nh-detail-${idx}" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed ${ts.border}">`;
       (b.products || []).forEach(p => {
         const pt = tierStyle(p.tier);

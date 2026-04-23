@@ -2175,6 +2175,65 @@ async def resolve_gp_alert(alert_id: str):
     return {"resolved": True, "id": alert_id}
 
 
+@router.get("/gp-alerts/trend")
+async def gp_trend(months: int = 6):
+    """Return the last N months of aggregate GP% per branch for sparkline rendering.
+
+    Aggregates `gold_sales_gp_monthly` (populated by /excel/analyze-gold-sales) as
+    sum(gold_gp) / sum(net_amount) × 100 per (branch, year, month).
+    """
+    months = max(1, min(int(months or 6), 24))
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+    # Build the window [today - (months-1) .. today]
+    cur = datetime(uae_now.year, uae_now.month, 1)
+    window = []
+    y, m = cur.year, cur.month
+    for _ in range(months):
+        window.insert(0, (y, m))
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    # Pull all docs in range
+    y_lo, m_lo = window[0]
+    y_hi, m_hi = window[-1]
+    docs = [d async for d in db.gold_sales_gp_monthly.find({
+        "$or": [
+            {"year": {"$gt": y_lo, "$lt": y_hi}},
+            {"year": y_lo, "month": {"$gte": m_lo}},
+            {"year": y_hi, "month": {"$lte": m_hi}},
+        ] if y_lo != y_hi else [{"year": y_lo, "month": {"$gte": m_lo, "$lte": m_hi}}],
+    }, {"_id": 0})]
+
+    # Aggregate per (branch, year, month)
+    agg: dict = {}  # (branch_key, y, m) -> {net, gp}
+    for d in docs:
+        b = str(d.get("branch") or "").upper()
+        y = int(d.get("year") or 0)
+        mo = int(d.get("month") or 0)
+        net = float(d.get("net_amount") or 0)
+        gp = float(d.get("gold_gp") or 0)
+        k = (b, y, mo)
+        if k not in agg:
+            agg[k] = {"net": 0.0, "gp": 0.0}
+        agg[k]["net"] += net
+        agg[k]["gp"] += gp
+
+    branches: dict = {}
+    for (b, y, mo), v in agg.items():
+        branches.setdefault(b, {})[(y, mo)] = (v["gp"] / v["net"] * 100) if v["net"] else None
+
+    # Render a list per branch in the fixed window order (missing months → null)
+    out = {}
+    for b, map_ in branches.items():
+        out[b] = [
+            {"year": y, "month": m, "pct": round(map_.get((y, m)), 2) if map_.get((y, m)) is not None else None}
+            for (y, m) in window
+        ]
+    return {"months": months, "window": [{"year": y, "month": m} for (y, m) in window], "branches": out}
+
+
+
 
 # ==============================================================================
 # NOTIFICATION PREVIEW — Preview the exact email HTML + recipient routing for

@@ -1,4 +1,39 @@
 # Nishka One - Changelog
+## 2026-04-23 (pm-7) — GP% Sparkline + Banner Date Fix
+
+### Two things in one pass:
+
+**(1) "Data available till 30/04/2026" → fixed to show actual latest date (22/04/2026)**
+- **Root cause:** `/sales-dashboard/performance` was returning `to_date` (end of selected month) as `last_data_date`. For April that was always 30/04 regardless of real data.
+- **Fix:** pull `max(date)` from `sales_invoices` within the queried window. Banner now reflects the actual last invoice date.
+
+**(2) GP% Trend Sparkline on every heatmap tile**
+- New endpoint `GET /api/gp-alerts/trend?months=6` returns aggregated monthly GP% per branch from `gold_sales_gp_monthly`.
+- Each branch tile on the web heatmap now renders a tiny SVG sparkline + trend arrow:
+  - ▲ (green) — GP% improved ≥0.5pts over window
+  - ▼ (red) — GP% dropped ≥0.5pts over window
+  - ▬ (grey) — flat (within ±0.5pts)
+- Trend is fetched once and cached during the session (no extra load on granularity switches).
+
+### Verified on preview
+- Banner: `last_data_date: 2026-04-22` ✅
+- Heatmap: each tile shows sparkline + delta — tested with 6 months of seeded data across BARSHA/HAMDAN/KARAMA/MUSAFFAH. Rendered arrows: HAMDAN ▼ 5.7% · BARSHA ▲ 5.0% · KARAMA ▼ 5.0% · MUSAFFAH ▬ 3.8%.
+- When a branch has no historical GP data yet, sparkline simply omits itself (graceful degrade).
+
+### Files
+- `/app/backend/routes/reports.py` — new `gp_trend` endpoint
+- `/app/backend/routes/sales_dashboard.py` — `last_data_date` now uses real max date
+- `/app/backend/static/js/sales-dashboard.js` — `_nhSparkline()` SVG renderer + cache + tile integration
+
+### ⚠ Render deploy required
+Save to GitHub → Render auto-deploys. Both fixes + all prior Nishka Heatmap / GP / Rules Hub / Preview & Test work activates on next deploy.
+
+### Note on sparkline data
+Sparklines only have content after the user runs **`POST /api/excel/analyze-gold-sales`** at least once with real Gold Sales Excel data (populates `gold_sales_gp_monthly`). Until then tiles render without sparkline — no error, clean UX.
+
+---
+
+
 ## 2026-04-23 (pm-6) — Sales ↔ GP Toggle on Heatmap
 
 ### What was missing
