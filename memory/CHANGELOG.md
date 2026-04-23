@@ -50,3 +50,9 @@
 - **Backend scheduler**: `_maybe_send_target_digest()` wired into `scheduled_audits` loop (60s poll). Fires once per day at a configurable UAE time (default 21:00), builds branded HTML table of branch-wise sales vs target, sends via SMTP + writes in-app notifications.
 - **Settings API**: `GET/PUT /api/target-digest/settings` (persisted in `app_settings`), `POST /api/target-digest/test` for manual fire.
 - **Admin UI**: "Digest Settings" button on the Nishka Heatmap toolbar → modal with enable toggle, hour/minute, recipients (email), in-app employee IDs, amber/green thresholds, and "Send Test Now" button.
+
+## 2026-04-23 (v3) — Weekday / Weekend / Weekly / Daily granularity
+- **Parser enhanced** (`routes/reports.py::_parse_nishka_target_sheet`): now captures ALL 5 granularity sub-rows per category per branch — `Avg /Month`, `Avg /day`, `Avg /Weekly`, `Avg/weekdays`, `Avg/weekend` — plus per-branch rollups stored under `category="__rollup__"`.
+- **Collection fields added**: `branch_monthly_targets` now stores `daily_avg`, `weekly_avg`, `weekday_avg`, `weekend_avg` alongside monthly `amount`.
+- **Achievement endpoint** (`GET /api/branch-targets/achievement`): new `granularity` param (`monthly` | `daily` | `weekly` | `weekday` | `weekend`) switches the target denominator used to compute achievement %.
+- **Admin UI**: Heatmap now has 5 pill tabs (Monthly / Weekly / Daily avg / Weekday / Weekend) — clicking switches the target comparison lens in-place.

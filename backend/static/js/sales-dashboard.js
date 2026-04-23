@@ -105,6 +105,8 @@ async function loadDashboard() {
  * YYYY.xlsx" format and renders a colour-coded row of branch chips.
  * Click a chip to reveal gold + diamond sub-tiers for that branch.
  * ------------------------------------------------------------------- */
+let _nhGranularity = 'monthly';
+
 async function renderNishkaHeatmap(month, year) {
   const content = document.getElementById('dash-content');
   if (!content) return;
@@ -117,7 +119,7 @@ async function renderNishkaHeatmap(month, year) {
   }
   host.innerHTML = `<div style="padding:12px 14px;background:#FFF8F9;border:1px solid #F3C3D0;border-radius:10px;display:flex;align-items:center;gap:10px;font-size:12px;color:#8B1A3A"><i class="fa fa-spinner fa-spin"></i> Loading Nishka branch heatmap…</div>`;
   try {
-    const res = await fetch(`${API}/branch-targets/achievement?year=${year}&month=${month}`);
+    const res = await fetch(`${API}/branch-targets/achievement?year=${year}&month=${month}&granularity=${_nhGranularity}`);
     const d = await res.json();
     if (!d.has_targets) {
       host.innerHTML = `<div data-testid="nishka-heatmap-empty" style="padding:10px 14px;background:#F8F9FB;border:1px dashed #D1D5DB;border-radius:10px;font-size:12px;color:#6B7280"><i class="fa fa-info-circle" style="margin-right:6px;color:#C04365"></i><b>No Nishka targets loaded for ${year}-${String(month).padStart(2,'0')}.</b> <a href="#" onclick="openNishkaTargetUpload();return false" style="color:#C04365;text-decoration:underline;font-weight:600">Upload Target Branch Wise file</a> to enable this view.</div>`;
@@ -129,19 +131,28 @@ async function renderNishkaHeatmap(month, year) {
         ? {bg:'#FEF3C7', border:'#F59E0B', text:'#92400E'}
         : {bg:'#FEE2E2', border:'#DC2626', text:'#991B1B'};
     const monthNames = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const granLabel = { monthly:'Monthly', daily:'Daily avg', weekly:'Weekly', weekday:'Weekday avg', weekend:'Weekend avg' };
+    const tabBtn = (key, label) => `<button data-testid="nh-gran-${key}" onclick="_nhSetGranularity('${key}')" style="padding:4px 10px;background:${_nhGranularity===key?'#C04365':'#fff'};color:${_nhGranularity===key?'#fff':'#8B1A3A'};border:1px solid #C04365;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer">${label}</button>`;
     let html = `<div data-testid="nishka-heatmap" style="background:#fff;border:1px solid #F3C3D0;border-radius:12px;padding:14px 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
         <div>
           <div style="font-size:10px;font-weight:800;color:#C04365;letter-spacing:1px">NISHKA BRANCH TARGET HEATMAP</div>
-          <div style="font-size:14px;color:#36121B;font-weight:700">${monthNames[month]} ${year} · Sales vs Target</div>
+          <div style="font-size:14px;color:#36121B;font-weight:700">${monthNames[month]} ${year} · ${granLabel[_nhGranularity]||_nhGranularity} vs Actual</div>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6B7280">
+        <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6B7280;flex-wrap:wrap">
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#22C55E;border-radius:2px"></span>≥ 95%</span>
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#F59E0B;border-radius:2px"></span>70–94%</span>
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#DC2626;border-radius:2px"></span>&lt; 70%</span>
           <button onclick="openNishkaTargetUpload()" data-testid="nishka-heatmap-upload-btn" style="margin-left:6px;background:#C04365;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-upload"></i> Upload Targets</button>
           <button onclick="openDigestSettings()" data-testid="digest-settings-btn" style="background:#fff;color:#C04365;border:1px solid #C04365;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-cog"></i> Digest Settings</button>
         </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px dashed #F3C3D0">
+        ${tabBtn('monthly','Monthly')}
+        ${tabBtn('weekly','Weekly')}
+        ${tabBtn('daily','Daily avg')}
+        ${tabBtn('weekday','Weekday')}
+        ${tabBtn('weekend','Weekend')}
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px">`;
     d.branches.forEach((b, idx) => {
@@ -164,6 +175,13 @@ async function renderNishkaHeatmap(month, year) {
   } catch (e) {
     host.innerHTML = `<div style="padding:10px 14px;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:10px;font-size:12px;color:#991B1B"><i class="fa fa-exclamation-triangle"></i> Heatmap error: ${e.message}</div>`;
   }
+}
+
+function _nhSetGranularity(g) {
+  _nhGranularity = g;
+  const month = parseInt(document.getElementById('dash-month').value);
+  const year = parseInt(document.getElementById('dash-year').value);
+  renderNishkaHeatmap(month, year);
 }
 
 function _nhToggle(idx) {
@@ -230,6 +248,7 @@ async function _nishkaUploadSubmit() {
 window.renderNishkaHeatmap = renderNishkaHeatmap;
 window.openNishkaTargetUpload = openNishkaTargetUpload;
 window._nhToggle = _nhToggle;
+window._nhSetGranularity = _nhSetGranularity;
 window._nishkaUploadSubmit = _nishkaUploadSubmit;
 
 

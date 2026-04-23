@@ -1166,9 +1166,10 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
                     block["weightage"][i] = _to_float(ws.cell(r, c).value)
                 break
 
-        # Scan downward for category rows with "Avg /Month" sub-rows
+        # Scan downward for category rows with granularity sub-rows:
+        # Avg /Month, Avg / day, Avg /Weekly, Avg/weekdays, Avg/weekend
         current_category: Optional[str] = None
-        for r in range(month_row + 1, min(start_row + 40, max_row + 1)):
+        for r in range(month_row + 1, min(start_row + 45, max_row + 1)):
             label = ws.cell(r, particulars_col).value
             if label is None:
                 continue
@@ -1177,14 +1178,52 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
             # next branch block start?
             if _norm(label_s.rstrip(":").strip()) in branch_cols and _norm(label_s.rstrip(":").strip()) != "total" and r > start_row + 1:
                 break
-            if label_l.startswith("avg") and current_category:
-                if label_l.startswith("avg /month") or label_l == "avg/month":
-                    vals = [_to_float(ws.cell(r, c).value) for c in month_cols]
-                    block["categories"][current_category] = vals
+            # Skip rollup rows like "Total Gold Target / Per Month", "Average per day - Gold",
+            # "Weekly Target", "Weekdays Target", "Weekend Target" — handled separately below.
+            if "total " in label_l or label_l.startswith(("average per day", "weekly target", "weekdays target", "weekend target")):
+                current_category = None
                 continue
-            # otherwise it's likely a category header row (e.g. "Gold 22K Ornaments")
+            if current_category and (label_l.startswith("avg") or label_l.startswith("weightage")):
+                if label_l.startswith("avg /month") or label_l == "avg/month":
+                    block["categories"].setdefault(current_category, {})["monthly"] = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                elif label_l.startswith("avg / day") or label_l.startswith("avg/day"):
+                    block["categories"].setdefault(current_category, {})["daily_avg"] = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                elif label_l.startswith("avg /weekly") or label_l == "avg/weekly":
+                    block["categories"].setdefault(current_category, {})["weekly_avg"] = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                elif label_l.startswith("avg/weekdays") or label_l.startswith("avg /weekdays"):
+                    block["categories"].setdefault(current_category, {})["weekday_avg"] = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                elif label_l.startswith("avg/weekend") or label_l.startswith("avg /weekend"):
+                    block["categories"].setdefault(current_category, {})["weekend_avg"] = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                continue
+            # Otherwise this is a category header (e.g. "Gold 22K Ornaments", "Coins 18K", "24 KT")
             if label_l and not label_l.startswith(("avg", "weightage", "month", "total")):
                 current_category = _re.sub(r"[^a-z0-9]+", "_", label_l).strip("_")[:80]
+                block["categories"].setdefault(current_category, {})
+
+        # Capture the branch-level rollups per month
+        rollup_labels = {
+            "total gold target / per month": "rollup_monthly",
+            "total diamond target / per month": "rollup_monthly",
+            "total target / per month": "rollup_monthly",
+            "average per day - gold": "rollup_daily",
+            "average per day - diamond": "rollup_daily",
+            "average per day": "rollup_daily",
+            "weekly target": "rollup_weekly",
+            "weekdays target": "rollup_weekday",
+            "weekend target": "rollup_weekend",
+        }
+        block["rollup"] = {}
+        for r in range(month_row + 1, min(start_row + 50, max_row + 1)):
+            label = ws.cell(r, particulars_col).value
+            if label is None:
+                continue
+            ll = _norm(label)
+            if _norm(str(label).strip().rstrip(":").strip()) in branch_cols and r > start_row + 1:
+                break
+            for key, field in rollup_labels.items():
+                if ll.startswith(key):
+                    block["rollup"][field] = [_to_float(ws.cell(r, c).value) for c in month_cols]
+                    break
         result["monthly_targets"][bn] = block
 
     return result
@@ -1253,15 +1292,23 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
                     upsert=True,
                 ))
 
-        # Monthly targets
+        # Monthly targets — now carries all granularities + per-branch rollups
         for branch, block in data["monthly_targets"].items():
             if branch == "total":
                 continue
             weights = block.get("weightage") or []
-            for cat_key, values in (block.get("categories") or {}).items():
+            rollup = block.get("rollup") or {}
+            for cat_key, grain in (block.get("categories") or {}).items():
+                if not isinstance(grain, dict):
+                    # legacy fallback (old parser returned a flat list of monthly)
+                    grain = {"monthly": grain}
+                monthly = grain.get("monthly") or [0.0] * 12
                 for month_idx in range(12):
-                    amount = values[month_idx] if month_idx < len(values) else 0.0
+                    amount = monthly[month_idx] if month_idx < len(monthly) else 0.0
                     weight = weights[month_idx] if month_idx < len(weights) else 0.0
+                    def _gi(key):
+                        v = grain.get(key) or []
+                        return float(v[month_idx] or 0) if month_idx < len(v) else 0.0
                     monthly_ops.append(UpdateOne(
                         {"year": year, "month": month_idx + 1, "branch": branch.lower(),
                          "product": product, "metric": metric, "category": cat_key},
@@ -1270,8 +1317,37 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
                             "branch": branch.lower(), "product": product,
                             "metric": metric, "category": cat_key,
                             "amount": float(amount or 0),
+                            "daily_avg": _gi("daily_avg"),
+                            "weekly_avg": _gi("weekly_avg"),
+                            "weekday_avg": _gi("weekday_avg"),
+                            "weekend_avg": _gi("weekend_avg"),
                             "weightage": float(weight or 0),
                             "source_sheet": sheet_name, "updated_at": now_iso,
+                        }},
+                        upsert=True,
+                    ))
+
+            # Per-branch rollup row (category='__rollup__')
+            if rollup:
+                for month_idx in range(12):
+                    def _ri(key):
+                        v = rollup.get(key) or []
+                        return float(v[month_idx] or 0) if month_idx < len(v) else 0.0
+                    monthly_ops.append(UpdateOne(
+                        {"year": year, "month": month_idx + 1, "branch": branch.lower(),
+                         "product": product, "metric": metric, "category": "__rollup__"},
+                        {"$set": {
+                            "year": year, "month": month_idx + 1,
+                            "branch": branch.lower(), "product": product,
+                            "metric": metric, "category": "__rollup__",
+                            "amount": _ri("rollup_monthly"),
+                            "daily_avg": _ri("rollup_daily"),
+                            "weekly_avg": _ri("rollup_weekly"),
+                            "weekday_avg": _ri("rollup_weekday"),
+                            "weekend_avg": _ri("rollup_weekend"),
+                            "weightage": float((weights[month_idx] if month_idx < len(weights) else 0) or 0),
+                            "source_sheet": sheet_name, "updated_at": now_iso,
+                            "is_rollup": True,
                         }},
                         upsert=True,
                     ))
@@ -1367,14 +1443,28 @@ def _normalize_branch_name(name: str) -> str:
 
 
 @router.get("/branch-targets/achievement")
-async def branch_target_achievement(year: int, month: int, metric: str = "sales"):
+async def branch_target_achievement(year: int, month: int, metric: str = "sales", granularity: str = "monthly"):
     """Compute per-branch target achievement for a given month.
 
-    Returns per-branch: target, actual, achievement_pct, tier (green/amber/red),
-    plus a per-product breakdown so a heatmap can colour individual cells.
+    Args:
+      metric: "sales" or "gp"
+      granularity: "monthly" | "daily" | "weekly" | "weekday" | "weekend".
+        Only the target side is adjusted — actual is always MTD net_amount.
+
+    Returns per-branch target/actual/achievement_pct + per-product breakdown.
     """
     if metric not in ("sales", "gp"):
         raise HTTPException(400, detail="metric must be 'sales' or 'gp'")
+    if granularity not in ("monthly", "daily", "weekly", "weekday", "weekend"):
+        raise HTTPException(400, detail="granularity must be monthly|daily|weekly|weekday|weekend")
+    target_field_map = {
+        "monthly": "amount",
+        "daily": "daily_avg",
+        "weekly": "weekly_avg",
+        "weekday": "weekday_avg",
+        "weekend": "weekend_avg",
+    }
+    tf = target_field_map[granularity]
     import calendar
     last_day = calendar.monthrange(year, month)[1]
     date_from = f"{year}-{month:02d}-01"
@@ -1384,12 +1474,12 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
     targets_by_branch: dict[str, dict[str, float]] = {}  # branch → {product: total_amount}
     total_targets_by_branch: dict[str, float] = {}
     async for t in db.branch_monthly_targets.find(
-        {"year": year, "month": month, "metric": metric},
+        {"year": year, "month": month, "metric": metric, "category": {"$ne": "__rollup__"}},
         {"_id": 0},
     ):
         b = _normalize_branch_name(t.get("branch"))
         p = (t.get("product") or "").lower()
-        amt = float(t.get("amount") or 0)
+        amt = float(t.get(tf) or 0)
         targets_by_branch.setdefault(b, {"gold": 0.0, "diamond": 0.0})
         targets_by_branch[b][p] = targets_by_branch[b].get(p, 0.0) + amt
         total_targets_by_branch[b] = total_targets_by_branch.get(b, 0.0) + amt
@@ -1461,6 +1551,7 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
         "year": year,
         "month": month,
         "metric": metric,
+        "granularity": granularity,
         "date_range": {"from": date_from, "to": date_to},
         "has_targets": True,
         "branches": branches_out,
