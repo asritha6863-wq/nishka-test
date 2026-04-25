@@ -1560,6 +1560,186 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
         "branches": branches_out,
     }
 
+
+# Map low-level target categories to display "buckets" used in the UI.
+# Each bucket is what leadership wants to see on the per-branch GP card.
+_CATEGORY_BUCKETS = [
+    ("22K Gold",    {"gold_22k_ornaments"}),
+    ("24K Gold",    {"24_kt"}),
+    ("18K Gold",    {"gold_18k_ornaments", "18k_ornaments"}),
+    ("Coins / Bars",{"coins_22k", "coins_18k"}),
+    ("Diamond",     {"diamond_jewellery"}),
+    ("Precious",    {"precious_stone_ornaments"}),
+    ("Uncut",       {"uncut_diamond_jewellery"}),
+    ("Platinum",    {"platinum_jewellery"}),
+]
+# Reverse lookup: category → bucket label
+_CAT_TO_BUCKET = {cat: label for label, cats in _CATEGORY_BUCKETS for cat in cats}
+# Category → article_type set (for matching `sales_invoices.article_type`)
+# Used so we can compute actuals per bucket without touching the existing
+# branch_target_achievement endpoint.
+_BUCKET_TO_ARTICLE = {
+    "22K Gold":     {"GJW"},   # Gold ornaments — purity filter applied separately
+    "24K Gold":     {"GJW"},
+    "18K Gold":     {"GJW"},
+    "Coins / Bars": {"GCGB"},
+    "Diamond":      {"DJW"},
+    "Precious":     {"PRJW"},
+    "Uncut":        {"UDJW"},
+    "Platinum":     {"PTJW"},
+}
+
+
+@router.get("/branch-targets/comprehensive")
+async def branch_targets_comprehensive(year: int, month: int):
+    """One-shot endpoint powering the Sales Dashboard cards.
+    Returns BOTH `sales` and `gp` actual-vs-target for:
+      - MTD (selected month)
+      - YTD (Jan 1 .. last day of selected month)
+      - Per-branch × category bucket breakdown for the MTD month
+
+    Replaces the need for the dashboard to call /branch-targets/achievement
+    twice (sales+gp) and gives leadership year-to-date visibility next to MTD.
+    """
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    mtd_from = f"{year}-{month:02d}-01"
+    mtd_to   = f"{year}-{month:02d}-{last_day}"
+    ytd_from = f"{year}-01-01"
+    ytd_to   = mtd_to
+
+    async def _aggregate_targets(metric: str, month_filter):
+        """Sum monthly targets in branch_monthly_targets for the given metric & month range."""
+        match = {"metric": metric, "year": year, "category": {"$ne": "__rollup__"}}
+        if month_filter is not None:
+            match["month"] = month_filter
+        else:
+            match["month"] = {"$lte": month}
+        by_branch: Dict[str, float] = {}
+        by_branch_category: Dict[tuple, float] = {}
+        async for t in db.branch_monthly_targets.find(match, {"_id": 0}):
+            b = _normalize_branch_name(t.get("branch"))
+            cat = t.get("category") or ""
+            amt = float(t.get("amount") or 0)
+            by_branch[b] = by_branch.get(b, 0.0) + amt
+            bucket = _CAT_TO_BUCKET.get(cat)
+            if bucket:
+                by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
+        return by_branch, by_branch_category
+
+    async def _aggregate_actuals(metric: str, date_from: str, date_to: str):
+        """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→profit)."""
+        amount_field = "$net_amount" if metric == "sales" else "$profit"
+        pipeline = [
+            {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
+            {"$group": {
+                "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity"},
+                "amount": {"$sum": amount_field},
+            }},
+        ]
+        by_branch: Dict[str, float] = {}
+        by_branch_category: Dict[tuple, float] = {}
+        async for row in db["sales_invoices"].aggregate(pipeline):
+            b = _normalize_branch_name(row["_id"].get("branch") or "")
+            at = str(row["_id"].get("article_type") or "").upper()
+            purity = str(row["_id"].get("purity") or "").upper()
+            amt = float(row.get("amount") or 0)
+            if not b:
+                continue
+            by_branch[b] = by_branch.get(b, 0.0) + amt
+            # Resolve bucket from article_type + purity (gold articles need purity split)
+            bucket = None
+            if at == "GJW":
+                if "22" in purity: bucket = "22K Gold"
+                elif "24" in purity: bucket = "24K Gold"
+                elif "18" in purity: bucket = "18K Gold"
+            elif at == "GCGB":
+                bucket = "Coins / Bars"
+            elif at == "DJW":  bucket = "Diamond"
+            elif at == "PRJW": bucket = "Precious"
+            elif at == "UDJW": bucket = "Uncut"
+            elif at == "PTJW": bucket = "Platinum"
+            if bucket:
+                by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
+        return by_branch, by_branch_category
+
+    # MTD targets + actuals for both metrics
+    sales_t_mtd, sales_tcat = await _aggregate_targets("sales", month)
+    gp_t_mtd,    gp_tcat    = await _aggregate_targets("gp", month)
+    sales_a_mtd, sales_acat = await _aggregate_actuals("sales", mtd_from, mtd_to)
+    gp_a_mtd,    gp_acat    = await _aggregate_actuals("gp", mtd_from, mtd_to)
+
+    # YTD targets (sum Jan..month) + actuals (Jan 1 .. mtd_to)
+    sales_t_ytd, _ = await _aggregate_targets("sales", None)
+    gp_t_ytd,    _ = await _aggregate_targets("gp", None)
+    sales_a_ytd, _ = await _aggregate_actuals("sales", ytd_from, ytd_to)
+    gp_a_ytd,    _ = await _aggregate_actuals("gp", ytd_from, ytd_to)
+
+    branches = sorted(set(sales_t_mtd) | set(gp_t_mtd) | set(sales_a_mtd) | set(gp_a_mtd))
+
+    def _row(actual: float, target: float):
+        pct = round((actual / target) * 100, 1) if target else 0.0
+        return {"actual": round(actual, 2), "target": round(target, 2),
+                "achievement_pct": pct, "tier": _classify_tier(pct)}
+
+    branches_out = []
+    for b in branches:
+        cat_rows = []
+        for label, _cats in _CATEGORY_BUCKETS:
+            s_t = sales_tcat.get((b, label), 0.0)
+            s_a = sales_acat.get((b, label), 0.0)
+            g_t = gp_tcat.get((b, label), 0.0)
+            g_a = gp_acat.get((b, label), 0.0)
+            if not (s_t or s_a or g_t or g_a):
+                continue
+            cat_rows.append({
+                "category": label,
+                "sales": _row(s_a, s_t),
+                "gp": _row(g_a, g_t),
+            })
+        branches_out.append({
+            "branch": b,
+            "mtd": {
+                "sales": _row(sales_a_mtd.get(b, 0.0), sales_t_mtd.get(b, 0.0)),
+                "gp":    _row(gp_a_mtd.get(b, 0.0),    gp_t_mtd.get(b, 0.0)),
+            },
+            "ytd": {
+                "sales": _row(sales_a_ytd.get(b, 0.0), sales_t_ytd.get(b, 0.0)),
+                "gp":    _row(gp_a_ytd.get(b, 0.0),    gp_t_ytd.get(b, 0.0)),
+            },
+            "categories": cat_rows,
+        })
+
+    # Sort by MTD sales achievement ascending (worst first)
+    branches_out.sort(key=lambda x: x["mtd"]["sales"]["achievement_pct"])
+
+    # Roll-up totals across all branches
+    def _rollup(by_branch: Dict[str, float]) -> float:
+        return sum(by_branch.values())
+
+    totals = {
+        "mtd": {
+            "sales": _row(_rollup(sales_a_mtd), _rollup(sales_t_mtd)),
+            "gp":    _row(_rollup(gp_a_mtd),    _rollup(gp_t_mtd)),
+        },
+        "ytd": {
+            "sales": _row(_rollup(sales_a_ytd), _rollup(sales_t_ytd)),
+            "gp":    _row(_rollup(gp_a_ytd),    _rollup(gp_t_ytd)),
+        },
+    }
+
+    return {
+        "year": year,
+        "month": month,
+        "mtd_range": {"from": mtd_from, "to": mtd_to},
+        "ytd_range": {"from": ytd_from, "to": ytd_to},
+        "has_targets": bool(branches_out),
+        "branches": branches_out,
+        "totals": totals,
+        "categories_order": [label for label, _ in _CATEGORY_BUCKETS],
+    }
+
+
 # ==============================================================================
 # DAILY TARGET DIGEST
 # ==============================================================================

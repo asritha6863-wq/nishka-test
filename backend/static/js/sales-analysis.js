@@ -416,7 +416,7 @@ function renderOverview(data) {
       html += `Sales: <strong style="color:#4361ee">AED ${b.sales_amount.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
       html += `Turnover: <strong>AED ${b.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
       html += `Gross Wt: <strong>${b.gross_wt.toLocaleString(undefined,{minimumFractionDigits:3})} gm</strong><br>`;
-      html += `Profit: <strong style="color:${b.profit>=0?'#2d6a4f':'#e76f51'}">AED ${b.profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> (${margin}%)<br>`;
+      html += `Gross Profit: <strong style="color:${b.profit>=0?'#2d6a4f':'#e76f51'}">AED ${b.profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> (${margin}%)<br>`;
       html += `Bills: <strong>${b.bills}</strong> &bull; Salespeople: <strong>${b.salespeople_count}</strong>`;
       html += `</div></div>`;
     });
@@ -449,7 +449,7 @@ function renderBranchComparison(data) {
   html += '<th style="padding:10px 8px;text-align:right">Sales (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Turnover (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Making Charge</th>';
-  html += '<th style="padding:10px 8px;text-align:right">Profit (AED)</th>';
+  html += '<th style="padding:10px 8px;text-align:right">Gross Profit (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Margin %</th>';
   html += '</tr></thead><tbody>';
 
@@ -549,13 +549,13 @@ function renderSpTable(people, showBranch) {
 
   // Header row 2
   html += '<tr style="background:#f8f8f8;text-align:center;font-size:11px">';
-  const subH = ['Bills','Gross Wt','Net Wt','Sale Amt','Profit'];
+  const subH = ['Bills','Gross Wt','Net Wt','Sale Amt','GP'];
   for (let i = 0; i < activeCats.length; i++) {
     subH.forEach(h => {
       html += `<th style="padding:4px 5px;border:1px solid #e0e0e0;white-space:nowrap">${h}</th>`;
     });
   }
-  ['Bills','Gross Wt','Sale Amt','Profit'].forEach(h => {
+  ['Bills','Gross Wt','Sale Amt','GP'].forEach(h => {
     html += `<th style="padding:4px 5px;border:1px solid #e0e0e0;font-weight:700;white-space:nowrap">${h}</th>`;
   });
   html += '</tr></thead><tbody>';
@@ -742,7 +742,7 @@ async function loadMonthlyTrendsChart(fromDate, toDate, branch) {
         yAxisID: 'y'
       },
       {
-        label: 'Profit (AED)',
+        label: 'Gross Profit (AED)',
         data: profitData,
         borderColor: '#2d6a4f',
         backgroundColor: 'rgba(45,106,79,0.1)',

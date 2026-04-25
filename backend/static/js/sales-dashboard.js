@@ -60,6 +60,9 @@ async function renderSalesDashboard(c) {
   // Dashboard content
   html += '<div id="dash-content"></div>';
 
+  // Comprehensive targets (YTD + GP per branch + category breakdown)
+  html += '<div id="dash-targets-comp" style="margin-top:14px"></div>';
+
   // Target Management
   html += '<div id="dash-targets" style="margin-top:24px"></div>';
 
@@ -93,6 +96,7 @@ async function loadDashboard() {
     renderDashboardContent(_dashPerf, month, year);
     renderTargetManagement(month, year);
     renderNishkaHeatmap(month, year);
+    renderTargetsComprehensive(month, year);
   } catch(e) {
     content.innerHTML = `<div style="padding:20px;color:#e76f51;text-align:center"><i class="fa fa-exclamation-triangle"></i> ${e.message}</div>`;
   }
@@ -626,6 +630,143 @@ window._gpEvaluate = _gpEvaluate;
 window._gpResolve = _gpResolve;
 
 
+/* -------------------------------------------------------------------
+ * Comprehensive Targets Panel
+ * Renders YTD KPIs (Sales + GP) and a per-branch × category breakdown
+ * powered by /api/branch-targets/comprehensive.
+ * ------------------------------------------------------------------- */
+async function renderTargetsComprehensive(month, year) {
+  const target = document.getElementById('dash-targets-comp');
+  if (!target) return;
+  target.innerHTML = '';
+  try {
+    const res = await fetch(API + `/branch-targets/comprehensive?year=${year}&month=${month}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data.has_targets) return;
+    target.innerHTML = _ntcRender(data, month, year);
+  } catch (e) { console.error('targets-comp load error', e); }
+}
+
+function _ntcFmt(n) {
+  return new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
+}
+
+function _ntcTierColor(tier, pct) {
+  if (tier === 'green' || pct >= 95) return '#16A34A';
+  if (tier === 'amber' || pct >= 70) return '#F59E0B';
+  return '#DC2626';
+}
+
+function _ntcKpi(title, label, row) {
+  const color = _ntcTierColor(row.tier, row.achievement_pct);
+  return `
+    <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px;border-left:4px solid ${color}" data-testid="ntc-kpi-${title}-${label}">
+      <div style="font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:1px;font-weight:700">${title} · ${label}</div>
+      <div style="font-size:16px;font-weight:800;color:#1a1a2e;margin-top:4px">AED ${_ntcFmt(row.actual)}</div>
+      <div style="font-size:11px;color:#6B7280">of AED ${_ntcFmt(row.target)}</div>
+      <div style="margin-top:6px;display:flex;align-items:center;gap:6px">
+        <div style="flex:1;background:#F3F4F6;border-radius:3px;height:6px;overflow:hidden"><div style="width:${Math.min(row.achievement_pct,100)}%;height:100%;background:${color}"></div></div>
+        <span style="font-size:12px;font-weight:800;color:${color};min-width:40px;text-align:right">${row.achievement_pct}%</span>
+      </div>
+    </div>`;
+}
+
+function _ntcRender(data, month, year) {
+  const monthNames = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const monthLabel = `${monthNames[month]} ${year}`;
+  let html = '<div class="card" style="padding:18px" data-testid="ntc-comprehensive-card">';
+
+  // Header
+  html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">`;
+  html += `<div><div style="font-size:11px;color:#C04365;letter-spacing:1px;font-weight:700;text-transform:uppercase">Branch Targets · YTD + Category Breakdown</div>`;
+  html += `<div style="font-size:14px;font-weight:700;color:#1a1a2e">${monthLabel} (MTD) · YTD ${data.ytd_range.from} → ${data.ytd_range.to}</div></div>`;
+  html += `</div>`;
+
+  // Top KPI strip — Org-wide MTD + YTD for Sales & GP
+  html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px">';
+  html += _ntcKpi('Sales', 'MTD', data.totals.mtd.sales);
+  html += _ntcKpi('Sales', 'YTD', data.totals.ytd.sales);
+  html += _ntcKpi('Gross Profit', 'MTD', data.totals.mtd.gp);
+  html += _ntcKpi('Gross Profit', 'YTD', data.totals.ytd.gp);
+  html += '</div>';
+
+  // Per-branch comprehensive table
+  html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ntc-table">';
+  html += '<thead><tr style="background:#FDF2F4;color:#8B1A3A;font-size:10px;text-transform:uppercase;letter-spacing:0.5px">';
+  html += '<th rowspan="2" style="padding:10px;border:1px solid #F0D4DB;text-align:left">Branch</th>';
+  html += '<th colspan="3" style="padding:8px;border:1px solid #F0D4DB">Sales (MTD)</th>';
+  html += '<th colspan="3" style="padding:8px;border:1px solid #F0D4DB">Gross Profit (MTD)</th>';
+  html += '<th colspan="3" style="padding:8px;border:1px solid #F0D4DB;background:#FFF7ED">Sales (YTD)</th>';
+  html += '<th colspan="3" style="padding:8px;border:1px solid #F0D4DB;background:#FFF7ED">Gross Profit (YTD)</th>';
+  html += '</tr><tr style="background:#FDF2F4;color:#8B1A3A;font-size:10px">';
+  for (let i = 0; i < 4; i++) {
+    const bg = i >= 2 ? 'background:#FFF7ED;' : '';
+    html += `<th style="padding:6px;border:1px solid #F0D4DB;${bg}text-align:right">Actual</th>`;
+    html += `<th style="padding:6px;border:1px solid #F0D4DB;${bg}text-align:right">Target</th>`;
+    html += `<th style="padding:6px;border:1px solid #F0D4DB;${bg}text-align:right">%</th>`;
+  }
+  html += '</tr></thead><tbody>';
+
+  data.branches.forEach((b, idx) => {
+    const isOpen = false;
+    html += `<tr style="background:${idx%2===0?'#fff':'#FAFAFA'};cursor:pointer" onclick="toggleNtcCats(${idx})" data-testid="ntc-row-${b.branch}">`;
+    html += `<td style="padding:8px;border:1px solid #F3F4F6;font-weight:700;text-transform:uppercase;color:#1a1a2e"><i class="fa fa-chevron-right" id="ntc-chev-${idx}" style="font-size:10px;color:#9CA3AF;margin-right:6px;transition:transform 0.2s"></i>${b.branch}</td>`;
+    [b.mtd.sales, b.mtd.gp, b.ytd.sales, b.ytd.gp].forEach(r => {
+      const c = _ntcTierColor(r.tier, r.achievement_pct);
+      html += `<td style="padding:8px;border:1px solid #F3F4F6;text-align:right">${_ntcFmt(r.actual)}</td>`;
+      html += `<td style="padding:8px;border:1px solid #F3F4F6;text-align:right;color:#6B7280">${_ntcFmt(r.target)}</td>`;
+      html += `<td style="padding:8px;border:1px solid #F3F4F6;text-align:right;font-weight:700;color:${c}">${r.achievement_pct}%</td>`;
+    });
+    html += '</tr>';
+
+    // Categories drill-down row (hidden by default)
+    if (b.categories.length) {
+      html += `<tr id="ntc-cats-${idx}" style="display:none"><td colspan="13" style="padding:0;border:1px solid #F3F4F6;background:#F9FAFB">`;
+      html += `<div style="padding:10px 14px"><div style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;margin-bottom:6px;letter-spacing:0.5px">Category Breakdown — ${b.branch.toUpperCase()} (${monthLabel} MTD)</div>`;
+      html += '<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="background:#fff;color:#6B7280">';
+      html += '<th style="padding:6px;text-align:left">Category</th>';
+      html += '<th style="padding:6px;text-align:right">Sales Actual</th>';
+      html += '<th style="padding:6px;text-align:right">Sales Target</th>';
+      html += '<th style="padding:6px;text-align:right">Sales %</th>';
+      html += '<th style="padding:6px;text-align:right">GP Actual</th>';
+      html += '<th style="padding:6px;text-align:right">GP Target</th>';
+      html += '<th style="padding:6px;text-align:right">GP %</th>';
+      html += '</tr></thead><tbody>';
+      b.categories.forEach(c => {
+        const sc = _ntcTierColor(c.sales.tier, c.sales.achievement_pct);
+        const gc = _ntcTierColor(c.gp.tier, c.gp.achievement_pct);
+        html += `<tr style="background:#fff"><td style="padding:6px;font-weight:600;color:#1a1a2e">${c.category}</td>`;
+        html += `<td style="padding:6px;text-align:right">${_ntcFmt(c.sales.actual)}</td>`;
+        html += `<td style="padding:6px;text-align:right;color:#9CA3AF">${_ntcFmt(c.sales.target)}</td>`;
+        html += `<td style="padding:6px;text-align:right;font-weight:700;color:${sc}">${c.sales.achievement_pct}%</td>`;
+        html += `<td style="padding:6px;text-align:right">${_ntcFmt(c.gp.actual)}</td>`;
+        html += `<td style="padding:6px;text-align:right;color:#9CA3AF">${_ntcFmt(c.gp.target)}</td>`;
+        html += `<td style="padding:6px;text-align:right;font-weight:700;color:${gc}">${c.gp.achievement_pct}%</td>`;
+        html += '</tr>';
+      });
+      html += '</tbody></table></div></td></tr>';
+    }
+  });
+
+  html += '</tbody></table></div></div>';
+  return html;
+}
+
+function toggleNtcCats(idx) {
+  const row = document.getElementById('ntc-cats-' + idx);
+  const chev = document.getElementById('ntc-chev-' + idx);
+  if (!row) return;
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    if (chev) chev.style.transform = 'rotate(90deg)';
+  } else {
+    row.style.display = 'none';
+    if (chev) chev.style.transform = '';
+  }
+}
+
+
 function renderDashboardContent(data, month, year) {
   const content = document.getElementById('dash-content');
   if (!data.salespeople || data.salespeople.length === 0) {
@@ -674,7 +815,7 @@ function renderDashboardContent(data, month, year) {
       html += `<div style="font-size:12px;color:#555;line-height:1.8">`;
       html += `Sales: <strong>AED ${bs.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
       html += `Target: <strong>AED ${bs.target_amount.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
-      html += `Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
+      html += `Gross Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
       html += `Bills: <strong>${bs.total_bills}</strong> &bull; Team: <strong>${bs.salespeople_count}</strong><br>`;
       html += `Incentive: <strong style="color:#4361ee">AED ${bs.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</strong>`;
       html += `</div></div>`;
@@ -716,7 +857,7 @@ function renderDashboardContent(data, month, year) {
   html += '<th style="padding:10px 8px;text-align:right">Sales (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Target (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:center;width:120px">Achievement</th>';
-  html += '<th style="padding:10px 8px;text-align:right">Profit (AED)</th>';
+  html += '<th style="padding:10px 8px;text-align:right">Gross Profit (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Gross Wt (gm)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Bills</th>';
   html += '<th style="padding:10px 8px;text-align:right">Incentive (AED)</th>';
