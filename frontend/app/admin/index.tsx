@@ -229,6 +229,15 @@ export default function AdminDashboard() {
       stat: null,
       statLabel: 'Analytics',
     },
+    {
+      title: 'Discount Leaderboard',
+      description: 'Top discounters by salesperson',
+      icon: 'trophy',
+      route: '/leadership/discount-leaderboard',
+      color: '#B45309',
+      stat: null,
+      statLabel: 'Margin Watch',
+    },
   ];
 
   return (

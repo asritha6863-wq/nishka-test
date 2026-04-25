@@ -7,6 +7,8 @@ from bson import ObjectId
 import uuid
 import logging
 
+logger = logging.getLogger(__name__)
+
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.scoring import generate_ai_summary
@@ -1803,6 +1805,7 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
     col_stone_cost = headers.get("stone cost")
     col_collected_making = headers.get("collected making amount")
     col_discount = headers.get("discount")
+    col_salesperson = headers.get("sales person") or headers.get("salesperson")
     missing = [name for name, idx in [
         ("Branch", col_branch), ("Date", col_date), ("Purity", col_purity),
         ("Net Amount", col_net_amount), ("Making Cost", col_making_cost),
@@ -1824,6 +1827,8 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
         "net": 0.0, "making_profit": 0.0, "stone_profit": 0.0, "gold_gp": 0.0,
         "making_amt": 0.0, "collected_making": 0.0, "discount": 0.0,
     })
+    # Salesperson buckets: (salesperson, branch, year, month) → discount metrics
+    salesperson_monthly: dict = {}
     rows_processed = 0
 
     for r in range(2, ws.max_row + 1):
@@ -1871,6 +1876,25 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
                 purity_monthly[mkey]["making_amt"] += making_amt
                 purity_monthly[mkey]["collected_making"] += collected_making
                 purity_monthly[mkey]["discount"] += discount
+
+        # Salesperson aggregation (regardless of purity match)
+        if col_salesperson:
+            sp = ws.cell(r, col_salesperson).value
+            if sp:
+                sp_name = str(sp).strip()
+                spk = (sp_name, branch_u, year, month)
+                if spk not in salesperson_monthly:
+                    salesperson_monthly[spk] = {
+                        "net": 0.0, "making_amt": 0.0, "collected_making": 0.0,
+                        "discount": 0.0, "gold_gp": 0.0, "rows": 0,
+                    }
+                sm = salesperson_monthly[spk]
+                sm["net"] += net_amt
+                sm["making_amt"] += making_amt
+                sm["collected_making"] += collected_making
+                sm["discount"] += discount
+                sm["gold_gp"] += (collected_making - making_cost) + (stone_charge - stone_cost)
+                sm["rows"] += 1
         rows_processed += 1
 
     # Shape output
@@ -1976,6 +2000,38 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
             if monthly_ops:
                 res = await db.gold_sales_gp_monthly.bulk_write(monthly_ops, ordered=False)
                 persisted["monthly_rows"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+
+            # Salesperson × month rollup — used by the discount leaderboard
+            sp_ops = []
+            for (sp_name, b, y, mo), sm in salesperson_monthly.items():
+                if sm["net"] == 0 and sm["making_amt"] == 0:
+                    continue
+                making_disc_pct = (
+                    round(((sm["making_amt"] - sm["collected_making"]) / sm["making_amt"]) * 100, 2)
+                    if sm["making_amt"] else 0.0
+                )
+                net_disc_pct = round((sm["discount"] / sm["net"]) * 100, 2) if sm["net"] else 0.0
+                gp_pct = round((sm["gold_gp"] / sm["net"]) * 100, 2) if sm["net"] else 0.0
+                sp_ops.append(UpdateOne(
+                    {"salesperson": sp_name, "branch": b, "year": y, "month": mo},
+                    {"$set": {
+                        "salesperson": sp_name, "branch": b, "year": y, "month": mo,
+                        "net_amount": round(sm["net"], 2),
+                        "making_amt": round(sm["making_amt"], 2),
+                        "collected_making": round(sm["collected_making"], 2),
+                        "discount": round(sm["discount"], 2),
+                        "gold_gp": round(sm["gold_gp"], 2),
+                        "gp_percent": gp_pct,
+                        "making_discount_pct": making_disc_pct,
+                        "net_discount_pct": net_disc_pct,
+                        "invoice_count": int(sm["rows"]),
+                        "source_file": file.filename, "updated_at": now_iso,
+                    }},
+                    upsert=True,
+                ))
+            if sp_ops:
+                res = await db.gold_sales_salesperson_monthly.bulk_write(sp_ops, ordered=False)
+                persisted["salesperson_rows"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
         except Exception as e:
             logger.error("gold sales persist failed: %s", e)
 
@@ -2024,6 +2080,143 @@ async def get_gold_sales_gp(
     async for r in db.gold_sales_gp.find(q, {"_id": 0}).sort([("branch", 1), ("year", 1), ("purity", 1)]):
         out.append(r)
     return {"count": len(out), "rows": out}
+
+
+# ==============================================================================
+# SALESPERSON DISCOUNT LEADERBOARD — surfaces top discounters from gold sales
+# ==============================================================================
+
+@router.get("/reports/salesperson-discounts")
+async def get_salesperson_discount_leaderboard(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    branch: Optional[str] = None,
+    sort_by: str = "discount",
+    limit: int = 50,
+    min_invoices: int = 1,
+):
+    """Leaderboard of salespeople aggregated from `gold_sales_salesperson_monthly`.
+
+    Aggregates total discount AED, weighted-avg making_discount_pct & net_discount_pct
+    across the requested window. Top-discounter list helps leadership identify margin
+    leakage attributable to specific salespeople.
+
+    Query params:
+      - year, month, branch: optional filters (month requires year)
+      - sort_by: one of `discount` (default), `making_disc_pct`, `net_disc_pct`,
+        `net_amount`, `gp_percent`
+      - limit: cap rows returned
+      - min_invoices: drop salespeople below this many invoices in the window
+    """
+    q: dict = {}
+    if year is not None:
+        q["year"] = int(year)
+    if month is not None:
+        q["month"] = int(month)
+    if branch:
+        q["branch"] = branch.upper().strip()
+
+    pipeline = [
+        {"$match": q},
+        {"$group": {
+            "_id": "$salesperson",
+            "branches": {"$addToSet": "$branch"},
+            "net_amount": {"$sum": "$net_amount"},
+            "making_amt": {"$sum": "$making_amt"},
+            "collected_making": {"$sum": "$collected_making"},
+            "discount": {"$sum": "$discount"},
+            "gold_gp": {"$sum": "$gold_gp"},
+            "invoice_count": {"$sum": "$invoice_count"},
+            "months_active": {"$sum": 1},
+        }},
+        {"$match": {"invoice_count": {"$gte": int(min_invoices)}}},
+    ]
+
+    rows = []
+    async for r in db.gold_sales_salesperson_monthly.aggregate(pipeline):
+        net = float(r.get("net_amount") or 0)
+        making_amt = float(r.get("making_amt") or 0)
+        collected_making = float(r.get("collected_making") or 0)
+        discount = float(r.get("discount") or 0)
+        gold_gp = float(r.get("gold_gp") or 0)
+        making_disc_pct = (
+            round(((making_amt - collected_making) / making_amt) * 100, 2)
+            if making_amt else 0.0
+        )
+        net_disc_pct = round((discount / net) * 100, 2) if net else 0.0
+        gp_pct = round((gold_gp / net) * 100, 2) if net else 0.0
+        rows.append({
+            "salesperson": r["_id"],
+            "branches": sorted(r.get("branches") or []),
+            "net_amount": round(net, 2),
+            "making_amt": round(making_amt, 2),
+            "collected_making": round(collected_making, 2),
+            "discount": round(discount, 2),
+            "gold_gp": round(gold_gp, 2),
+            "gp_percent": gp_pct,
+            "making_discount_pct": making_disc_pct,
+            "net_discount_pct": net_disc_pct,
+            "invoice_count": int(r.get("invoice_count") or 0),
+            "months_active": int(r.get("months_active") or 0),
+        })
+
+    sort_map = {
+        "discount": "discount",
+        "making_disc_pct": "making_discount_pct",
+        "net_disc_pct": "net_discount_pct",
+        "net_amount": "net_amount",
+        "gp_percent": "gp_percent",
+    }
+    sort_key = sort_map.get(sort_by, "discount")
+    # gp_percent ascending (worst first), everything else descending (highest first)
+    reverse = sort_key != "gp_percent"
+    rows.sort(key=lambda x: x.get(sort_key, 0), reverse=reverse)
+
+    # Aggregate window summary for the page header
+    total_discount = round(sum(r["discount"] for r in rows), 2)
+    total_net = round(sum(r["net_amount"] for r in rows), 2)
+    total_making = round(sum(r["making_amt"] for r in rows), 2)
+    total_collected_making = round(sum(r["collected_making"] for r in rows), 2)
+    summary = {
+        "total_discount": total_discount,
+        "total_net_amount": total_net,
+        "weighted_making_discount_pct": (
+            round(((total_making - total_collected_making) / total_making) * 100, 2)
+            if total_making else 0.0
+        ),
+        "weighted_net_discount_pct": (
+            round((total_discount / total_net) * 100, 2) if total_net else 0.0
+        ),
+        "salesperson_count": len(rows),
+    }
+
+    return {
+        "filters": {"year": year, "month": month, "branch": branch,
+                     "sort_by": sort_by, "limit": int(limit), "min_invoices": int(min_invoices)},
+        "summary": summary,
+        "count": min(len(rows), int(limit)),
+        "rows": rows[: int(limit)],
+    }
+
+
+@router.get("/reports/salesperson-discounts/{salesperson}/trend")
+async def get_salesperson_discount_trend(
+    salesperson: str,
+    year: Optional[int] = None,
+    branch: Optional[str] = None,
+):
+    """Monthly time-series for a single salesperson — powers the drill-down chart."""
+    q: dict = {"salesperson": salesperson}
+    if year is not None:
+        q["year"] = int(year)
+    if branch:
+        q["branch"] = branch.upper().strip()
+    out = []
+    async for r in db.gold_sales_salesperson_monthly.find(
+        q, {"_id": 0}
+    ).sort([("year", 1), ("month", 1), ("branch", 1)]):
+        out.append(r)
+    return {"salesperson": salesperson, "count": len(out), "rows": out}
 
 
 # ==============================================================================
