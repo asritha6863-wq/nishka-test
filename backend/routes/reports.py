@@ -1894,13 +1894,23 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
                 if not m or m["net"] == 0:
                     continue
                 gp_pct = round((m["gold_gp"] / m["net"]) * 100, 2)
+                making_disc_pct = (
+                    round(((m["making_amt"] - m["collected_making"]) / m["making_amt"]) * 100, 2)
+                    if m["making_amt"] else 0.0
+                )
+                net_disc_pct = round((m["discount"] / m["net"]) * 100, 2) if m["net"] else 0.0
                 gp_out.append({
                     "branch": b, "year": y, "purity": pk,
                     "net_amount": round(m["net"], 2),
+                    "making_amt": round(m["making_amt"], 2),
+                    "collected_making": round(m["collected_making"], 2),
                     "making_profit": round(m["making_profit"], 2),
                     "stone_profit": round(m["stone_profit"], 2),
                     "gold_gp": round(m["gold_gp"], 2),
                     "gp_percent": gp_pct,
+                    "discount": round(m["discount"], 2),
+                    "making_discount_pct": making_disc_pct,
+                    "net_discount_pct": net_disc_pct,
                 })
 
     # Persist to MongoDB
@@ -2029,6 +2039,10 @@ class GPAlertSettings(BaseModel):
     floors: dict = Field(default_factory=lambda: {"22K": 2.0, "24K": 0.5, "18K": 5.0, "14K": 5.0})
     # If GP% exceeds this, it's flagged as "suspiciously high" (likely data error)
     ceiling_pct: float = 60.0
+    # Discount ceilings (%). Set 0 to disable. When making_discount_pct or
+    # net_discount_pct exceeds these, branch×month alerts fire alongside GP alerts.
+    making_discount_ceiling_pct: float = 0
+    net_discount_ceiling_pct: float = 0
     notify_employee_ids: List[str] = Field(default_factory=list)
     recipients: List[str] = Field(default_factory=list)
     # Only alert for the latest year unless override
@@ -2043,6 +2057,8 @@ async def get_gp_alert_settings() -> dict:
         "enabled": bool(rec.get("enabled", True)),
         "floors": rec.get("floors") or {"22K": 2.0, "24K": 0.5, "18K": 5.0, "14K": 5.0},
         "ceiling_pct": float(rec.get("ceiling_pct", 60.0)),
+        "making_discount_ceiling_pct": float(rec.get("making_discount_ceiling_pct", 0) or 0),
+        "net_discount_ceiling_pct": float(rec.get("net_discount_ceiling_pct", 0) or 0),
         "notify_employee_ids": list(rec.get("notify_employee_ids") or []),
         "recipients": list(rec.get("recipients") or []),
         "years_to_check": rec.get("years_to_check"),
@@ -2071,12 +2087,19 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
     and persist any violations to `gp_alerts`. Also fires in-app notifications
     for the configured employees. Enriches each violation with a MoM trend
     computed from `gold_sales_gp_monthly` — shows whether the GP% is rising,
-    steady, or deteriorating vs the previous month for the same branch × purity."""
+    steady, or deteriorating vs the previous month for the same branch × purity.
+
+    Also evaluates two discount-based alerts at the branch×month level:
+      - making_discount_pct > making_discount_ceiling_pct
+      - net_discount_pct > net_discount_ceiling_pct
+    """
     s = await get_gp_alert_settings()
     if not s.get("enabled"):
         return []
     floors = s.get("floors") or {}
     ceiling = float(s.get("ceiling_pct") or 60.0)
+    making_disc_ceiling = float(s.get("making_discount_ceiling_pct") or 0)
+    net_disc_ceiling = float(s.get("net_discount_ceiling_pct") or 0)
     years_filter = s.get("years_to_check") or None
 
     q: dict = {}
@@ -2125,6 +2148,50 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
             "created_at": datetime.utcnow().isoformat(),
             "resolved": False,
         })
+
+    # Discount alerts — branch×month aggregate. Triggers when making_discount_pct or
+    # net_discount_pct exceeds configured ceilings. Stored as gp_alerts with purity='ALL'.
+    if making_disc_ceiling > 0 or net_disc_ceiling > 0:
+        bm: dict = {}
+        async for r in db.gold_sales_gp_monthly.find(q, {"_id": 0}):
+            k = (r.get("branch"), r.get("year"), r.get("month"))
+            if k not in bm:
+                bm[k] = {"net": 0.0, "making": 0.0, "collected": 0.0, "discount": 0.0}
+            bm[k]["net"] += float(r.get("net_amount") or 0)
+            bm[k]["making"] += float(r.get("making_amt") or 0)
+            bm[k]["collected"] += float(r.get("collected_making") or 0)
+            bm[k]["discount"] += float(r.get("discount") or 0)
+        for (b, y, mo), v in bm.items():
+            if not v["net"]:
+                continue
+            mak_pct = ((v["making"] - v["collected"]) / v["making"] * 100) if v["making"] else 0
+            net_pct = (v["discount"] / v["net"] * 100) if v["net"] else 0
+            if making_disc_ceiling > 0 and mak_pct > making_disc_ceiling:
+                violations.append({
+                    "id": str(uuid.uuid4()), "branch": b, "year": y, "month": mo,
+                    "purity": "ALL",
+                    "gp_percent": round(mak_pct, 2),
+                    "net_amount": round(v["net"], 2),
+                    "gold_gp": round(v["discount"], 2),
+                    "threshold": making_disc_ceiling,
+                    "problem": "making_discount_high",
+                    "trigger": trigger, "mom_delta_pts": None, "mom_note": "",
+                    "created_at": datetime.utcnow().isoformat(),
+                    "resolved": False,
+                })
+            if net_disc_ceiling > 0 and net_pct > net_disc_ceiling:
+                violations.append({
+                    "id": str(uuid.uuid4()), "branch": b, "year": y, "month": mo,
+                    "purity": "ALL",
+                    "gp_percent": round(net_pct, 2),
+                    "net_amount": round(v["net"], 2),
+                    "gold_gp": round(v["discount"], 2),
+                    "threshold": net_disc_ceiling,
+                    "problem": "net_discount_high",
+                    "trigger": trigger, "mom_delta_pts": None, "mom_note": "",
+                    "created_at": datetime.utcnow().isoformat(),
+                    "resolved": False,
+                })
 
     if violations:
         # Idempotent: clear prior UNRESOLVED alerts for the branch/year/purity combos

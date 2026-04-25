@@ -1,4 +1,44 @@
 # Nishka One - Changelog
+## 2026-04-25 — Gold Sales Discount Tracking + 4th Alert Type
+
+### Real Excel uploaded
+User's `Gold_Sales_Analysis FROM 1-4 TILL 23-.xlsx` (2,884 invoice rows) — fully ingested. **11 GP alerts** triggered initially; after configuring the new discount thresholds, **15 alerts** are live (10 GP-below-floor + 3 making-discount-high + 2 net-discount-high).
+
+### Branch summary (Apr 1–23, 2026)
+| Branch | Net | GP% | Making Disc% | Net Disc% |
+|---|---:|---:|---:|---:|
+| BARSHA | 1.54M | 2.94% 🔴 | 58.71% | 8.15% |
+| HAMDAN | 1.75M | 3.45% 🔴 | 58.82% | 8.47% |
+| KARAMA | 3.72M | 3.87% 🔴 | 47.95% | 5.72% |
+| MUSAFFAH | 4.56M | 3.71% 🔴 | 50.05% | 5.61% |
+| TOTAL | 11.57M | **3.62%** | **52.33%** | 6.41% |
+
+### New: Two new derived metrics persisted on every upload
+- **Making Discount %** = (Making Amt − Collected Making) / Making Amt × 100 — how much of the listed making is being given away
+- **Net Discount %** = Discount / Net Amount × 100 — overall margin handed out
+- Both stored at `gold_sales_gp` (annual) and `gold_sales_gp_monthly` (per branch × month × purity).
+
+### New: 4th and 5th alert types
+- `making_discount_high` — fires when branch×month making-disc exceeds configured ceiling
+- `net_discount_high` — fires when branch×month net-disc exceeds configured ceiling
+- Configurable from **Notification Center → Rules & Recipients → Gold GP Alerts** with two new fields:
+  - "Making Discount Ceiling % (0=off)"
+  - "Net Discount Ceiling % (0=off)"
+
+### Mobile UX
+- `/leadership/gold-analysis` — each branch card now shows 3 chips: **Making Disc %** · **Net Disc %** · **Discount AED**, colour-coded (red >50% making / >7% net).
+
+### Files
+- `/app/backend/routes/reports.py` — parser captures `Making Amt.` & `Discount`, persists 5 new fields, evaluator scans 2 extra alert types, settings model gains 2 new ceilings.
+- `/app/backend/static/js/notification-center.js` — Rules tab gains 2 new fields + payload includes them.
+- `/app/frontend/app/leadership/gold-analysis.tsx` — discount chips per branch.
+
+### ⚠ Render deploy required
+Save to GitHub → Render auto-deploys. After deploy: re-upload Excel through the live Sales Analysis page → discount columns + 2 extra alert types activate.
+
+---
+
+
 ## 2026-04-23 (pm-8) — Clickable GP Sparkline → Fullscreen GP Trend (web + mobile)
 
 ### Shipped

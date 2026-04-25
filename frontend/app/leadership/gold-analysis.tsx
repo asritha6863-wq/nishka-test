@@ -25,6 +25,11 @@ interface GPRow {
   gold_gp: number;
   making_profit: number;
   stone_profit: number;
+  making_amt?: number;
+  collected_making?: number;
+  discount?: number;
+  making_discount_pct?: number;
+  net_discount_pct?: number;
 }
 
 interface NetRow {
@@ -247,6 +252,30 @@ export default function GoldSalesAnalysis() {
                     <Text style={styles.metaDot}>•</Text>
                     <Text style={styles.metaText}>Gold GP: AED {fmt(branchGP)}</Text>
                   </View>
+                  {(() => {
+                    const mAmt = block.gp.reduce((s, r) => s + (r.making_amt || 0), 0);
+                    const cMak = block.gp.reduce((s, r) => s + (r.collected_making || 0), 0);
+                    const disc = block.gp.reduce((s, r) => s + (r.discount || 0), 0);
+                    const mPct = mAmt ? ((mAmt - cMak) / mAmt) * 100 : 0;
+                    const nPct = branchNet ? (disc / branchNet) * 100 : 0;
+                    if (!mAmt && !disc) return null;
+                    return (
+                      <View style={styles.discRow}>
+                        <View style={styles.discChip}>
+                          <Text style={styles.discChipLabel}>Making Disc</Text>
+                          <Text style={[styles.discChipVal, { color: mPct > 50 ? Colors.error : mPct > 30 ? Colors.warning : Colors.success }]}>{mPct.toFixed(1)}%</Text>
+                        </View>
+                        <View style={styles.discChip}>
+                          <Text style={styles.discChipLabel}>Net Disc</Text>
+                          <Text style={[styles.discChipVal, { color: nPct > 7 ? Colors.error : nPct > 4 ? Colors.warning : Colors.success }]}>{nPct.toFixed(2)}%</Text>
+                        </View>
+                        <View style={styles.discChip}>
+                          <Text style={styles.discChipLabel}>Discount AED</Text>
+                          <Text style={styles.discChipVal}>{fmt(disc)}</Text>
+                        </View>
+                      </View>
+                    );
+                  })()}
 
                   <View style={styles.purityTable}>
                     <View style={styles.thead}>
@@ -389,6 +418,18 @@ const styles = StyleSheet.create({
   branchPctLabel: { fontSize: 9, color: Colors.textSecondary },
   branchPctVal: { fontSize: 13, fontWeight: '700', color: Colors.primary },
   branchMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
+  discRow: { flexDirection: 'row', gap: 6, marginBottom: 10, flexWrap: 'wrap' },
+  discChip: {
+    flex: 1,
+    minWidth: 80,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 6,
+    backgroundColor: '#FAFAFA',
+  },
+  discChipLabel: { fontSize: 9, color: Colors.textSecondary, textTransform: 'uppercase', fontWeight: '700' },
+  discChipVal: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, marginTop: 2 },
   metaText: { fontSize: 11, color: Colors.textSecondary },
   metaDot: { color: Colors.textDisabled },
   purityTable: {

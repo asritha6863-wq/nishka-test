@@ -687,6 +687,8 @@ function renderRulesUI() {
           { type: 'emp_ids', label: 'In-App Notify Employees', key: 'notify_employee_ids', value: r.gp.notify_employee_ids || [], placeholder: '006' },
           { type: 'purity_floors', label: 'Purity Floors (GP%)', key: 'floors', value: r.gp.floors || { '22K': 2, '24K': 0.5, '18K': 5, '14K': 5 } },
           { type: 'number', label: 'Ceiling GP %', key: 'ceiling_pct', value: r.gp.ceiling_pct ?? 60, min: 0, max: 100, step: 0.5 },
+          { type: 'number', label: 'Making Discount Ceiling % (0=off)', key: 'making_discount_ceiling_pct', value: r.gp.making_discount_ceiling_pct ?? 0, min: 0, max: 100, step: 1 },
+          { type: 'number', label: 'Net Discount Ceiling % (0=off)', key: 'net_discount_ceiling_pct', value: r.gp.net_discount_ceiling_pct ?? 0, min: 0, max: 100, step: 0.5 },
         ],
         saveFn: 'saveGPRules',
       })}
@@ -947,6 +949,8 @@ async function saveGPRules() {
     enabled: s.enabled !== false,
     floors: s.floors || {},
     ceiling_pct: s.ceiling_pct ?? 60,
+    making_discount_ceiling_pct: s.making_discount_ceiling_pct ?? 0,
+    net_discount_ceiling_pct: s.net_discount_ceiling_pct ?? 0,
     notify_employee_ids: s.notify_employee_ids || [],
     recipients: s.recipients || [],
     years_to_check: s.years_to_check || [],
