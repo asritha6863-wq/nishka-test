@@ -228,7 +228,7 @@ export default function SalesTab() {
             <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setActiveBreakdown('profit_margin')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-profit-margin">
-            <KpiCard label="Profit Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe" sub="Tap for breakdown" fullWidth/>
+            <KpiCard label="Gross Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
 
@@ -284,7 +284,7 @@ export default function SalesTab() {
               </View>
               <View style={s.myMetrics}>
                 <MiniMetric label="Sales" value={`AED ${formatNum(data.my_data.total_sales)}`} color={Colors.primary}/>
-                <MiniMetric label="Profit" value={`AED ${formatNum(data.my_data.total_profit)}`} color="#2d6a4f"/>
+                <MiniMetric label="Gross Profit" value={`AED ${formatNum(data.my_data.total_profit)}`} color="#2d6a4f"/>
                 <MiniMetric label="Weight" value={`${data.my_data.total_gross_wt?.toFixed(1)} gm`} color="#D4A017"/>
                 <MiniMetric label="Bills" value={`${data.my_data.total_bills}`} color="#374151"/>
               </View>
@@ -534,11 +534,11 @@ function getBreakdownConfig(type: string, kpi: any) {
       const goldMargin = kpi.gold_turnover > 0 ? ((kpi.gold_gross_profit||kpi.gold_making_profit||0)/(kpi.gold_turnover)*100) : 0;
       const studdedMargin = kpi.studded_turnover > 0 ? ((kpi.diamond_profit||0)/(kpi.studded_turnover)*100) : 0;
       return {
-        title: 'Profit Margin Breakdown', totalLabel: 'Overall Profit Margin',
+        title: 'Gross Margin Breakdown', totalLabel: 'Overall Gross Margin',
         totalDisplay: `${overallMargin.toFixed(1)}%`,
         items: [
-          {name:'Gold Profit Margin', display:`${goldMargin.toFixed(1)}%`, pct: pct(goldMargin, overallMargin)},
-          {name:'Studded Profit Margin', display:`${studdedMargin.toFixed(1)}%`, pct: pct(studdedMargin, overallMargin)},
+          {name:'Gold Gross Margin', display:`${goldMargin.toFixed(1)}%`, pct: pct(goldMargin, overallMargin)},
+          {name:'Studded Gross Margin', display:`${studdedMargin.toFixed(1)}%`, pct: pct(studdedMargin, overallMargin)},
         ]
       };
     }
@@ -912,7 +912,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                       </View>
                       <View style={{alignItems:'flex-end'}}>
                         <Text style={{fontSize:12,fontWeight:'600',color:'#7C3AED'}}>{p.bills} bills</Text>
-                        <Text style={{fontSize:10,color:'#94A3B8'}}>Profit: {formatNum(p.profit)}</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>GP: {formatNum(p.profit)}</Text>
                       </View>
                     </View>
                   </TouchableOpacity>
@@ -1019,7 +1019,7 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
       <View style={{marginVertical:6, marginLeft:8, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid="purity-table-studded_article">
         <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:6}}>
           <Text style={{flex:2.2, fontSize:9, fontWeight:'700', color:headerColor}}>Article</Text>
-          <Text style={{flex:1.5, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Profit</Text>
+          <Text style={{flex:1.5, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>GP</Text>
           <Text style={{flex:1.3, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Discount</Text>
           <Text style={{flex:1.3, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Disc %</Text>
           <Text style={{flex:1.1, fontSize:9, fontWeight:'700', color:headerColor, textAlign:'right'}}>Net Disc%</Text>
@@ -1054,7 +1054,7 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
 
   // Gold / Studded purity tables
   const labelHeader = 'Purity';
-  const profitHeader = isGold ? 'Making Profit' : 'Profit';
+  const profitHeader = isGold ? 'Making GP' : 'GP';
   const pctHeader = isGold ? 'Making %' : '';
 
   // Calculate totals

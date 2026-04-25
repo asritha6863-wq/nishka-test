@@ -388,7 +388,7 @@ function renderSummaryCards(s) {
         <div style="font-size:10px;color:#aaa;margin-top:2px">${s.total_salespeople} salespeople</div>
       </div>
       <div style="${cardStyle}">
-        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Profit Margin</div>
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gross Margin</div>
         <div style="font-size:18px;font-weight:800;color:#a29bfe;margin-top:4px">${profitMargin}%</div>
       </div>
     </div>`;
