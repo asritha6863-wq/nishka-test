@@ -22,6 +22,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-04-25: **Salesperson Discount Leaderboard** — surfaces top discounters from gold sales. Added persistence to new `gold_sales_salesperson_monthly` collection (upsert key `{salesperson, branch, year, month}`) with avg making_disc%, net_disc%, total discount AED, GP%, invoice count. New endpoints: `GET /api/reports/salesperson-discounts` (filters: year/month/branch/sort_by/limit/min_invoices, weighted summary) + `GET /api/reports/salesperson-discounts/{salesperson}/trend` (month-by-month time series). New mobile screen `/leadership/discount-leaderboard.tsx` with KPI strip, year/month/sort pills, top-discounter spotlight card, ranked list with making/net/GP chips. Wired into Admin index ("Discount Leaderboard" card, color #B45309). 18/18 backend tests passed.
 - 2026-04-22: **Auto-Review Triggers** — configurable heatmap-driven enforcement layer. New endpoints: `GET/PUT /api/permission-audits/review-trigger-settings`, `POST /review-trigger-settings/test`, `GET /review-triggers` (history). Settings: `enabled`, `threshold` (default 3), `window_months` (default 6), `notify_employee_ids[]`. Background scan runs in scheduler loop; when any heatmap cell ≥ threshold, creates high-priority `audit_review_trigger` notifications for configured HR reviewers + logs to `audit_review_triggers_fired` collection with dedup key `{role}:{module}:{YYYY-MM}` so each combo fires once per month. UI: blue-bordered card at bottom of dashboard with threshold/window inputs, searchable reviewer picker (add/remove chips), recent-triggers table. Verified end-to-end: threshold=1 → trigger fired `DIRECTOR × crm (1 change)` → 2 notifications created in DB for HR 110 + COO 007 with correct title/message/priority.
 - 2026-04-22: **Risk Heatmap** — churn matrix endpoint + dashboard card.
 - 2026-04-22: **Month-over-Month Diff view** — permissions_snapshot per audit + diff endpoint + modal.
@@ -39,6 +40,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - 2026-04-22: Walk-In Entry page simplified — Employee Stats + Hourly Groups moved out of Entry tab and into the Daily tab (backend `/walk-ins/analytics/daily` extended with `employees` + `hourly_groups` fields).
 
 ## Completed Features
+- [x] Salesperson Discount Leaderboard with mobile UI + filters/sorts (2026-04-25)
 - [x] Sales Dashboard V2 with flexible date filtering (Custom/Month/Year)
 - [x] Drill-down: Purity → Products → Categories (3 levels)
 - [x] Gross Profit Breakdown modal with purity tables
