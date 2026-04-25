@@ -642,9 +642,10 @@ async function loadNotifRulesTab() {
   content.innerHTML = '<div style="text-align:center;padding:40px"><span class="loading" style="border-color:#C04365;border-top-color:transparent;width:24px;height:24px"></span></div>';
 
   try {
-    const [gpRes, digestRes, alertRes, remRes, escRes, revRes] = await Promise.all([
+    const [gpRes, digestRes, discDigestRes, alertRes, remRes, escRes, revRes] = await Promise.all([
       fetch(API + '/gp-alerts/settings').then(r => r.json()).catch(() => ({})),
       fetch(API + '/target-digest/settings').then(r => r.json()).catch(() => ({})),
+      fetch(API + '/discount-digest/settings').then(r => r.json()).catch(() => ({})),
       fetch(API + '/alerts/config').then(r => r.json()).catch(() => ({})),
       fetch(API + '/permission-audits/reminder-settings').then(r => r.json()).catch(() => ({})),
       fetch(API + '/permission-audits/escalation-settings').then(r => r.json()).catch(() => ({})),
@@ -654,6 +655,7 @@ async function loadNotifRulesTab() {
     window._notifRules = {
       gp: gpRes || {},
       digest: digestRes || {},
+      discDigest: discDigestRes || {},
       alertCfg: alertRes.config || {},
       auditReminder: remRes || {},
       auditEscalation: escRes || {},
@@ -711,6 +713,27 @@ function renderRulesUI() {
         ],
         saveFn: 'saveDigestRules',
         testBtn: { label: 'Send Test Digest Now', fn: 'testDigest' },
+      })}
+
+      ${ruleCard({
+        id: 'discDigest',
+        title: 'Weekly Discount Leaderboard',
+        subtitle: 'Top discounters of the month with vs-previous-month delta. Emailed once per week to leadership for proactive margin protection.',
+        icon: '&#127942;',
+        iconBg: '#FEF3C7',
+        iconColor: '#B45309',
+        enabled: r.discDigest.enabled === true,
+        previewType: 'disc_digest',
+        fields: [
+          { type: 'emails', label: 'Email Recipients', key: 'recipients', value: r.discDigest.recipients || [] },
+          { type: 'emp_ids', label: 'In-App Notify Employees', key: 'employee_ids', value: r.discDigest.employee_ids || [] },
+          { type: 'weekday', label: 'Send Day (UAE)', key: 'day_of_week', value: r.discDigest.day_of_week ?? 0 },
+          { type: 'time', label: 'Send Time (UAE)', hourKey: 'hour_uae', minuteKey: 'minute_uae', hour: r.discDigest.hour_uae ?? 9, minute: r.discDigest.minute_uae ?? 0 },
+          { type: 'number', label: 'Top N Discounters', key: 'top_n', value: r.discDigest.top_n ?? 5, min: 1, max: 25 },
+          { type: 'number', label: 'Min Invoices', key: 'min_invoices', value: r.discDigest.min_invoices ?? 3, min: 1, max: 100 },
+        ],
+        saveFn: 'saveDiscountDigestRules',
+        testBtn: { label: 'Send Test Leaderboard Now', fn: 'testDiscountDigest' },
       })}
 
       ${ruleCard({
@@ -858,6 +881,18 @@ function renderRuleField(cardId, f) {
     `;
   }
 
+  if (f.type === 'weekday') {
+    const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+    return `
+      <div>
+        ${label}
+        <select onchange="setRuleField('${cardId}','${f.key}',parseInt(this.value))" data-testid="field-${cardId}-${f.key}" style="width:100%;padding:8px;border:1px solid #E5E7EB;border-radius:6px;font-size:13px;background:#fff">
+          ${days.map((d, i) => `<option value="${i}" ${i === f.value ? 'selected' : ''}>${d}</option>`).join('')}
+        </select>
+      </div>
+    `;
+  }
+
   if (f.type === 'purity_floors') {
     const floors = f.value || {};
     const purities = ['24K', '22K', '21K', '18K', '14K'];
@@ -882,7 +917,7 @@ function renderRuleField(cardId, f) {
 // ---------- State helpers ----------
 
 function _rulesState(id) {
-  const map = { gp: 'gp', digest: 'digest', alertCfg: 'alertCfg', auditReminder: 'auditReminder', auditEscalation: 'auditEscalation', auditReview: 'auditReview' };
+  const map = { gp: 'gp', digest: 'digest', discDigest: 'discDigest', alertCfg: 'alertCfg', auditReminder: 'auditReminder', auditEscalation: 'auditEscalation', auditReview: 'auditReview' };
   return window._notifRules[map[id]];
 }
 
@@ -991,6 +1026,33 @@ async function testDigest() {
     const j = await res.json();
     if (res.ok) {
       showToast(`Test digest sent. Email: ${j.email?.success ? 'OK' : 'failed'}, In-App: ${j.in_app_count || 0}`, 'success');
+    } else throw new Error(j.detail || 'Failed');
+  } catch (e) {
+    showToast('Test failed: ' + e.message, 'error');
+  }
+}
+
+async function saveDiscountDigestRules() {
+  const s = window._notifRules.discDigest;
+  await _saveRules('/discount-digest/settings', {
+    enabled: s.enabled === true,
+    day_of_week: s.day_of_week ?? 0,
+    hour_uae: s.hour_uae ?? 9,
+    minute_uae: s.minute_uae ?? 0,
+    top_n: s.top_n ?? 5,
+    min_invoices: s.min_invoices ?? 3,
+    recipients: s.recipients || [],
+    employee_ids: s.employee_ids || [],
+  }, 'Weekly discount digest rules saved');
+}
+
+async function testDiscountDigest() {
+  try {
+    const res = await fetch(API + '/discount-digest/test', { method: 'POST' });
+    const j = await res.json();
+    if (res.ok) {
+      const emailOk = j.email?.success ? 'OK' : (j.email?.reason === 'no_recipients' ? 'no recipients' : 'failed');
+      showToast(`Test leaderboard generated. Email: ${emailOk}, Top ${j.rows || 0} discounters vs ${j.previous_month || '—'}`, 'success');
     } else throw new Error(j.detail || 'Failed');
   } catch (e) {
     showToast('Test failed: ' + e.message, 'error');

@@ -1745,6 +1745,251 @@ async def api_test_target_digest():
     return {"preview_html": html, "email": email_result, "branches": len(data.get("branches", []))}
 
 
+# ==============================================================================
+# WEEKLY DISCOUNT LEADERBOARD DIGEST
+# Emails the top-N discounters once per week (Mon-Sun) with month-over-month
+# delta for proactive margin protection. Uses the same scheduler loop +
+# /api/scheduled_reports/_send_email helper as the target digest.
+# ==============================================================================
+
+_DISCOUNT_DIGEST_KEY = "discount_digest"
+
+
+class DiscountDigestSettings(BaseModel):
+    enabled: bool = False
+    day_of_week: int = Field(0, ge=0, le=6, description="0=Mon, 6=Sun (UAE local)")
+    hour_uae: int = Field(9, ge=0, le=23)
+    minute_uae: int = Field(0, ge=0, le=59)
+    top_n: int = Field(5, ge=1, le=25)
+    min_invoices: int = Field(3, ge=1, le=100)
+    recipients: List[str] = Field(default_factory=list)
+    employee_ids: List[str] = Field(default_factory=list)
+
+
+async def get_discount_digest_settings() -> dict:
+    rec = await db.app_settings.find_one({"key": _DISCOUNT_DIGEST_KEY}, {"_id": 0})
+    if not rec:
+        return DiscountDigestSettings().dict()
+    return {
+        "enabled": bool(rec.get("enabled", False)),
+        "day_of_week": int(rec.get("day_of_week", 0)),
+        "hour_uae": int(rec.get("hour_uae", 9)),
+        "minute_uae": int(rec.get("minute_uae", 0)),
+        "top_n": int(rec.get("top_n", 5)),
+        "min_invoices": int(rec.get("min_invoices", 3)),
+        "recipients": list(rec.get("recipients") or []),
+        "employee_ids": list(rec.get("employee_ids") or []),
+        "last_sent_date": rec.get("last_sent_date"),
+        "last_result": rec.get("last_result"),
+    }
+
+
+@router.get("/discount-digest/settings")
+async def api_get_discount_digest_settings():
+    return await get_discount_digest_settings()
+
+
+@router.put("/discount-digest/settings")
+async def api_put_discount_digest_settings(payload: DiscountDigestSettings):
+    doc = payload.dict()
+    await db.app_settings.update_one(
+        {"key": _DISCOUNT_DIGEST_KEY},
+        {"$set": {**doc, "key": _DISCOUNT_DIGEST_KEY, "updated_at": datetime.utcnow().isoformat()}},
+        upsert=True,
+    )
+    return await get_discount_digest_settings()
+
+
+async def _aggregate_discount_period(year: int, month: int, top_n: int, min_invoices: int) -> List[dict]:
+    """Run the leaderboard aggregation for a single (year, month) window."""
+    pipeline = [
+        {"$match": {"year": int(year), "month": int(month)}},
+        {"$group": {
+            "_id": "$salesperson",
+            "branches": {"$addToSet": "$branch"},
+            "net_amount": {"$sum": "$net_amount"},
+            "making_amt": {"$sum": "$making_amt"},
+            "collected_making": {"$sum": "$collected_making"},
+            "discount": {"$sum": "$discount"},
+            "gold_gp": {"$sum": "$gold_gp"},
+            "invoice_count": {"$sum": "$invoice_count"},
+        }},
+        {"$match": {"invoice_count": {"$gte": int(min_invoices)}}},
+    ]
+    rows = []
+    async for r in db.gold_sales_salesperson_monthly.aggregate(pipeline):
+        net = float(r.get("net_amount") or 0)
+        m_amt = float(r.get("making_amt") or 0)
+        c_mak = float(r.get("collected_making") or 0)
+        disc = float(r.get("discount") or 0)
+        gold_gp = float(r.get("gold_gp") or 0)
+        rows.append({
+            "salesperson": r["_id"],
+            "branches": sorted(r.get("branches") or []),
+            "net_amount": round(net, 2),
+            "discount": round(disc, 2),
+            "gp_percent": round((gold_gp / net) * 100, 2) if net else 0.0,
+            "making_discount_pct": round(((m_amt - c_mak) / m_amt) * 100, 2) if m_amt else 0.0,
+            "net_discount_pct": round((disc / net) * 100, 2) if net else 0.0,
+            "invoice_count": int(r.get("invoice_count") or 0),
+        })
+    rows.sort(key=lambda x: x["discount"], reverse=True)
+    return rows[:top_n]
+
+
+def _prev_month(year: int, month: int) -> tuple[int, int]:
+    return (year - 1, 12) if month == 1 else (year, month - 1)
+
+
+async def _build_discount_digest_html(top_n: int, min_invoices: int) -> tuple[str, dict]:
+    """Build the HTML body + raw payload for the weekly discount digest."""
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+    cur_y, cur_m = uae_now.year, uae_now.month
+    prev_y, prev_m = _prev_month(cur_y, cur_m)
+
+    cur_rows = await _aggregate_discount_period(cur_y, cur_m, top_n, min_invoices)
+    prev_rows = await _aggregate_discount_period(prev_y, prev_m, top_n=1000, min_invoices=1)
+    prev_by_sp = {r["salesperson"]: r for r in prev_rows}
+
+    cur_label = datetime(cur_y, cur_m, 1).strftime("%B %Y")
+    prev_label = datetime(prev_y, prev_m, 1).strftime("%b %Y")
+
+    if not cur_rows:
+        body = (
+            f'<p style="font-family:Arial;color:#555">No discount data available for '
+            f'{cur_label}. Upload the latest Gold Sales Excel to populate the leaderboard.</p>'
+        )
+        return body, {"current": [], "previous_month": prev_label}
+
+    rows_html = []
+    for i, r in enumerate(cur_rows):
+        prev = prev_by_sp.get(r["salesperson"])
+        if prev:
+            delta = r["discount"] - prev["discount"]
+            if delta > 0:
+                delta_html = f'<span style="color:#DC2626;font-weight:700">▲ AED {int(abs(delta)):,}</span>'
+            elif delta < 0:
+                delta_html = f'<span style="color:#16A34A;font-weight:700">▼ AED {int(abs(delta)):,}</span>'
+            else:
+                delta_html = '<span style="color:#6B7280">flat</span>'
+        else:
+            delta_html = '<span style="color:#6B7280;font-style:italic">new</span>'
+
+        mk_pct = r["making_discount_pct"]
+        mk_color = "#DC2626" if mk_pct > 50 else ("#F59E0B" if mk_pct > 30 else "#16A34A")
+        rows_html.append(
+            f'<tr>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;font-weight:700;color:#8B1A3A">#{i+1}</td>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;font-weight:600">{r["salesperson"]}</td>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;font-size:11px;color:#6B7280">{", ".join(r["branches"])}</td>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;text-align:right;font-weight:700;color:#DC2626">AED {int(r["discount"]):,}</td>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;text-align:right">{delta_html}</td>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;text-align:right;font-weight:700;color:{mk_color}">{mk_pct:.1f}%</td>'
+            f'<td style="padding:10px;border-bottom:1px solid #F0F0F0;text-align:right">{r["invoice_count"]}</td>'
+            f'</tr>'
+        )
+
+    total_disc = sum(r["discount"] for r in cur_rows)
+    html = f"""
+<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:780px">
+  <div style="padding:18px 22px;background:linear-gradient(90deg,#92400E,#B45309);color:#fff;border-radius:12px 12px 0 0">
+    <div style="font-size:11px;letter-spacing:2px;opacity:0.9">NISHKA ONE · WEEKLY DIGEST</div>
+    <div style="font-size:22px;font-weight:700;margin-top:3px">Top {len(cur_rows)} Discounters · {cur_label}</div>
+    <div style="font-size:13px;opacity:0.9;margin-top:2px">vs {prev_label} · AED {int(total_disc):,} given by top {len(cur_rows)}</div>
+  </div>
+  <table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #E5E7EB;border-top:none;border-radius:0 0 12px 12px;overflow:hidden">
+    <thead>
+      <tr style="background:#FEF3C7;font-size:11px;color:#92400E;text-transform:uppercase;letter-spacing:0.5px">
+        <th style="padding:10px;text-align:left">#</th>
+        <th style="padding:10px;text-align:left">Salesperson</th>
+        <th style="padding:10px;text-align:left">Branch</th>
+        <th style="padding:10px;text-align:right">Discount AED</th>
+        <th style="padding:10px;text-align:right">vs {prev_label}</th>
+        <th style="padding:10px;text-align:right">Making Disc%</th>
+        <th style="padding:10px;text-align:right">Invoices</th>
+      </tr>
+    </thead>
+    <tbody>{''.join(rows_html)}</tbody>
+  </table>
+  <p style="font-size:11px;color:#6B7280;margin-top:12px;text-align:center">
+    Configure recipients & schedule in Admin → Notification Center · Generated {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}
+  </p>
+</div>
+"""
+    return html, {"current": cur_rows, "previous_month": prev_label, "total_discount": total_disc}
+
+
+async def _maybe_send_discount_digest() -> dict:
+    """Idempotent weekly send: fires once per UAE week on configured day/hour."""
+    s = await get_discount_digest_settings()
+    if not s.get("enabled"):
+        return {"skipped": "disabled"}
+    uae_now = datetime.utcnow() + _UAE_OFFSET
+    if uae_now.weekday() != int(s["day_of_week"]):
+        return {"skipped": "wrong_day", "want": s["day_of_week"], "got": uae_now.weekday()}
+    if uae_now.hour != int(s["hour_uae"]):
+        return {"skipped": "wrong_hour"}
+    if abs(uae_now.minute - int(s["minute_uae"])) > 5:
+        return {"skipped": "wrong_minute"}
+    uae_date = uae_now.strftime("%Y-%m-%d")
+    if s.get("last_sent_date") == uae_date:
+        return {"skipped": "already_sent", "date": uae_date}
+
+    html, data = await _build_discount_digest_html(int(s["top_n"]), int(s["min_invoices"]))
+    subject = f"[Nishka] Top Discounters — {uae_now.strftime('%d %b %Y')}"
+    email_result = {"success": False, "reason": "no_recipients"}
+    if s.get("recipients"):
+        try:
+            from routes.scheduled_reports import _send_email
+            email_result = await _send_email(s["recipients"], subject, html)
+        except Exception as e:
+            email_result = {"success": False, "error": str(e)}
+
+    # In-app notifications to leadership IDs
+    for eid in (s.get("employee_ids") or []):
+        if not eid:
+            continue
+        top = (data.get("current") or [{}])[0]
+        msg = (
+            f"{top.get('salesperson','—')} gave AED {int(top.get('discount',0)):,} this month — "
+            f"see Discount Leaderboard"
+            if top else "Weekly discount digest generated."
+        )
+        await db.notifications.insert_one({
+            "id": str(uuid.uuid4()),
+            "employee_id": eid,
+            "type": "discount_digest",
+            "title": f"Top Discounters · {uae_now.strftime('%d %b')}",
+            "message": msg,
+            "priority": "medium",
+            "read": False,
+            "created_at": datetime.utcnow().isoformat(),
+            "meta": {"month": uae_now.month, "year": uae_now.year, "count": len(data.get("current", []))},
+        })
+
+    await db.app_settings.update_one(
+        {"key": _DISCOUNT_DIGEST_KEY},
+        {"$set": {"last_sent_date": uae_date, "last_sent_at": datetime.utcnow().isoformat(), "last_result": email_result}},
+    )
+    return {"sent": True, "date": uae_date, "email": email_result, "rows": len(data.get("current", []))}
+
+
+@router.post("/discount-digest/test")
+async def api_test_discount_digest():
+    """Generate the digest HTML & optionally email it now, bypassing the time check."""
+    s = await get_discount_digest_settings()
+    html, data = await _build_discount_digest_html(int(s.get("top_n", 5)), int(s.get("min_invoices", 3)))
+    subject = f"[Nishka · TEST] Top Discounters — {datetime.utcnow().strftime('%d %b %Y')}"
+    email_result = {"success": False, "reason": "no_recipients"}
+    if s.get("recipients"):
+        try:
+            from routes.scheduled_reports import _send_email
+            email_result = await _send_email(s["recipients"], subject, html)
+        except Exception as e:
+            email_result = {"success": False, "error": str(e)}
+    return {"preview_html": html, "email": email_result, "rows": len(data.get("current", [])), "previous_month": data.get("previous_month")}
+
+
 
 # ==============================================================================
 # GOLD SALES ANALYSIS (ad-hoc) — upload "Gold_Sales_Analysis" file and get

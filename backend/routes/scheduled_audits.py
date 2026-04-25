@@ -899,6 +899,13 @@ async def _scheduler_loop():
         except Exception as td_e:
             logger.error(f"Target digest error: {td_e}", exc_info=True)
 
+        # Weekly discount leaderboard digest (top discounters with MoM delta)
+        try:
+            from routes.reports import _maybe_send_discount_digest
+            await _maybe_send_discount_digest()
+        except Exception as dd_e:
+            logger.error(f"Discount digest error: {dd_e}", exc_info=True)
+
         await asyncio.sleep(60)
 
 
