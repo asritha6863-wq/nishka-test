@@ -1427,6 +1427,28 @@ _ARTICLE_TO_PRODUCT = {
 }
 
 
+# ⚠️ The raw `profit` column from Excel was shown to be unreliable for Gold
+# (some rows have profit values 100s× the net amount due to bad Excel formulas).
+# Always recompute Gold GP from `(collected_making − making_cost) + (stone − cost)`.
+# Diamond/Studded keep the raw profit column (more reliable for those types).
+_SAFE_GP_EXPR = {
+    "$cond": [
+        {"$in": ["$article_type", ["GJW", "GCGB"]]},
+        {"$add": [
+            {"$subtract": [
+                {"$ifNull": ["$collected_making", 0]},
+                {"$ifNull": ["$making_cost", 0]},
+            ]},
+            {"$subtract": [
+                {"$ifNull": ["$stone_collected", 0]},
+                {"$ifNull": ["$stone_cost", 0]},
+            ]},
+        ]},
+        {"$ifNull": ["$profit", 0]},
+    ]
+}
+
+
 def _classify_tier(pct: float) -> str:
     if pct >= 95:
         return "green"
@@ -1491,16 +1513,21 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
                 "message": "No monthly targets loaded. Upload targets via /api/excel/upload-nishka-targets first."}
 
     # 2) Aggregate actual sales for the month grouped by branch + article_type
-    # Only 'sales' metric maps to net_amount; 'gp' would map to profit.
-    # NOTE: sales_invoices stores the day as `date` (YYYY-MM-DD string), NOT `invoice_date`.
-    amount_field = "$net_amount" if metric == "sales" else "$profit"
+    # Sales metric → net_amount; GP metric → safe expression that recomputes
+    # Gold profit from collected_making/making_cost (raw `profit` column is corrupt
+    # for ~19 Gold rows; trusting it would cause -5932% achievements like the
+    # KARAMA March bug).
+    if metric == "sales":
+        amount_expr = "$net_amount"
+    else:
+        amount_expr = _SAFE_GP_EXPR
     pipeline = [
         {"$match": {
             "date": {"$gte": date_from, "$lte": date_to},
         }},
         {"$group": {
             "_id": {"branch": "$branch", "article_type": "$article_type"},
-            "amount": {"$sum": amount_field},
+            "amount": {"$sum": amount_expr},
         }},
     ]
     actuals_by_branch: dict[str, dict[str, float]] = {}
@@ -1628,13 +1655,13 @@ async def branch_targets_comprehensive(year: int, month: int):
         return by_branch, by_branch_category
 
     async def _aggregate_actuals(metric: str, date_from: str, date_to: str):
-        """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→profit)."""
-        amount_field = "$net_amount" if metric == "sales" else "$profit"
+        """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→safe expr)."""
+        amount_expr = "$net_amount" if metric == "sales" else _SAFE_GP_EXPR
         pipeline = [
             {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
             {"$group": {
                 "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity"},
-                "amount": {"$sum": amount_field},
+                "amount": {"$sum": amount_expr},
             }},
         ]
         by_branch: Dict[str, float] = {}
