@@ -1797,10 +1797,12 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
     col_date = headers.get("date")
     col_purity = headers.get("purity")
     col_net_amount = headers.get("net amount")
+    col_making_amt = headers.get("making amt.") or headers.get("making amount")
     col_making_cost = headers.get("making cost")
     col_stone_charge = headers.get("stone charge")
     col_stone_cost = headers.get("stone cost")
     col_collected_making = headers.get("collected making amount")
+    col_discount = headers.get("discount")
     missing = [name for name, idx in [
         ("Branch", col_branch), ("Date", col_date), ("Purity", col_purity),
         ("Net Amount", col_net_amount), ("Making Cost", col_making_cost),
@@ -1815,10 +1817,12 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
     net_by_by = defaultdict(float)
     purity_metrics = defaultdict(lambda: {
         "net": 0.0, "making_profit": 0.0, "stone_profit": 0.0, "gold_gp": 0.0,
+        "making_amt": 0.0, "collected_making": 0.0, "discount": 0.0,
     })
     # Monthly buckets: (branch, year, month, purity) → metrics
     purity_monthly = defaultdict(lambda: {
         "net": 0.0, "making_profit": 0.0, "stone_profit": 0.0, "gold_gp": 0.0,
+        "making_amt": 0.0, "collected_making": 0.0, "discount": 0.0,
     })
     rows_processed = 0
 
@@ -1833,10 +1837,12 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
         except Exception:
             continue
         net_amt = float(ws.cell(r, col_net_amount).value or 0)
+        making_amt = float(ws.cell(r, col_making_amt).value or 0) if col_making_amt else 0.0
         making_cost = float(ws.cell(r, col_making_cost).value or 0)
         stone_charge = float(ws.cell(r, col_stone_charge).value or 0)
         stone_cost = float(ws.cell(r, col_stone_cost).value or 0)
         collected_making = float(ws.cell(r, col_collected_making).value or 0)
+        discount = float(ws.cell(r, col_discount).value or 0) if col_discount else 0.0
         purity = ws.cell(r, col_purity).value
 
         making_profit = collected_making - making_cost
@@ -1854,11 +1860,17 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
                 purity_metrics[key]["making_profit"] += making_profit
                 purity_metrics[key]["stone_profit"] += stone_profit
                 purity_metrics[key]["gold_gp"] += gold_gp
+                purity_metrics[key]["making_amt"] += making_amt
+                purity_metrics[key]["collected_making"] += collected_making
+                purity_metrics[key]["discount"] += discount
                 mkey = (branch_u, year, month, pk)
                 purity_monthly[mkey]["net"] += net_amt
                 purity_monthly[mkey]["making_profit"] += making_profit
                 purity_monthly[mkey]["stone_profit"] += stone_profit
                 purity_monthly[mkey]["gold_gp"] += gold_gp
+                purity_monthly[mkey]["making_amt"] += making_amt
+                purity_monthly[mkey]["collected_making"] += collected_making
+                purity_monthly[mkey]["discount"] += discount
         rows_processed += 1
 
     # Shape output
@@ -1921,15 +1933,25 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
             if m["net"] == 0:
                 continue
             gp_pct = round((m["gold_gp"] / m["net"]) * 100, 2)
+            making_disc_pct = (
+                round(((m["making_amt"] - m["collected_making"]) / m["making_amt"]) * 100, 2)
+                if m["making_amt"] else 0.0
+            )
+            net_disc_pct = round((m["discount"] / m["net"]) * 100, 2) if m["net"] else 0.0
             monthly_ops.append(UpdateOne(
                 {"branch": b, "year": y, "month": mo, "purity": pk},
                 {"$set": {
                     "branch": b, "year": y, "month": mo, "purity": pk,
                     "net_amount": round(m["net"], 2),
+                    "making_amt": round(m["making_amt"], 2),
+                    "collected_making": round(m["collected_making"], 2),
                     "making_profit": round(m["making_profit"], 2),
                     "stone_profit": round(m["stone_profit"], 2),
                     "gold_gp": round(m["gold_gp"], 2),
                     "gp_percent": gp_pct,
+                    "discount": round(m["discount"], 2),
+                    "making_discount_pct": making_disc_pct,
+                    "net_discount_pct": net_disc_pct,
                     "source_file": file.filename, "updated_at": now_iso,
                 }},
                 upsert=True,
