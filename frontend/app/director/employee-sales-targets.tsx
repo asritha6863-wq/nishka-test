@@ -50,6 +50,8 @@ interface Suggestion {
   avg_gp_pct: number;
   gp_health: 'good' | 'watch' | 'low' | 'loss';
   gp_note: string;
+  trend_arrow: 'up' | 'down' | 'flat';
+  trend_label: string;
   history: Array<{
     year: number;
     month: number;
@@ -105,6 +107,8 @@ export default function EmployeeSalesTargets() {
           avg_gp_pct: s.avg_gp_pct || 0,
           gp_health: s.gp_health || 'good',
           gp_note: s.gp_note || '',
+          trend_arrow: s.trend_arrow || 'flat',
+          trend_label: s.trend_label || '',
           history: s.history || [],
         };
       });
@@ -434,6 +438,27 @@ export default function EmployeeSalesTargets() {
                               </View>
                             );
                           })}
+                          {sug.trend_arrow && (
+                            <View style={styles.trendArrowBox}>
+                              <Ionicons
+                                name={sug.trend_arrow === 'up' ? 'trending-up'
+                                    : sug.trend_arrow === 'down' ? 'trending-down'
+                                    : 'remove'}
+                                size={13}
+                                color={sug.trend_arrow === 'up' ? '#16A34A'
+                                    : sug.trend_arrow === 'down' ? '#DC2626'
+                                    : '#6B7280'}
+                              />
+                              <Text style={[
+                                styles.trendArrowText,
+                                {
+                                  color: sug.trend_arrow === 'up' ? '#16A34A'
+                                       : sug.trend_arrow === 'down' ? '#DC2626'
+                                       : '#6B7280'
+                                }
+                              ]}>{sug.trend_label}</Text>
+                            </View>
+                          )}
                         </View>
                       )}
                       {target > 0 && (
@@ -593,6 +618,8 @@ const styles = StyleSheet.create({
   sparkBarCol: { alignItems: 'center', width: 20 },
   sparkBar: { width: 14, borderRadius: 2 },
   sparkMonth: { fontSize: 8, color: Colors.textDisabled, marginTop: 2, textTransform: 'uppercase' },
+  trendArrowBox: { flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: 4, alignSelf: 'center' },
+  trendArrowText: { fontSize: 9, fontWeight: '700', textTransform: 'uppercase' },
   progBarInline: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6,
   },

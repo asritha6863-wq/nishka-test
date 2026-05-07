@@ -315,6 +315,44 @@ async def get_target_suggestions(
                 "target": round(t_amt, 2),
                 "achievement_pct": ach_pct,
             })
+
+        # Trend slope (linear regression) — uses achievement_pct when available,
+        # falls back to raw sales so we can still classify direction even when
+        # no historical targets were set. History is reverse-chronological in
+        # `months` so reverse it for x = time-ascending.
+        chronological = list(reversed(history))
+        ach_series = [h["achievement_pct"] for h in chronological if h["achievement_pct"] is not None]
+        if len(ach_series) >= 2:
+            series = ach_series
+            unit = "pts"
+        else:
+            series = [h["sales"] for h in chronological]
+            unit = "sales"
+
+        n = len(series)
+        if n >= 2:
+            sx = sum(range(n))
+            sy = sum(series)
+            sxy = sum(i * v for i, v in enumerate(series))
+            sxx = sum(i * i for i in range(n))
+            denom = (n * sxx) - (sx * sx)
+            slope = ((n * sxy) - (sx * sy)) / denom if denom else 0.0
+            mean_y = sy / n if n else 0.0
+            # For sales-based slope, compare slope as % of mean to make the
+            # threshold scale-invariant.
+            slope_pct_of_mean = (slope / mean_y) * 100 if mean_y else 0.0
+
+            if unit == "pts":
+                if slope > 5:    trend_arrow, trend_label = "up",   "improving"
+                elif slope < -5: trend_arrow, trend_label = "down", "declining"
+                else:            trend_arrow, trend_label = "flat", "stable"
+            else:  # sales-based — use % of mean threshold
+                if slope_pct_of_mean > 5:    trend_arrow, trend_label = "up",   "improving"
+                elif slope_pct_of_mean < -5: trend_arrow, trend_label = "down", "declining"
+                else:                        trend_arrow, trend_label = "flat", "stable"
+            trend_slope = round(slope, 2)
+        else:
+            trend_arrow, trend_label, trend_slope = "flat", "insufficient data", 0.0
         avg_sales = sum(h["sales"] for h in history) / max(len(history), 1)
         total_sales = sum(h["sales"] for h in history)
         total_gp = sum(h["gp"] for h in history)
@@ -346,6 +384,9 @@ async def get_target_suggestions(
             "gp_note": gp_note,
             "suggested_target": suggested,
             "growth_pct": growth_pct,
+            "trend_arrow": trend_arrow,
+            "trend_label": trend_label,
+            "trend_slope": trend_slope,
         })
 
     suggestions.sort(key=lambda x: x["avg_sales"], reverse=True)
