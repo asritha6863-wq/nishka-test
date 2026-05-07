@@ -400,6 +400,148 @@ async def get_target_suggestions(
     }
 
 
+# ============ PERFORMANCE REVIEW ============
+# Director-only monthly review screen — for any past month, who hit / missed
+# their target, by how much, and which categories under-delivered. Surfaces
+# patterns that drive the monthly review meeting.
+
+@router.get("/targets/performance-review")
+async def get_performance_review(
+    year: int = Query(...),
+    month: int = Query(...),
+    employee_id: Optional[str] = Query(None, description="Director's employee_id for branch scoping"),
+):
+    """For each salesperson assigned to the user's branches, return:
+    - Sales actual vs target + achievement %
+    - GP actual + GP %
+    - Status: hit / missed / nearly / no-target
+    - Category breakdown (gold/coins/diamond) for the month
+
+    Server-side branch-scoping via `employee_id`. Directors see only their
+    assigned branches; superadmin/coo/md/chairman see all.
+    """
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    date_from = f"{year}-{month:02d}-01"
+    date_to = f"{year}-{month:02d}-{last_day}"
+
+    # Aggregate sales by salesperson for the month
+    pipeline = [
+        {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "at": "$article_type"},
+            "sales": {"$sum": "$net_amount"},
+            "gp": {"$sum": SAFE_GP_EXPR},
+            "invoices": {"$addToSet": "$invoice_no"},
+        }},
+    ]
+    by_sp: dict = {}
+    async for r in db[SALES_COL].aggregate(pipeline):
+        sp = (r["_id"].get("sp") or "").strip()
+        if not sp:
+            continue
+        bucket = by_sp.setdefault(sp, {
+            "branch": r["_id"].get("branch") or "",
+            "by_cat": {},
+            "total_sales": 0.0, "total_gp": 0.0, "bills": set(),
+        })
+        at = (r["_id"].get("at") or "").upper()
+        cat_key = "gold" if at == "GJW" else "coins" if at == "GCGB" else "diamond" if at == "DJW" else "other"
+        cat = bucket["by_cat"].setdefault(cat_key, {"sales": 0.0, "gp": 0.0})
+        cat["sales"] += float(r.get("sales") or 0)
+        cat["gp"] += float(r.get("gp") or 0)
+        bucket["total_sales"] += float(r.get("sales") or 0)
+        bucket["total_gp"] += float(r.get("gp") or 0)
+        bucket["bills"].update(r.get("invoices") or [])
+
+    # Look up monthly targets
+    target_map: dict = {}
+    async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
+        target_map[(t.get("employee_name") or "").upper().strip()] = float(t.get("target_amount") or 0)
+
+    # Branch scope
+    allowed_branches: Optional[set] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = set(allowed)
+
+    results = []
+    for sp, info in by_sp.items():
+        branch_norm = normalize_branch(info["branch"])
+        if allowed_branches is not None and branch_norm not in allowed_branches:
+            continue
+        target = target_map.get(sp.upper().strip(), 0.0)
+        ach_pct = round((info["total_sales"] / target) * 100, 1) if target else None
+        gp_pct = round((info["total_gp"] / info["total_sales"]) * 100, 2) if info["total_sales"] else 0.0
+
+        if target == 0:
+            status = "no_target"
+        elif ach_pct >= 95:
+            status = "hit"
+        elif ach_pct >= 70:
+            status = "nearly"
+        else:
+            status = "missed"
+
+        # Category split
+        cats = []
+        for ck in ("gold", "coins", "diamond", "other"):
+            c = info["by_cat"].get(ck, {"sales": 0.0, "gp": 0.0})
+            if c["sales"] == 0 and c["gp"] == 0:
+                continue
+            cats.append({
+                "category": ck,
+                "sales": round(c["sales"], 2),
+                "gp": round(c["gp"], 2),
+                "gp_pct": round((c["gp"] / c["sales"]) * 100, 2) if c["sales"] else 0.0,
+            })
+
+        results.append({
+            "salesperson": sp,
+            "branch": info["branch"],
+            "sales": round(info["total_sales"], 2),
+            "target": round(target, 2),
+            "gap": round(info["total_sales"] - target, 2) if target else 0.0,
+            "achievement_pct": ach_pct,
+            "gp": round(info["total_gp"], 2),
+            "gp_pct": gp_pct,
+            "bill_count": len(info["bills"]),
+            "status": status,
+            "categories": cats,
+        })
+
+    results.sort(key=lambda x: (x["achievement_pct"] or 0), reverse=True)
+
+    # Headline summary
+    hits = sum(1 for r in results if r["status"] == "hit")
+    nearly = sum(1 for r in results if r["status"] == "nearly")
+    missed = sum(1 for r in results if r["status"] == "missed")
+    no_t = sum(1 for r in results if r["status"] == "no_target")
+    total_sales = sum(r["sales"] for r in results)
+    total_target = sum(r["target"] for r in results)
+    total_gp = sum(r["gp"] for r in results)
+
+    return {
+        "year": year,
+        "month": month,
+        "summary": {
+            "salesperson_count": len(results),
+            "hit_count": hits,
+            "nearly_count": nearly,
+            "missed_count": missed,
+            "no_target_count": no_t,
+            "total_sales": round(total_sales, 2),
+            "total_target": round(total_target, 2),
+            "total_achievement_pct": round((total_sales / total_target) * 100, 1) if total_target else None,
+            "total_gp": round(total_gp, 2),
+            "total_gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales else 0.0,
+        },
+        "rows": results,
+    }
+
+
 # ============ INCENTIVE CALCULATION ============
 
 async def get_incentive_slabs():

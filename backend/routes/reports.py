@@ -2890,12 +2890,29 @@ async def api_evaluate_gp_alerts():
 
 
 @router.get("/gp-alerts")
-async def list_gp_alerts(resolved: bool = False, limit: int = 100):
-    """List recent GP alerts (unresolved by default)."""
+async def list_gp_alerts(
+    resolved: bool = False,
+    limit: int = 100,
+    employee_id: Optional[str] = None,
+):
+    """List recent GP alerts (unresolved by default).
+
+    When `employee_id` is supplied, the result is automatically scoped to the
+    branches that user is allowed to see (directors / managers / cluster_directors).
+    SuperAdmin / COO / MD / Chairman bypass the scope.
+    """
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
     q: dict = {"resolved": resolved}
     out = []
     async for r in db.gp_alerts.find(q, {"_id": 0}).sort("created_at", -1).limit(max(1, min(limit, 500))):
         out.append(r)
+    # Apply branch scope after fetch (gp_alerts.branch values vary in casing —
+    # normalize on both sides). Keeps DB query simple while supporting fuzzy match.
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_set = set(allowed)
+            out = [a for a in out if normalize_branch(a.get("branch")) in allowed_set]
     return {"count": len(out), "alerts": out}
 
 

@@ -1,0 +1,59 @@
+"""Centralized branch-scoping for role-based access.
+
+A director / manager / cluster_director can see only branches assigned to
+them. SuperAdmin / COO / MD / Chairman bypass scoping (see all branches).
+
+Usage:
+    allowed = await get_user_allowed_branches(employee_id)
+    # allowed is None → no scoping (full access)
+    # allowed is [] → user has no branch access (block)
+    # allowed is ["KARAMA","BARSHA"] → filter results to these branches
+"""
+from __future__ import annotations
+from typing import Optional, List
+import re
+
+
+# Roles that bypass branch scoping entirely
+GLOBAL_VIEW_ROLES = {"superadmin", "coo", "chairman", "md", "ceo"}
+
+
+def normalize_branch(name: Optional[str]) -> str:
+    """Strip 'AL ' prefix and uppercase. KARAMA == 'AL KARAMA' == 'al-karama'."""
+    if not name:
+        return ""
+    s = re.sub(r"^al[\s-]+", "", str(name).strip(), flags=re.IGNORECASE)
+    return s.upper().strip()
+
+
+async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[List[str]]:
+    """Return list of normalized branches the user can access.
+
+    Returns:
+        None — no scoping (global view, e.g. superadmin)
+        [] — user has no assigned branches (block all)
+        ["KARAMA", ...] — only these branches allowed
+    """
+    if not employee_id:
+        return None  # No employee_id → assume global (legacy behavior)
+
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "role": 1, "assigned_branches": 1, "branch": 1, "branches": 1, "can_view_all_branches": 1},
+    )
+    if not user:
+        return None
+
+    role = (user.get("role") or "").lower()
+    if role in GLOBAL_VIEW_ROLES or user.get("can_view_all_branches") is True:
+        return None
+
+    raw = (
+        user.get("assigned_branches")
+        or user.get("branches")
+        or ([user.get("branch")] if user.get("branch") else [])
+    )
+    if not raw:
+        return []  # Role-restricted but nothing assigned — block
+
+    return list({normalize_branch(b) for b in raw if b})

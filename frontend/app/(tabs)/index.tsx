@@ -83,6 +83,12 @@ const PLATFORM_MODULES = [
     roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.6
   },
   { 
+    key: 'performance-review', icon: 'speedometer-outline', title: 'Performance Review', 
+    description: 'Monthly hit/miss + category breakdown',
+    color: '#7C3AED', route: '/director/performance-review', 
+    roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.7
+  },
+  { 
     key: 'workflows', icon: 'git-network-outline', title: 'Workflow Builder', 
     description: 'Custom approval workflows',
     color: '#00BCD4', route: null, roles: ['hr', 'superadmin'], comingSoon: true, priority: 7

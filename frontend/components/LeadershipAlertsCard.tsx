@@ -4,6 +4,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { api } from '../services/api';
+import { useAuthStore } from '../store/authStore';
 import Colors from '../constants/Colors';
 import { Chip } from './Chip';
 
@@ -26,6 +27,7 @@ interface GPAlert {
  */
 export function LeadershipAlertsCard() {
   const router = useRouter();
+  const employeeId = useAuthStore(s => s.user?.employee_id);
   const [alerts, setAlerts] = useState<GPAlert[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -33,7 +35,7 @@ export function LeadershipAlertsCard() {
   const load = useCallback(async () => {
     try {
       const { data } = await api.get('/gp-alerts', {
-        params: { resolved: false, limit: 100 },
+        params: { resolved: false, limit: 100, employee_id: employeeId },
       });
       const all: GPAlert[] = data?.alerts || [];
       setTotal(all.length);

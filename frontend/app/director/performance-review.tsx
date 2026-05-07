@@ -1,0 +1,336 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
+import { api } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { Colors } from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
+
+interface CatRow { category: string; sales: number; gp: number; gp_pct: number; }
+interface ReviewRow {
+  salesperson: string;
+  branch: string;
+  sales: number;
+  target: number;
+  gap: number;
+  achievement_pct: number | null;
+  gp: number;
+  gp_pct: number;
+  bill_count: number;
+  status: 'hit' | 'nearly' | 'missed' | 'no_target';
+  categories: CatRow[];
+}
+interface Summary {
+  salesperson_count: number;
+  hit_count: number;
+  nearly_count: number;
+  missed_count: number;
+  no_target_count: number;
+  total_sales: number;
+  total_target: number;
+  total_achievement_pct: number | null;
+  total_gp: number;
+  total_gp_pct: number;
+}
+
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+const STATUS_COLORS: Record<string, string> = {
+  hit: '#16A34A', nearly: '#F59E0B', missed: '#DC2626', no_target: '#6B7280',
+};
+const STATUS_LABELS: Record<string, string> = {
+  hit: '✓ Hit', nearly: 'Nearly', missed: 'Missed', no_target: 'No target',
+};
+
+type StatusFilter = 'all' | 'hit' | 'nearly' | 'missed' | 'no_target';
+
+export default function PerformanceReview() {
+  const user = useAuthStore(s => s.user);
+  const today = new Date();
+  const lastMonth = today.getMonth() === 0 ? 12 : today.getMonth();
+  const lastMonthYear = today.getMonth() === 0 ? today.getFullYear() - 1 : today.getFullYear();
+
+  const [year, setYear] = useState(lastMonthYear);
+  const [month, setMonth] = useState(lastMonth);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [rows, setRows] = useState<ReviewRow[]>([]);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [openSp, setOpenSp] = useState<string | null>(null);
+  const [filter, setFilter] = useState<StatusFilter>('all');
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get(
+        `/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`
+      );
+      setRows(res.data?.rows || []);
+      setSummary(res.data?.summary || null);
+    } catch (e) {
+      console.log('performance-review error', e);
+    } finally {
+      setLoading(false); setRefreshing(false);
+    }
+  }, [year, month, user]);
+
+  useEffect(() => { setLoading(true); load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const fmt = (n: number) =>
+    new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
+
+  const filtered = filter === 'all' ? rows : rows.filter(r => r.status === filter);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <BackButton />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>Performance Review</Text>
+          <Text style={styles.headerSub}>{MONTHS_FULL[month-1]} {year} · branch-scoped</Text>
+        </View>
+      </View>
+
+      {loading ? (
+        <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
+        >
+          {/* Year + month pills */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+            {[year-1, year, year+1].map(y => (
+              <TouchableOpacity key={y} style={[styles.pill, year === y && styles.pillActive]} onPress={() => setYear(y)} data-testid={`pr-year-${y}`}>
+                <Text style={[styles.pillText, year === y && styles.pillTextActive]}>{y}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+            {MONTHS.map((m, i) => (
+              <TouchableOpacity key={m} style={[styles.pill, month === i+1 && styles.pillActive]} onPress={() => setMonth(i+1)} data-testid={`pr-month-${i+1}`}>
+                <Text style={[styles.pillText, month === i+1 && styles.pillTextActive]}>{m}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* Summary KPI strip */}
+          {summary && (
+            <View style={styles.kpiStrip}>
+              <View style={[styles.kpi, { borderLeftColor: '#16A34A' }]}>
+                <Text style={styles.kpiLabel}>HIT</Text>
+                <Text style={[styles.kpiVal, { color: '#16A34A' }]}>{summary.hit_count}</Text>
+              </View>
+              <View style={[styles.kpi, { borderLeftColor: '#F59E0B' }]}>
+                <Text style={styles.kpiLabel}>NEARLY</Text>
+                <Text style={[styles.kpiVal, { color: '#F59E0B' }]}>{summary.nearly_count}</Text>
+              </View>
+              <View style={[styles.kpi, { borderLeftColor: '#DC2626' }]}>
+                <Text style={styles.kpiLabel}>MISSED</Text>
+                <Text style={[styles.kpiVal, { color: '#DC2626' }]}>{summary.missed_count}</Text>
+              </View>
+              <View style={[styles.kpi, { borderLeftColor: '#6B7280' }]}>
+                <Text style={styles.kpiLabel}>NO TARGET</Text>
+                <Text style={[styles.kpiVal, { color: '#6B7280' }]}>{summary.no_target_count}</Text>
+              </View>
+            </View>
+          )}
+
+          {summary && (
+            <View style={styles.totalsBar}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.totalsLabel}>TOTAL SALES vs TARGET</Text>
+                <Text style={styles.totalsVal}>
+                  AED {fmt(summary.total_sales)} / {fmt(summary.total_target)}
+                </Text>
+              </View>
+              {summary.total_achievement_pct !== null && (
+                <View style={[styles.achievementChip, { backgroundColor:
+                  summary.total_achievement_pct >= 95 ? '#DCFCE7'
+                  : summary.total_achievement_pct >= 70 ? '#FEF3C7'
+                  : '#FEE2E2'
+                }]}>
+                  <Text style={[styles.achievementChipText, { color:
+                    summary.total_achievement_pct >= 95 ? '#16A34A'
+                    : summary.total_achievement_pct >= 70 ? '#92400E'
+                    : '#DC2626'
+                  }]}>{summary.total_achievement_pct}%</Text>
+                </View>
+              )}
+              <View style={[styles.gpChip]}>
+                <Text style={styles.gpChipLabel}>GP</Text>
+                <Text style={styles.gpChipVal}>{summary.total_gp_pct}%</Text>
+              </View>
+            </View>
+          )}
+
+          {/* Status filter pills */}
+          <View style={styles.filterRow}>
+            {(['all','hit','nearly','missed','no_target'] as StatusFilter[]).map(f => (
+              <TouchableOpacity
+                key={f}
+                style={[styles.filterPill, filter === f && styles.filterPillActive]}
+                onPress={() => setFilter(f)}
+                data-testid={`pr-filter-${f}`}
+              >
+                <Text style={[styles.filterText, filter === f && styles.filterTextActive]}>
+                  {f === 'all' ? 'All' : STATUS_LABELS[f]}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Rows */}
+          {filtered.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons name="bar-chart-outline" size={40} color={Colors.textDisabled} />
+              <Text style={styles.emptyText}>No salespeople match this filter for {MONTHS_FULL[month-1]} {year}.</Text>
+            </View>
+          ) : (
+            filtered.map(r => {
+              const isOpen = openSp === r.salesperson;
+              const ach = r.achievement_pct;
+              const tone = ach === null ? '#6B7280' : ach >= 95 ? '#16A34A' : ach >= 70 ? '#F59E0B' : '#DC2626';
+              const gpBad = r.gp_pct < 3;
+              return (
+                <View key={r.salesperson} style={styles.row} data-testid={`pr-row-${r.salesperson}`}>
+                  <TouchableOpacity onPress={() => setOpenSp(isOpen ? null : r.salesperson)} activeOpacity={0.7}>
+                    <View style={styles.rowMain}>
+                      <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[r.status] }]} />
+                      <View style={{ flex: 1.6 }}>
+                        <Text style={styles.rowName}>{r.salesperson}</Text>
+                        <Text style={styles.rowBranch}>{r.branch}</Text>
+                      </View>
+                      <View style={styles.numCol}>
+                        <Text style={styles.numActual}>AED {fmt(r.sales)}</Text>
+                        <Text style={styles.numTarget}>/ {fmt(r.target)}</Text>
+                      </View>
+                      <View style={styles.achCol}>
+                        {ach !== null ? (
+                          <Text style={[styles.achPct, { color: tone }]}>{ach}%</Text>
+                        ) : (
+                          <Text style={[styles.achPct, { color: '#6B7280', fontSize: 11 }]}>no target</Text>
+                        )}
+                        <Text style={[styles.gpInline, { color: gpBad ? '#DC2626' : '#16A34A' }]}>
+                          GP {r.gp_pct}%
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name={isOpen ? 'chevron-up' : 'chevron-down'}
+                        size={14}
+                        color={Colors.textSecondary}
+                      />
+                    </View>
+                    {ach !== null && (
+                      <View style={styles.progBg}>
+                        <View style={[styles.progFill, { width: `${Math.min(ach, 100)}%`, backgroundColor: tone }]} />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+
+                  {isOpen && (
+                    <View style={styles.detail}>
+                      <View style={styles.detailMeta}>
+                        <Text style={styles.detailMetaItem}>📑 {r.bill_count} bills</Text>
+                        <Text style={styles.detailMetaItem}>🎯 Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
+                      </View>
+                      <Text style={styles.detailHead}>By Category</Text>
+                      {r.categories.map(c => (
+                        <View key={c.category} style={styles.catRow}>
+                          <Text style={styles.catName}>{c.category.toUpperCase()}</Text>
+                          <Text style={styles.catSales}>AED {fmt(c.sales)}</Text>
+                          <Text style={[styles.catGp, { color: c.gp_pct < 0 ? '#DC2626' : c.gp_pct < 3 ? '#F59E0B' : '#16A34A' }]}>
+                            GP {c.gp_pct}%
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              );
+            })
+          )}
+        </ScrollView>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: 14, paddingVertical: 12,
+    backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  headerTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  headerSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+
+  pillRow: { gap: 6, paddingRight: 10, marginBottom: 6 },
+  pill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14, backgroundColor: '#F3F4F6' },
+  pillActive: { backgroundColor: Colors.primary },
+  pillText: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
+  pillTextActive: { color: '#fff' },
+
+  kpiStrip: { flexDirection: 'row', gap: 6, marginVertical: 8 },
+  kpi: { flex: 1, backgroundColor: Colors.cardBackground, borderRadius: 8, padding: 8, borderLeftWidth: 3, borderWidth: 1, borderColor: Colors.border },
+  kpiLabel: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 0.5 },
+  kpiVal: { fontSize: 20, fontWeight: '800', marginTop: 2 },
+
+  totalsBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#FDF2F4', borderRadius: 8, padding: 10, marginBottom: 10,
+    borderWidth: 1, borderColor: '#F0D4DB',
+  },
+  totalsLabel: { fontSize: 9, fontWeight: '700', color: '#8B1A3A', letterSpacing: 0.5 },
+  totalsVal: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, marginTop: 2 },
+  achievementChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
+  achievementChipText: { fontSize: 13, fontWeight: '800' },
+  gpChip: { backgroundColor: '#fff', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: '#F0D4DB' },
+  gpChipLabel: { fontSize: 8, fontWeight: '700', color: Colors.textSecondary },
+  gpChipVal: { fontSize: 11, fontWeight: '800', color: Colors.textPrimary },
+
+  filterRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 10 },
+  filterPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
+  filterPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  filterText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
+  filterTextActive: { color: '#fff' },
+
+  emptyBox: { alignItems: 'center', padding: 30, gap: 8 },
+  emptyText: { fontSize: 12, color: Colors.textSecondary, textAlign: 'center' },
+
+  row: { backgroundColor: Colors.cardBackground, borderRadius: 8, padding: 10, marginBottom: 6, borderWidth: 1, borderColor: Colors.border },
+  rowMain: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  rowBranch: { fontSize: 10, color: Colors.textSecondary, textTransform: 'uppercase' },
+  numCol: { flex: 1, alignItems: 'flex-end' },
+  numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
+  numTarget: { fontSize: 9, color: Colors.textSecondary },
+  achCol: { width: 60, alignItems: 'flex-end' },
+  achPct: { fontSize: 14, fontWeight: '800' },
+  gpInline: { fontSize: 9, fontWeight: '700', marginTop: 1 },
+  progBg: { height: 4, backgroundColor: '#F3F4F6', borderRadius: 2, marginTop: 6, overflow: 'hidden' },
+  progFill: { height: 4 },
+
+  detail: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F3F4F6' },
+  detailMeta: { flexDirection: 'row', gap: 12, flexWrap: 'wrap', marginBottom: 6 },
+  detailMetaItem: { fontSize: 11, color: Colors.textSecondary },
+  detailHead: { fontSize: 9, fontWeight: '700', color: Colors.primary, letterSpacing: 1, marginBottom: 4, textTransform: 'uppercase' },
+  catRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 3 },
+  catName: { width: 70, fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  catSales: { flex: 1, fontSize: 11, color: Colors.textSecondary, textAlign: 'right' },
+  catGp: { width: 70, fontSize: 11, fontWeight: '700', textAlign: 'right' },
+});
