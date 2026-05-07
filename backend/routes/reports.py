@@ -2900,12 +2900,25 @@ async def list_gp_alerts(
     When `employee_id` is supplied, the result is automatically scoped to the
     branches that user is allowed to see (directors / managers / cluster_directors).
     SuperAdmin / COO / MD / Chairman bypass the scope.
+
+    Always filters out non-real-branch entries (legacy test data, product codes
+    accidentally stored as branches, etc.) — controlled by `_KNOWN_BRANCHES`.
     """
     from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+
+    # Real Nishka branches — anything else is considered stale / test data and hidden.
+    # Update this set if a new physical branch is added.
+    _KNOWN_BRANCHES = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH"}
+
     q: dict = {"resolved": resolved}
     out = []
-    async for r in db.gp_alerts.find(q, {"_id": 0}).sort("created_at", -1).limit(max(1, min(limit, 500))):
+    async for r in db.gp_alerts.find(q, {"_id": 0}).sort("created_at", -1).limit(max(1, min(limit * 3, 1500))):
+        b = normalize_branch(r.get("branch"))
+        if b not in _KNOWN_BRANCHES:
+            continue
         out.append(r)
+        if len(out) >= limit:
+            break
     # Apply branch scope after fetch (gp_alerts.branch values vary in casing —
     # normalize on both sides). Keeps DB query simple while supporting fuzzy match.
     if employee_id:
