@@ -283,6 +283,21 @@ async def get_target_suggestions(
             "gp": float(r.get("gp") or 0),
         }
 
+    # Look up historical targets for each (salesperson, year, month) so we can
+    # show achievement % per month — used by the trend sparkline in the UI.
+    target_lookup: dict = {}
+    target_query = {
+        "year": {"$in": list({yy for (yy, _) in months})},
+        "month": {"$in": list({mm for (_, mm) in months})},
+    }
+    async for t in db[EMP_TARGETS_COL].find(target_query, {"_id": 0}):
+        key = (
+            (t.get("employee_name") or "").upper().strip(),
+            int(t.get("year") or 0),
+            int(t.get("month") or 0),
+        )
+        target_lookup[key] = float(t.get("target_amount") or 0)
+
     factor = 1.0 + float(growth_pct) / 100.0
     suggestions = []
     for sp, info in by_sp.items():
@@ -290,11 +305,15 @@ async def get_target_suggestions(
         for (yy, mm) in months:
             cell = info["monthly"].get((yy, mm), {"sales": 0.0, "gp": 0.0})
             cell_gp_pct = round((cell["gp"] / cell["sales"]) * 100, 2) if cell["sales"] else 0.0
+            t_amt = target_lookup.get((sp.upper().strip(), yy, mm), 0.0)
+            ach_pct = round((cell["sales"] / t_amt) * 100, 1) if t_amt else None
             history.append({
                 "year": yy, "month": mm,
                 "sales": round(cell["sales"], 2),
                 "gp": round(cell["gp"], 2),
                 "gp_pct": cell_gp_pct,
+                "target": round(t_amt, 2),
+                "achievement_pct": ach_pct,
             })
         avg_sales = sum(h["sales"] for h in history) / max(len(history), 1)
         total_sales = sum(h["sales"] for h in history)

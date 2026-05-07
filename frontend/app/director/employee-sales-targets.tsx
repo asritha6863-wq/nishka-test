@@ -50,6 +50,15 @@ interface Suggestion {
   avg_gp_pct: number;
   gp_health: 'good' | 'watch' | 'low' | 'loss';
   gp_note: string;
+  history: Array<{
+    year: number;
+    month: number;
+    sales: number;
+    gp: number;
+    gp_pct: number;
+    target: number;
+    achievement_pct: number | null;
+  }>;
 }
 
 const ALLOWED_ROLES = ['director','coo','chairman','superadmin','md'];
@@ -96,6 +105,7 @@ export default function EmployeeSalesTargets() {
           avg_gp_pct: s.avg_gp_pct || 0,
           gp_health: s.gp_health || 'good',
           gp_note: s.gp_note || '',
+          history: s.history || [],
         };
       });
       setSuggestions(sugMap);
@@ -402,16 +412,41 @@ export default function EmployeeSalesTargets() {
                       </View>
                     </View>
                   </View>
-                        data-testid={`est-input-${sp.sales_person}`}
-                      />
+                  {/* Trend sparkline + current achievement */}
+                  {(sug?.history && sug.history.length > 0) || target > 0 ? (
+                    <View style={styles.trendRow}>
+                      {sug?.history && sug.history.length > 0 && (
+                        <View style={styles.sparkBox}>
+                          <Text style={styles.sparkLabel}>Trend</Text>
+                          {sug.history.map((h, i) => {
+                            const ach = h.achievement_pct;
+                            const hasTarget = h.target > 0 && ach !== null;
+                            // Bar height: 4-22px scaled by achievement (cap at 150%)
+                            const heightPct = hasTarget ? Math.min(Math.max(ach || 0, 5), 150) : 0;
+                            const barH = hasTarget ? Math.max(3, Math.round((heightPct / 150) * 22)) : 3;
+                            const barColor = !hasTarget ? '#E5E7EB' :
+                              (ach || 0) >= 95 ? '#16A34A' :
+                              (ach || 0) >= 70 ? '#F59E0B' : '#DC2626';
+                            return (
+                              <View key={i} style={styles.sparkBarCol}>
+                                <View style={[styles.sparkBar, { height: barH, backgroundColor: barColor }]} />
+                                <Text style={styles.sparkMonth}>{MONTHS[h.month - 1]}</Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+                      {target > 0 && (
+                        <View style={styles.progBarInline}>
+                          <Text style={styles.progBarLabel}>This Month</Text>
+                          <View style={styles.progBarBg}>
+                            <View style={[styles.progBarFill, { width: `${Math.min(pct, 100)}%`, backgroundColor: tone }]} />
+                          </View>
+                          <Text style={[styles.progBarPct, { color: tone }]}>{pct}%</Text>
+                        </View>
+                      )}
                     </View>
-                  </View>
-                  {target > 0 && (
-                    <View style={styles.progBar}>
-                      <View style={[styles.progFill, { width: `${Math.min(pct, 100)}%`, backgroundColor: tone }]} />
-                      <Text style={[styles.progPct, { color: tone }]}>{pct}%</Text>
-                    </View>
-                  )}
+                  ) : null}
                 </View>
               );
             })}
@@ -548,6 +583,23 @@ const styles = StyleSheet.create({
   },
   progFill: { position: 'absolute', left: 0, top: 4, height: 4, borderRadius: 2 },
   progPct: { fontSize: 10, fontWeight: '700', position: 'absolute', right: 4, top: 0 },
+
+  trendRow: {
+    flexDirection: 'row', alignItems: 'flex-end', gap: 12,
+    marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F3F4F6',
+  },
+  sparkBox: { flexDirection: 'row', alignItems: 'flex-end', gap: 3 },
+  sparkLabel: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, alignSelf: 'center', marginRight: 4 },
+  sparkBarCol: { alignItems: 'center', width: 20 },
+  sparkBar: { width: 14, borderRadius: 2 },
+  sparkMonth: { fontSize: 8, color: Colors.textDisabled, marginTop: 2, textTransform: 'uppercase' },
+  progBarInline: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6,
+  },
+  progBarLabel: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, textTransform: 'uppercase' },
+  progBarBg: { flex: 1, height: 5, backgroundColor: '#F3F4F6', borderRadius: 2, overflow: 'hidden' },
+  progBarFill: { height: 5 },
+  progBarPct: { fontSize: 10, fontWeight: '800', minWidth: 36, textAlign: 'right' },
 
   saveBar: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
