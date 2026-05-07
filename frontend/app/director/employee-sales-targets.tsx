@@ -44,6 +44,14 @@ const MONTHS_FULL = [
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
+interface Suggestion {
+  suggested_target: number;
+  avg_sales: number;
+  avg_gp_pct: number;
+  gp_health: 'good' | 'watch' | 'low' | 'loss';
+  gp_note: string;
+}
+
 const ALLOWED_ROLES = ['director','coo','chairman','superadmin','md'];
 
 export default function EmployeeSalesTargets() {
@@ -61,7 +69,7 @@ export default function EmployeeSalesTargets() {
   const [existingTargets, setExistingTargets] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
-  const [suggestions, setSuggestions] = useState<Record<string, number>>({});
+  const [suggestions, setSuggestions] = useState<Record<string, Suggestion>>({});
   const [growthPct, setGrowthPct] = useState(10);
 
   const userRole = (user?.role || '').toLowerCase();
@@ -80,9 +88,15 @@ export default function EmployeeSalesTargets() {
         .filter((i: TargetItem) => i.type === 'salesperson')
         .forEach((i: TargetItem) => { targetMap[i.name] = i.target; });
       setExistingTargets(targetMap);
-      const sugMap: Record<string, number> = {};
+      const sugMap: Record<string, Suggestion> = {};
       (sugRes.data?.suggestions || []).forEach((s: any) => {
-        sugMap[s.salesperson] = s.suggested_target || 0;
+        sugMap[s.salesperson] = {
+          suggested_target: s.suggested_target || 0,
+          avg_sales: s.avg_sales || 0,
+          avg_gp_pct: s.avg_gp_pct || 0,
+          gp_health: s.gp_health || 'good',
+          gp_note: s.gp_note || '',
+        };
       });
       setSuggestions(sugMap);
       setEdits({});
@@ -246,18 +260,23 @@ export default function EmployeeSalesTargets() {
                 onPress={() => {
                   const next: Record<string, string> = { ...edits };
                   let count = 0;
-                  Object.entries(suggestions).forEach(([name, val]) => {
-                    if (!val || val <= 0) return;
+                  Object.entries(suggestions).forEach(([name, sug]) => {
+                    if (!sug?.suggested_target || sug.suggested_target <= 0) return;
                     const cur = next[name] !== undefined ? next[name] : (existingTargets[name] || '');
                     // Only fill if currently empty/zero
                     if (!cur || parseFloat(String(cur)) === 0) {
-                      next[name] = String(Math.round(val));
+                      next[name] = String(Math.round(sug.suggested_target));
                       count++;
                     }
                   });
                   setEdits(next);
                   if (count > 0) {
-                    Alert.alert('Auto-Filled', `Suggested targets applied to ${count} salespeople. Review and tap Save.`);
+                    const lossCount = Object.values(suggestions).filter(s => s.gp_health === 'loss').length;
+                    const lowCount = Object.values(suggestions).filter(s => s.gp_health === 'low').length;
+                    const warning = lossCount + lowCount > 0
+                      ? `\n\n⚠️ ${lossCount} loss-making + ${lowCount} low-GP salespeople flagged in red/amber — review before saving.`
+                      : '';
+                    Alert.alert('Auto-Filled', `Suggested targets applied to ${count} salespeople. Review and tap Save.${warning}`);
                   } else {
                     Alert.alert('Already Filled', 'All salespeople already have a target. Use the ✨ button on individual rows to override.');
                   }
@@ -308,13 +327,35 @@ export default function EmployeeSalesTargets() {
               const pct = target > 0 ? Math.round((sp.total_sales / target) * 100) : 0;
               const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
               const isDirty = editVal !== undefined && editVal !== String(existing);
+              const sug = suggestions[sp.sales_person];
+              const isLoss = sug?.gp_health === 'loss';
+              const isLow = sug?.gp_health === 'low';
+              const isWatch = sug?.gp_health === 'watch';
+              const healthColor = isLoss ? '#DC2626' : isLow ? '#F59E0B' : isWatch ? '#FBBF24' : '#16A34A';
 
               return (
                 <View
                   key={sp.sales_person}
-                  style={[styles.row, isDirty && styles.rowDirty]}
+                  style={[
+                    styles.row,
+                    isDirty && styles.rowDirty,
+                    isLoss && styles.rowLoss,
+                    (isLow || isWatch) && !isLoss && !isDirty && styles.rowWatch,
+                  ]}
                   data-testid={`est-row-${sp.sales_person}`}
                 >
+                  {sug?.gp_note ? (
+                    <View style={[styles.healthBanner, { backgroundColor: isLoss ? '#FEE2E2' : '#FEF3C7' }]}>
+                      <Ionicons
+                        name={isLoss ? 'alert-circle' : 'warning'}
+                        size={12}
+                        color={healthColor}
+                      />
+                      <Text style={[styles.healthBannerText, { color: healthColor }]} numberOfLines={1}>
+                        {sug.gp_note}
+                      </Text>
+                    </View>
+                  ) : null}
                   <View style={styles.rowMain}>
                     <View style={{ flex: 1.6 }}>
                       <Text style={styles.rowName} numberOfLines={1}>{sp.sales_person}</Text>
@@ -341,17 +382,21 @@ export default function EmployeeSalesTargets() {
                           onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
                           data-testid={`est-input-${sp.sales_person}`}
                         />
-                        {!!suggestions[sp.sales_person] && (
+                        {!!sug?.suggested_target && (
                           <TouchableOpacity
                             onPress={() => setEdits(prev => ({
                               ...prev,
-                              [sp.sales_person]: String(Math.round(suggestions[sp.sales_person])),
+                              [sp.sales_person]: String(Math.round(sug.suggested_target)),
                             }))}
                             style={styles.suggestBtn}
                             data-testid={`est-suggest-${sp.sales_person}`}
                           >
                             <Ionicons name="sparkles" size={11} color={Colors.primary} />
-                            <Text style={styles.suggestBtnText}>{fmt(suggestions[sp.sales_person])}</Text>
+                            <Text style={styles.suggestBtnText}>{fmt(sug.suggested_target)}</Text>
+                            <View style={[styles.gpDot, { backgroundColor: healthColor }]} />
+                            <Text style={[styles.gpPctText, { color: healthColor }]}>
+                              {sug.avg_gp_pct}%
+                            </Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -472,6 +517,16 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border,
   },
   rowDirty: { borderColor: Colors.primary, borderWidth: 2, backgroundColor: '#FEF7F8' },
+  rowLoss: { borderColor: '#DC2626', borderLeftWidth: 4, backgroundColor: '#FEF2F2' },
+  rowWatch: { borderLeftColor: '#F59E0B', borderLeftWidth: 4 },
+  healthBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4,
+    marginBottom: 6,
+  },
+  healthBannerText: { fontSize: 10, fontWeight: '600', flex: 1 },
+  gpDot: { width: 5, height: 5, borderRadius: 3, marginLeft: 3 },
+  gpPctText: { fontSize: 9, fontWeight: '700' },
   rowMain: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   rowBranch: { fontSize: 10, color: Colors.textSecondary, marginTop: 1, textTransform: 'uppercase' },

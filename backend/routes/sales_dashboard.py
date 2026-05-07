@@ -267,31 +267,64 @@ async def get_target_suggestions(
                 "month": {"$toInt": {"$substr": ["$date", 5, 2]}},
             },
             "sales": {"$sum": "$net_amount"},
+            "gp": {"$sum": SAFE_GP_EXPR},
         }},
     ]
 
-    # name -> {branch, monthly: {(y,m): sales}}
+    # name -> {branch, monthly: {(y,m): {sales, gp}}}
     by_sp: dict = {}
     async for r in db[SALES_COL].aggregate(pipeline):
         sp = (r["_id"].get("sp") or "").strip()
         if not sp:
             continue
         bucket = by_sp.setdefault(sp, {"branch": r["_id"].get("branch") or "", "monthly": {}})
-        bucket["monthly"][(r["_id"]["year"], r["_id"]["month"])] = float(r.get("sales") or 0)
+        bucket["monthly"][(r["_id"]["year"], r["_id"]["month"])] = {
+            "sales": float(r.get("sales") or 0),
+            "gp": float(r.get("gp") or 0),
+        }
 
     factor = 1.0 + float(growth_pct) / 100.0
     suggestions = []
     for sp, info in by_sp.items():
         history = []
         for (yy, mm) in months:
-            history.append({"year": yy, "month": mm, "sales": round(info["monthly"].get((yy, mm), 0.0), 2)})
-        avg = sum(h["sales"] for h in history) / max(len(history), 1)
-        suggested = round(avg * factor, 0)
+            cell = info["monthly"].get((yy, mm), {"sales": 0.0, "gp": 0.0})
+            cell_gp_pct = round((cell["gp"] / cell["sales"]) * 100, 2) if cell["sales"] else 0.0
+            history.append({
+                "year": yy, "month": mm,
+                "sales": round(cell["sales"], 2),
+                "gp": round(cell["gp"], 2),
+                "gp_pct": cell_gp_pct,
+            })
+        avg_sales = sum(h["sales"] for h in history) / max(len(history), 1)
+        total_sales = sum(h["sales"] for h in history)
+        total_gp = sum(h["gp"] for h in history)
+        avg_gp_pct = round((total_gp / total_sales) * 100, 2) if total_sales else 0.0
+        suggested = round(avg_sales * factor, 0)
+
+        # GP health classification — used to amber-flag low-margin salespeople
+        # so directors don't set aggressive sales targets on margin-leaky reps.
+        if avg_gp_pct < 0:
+            gp_health = "loss"
+            gp_note = "Loss-making — investigate before setting any target"
+        elif avg_gp_pct < 3:
+            gp_health = "low"
+            gp_note = f"Low GP% ({avg_gp_pct}%) — consider a conservative target or coaching"
+        elif avg_gp_pct < 5:
+            gp_health = "watch"
+            gp_note = f"Borderline GP% ({avg_gp_pct}%) — monitor closely"
+        else:
+            gp_health = "good"
+            gp_note = ""
+
         suggestions.append({
             "salesperson": sp,
             "branch": info["branch"],
             "history": history,
-            "avg_sales": round(avg, 2),
+            "avg_sales": round(avg_sales, 2),
+            "avg_gp_pct": avg_gp_pct,
+            "gp_health": gp_health,
+            "gp_note": gp_note,
             "suggested_target": suggested,
             "growth_pct": growth_pct,
         })
