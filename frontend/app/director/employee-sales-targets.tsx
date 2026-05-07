@@ -61,15 +61,18 @@ export default function EmployeeSalesTargets() {
   const [existingTargets, setExistingTargets] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
+  const [suggestions, setSuggestions] = useState<Record<string, number>>({});
+  const [growthPct, setGrowthPct] = useState(10);
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
+        api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}`),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       const targetMap: Record<string, number> = {};
@@ -77,6 +80,11 @@ export default function EmployeeSalesTargets() {
         .filter((i: TargetItem) => i.type === 'salesperson')
         .forEach((i: TargetItem) => { targetMap[i.name] = i.target; });
       setExistingTargets(targetMap);
+      const sugMap: Record<string, number> = {};
+      (sugRes.data?.suggestions || []).forEach((s: any) => {
+        sugMap[s.salesperson] = s.suggested_target || 0;
+      });
+      setSuggestions(sugMap);
       setEdits({});
     } catch (e) {
       console.log('employee-sales-targets load error', e);
@@ -84,7 +92,7 @@ export default function EmployeeSalesTargets() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [year, month, user]);
+  }, [year, month, user, growthPct]);
 
   useEffect(() => { setLoading(true); load(); }, [load]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -215,6 +223,52 @@ export default function EmployeeSalesTargets() {
               </ScrollView>
             </View>
 
+            {/* Suggestion bar — auto-fill all empty targets from last 3 months × growth */}
+            <View style={styles.sugBar}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sugLabel}>SMART SUGGEST</Text>
+                <Text style={styles.sugHelper}>Avg of last 3 months × {growthPct}% growth</Text>
+              </View>
+              <View style={styles.growthPills}>
+                {[0, 5, 10, 15, 20].map(g => (
+                  <TouchableOpacity
+                    key={g}
+                    style={[styles.growthPill, growthPct === g && styles.growthPillActive]}
+                    onPress={() => setGrowthPct(g)}
+                    data-testid={`est-growth-${g}`}
+                  >
+                    <Text style={[styles.growthText, growthPct === g && styles.growthTextActive]}>+{g}%</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TouchableOpacity
+                style={styles.applyAllBtn}
+                onPress={() => {
+                  const next: Record<string, string> = { ...edits };
+                  let count = 0;
+                  Object.entries(suggestions).forEach(([name, val]) => {
+                    if (!val || val <= 0) return;
+                    const cur = next[name] !== undefined ? next[name] : (existingTargets[name] || '');
+                    // Only fill if currently empty/zero
+                    if (!cur || parseFloat(String(cur)) === 0) {
+                      next[name] = String(Math.round(val));
+                      count++;
+                    }
+                  });
+                  setEdits(next);
+                  if (count > 0) {
+                    Alert.alert('Auto-Filled', `Suggested targets applied to ${count} salespeople. Review and tap Save.`);
+                  } else {
+                    Alert.alert('Already Filled', 'All salespeople already have a target. Use the ✨ button on individual rows to override.');
+                  }
+                }}
+                data-testid="est-apply-all-btn"
+              >
+                <Ionicons name="sparkles" size={14} color="#fff" />
+                <Text style={styles.applyAllText}>Suggest All</Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Search */}
             <View style={styles.searchBox}>
               <Ionicons name="search" size={16} color={Colors.textSecondary} />
@@ -277,13 +331,32 @@ export default function EmployeeSalesTargets() {
                       <Text style={styles.numLabel}>GP</Text>
                     </View>
                     <View style={styles.inputCol}>
-                      <TextInput
-                        style={[styles.targetInput, isDirty && styles.targetInputDirty]}
-                        keyboardType="numeric"
-                        placeholder={existing > 0 ? String(Math.round(existing)) : 'Set'}
-                        placeholderTextColor={Colors.textDisabled}
-                        value={editVal !== undefined ? editVal : (existing > 0 ? String(Math.round(existing)) : '')}
-                        onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                      <View style={styles.inputRow}>
+                        <TextInput
+                          style={[styles.targetInput, isDirty && styles.targetInputDirty]}
+                          keyboardType="numeric"
+                          placeholder={existing > 0 ? String(Math.round(existing)) : 'Set'}
+                          placeholderTextColor={Colors.textDisabled}
+                          value={editVal !== undefined ? editVal : (existing > 0 ? String(Math.round(existing)) : '')}
+                          onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                          data-testid={`est-input-${sp.sales_person}`}
+                        />
+                        {!!suggestions[sp.sales_person] && (
+                          <TouchableOpacity
+                            onPress={() => setEdits(prev => ({
+                              ...prev,
+                              [sp.sales_person]: String(Math.round(suggestions[sp.sales_person])),
+                            }))}
+                            style={styles.suggestBtn}
+                            data-testid={`est-suggest-${sp.sales_person}`}
+                          >
+                            <Ionicons name="sparkles" size={11} color={Colors.primary} />
+                            <Text style={styles.suggestBtnText}>{fmt(suggestions[sp.sales_person])}</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  </View>
                         data-testid={`est-input-${sp.sales_person}`}
                       />
                     </View>
@@ -354,6 +427,34 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border, marginBottom: 10,
   },
   searchInput: { flex: 1, fontSize: 13, color: Colors.textPrimary, paddingVertical: 4 },
+
+  sugBar: {
+    backgroundColor: '#FEF7F8', borderRadius: 10, padding: 10, marginBottom: 10,
+    borderWidth: 1, borderColor: '#FCE7E9', flexDirection: 'row', alignItems: 'center',
+    gap: 8, flexWrap: 'wrap',
+  },
+  sugLabel: { fontSize: 10, fontWeight: '700', color: Colors.primary, letterSpacing: 1 },
+  sugHelper: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
+  growthPills: { flexDirection: 'row', gap: 4 },
+  growthPill: {
+    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12,
+    backgroundColor: '#fff', borderWidth: 1, borderColor: '#FCE7E9',
+  },
+  growthPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  growthText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
+  growthTextActive: { color: '#fff' },
+  applyAllBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: Colors.primary, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8,
+  },
+  applyAllText: { fontSize: 11, fontWeight: '700', color: '#fff' },
+
+  inputRow: { flexDirection: 'column', alignItems: 'stretch', gap: 3 },
+  suggestBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end',
+    gap: 3, paddingVertical: 2, paddingHorizontal: 4,
+  },
+  suggestBtnText: { fontSize: 10, fontWeight: '700', color: Colors.primary },
 
   tableHead: {
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 6,

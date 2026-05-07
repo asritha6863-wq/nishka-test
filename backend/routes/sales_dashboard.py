@@ -216,6 +216,97 @@ async def set_employee_targets_bulk(
     return {"success": True, "updated": updated}
 
 
+# ============ TARGET SUGGESTIONS ============
+# Suggests next-month sales targets per salesperson based on last 3 months of
+# actual sales × 1.10 (10% growth nudge). Helps directors avoid typing numbers
+# blindly — they can auto-fill, then review and adjust before saving.
+
+@router.get("/targets/suggestions")
+async def get_target_suggestions(
+    year: int = Query(...),
+    month: int = Query(...),
+    growth_pct: float = Query(10.0, ge=-50, le=200, description="Growth percent over 3-month avg"),
+    months_lookback: int = Query(3, ge=1, le=12),
+):
+    """Per-salesperson suggested targets: avg(last N months sales) × (1 + growth_pct/100).
+
+    Returns a map keyed by sales_person → suggested target AED + the underlying
+    monthly history so the UI can show 'why this number'.
+    """
+    import calendar
+
+    # Build the lookback window — N calendar months ending the month BEFORE the target month
+    months: list[tuple[int, int]] = []
+    yy, mm = year, month
+    for _ in range(int(months_lookback)):
+        # Step back one month
+        if mm == 1:
+            yy -= 1; mm = 12
+        else:
+            mm -= 1
+        months.append((yy, mm))
+
+    if not months:
+        return {"year": year, "month": month, "suggestions": [], "history_months": []}
+
+    # Build list of date-range matchers for the $or
+    date_clauses = []
+    for (yy, mm) in months:
+        last_day = calendar.monthrange(yy, mm)[1]
+        date_clauses.append({
+            "date": {"$gte": f"{yy}-{mm:02d}-01", "$lte": f"{yy}-{mm:02d}-{last_day}"}
+        })
+
+    pipeline = [
+        {"$match": {"$or": date_clauses, "sales_person": {"$ne": None, "$exists": True, "$ne": ""}}},
+        {"$group": {
+            "_id": {
+                "sp": "$sales_person",
+                "branch": "$branch",
+                "year": {"$toInt": {"$substr": ["$date", 0, 4]}},
+                "month": {"$toInt": {"$substr": ["$date", 5, 2]}},
+            },
+            "sales": {"$sum": "$net_amount"},
+        }},
+    ]
+
+    # name -> {branch, monthly: {(y,m): sales}}
+    by_sp: dict = {}
+    async for r in db[SALES_COL].aggregate(pipeline):
+        sp = (r["_id"].get("sp") or "").strip()
+        if not sp:
+            continue
+        bucket = by_sp.setdefault(sp, {"branch": r["_id"].get("branch") or "", "monthly": {}})
+        bucket["monthly"][(r["_id"]["year"], r["_id"]["month"])] = float(r.get("sales") or 0)
+
+    factor = 1.0 + float(growth_pct) / 100.0
+    suggestions = []
+    for sp, info in by_sp.items():
+        history = []
+        for (yy, mm) in months:
+            history.append({"year": yy, "month": mm, "sales": round(info["monthly"].get((yy, mm), 0.0), 2)})
+        avg = sum(h["sales"] for h in history) / max(len(history), 1)
+        suggested = round(avg * factor, 0)
+        suggestions.append({
+            "salesperson": sp,
+            "branch": info["branch"],
+            "history": history,
+            "avg_sales": round(avg, 2),
+            "suggested_target": suggested,
+            "growth_pct": growth_pct,
+        })
+
+    suggestions.sort(key=lambda x: x["avg_sales"], reverse=True)
+    return {
+        "year": year,
+        "month": month,
+        "growth_pct": growth_pct,
+        "history_months": [{"year": yy, "month": mm} for (yy, mm) in months],
+        "count": len(suggestions),
+        "suggestions": suggestions,
+    }
+
+
 # ============ INCENTIVE CALCULATION ============
 
 async def get_incentive_slabs():
