@@ -43,7 +43,8 @@
       "bundler": "metro"
     },
     "plugins": [
-      "expo-router"
+      "expo-router",
+      "expo-web-browser"
     ],
     "extra": {
       "EXPO_PUBLIC_BACKEND_URL": "https://employee-suite-6.preview.emergentagent.com",

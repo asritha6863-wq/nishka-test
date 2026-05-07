@@ -20,6 +20,27 @@ EMP_TARGETS_COL = "employee_sales_targets"
 INCENTIVE_COL = "incentive_settings"
 VISIBILITY_COL = "sales_visibility_settings"
 
+# ⚠️ Excel "Profit" column is unreliable for Gold (some rows have profit values
+# 100s× the net amount due to bad Excel formulas). Always recompute Gold GP from
+# `(collected_making − making_cost) + (stone_collected − stone_cost)` on the fly.
+# Diamond/Studded keep the raw profit column (more reliable for those types).
+SAFE_GP_EXPR = {
+    "$cond": [
+        {"$in": ["$article_type", ["GJW", "GCGB"]]},
+        {"$add": [
+            {"$subtract": [
+                {"$ifNull": ["$collected_making", 0]},
+                {"$ifNull": ["$making_cost", 0]},
+            ]},
+            {"$subtract": [
+                {"$ifNull": ["$stone_collected", 0]},
+                {"$ifNull": ["$stone_cost", 0]},
+            ]},
+        ]},
+        {"$ifNull": ["$profit", 0]},
+    ]
+}
+
 DEFAULT_TARGET_SLABS = [
     {"min_achievement": 0, "max_achievement": 59.99, "gold_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50, "bills_per_bill": 0},
     {"min_achievement": 60, "max_achievement": 79.99, "gold_per_gm": 25, "diamond_pct": 0.75, "precious_pct": 0.75, "uncut_pct": 0.75, "bills_per_bill": 0},
@@ -273,7 +294,7 @@ async def get_performance_dashboard(
             "sales_amount": {"$sum": "$sales_amount"},
             "net_amount": {"$sum": "$net_amount"},
             "collected_making": {"$sum": "$collected_making"},
-            "profit": {"$sum": "$profit"}
+            "profit": {"$sum": SAFE_GP_EXPR}
         }}
     ]
 
@@ -545,7 +566,7 @@ async def get_my_dashboard(
             "sales_amount": {"$sum": "$sales_amount"},
             "net_amount": {"$sum": "$net_amount"},
             "collected_making": {"$sum": "$collected_making"},
-            "profit": {"$sum": "$profit"}
+            "profit": {"$sum": SAFE_GP_EXPR}
         }}
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
@@ -1565,16 +1586,29 @@ async def get_targets_vs_actuals(
     items = []
 
     # --- Branch Targets ---
-    branch_target_query = {"year": year}
-    if month and month > 0:
-        branch_target_query["month"] = month
-    if allowed_branches is not None:
-        branch_target_query["branch"] = {"$in": allowed_branches}
-
+    # Read from `branch_monthly_targets` (populated by the Excel uploader).
+    # Fall back to legacy `branch_sales_targets` if no targets are found.
     branch_targets = {}
-    async for t in db[TARGETS_COL].find(branch_target_query, {"_id": 0}):
-        br = t["branch"]
-        branch_targets[br] = branch_targets.get(br, 0) + t.get("target_amount", 0)
+    target_query_new = {"year": year, "metric": "sales", "category": {"$ne": "__rollup__"}}
+    if month and month > 0:
+        target_query_new["month"] = month
+    async for t in db["branch_monthly_targets"].find(target_query_new, {"_id": 0}):
+        # branch is lowercase in the new collection
+        br = (t.get("branch") or "").upper()
+        if allowed_branches is not None and br not in [b.upper() for b in allowed_branches]:
+            continue
+        branch_targets[br] = branch_targets.get(br, 0) + float(t.get("amount") or 0)
+
+    # Legacy fallback (manual UI-set targets)
+    if not branch_targets:
+        legacy_query = {"year": year}
+        if month and month > 0:
+            legacy_query["month"] = month
+        if allowed_branches is not None:
+            legacy_query["branch"] = {"$in": allowed_branches}
+        async for t in db[TARGETS_COL].find(legacy_query, {"_id": 0}):
+            br = (t.get("branch") or "").upper()
+            branch_targets[br] = branch_targets.get(br, 0) + t.get("target_amount", 0)
 
     # Get actuals per branch
     match_filter = {
