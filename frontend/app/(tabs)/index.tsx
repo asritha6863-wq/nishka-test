@@ -77,6 +77,12 @@ const PLATFORM_MODULES = [
     roles: ['director', 'cluster_director', 'zonal_director'], priority: 6.5
   },
   { 
+    key: 'sales-targets', icon: 'flag-outline', title: 'Set Sales Targets', 
+    description: 'Salesperson Sales & GP targets',
+    color: '#C04365', route: '/director/employee-sales-targets', 
+    roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.6
+  },
+  { 
     key: 'workflows', icon: 'git-network-outline', title: 'Workflow Builder', 
     description: 'Custom approval workflows',
     color: '#00BCD4', route: null, roles: ['hr', 'superadmin'], comingSoon: true, priority: 7

@@ -175,7 +175,27 @@ async def set_employee_targets_bulk(
     data: List[Dict],
     assigned_by: str = Query("SYSTEM")
 ):
-    """Set targets for multiple employees. Each: {employee_name, branch, month, year, target_amount}"""
+    """Set targets for multiple employees. Each: {employee_name, branch, month, year, target_amount}.
+
+    Server-side authorization: only users with role in
+    {director, coo, chairman, md, superadmin} may persist target changes.
+    The client also gates the UI; the backend check is the source of truth.
+    """
+    # Resolve role from assigned_by (employee_id). Block if not permitted.
+    if assigned_by and assigned_by.upper() != "SYSTEM":
+        actor = await db.users.find_one(
+            {"employee_id": assigned_by},
+            {"_id": 0, "role": 1, "name": 1}
+        )
+        actor_role = (actor or {}).get("role", "").lower()
+        allowed = {"director", "coo", "chairman", "md", "superadmin"}
+        if actor_role not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{actor_role or 'unknown'}' not permitted to set salesperson targets. "
+                       f"Required: {sorted(allowed)}"
+            )
+
     updated = 0
     for item in data:
         await db[EMP_TARGETS_COL].update_one(

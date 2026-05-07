@@ -1,0 +1,398 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { api } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { Colors } from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
+
+interface Salesperson {
+  sales_person: string;
+  branch: string;
+  total_sales: number;
+  total_profit: number;
+  invoice_count?: number;
+  bills?: number;
+  total_gross_wt?: number;
+}
+
+interface TargetItem {
+  type: 'branch' | 'salesperson';
+  name: string;
+  branch?: string;
+  target: number;
+  actual: number;
+}
+
+const MONTHS_FULL = [
+  'January','February','March','April','May','June',
+  'July','August','September','October','November','December'
+];
+
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+const ALLOWED_ROLES = ['director','coo','chairman','superadmin','md'];
+
+export default function EmployeeSalesTargets() {
+  const router = useRouter();
+  const user = useAuthStore(s => s.user);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const today = new Date();
+  const [year, setYear] = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth() + 1);
+
+  const [salespeople, setSalespeople] = useState<Salesperson[]>([]);
+  const [existingTargets, setExistingTargets] = useState<Record<string, number>>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState('');
+
+  const allowed = ALLOWED_ROLES.includes((user?.role || '').toLowerCase());
+
+  const load = useCallback(async () => {
+    try {
+      const [perfRes, targetsRes] = await Promise.all([
+        api.get(`/sales-dashboard/performance?year=${year}&month=${month}`),
+        api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
+      ]);
+      setSalespeople(perfRes.data?.salespeople || []);
+      const targetMap: Record<string, number> = {};
+      (targetsRes.data?.items || [])
+        .filter((i: TargetItem) => i.type === 'salesperson')
+        .forEach((i: TargetItem) => { targetMap[i.name] = i.target; });
+      setExistingTargets(targetMap);
+      setEdits({});
+    } catch (e) {
+      console.log('employee-sales-targets load error', e);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [year, month, user]);
+
+  useEffect(() => { setLoading(true); load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const handleSave = async () => {
+    const dirty = Object.entries(edits)
+      .map(([name, raw]) => ({ name, val: parseFloat(raw) }))
+      .filter(x => !isNaN(x.val) && x.val >= 0);
+
+    if (dirty.length === 0) {
+      Alert.alert('Nothing to save', 'Edit at least one salesperson target before saving.');
+      return;
+    }
+
+    const payload = dirty.map(x => {
+      const sp = salespeople.find(s => s.sales_person === x.name);
+      return {
+        employee_name: x.name,
+        branch: sp?.branch || '',
+        month, year,
+        target_amount: x.val,
+      };
+    });
+
+    setSaving(true);
+    try {
+      const assignedBy = user?.employee_id || 'unknown';
+      await api.post(
+        `/sales-dashboard/targets/employee/bulk?assigned_by=${encodeURIComponent(assignedBy)}`,
+        payload,
+      );
+      Alert.alert('Saved', `${payload.length} target${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}`);
+      await load();
+    } catch (e: any) {
+      const msg = e?.response?.data?.detail || e?.message || 'Save failed';
+      Alert.alert('Error', String(msg));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return salespeople
+      .filter(s => !q || s.sales_person.toLowerCase().includes(q) || s.branch.toLowerCase().includes(q))
+      .sort((a, b) => (b.total_sales || 0) - (a.total_sales || 0));
+  }, [salespeople, search]);
+
+  const fmt = (n: number) =>
+    new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
+
+  if (!allowed) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <BackButton />
+          <Text style={styles.headerTitle}>Set Sales Targets</Text>
+        </View>
+        <View style={styles.centerFill}>
+          <Ionicons name="lock-closed" size={42} color={Colors.textDisabled} />
+          <Text style={styles.deniedTitle}>Access Restricted</Text>
+          <Text style={styles.deniedSub}>Only Directors, COO, MD, Chairman, or SuperAdmin can set targets.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <BackButton />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>Set Salesperson Targets</Text>
+          <Text style={styles.headerSub}>Sales & GP visible · Tap input → enter AED → Save</Text>
+        </View>
+      </View>
+
+      {loading ? (
+        <View style={styles.centerFill}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      ) : (
+        <>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 14, paddingBottom: 100 }}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Period picker */}
+            <View style={styles.periodBlock}>
+              <Text style={styles.sectionLabel}>PERIOD</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+                {[year-1, year, year+1].map(y => (
+                  <TouchableOpacity
+                    key={y}
+                    style={[styles.pill, year === y && styles.pillActive]}
+                    onPress={() => setYear(y)}
+                    data-testid={`est-year-${y}`}
+                  >
+                    <Text style={[styles.pillText, year === y && styles.pillTextActive]}>{y}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+                {MONTHS.map((m, i) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.pill, month === i+1 && styles.pillActive]}
+                    onPress={() => setMonth(i+1)}
+                    data-testid={`est-month-${i+1}`}
+                  >
+                    <Text style={[styles.pillText, month === i+1 && styles.pillTextActive]}>{m}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            {/* Search */}
+            <View style={styles.searchBox}>
+              <Ionicons name="search" size={16} color={Colors.textSecondary} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search salesperson or branch…"
+                placeholderTextColor={Colors.textDisabled}
+                value={search}
+                onChangeText={setSearch}
+                data-testid="est-search"
+              />
+              {!!search && (
+                <TouchableOpacity onPress={() => setSearch('')}>
+                  <Ionicons name="close-circle" size={18} color={Colors.textDisabled} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Header strip */}
+            <View style={styles.tableHead}>
+              <Text style={[styles.thName]}>Salesperson</Text>
+              <Text style={[styles.thNum]}>Sales</Text>
+              <Text style={[styles.thNum]}>GP</Text>
+              <Text style={[styles.thInput]}>Target AED</Text>
+            </View>
+
+            {filtered.length === 0 && (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>No salespeople found for {MONTHS_FULL[month-1]} {year}.</Text>
+              </View>
+            )}
+
+            {filtered.map(sp => {
+              const existing = existingTargets[sp.sales_person] ?? 0;
+              const editVal = edits[sp.sales_person];
+              const target = editVal !== undefined ? parseFloat(editVal) || 0 : existing;
+              const pct = target > 0 ? Math.round((sp.total_sales / target) * 100) : 0;
+              const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
+              const isDirty = editVal !== undefined && editVal !== String(existing);
+
+              return (
+                <View
+                  key={sp.sales_person}
+                  style={[styles.row, isDirty && styles.rowDirty]}
+                  data-testid={`est-row-${sp.sales_person}`}
+                >
+                  <View style={styles.rowMain}>
+                    <View style={{ flex: 1.6 }}>
+                      <Text style={styles.rowName} numberOfLines={1}>{sp.sales_person}</Text>
+                      <Text style={styles.rowBranch}>{sp.branch}</Text>
+                    </View>
+                    <View style={styles.numCol}>
+                      <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
+                      <Text style={styles.numLabel}>actual</Text>
+                    </View>
+                    <View style={styles.numCol}>
+                      <Text style={[styles.numActual, { color: sp.total_profit < 0 ? '#DC2626' : '#16A34A' }]}>
+                        {fmt(sp.total_profit)}
+                      </Text>
+                      <Text style={styles.numLabel}>GP</Text>
+                    </View>
+                    <View style={styles.inputCol}>
+                      <TextInput
+                        style={[styles.targetInput, isDirty && styles.targetInputDirty]}
+                        keyboardType="numeric"
+                        placeholder={existing > 0 ? String(Math.round(existing)) : 'Set'}
+                        placeholderTextColor={Colors.textDisabled}
+                        value={editVal !== undefined ? editVal : (existing > 0 ? String(Math.round(existing)) : '')}
+                        onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                        data-testid={`est-input-${sp.sales_person}`}
+                      />
+                    </View>
+                  </View>
+                  {target > 0 && (
+                    <View style={styles.progBar}>
+                      <View style={[styles.progFill, { width: `${Math.min(pct, 100)}%`, backgroundColor: tone }]} />
+                      <Text style={[styles.progPct, { color: tone }]}>{pct}%</Text>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </ScrollView>
+
+          {/* Sticky save bar */}
+          <View style={styles.saveBar}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.saveBarLabel}>{Object.keys(edits).length} edited</Text>
+              <Text style={styles.saveBarSub}>{MONTHS_FULL[month-1]} {year}</Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.saveBtn, (saving || Object.keys(edits).length === 0) && styles.saveBtnDisabled]}
+              onPress={handleSave}
+              disabled={saving || Object.keys(edits).length === 0}
+              data-testid="est-save-btn"
+            >
+              {saving ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <>
+                  <Ionicons name="checkmark-circle" size={18} color="#fff" />
+                  <Text style={styles.saveBtnText}>Save Targets</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        </>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: 14, paddingVertical: 12,
+    backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  headerTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  headerSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  centerFill: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 },
+  deniedTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, marginTop: 10 },
+  deniedSub: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center' },
+
+  periodBlock: { marginBottom: 12 },
+  sectionLabel: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 1, marginBottom: 4 },
+  pillRow: { gap: 6, paddingRight: 10, marginBottom: 6 },
+  pill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14, backgroundColor: '#F3F4F6' },
+  pillActive: { backgroundColor: Colors.primary },
+  pillText: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
+  pillTextActive: { color: '#fff' },
+
+  searchBox: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: Colors.cardBackground, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6,
+    borderWidth: 1, borderColor: Colors.border, marginBottom: 10,
+  },
+  searchInput: { flex: 1, fontSize: 13, color: Colors.textPrimary, paddingVertical: 4 },
+
+  tableHead: {
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 6,
+    backgroundColor: '#FDF2F4', borderRadius: 6, marginBottom: 6,
+  },
+  thName: { flex: 1.6, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textTransform: 'uppercase' },
+  thNum: { flex: 1, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textAlign: 'right', textTransform: 'uppercase' },
+  thInput: { flex: 1.2, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textAlign: 'right', textTransform: 'uppercase' },
+
+  emptyBox: { padding: 30, alignItems: 'center' },
+  emptyText: { color: Colors.textSecondary, fontStyle: 'italic' },
+
+  row: {
+    backgroundColor: Colors.cardBackground, borderRadius: 8, padding: 10, marginBottom: 6,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  rowDirty: { borderColor: Colors.primary, borderWidth: 2, backgroundColor: '#FEF7F8' },
+  rowMain: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  rowBranch: { fontSize: 10, color: Colors.textSecondary, marginTop: 1, textTransform: 'uppercase' },
+  numCol: { flex: 1, alignItems: 'flex-end' },
+  numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
+  numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase' },
+  inputCol: { flex: 1.2, alignItems: 'flex-end' },
+  targetInput: {
+    width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 6,
+    paddingHorizontal: 8, paddingVertical: Platform.OS === 'web' ? 6 : 4,
+    fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'right',
+    backgroundColor: '#fff',
+  },
+  targetInputDirty: { borderColor: Colors.primary, backgroundColor: '#FEF3F4' },
+
+  progBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6,
+    height: 14, paddingLeft: 4,
+  },
+  progFill: { position: 'absolute', left: 0, top: 4, height: 4, borderRadius: 2 },
+  progPct: { fontSize: 10, fontWeight: '700', position: 'absolute', right: 4, top: 0 },
+
+  saveBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+    backgroundColor: Colors.cardBackground, borderTopWidth: 1, borderTopColor: Colors.border,
+    padding: 14,
+  },
+  saveBarLabel: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  saveBarSub: { fontSize: 11, color: Colors.textSecondary },
+  saveBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: Colors.primary, paddingHorizontal: 18, paddingVertical: 10,
+    borderRadius: 8,
+  },
+  saveBtnDisabled: { backgroundColor: Colors.textDisabled },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+});
