@@ -62,7 +62,8 @@ export default function EmployeeSalesTargets() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
 
-  const allowed = ALLOWED_ROLES.includes((user?.role || '').toLowerCase());
+  const userRole = (user?.role || '').toLowerCase();
+  const allowed = ALLOWED_ROLES.includes(userRole);
 
   const load = useCallback(async () => {
     try {
@@ -135,6 +136,16 @@ export default function EmployeeSalesTargets() {
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
+  if (!user) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.centerFill}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (!allowed) {
     return (
       <SafeAreaView style={styles.container}>
@@ -145,7 +156,9 @@ export default function EmployeeSalesTargets() {
         <View style={styles.centerFill}>
           <Ionicons name="lock-closed" size={42} color={Colors.textDisabled} />
           <Text style={styles.deniedTitle}>Access Restricted</Text>
-          <Text style={styles.deniedSub}>Only Directors, COO, MD, Chairman, or SuperAdmin can set targets.</Text>
+          <Text style={styles.deniedSub}>
+            Your role is "{userRole || 'unknown'}". Only Directors, COO, MD, Chairman, or SuperAdmin can set targets.
+          </Text>
         </View>
       </SafeAreaView>
     );
