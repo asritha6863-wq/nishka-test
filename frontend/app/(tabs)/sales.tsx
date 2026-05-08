@@ -80,6 +80,7 @@ export default function SalesTab() {
 
   const loadData = useCallback(async () => {
     if (!initialized) return;
+    if (!user?.employee_id) return;  // wait for auth state to populate
     try {
       setError('');
       let url = `/sales-dashboard/v2/dashboard?employee_id=${user?.employee_id}&period=${period}&year=${year}`;

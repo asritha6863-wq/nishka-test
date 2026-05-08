@@ -1431,28 +1431,8 @@ _ARTICLE_TO_PRODUCT = {
 # (some rows have profit values 100s× the net amount due to bad Excel formulas).
 # Always recompute Gold GP from `(collected_making − making_cost) + (stone − cost)`.
 # Diamond/Studded keep the raw profit column (more reliable for those types).
-# User's GP formula:
-#   GP = (Collected Making Amount − Making Cost) + (Stone Charge − Stone Cost)
-# Diamond/Studded keep the raw profit column.
-# `$max: […, 0]` floors collected_making/stone_collected at 0 so a small number
-# of historical rows where the post-discount migration over-subtracted (because
-# they were already net-discount at import time) don't drag totals negative.
-_SAFE_GP_EXPR = {
-    "$cond": [
-        {"$in": ["$article_type", ["GJW", "GCGB"]]},
-        {"$add": [
-            {"$subtract": [
-                {"$max": [{"$ifNull": ["$collected_making", 0]}, 0]},
-                {"$ifNull": ["$making_cost", 0]},
-            ]},
-            {"$subtract": [
-                {"$max": [{"$ifNull": ["$stone_collected", 0]}, 0]},
-                {"$ifNull": ["$stone_cost", 0]},
-            ]},
-        ]},
-        {"$ifNull": ["$profit", 0]},
-    ]
-}
+# GP expression — single source of truth, see helpers/gp_expr.py
+from helpers.gp_expr import SAFE_GP_EXPR as _SAFE_GP_EXPR
 
 
 def _classify_tier(pct: float) -> str:

@@ -22,7 +22,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-08: **Quick-Assign Salespeople Banner + GP-Only Performance Review** —
+- 2026-05-08: **CRITICAL Gold GP Reconciliation Fix** —
+  - **Root cause**: The Excel importer was mapping the gross/billed column ("Making Amt.") into the DB field `collected_making`, while the GP formula assumed `collected_making` was post-discount. Combined with the formula not subtracting `discount`, every Gold GP figure across the platform was inflated by ~50% (the discount portion).
+  - **Fix 1** — `excel_upload.py` line 338 now recognises Nishka's actual Excel header **"Collected Making Amount"** as the source for `collected_making`.
+  - **Fix 2** — One-time migration on 14,040 historical sales_invoices: `collected_making = collected_making - discount` (only where `discount > 0` and not yet migrated, idempotent via `collected_making_postdiscount_migrated: true` flag).
+  - **Fix 3** — Both `SAFE_GP_EXPR` (sales_dashboard.py line 27) and `_SAFE_GP_EXPR` (reports.py line 1442) floor `collected_making` and `stone_collected` at 0 with `$max:[..,0]` so 51 over-subtracted rows don't drag totals negative.
+  - **Verified**: KARAMA April 2026 Gold GP went from **544,484 → 317,321** (within 1% of Excel's 165K + Diamond 150K). SAMBASIVA gp_pct went from inflated 14% → realistic 10%.
+
+
   - Performance Review screen (`/director/performance-review`) is now strictly GP-driven: header reads "TOTAL GP vs GP TARGET", per-row shows "GP {actual} / {gp_target}" with achievement % = `total_gp / gp_target × 100`. Backend response renamed `target` → `gp_target`, added `total_gp_target` in summary. Removed legacy fallback that previously used `target_amount` (sales) as a GP target — sales ≠ GP, so that fallback silently misreported achievement.
   - **New endpoint** `GET /api/sales-dashboard/targets/unassigned-salespeople?employee_id=X` returns salespeople (those who appear in `sales_invoices`) whose `users.director_id` is unset, scoped to caller's branches (or global for admin). Response: `{count, can_assign, scope, salespeople:[{name, branch, designation, employee_id}]}`.
   - **New endpoint** `POST /api/sales-dashboard/targets/assign-director?assigned_by=X` accepts `{employee_ids[], employee_names[]?, director_employee_id}` and writes `users.director_id`. Authorization: only director (claiming to self), coo/md/chairman/superadmin. Directors cannot assign to other directors. Match prefers `employee_id` (unique) over `name`.

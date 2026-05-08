@@ -24,28 +24,8 @@ VISIBILITY_COL = "sales_visibility_settings"
 # 100s× the net amount due to bad Excel formulas). Always recompute Gold GP from
 # `(collected_making − making_cost) + (stone_collected − stone_cost)` on the fly.
 # Diamond/Studded keep the raw profit column (more reliable for those types).
-# User's GP formula:
-#   GP = (Collected Making Amount − Making Cost) + (Stone Charge − Stone Cost)
-# Diamond/Studded keep the raw profit column (more reliable for those types).
-# `$max: […, 0]` floors collected_making/stone_collected at 0 so a small number
-# of historical rows where the post-discount migration over-subtracted (because
-# they were already net-discount at import time) don't drag totals negative.
-SAFE_GP_EXPR = {
-    "$cond": [
-        {"$in": ["$article_type", ["GJW", "GCGB"]]},
-        {"$add": [
-            {"$subtract": [
-                {"$max": [{"$ifNull": ["$collected_making", 0]}, 0]},
-                {"$ifNull": ["$making_cost", 0]},
-            ]},
-            {"$subtract": [
-                {"$max": [{"$ifNull": ["$stone_collected", 0]}, 0]},
-                {"$ifNull": ["$stone_cost", 0]},
-            ]},
-        ]},
-        {"$ifNull": ["$profit", 0]},
-    ]
-}
+# GP expression — single source of truth, see helpers/gp_expr.py
+from helpers.gp_expr import SAFE_GP_EXPR
 
 DEFAULT_TARGET_SLABS = [
     {"min_achievement": 0, "max_achievement": 59.99, "gold_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50, "bills_per_bill": 0},
