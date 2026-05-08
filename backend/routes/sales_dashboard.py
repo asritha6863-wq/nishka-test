@@ -24,6 +24,9 @@ VISIBILITY_COL = "sales_visibility_settings"
 # 100s× the net amount due to bad Excel formulas). Always recompute Gold GP from
 # `(collected_making − making_cost) + (stone_collected − stone_cost)` on the fly.
 # Diamond/Studded keep the raw profit column (more reliable for those types).
+# User's GP formula:
+#   GP = (Collected Making Amount − Making Cost) + (Stone Charge − Stone Cost)
+# Diamond/Studded keep the raw profit column (more reliable for those types).
 SAFE_GP_EXPR = {
     "$cond": [
         {"$in": ["$article_type", ["GJW", "GCGB"]]},
