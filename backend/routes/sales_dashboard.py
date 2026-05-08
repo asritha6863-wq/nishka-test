@@ -369,7 +369,8 @@ async def assign_director_to_salespeople(
 ):
     """Set director_id on one or more user documents.
 
-    Body: {employee_names: ["NAME1", "NAME2"], director_employee_id: "043"}
+    Body: {employee_ids: ["045", "159"], director_employee_id: "043"}
+       or (legacy): {employee_names: ["NAME1"], director_employee_id: "043"}
 
     Authorization: only director (claiming for self), coo, md, chairman, or
     superadmin may write director_id. A director may only assign to themselves.
@@ -386,9 +387,10 @@ async def assign_director_to_salespeople(
         )
 
     target_director = (data.get("director_employee_id") or "").strip()
+    employee_ids: List[str] = [str(eid).strip() for eid in (data.get("employee_ids") or []) if str(eid).strip()]
     names: List[str] = [str(n).upper().strip() for n in (data.get("employee_names") or []) if str(n).strip()]
-    if not target_director or not names:
-        raise HTTPException(status_code=400, detail="employee_names and director_employee_id are required")
+    if not target_director or (not employee_ids and not names):
+        raise HTTPException(status_code=400, detail="employee_ids (or employee_names) and director_employee_id are required")
 
     # Director can only claim to themselves
     if actor_role == "director" and target_director != assigned_by:
@@ -410,8 +412,15 @@ async def assign_director_to_salespeople(
             detail=f"Target user {target_director} is role '{director_doc.get('role')}', not director"
         )
 
+    # Prefer employee_id (unique) over name (potential duplicates)
+    match_filter: Dict
+    if employee_ids:
+        match_filter = {"employee_id": {"$in": employee_ids}}
+    else:
+        match_filter = {"name": {"$in": names}}
+
     res = await db.users.update_many(
-        {"name": {"$in": names}},
+        match_filter,
         {"$set": {"director_id": target_director, "director_updated_at": datetime.now(timezone.utc).isoformat()}},
     )
 
@@ -683,16 +692,14 @@ async def get_performance_review(
         bucket["total_gp"] += float(r.get("gp") or 0)
         bucket["bills"].update(r.get("invoices") or [])
 
-    # Look up monthly GP targets (we now drive achievement off GP, not sales)
+    # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
+    # because sales ≠ GP and would silently misreport achievement %).
     target_map: dict = {}
     async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
         sp_name = (t.get("employee_name") or "").upper().strip()
         gp_t = t.get("gp_target_amount")
         if gp_t is not None and gp_t > 0:
             target_map[sp_name] = float(gp_t)
-        elif (t.get("target_amount") or 0) > 0 and sp_name not in target_map:
-            # Fallback: legacy sales target if no GP target was set yet
-            target_map[sp_name] = float(t.get("target_amount") or 0)
 
     # Branch scope
     allowed_branches: Optional[set] = None

@@ -220,21 +220,24 @@ export default function EmployeeSalesTargets() {
     }
   };
 
-  const assignToMe = async (names: string[], confirmLabel: string) => {
-    if (!user?.employee_id || !canSelfAssign) return;
+  const assignToMe = async (entries: Array<{ name: string; employee_id: string }>, confirmLabel: string) => {
+    if (!user?.employee_id || !canSelfAssign || entries.length === 0) return;
     if (Platform.OS === 'web') {
-      // window.confirm is sync on web; native uses Alert.confirm
       // eslint-disable-next-line no-alert
       const ok = (typeof window !== 'undefined' && window.confirm)
-        ? window.confirm(`${confirmLabel}\n\nThis sets you as the primary director for ${names.length} salesperson(s).`)
+        ? window.confirm(`${confirmLabel}\n\nThis sets you as the primary director for ${entries.length} salesperson(s).`)
         : true;
       if (!ok) return;
     }
-    setAssignBusy(names.length === 1 ? names[0] : '__all__');
+    setAssignBusy(entries.length === 1 ? entries[0].name : '__all__');
     try {
       const res = await api.post(
         `/sales-dashboard/targets/assign-director?assigned_by=${encodeURIComponent(user.employee_id)}`,
-        { employee_names: names, director_employee_id: user.employee_id },
+        {
+          employee_ids: entries.map(e => e.employee_id).filter(Boolean),
+          employee_names: entries.map(e => e.name),  // fallback if employee_id missing
+          director_employee_id: user.employee_id,
+        },
       );
       Alert.alert('Assigned', `${res.data?.modified || 0} salesperson(s) now report to you.`);
       await load();
@@ -438,7 +441,7 @@ export default function EmployeeSalesTargets() {
                   {canSelfAssign && (
                     <TouchableOpacity
                       onPress={() => assignToMe(
-                        unassigned.map(s => s.name),
+                        unassigned.map(s => ({ name: s.name, employee_id: s.employee_id })),
                         `Claim all ${unassigned.length} salesperson(s) in your branches?`
                       )}
                       style={styles.claimAllBtn}
@@ -471,7 +474,7 @@ export default function EmployeeSalesTargets() {
                         </View>
                         {canSelfAssign && (
                           <TouchableOpacity
-                            onPress={() => assignToMe([sp.name], `Claim ${sp.name}?`)}
+                            onPress={() => assignToMe([{ name: sp.name, employee_id: sp.employee_id }], `Claim ${sp.name}?`)}
                             style={styles.claimRowBtn}
                             disabled={assignBusy === sp.name}
                             data-testid={`est-claim-${sp.name}`}
