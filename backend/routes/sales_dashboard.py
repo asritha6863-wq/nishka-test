@@ -175,19 +175,23 @@ async def set_employee_targets_bulk(
     data: List[Dict],
     assigned_by: str = Query("SYSTEM")
 ):
-    """Set targets for multiple employees. Each: {employee_name, branch, month, year, target_amount}.
+    """Set targets for multiple employees. Each item:
+    {employee_name, branch, month, year, target_amount, gp_target_amount?}.
 
     Server-side authorization: only users with role in
     {director, coo, chairman, md, superadmin} may persist target changes.
-    The client also gates the UI; the backend check is the source of truth.
+    Every change is recorded in `employee_target_audit` for traceability.
     """
     # Resolve role from assigned_by (employee_id). Block if not permitted.
+    actor_role = ""
+    actor_name = ""
     if assigned_by and assigned_by.upper() != "SYSTEM":
         actor = await db.users.find_one(
             {"employee_id": assigned_by},
             {"_id": 0, "role": 1, "name": 1}
         )
         actor_role = (actor or {}).get("role", "").lower()
+        actor_name = (actor or {}).get("name", "")
         allowed = {"director", "coo", "chairman", "md", "superadmin"}
         if actor_role not in allowed:
             raise HTTPException(
@@ -197,23 +201,87 @@ async def set_employee_targets_bulk(
             )
 
     updated = 0
+    audit_inserts = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+
     for item in data:
+        emp_name = item["employee_name"].upper()
+        branch = item["branch"].upper()
+        month = item["month"]
+        year = item["year"]
+        new_sales = float(item.get("target_amount") or 0)
+        new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
+
+        # Read existing for diff
+        existing = await db[EMP_TARGETS_COL].find_one(
+            {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
+            {"_id": 0, "target_amount": 1, "gp_target_amount": 1}
+        ) or {}
+        old_sales = float(existing.get("target_amount") or 0)
+        old_gp = float(existing.get("gp_target_amount") or 0)
+
+        set_doc: Dict = {
+            "employee_name": emp_name,
+            "branch": branch,
+            "month": month,
+            "year": year,
+            "target_amount": new_sales,
+            "assigned_by": assigned_by,
+            "updated_at": now_iso,
+        }
+        if new_gp is not None:
+            set_doc["gp_target_amount"] = new_gp
+
         await db[EMP_TARGETS_COL].update_one(
-            {"employee_name": item["employee_name"].upper(), "branch": item["branch"].upper(),
-             "month": item["month"], "year": item["year"]},
-            {"$set": {
-                "employee_name": item["employee_name"].upper(),
-                "branch": item["branch"].upper(),
-                "month": item["month"],
-                "year": item["year"],
-                "target_amount": item["target_amount"],
-                "assigned_by": assigned_by,
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }},
+            {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
+            {"$set": set_doc},
             upsert=True
         )
         updated += 1
-    return {"success": True, "updated": updated}
+
+        # Audit entries: one per changed field
+        if abs(old_sales - new_sales) > 0.01:
+            audit_inserts.append({
+                "employee_name": emp_name, "branch": branch, "month": month, "year": year,
+                "field": "target_amount", "old_value": old_sales, "new_value": new_sales,
+                "changed_by": assigned_by, "changed_by_name": actor_name, "changed_by_role": actor_role,
+                "changed_at": now_iso,
+            })
+        if new_gp is not None and abs(old_gp - new_gp) > 0.01:
+            audit_inserts.append({
+                "employee_name": emp_name, "branch": branch, "month": month, "year": year,
+                "field": "gp_target_amount", "old_value": old_gp, "new_value": new_gp,
+                "changed_by": assigned_by, "changed_by_name": actor_name, "changed_by_role": actor_role,
+                "changed_at": now_iso,
+            })
+
+    if audit_inserts:
+        await db.employee_target_audit.insert_many(audit_inserts)
+
+    return {"success": True, "updated": updated, "audit_entries": len(audit_inserts)}
+
+
+@router.get("/targets/audit")
+async def get_target_audit(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    employee_name: Optional[str] = None,
+    branch: Optional[str] = None,
+    limit: int = 200,
+):
+    """List target-change audit entries — newest first.
+
+    Filters: year/month, employee_name (exact, upper-cased), branch (upper).
+    """
+    q: Dict = {}
+    if year is not None: q["year"] = int(year)
+    if month is not None: q["month"] = int(month)
+    if employee_name: q["employee_name"] = employee_name.upper()
+    if branch: q["branch"] = branch.upper()
+    out = []
+    async for r in db.employee_target_audit.find(q, {"_id": 0}).sort("changed_at", -1).limit(max(1, min(int(limit), 1000))):
+        out.append(r)
+    return {"count": len(out), "entries": out}
 
 
 # ============ TARGET SUGGESTIONS ============
@@ -392,13 +460,22 @@ async def get_target_suggestions(
 
     suggestions.sort(key=lambda x: x["avg_sales"], reverse=True)
 
-    # Apply branch scoping (directors limited to assigned_branches; admins bypass).
+    # Apply scoping (directors limited to either their assigned salespeople OR
+    # branches; admins bypass).
+    scope_mode = "global"
     if employee_id:
-        from helpers.branch_scope import get_user_allowed_branches, normalize_branch
-        allowed = await get_user_allowed_branches(db, employee_id)
-        if allowed is not None:
-            allowed_set = set(allowed)
-            suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
+        from helpers.branch_scope import get_user_allowed_branches, normalize_branch, get_directee_names
+        directees = await get_directee_names(db, employee_id)
+        if directees:
+            # OPTION A — director_id mapping is set up. Only show those salespeople.
+            suggestions = [s for s in suggestions if (s.get("salesperson") or "").upper().strip() in directees]
+            scope_mode = "director_id"
+        else:
+            allowed = await get_user_allowed_branches(db, employee_id)
+            if allowed is not None:
+                allowed_set = set(allowed)
+                suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
+                scope_mode = "branch_fallback"
 
     return {
         "year": year,
@@ -406,6 +483,7 @@ async def get_target_suggestions(
         "growth_pct": growth_pct,
         "history_months": [{"year": yy, "month": mm} for (yy, mm) in months],
         "count": len(suggestions),
+        "scope_mode": scope_mode,
         "suggestions": suggestions,
     }
 
@@ -668,6 +746,12 @@ async def get_performance_dashboard(
 
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
 
+    # Resolve directee filter (Option A) once per request
+    from helpers.branch_scope import get_directee_names as _gd, normalize_branch as _nbr2
+    directees: set = set()
+    if employee_id:
+        directees = await _gd(db, employee_id)
+
     # Build per-salesperson data
     sp_map = {}
     for r in rows:
@@ -676,8 +760,13 @@ async def get_performance_dashboard(
         cat = r["_id"]["cat"]
         bills = len(r["invoices"])
 
-        # Drop salespeople from branches the user is not allowed to see.
-        if allowed_branches is not None and normalize_branch(br) not in allowed_branches:
+        # Director scoping precedence:
+        # 1. If user has any directees mapped → strict (only those salespeople)
+        # 2. Else fall back to assigned_branches
+        if directees:
+            if (sp or "").upper().strip() not in directees:
+                continue
+        elif allowed_branches is not None and _nbr2(br) not in allowed_branches:
             continue
 
         if sp not in sp_map:
@@ -2038,10 +2127,13 @@ async def get_targets_vs_actuals(
     if allowed_branches is not None:
         emp_target_query["branch"] = {"$in": allowed_branches}
 
-    emp_targets = {}
+    emp_targets: Dict[str, float] = {}
+    emp_gp_targets: Dict[str, float] = {}
     async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
         sp = t["employee_name"]
-        emp_targets[sp] = emp_targets.get(sp, 0) + t.get("target_amount", 0)
+        emp_targets[sp] = emp_targets.get(sp, 0) + (t.get("target_amount") or 0)
+        if t.get("gp_target_amount") is not None:
+            emp_gp_targets[sp] = emp_gp_targets.get(sp, 0) + (t.get("gp_target_amount") or 0)
 
     sp_actuals_pipeline = [
         {"$match": match_filter},
@@ -2059,6 +2151,7 @@ async def get_targets_vs_actuals(
             "type": "salesperson",
             "name": sp,
             "target": round(emp_targets.get(sp, 0), 2),
+            "gp_target": round(emp_gp_targets.get(sp, 0), 2),
             "actual": sp_actuals.get(sp, 0),
         })
 

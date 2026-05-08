@@ -10,6 +10,7 @@ import {
   RefreshControl,
   Alert,
   Platform,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,7 +35,14 @@ interface TargetItem {
   name: string;
   branch?: string;
   target: number;
+  gp_target?: number;
   actual: number;
+}
+
+interface BranchSummary {
+  branch: string;
+  mtd: { sales: { actual: number; target: number; achievement_pct: number };
+         gp: { actual: number; target: number; achievement_pct: number } };
 }
 
 const MONTHS_FULL = [
@@ -78,27 +86,39 @@ export default function EmployeeSalesTargets() {
 
   const [salespeople, setSalespeople] = useState<Salesperson[]>([]);
   const [existingTargets, setExistingTargets] = useState<Record<string, number>>({});
+  const [existingGpTargets, setExistingGpTargets] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [gpEdits, setGpEdits] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
   const [suggestions, setSuggestions] = useState<Record<string, Suggestion>>({});
   const [growthPct, setGrowthPct] = useState(10);
+  const [scopeMode, setScopeMode] = useState<string>('global');
+  const [branchSummary, setBranchSummary] = useState<BranchSummary[]>([]);
+  const [auditModalFor, setAuditModalFor] = useState<string | null>(null);
+  const [auditEntries, setAuditEntries] = useState<any[]>([]);
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes, compRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
+        api.get(`/branch-targets/comprehensive?year=${year}&month=${month}`).catch(() => ({ data: { branches: [] } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       const targetMap: Record<string, number> = {};
+      const gpTargetMap: Record<string, number> = {};
       (targetsRes.data?.items || [])
         .filter((i: TargetItem) => i.type === 'salesperson')
-        .forEach((i: TargetItem) => { targetMap[i.name] = i.target; });
+        .forEach((i: TargetItem) => {
+          targetMap[i.name] = i.target;
+          if (i.gp_target !== undefined) gpTargetMap[i.name] = i.gp_target;
+        });
       setExistingTargets(targetMap);
+      setExistingGpTargets(gpTargetMap);
       const sugMap: Record<string, Suggestion> = {};
       (sugRes.data?.suggestions || []).forEach((s: any) => {
         sugMap[s.salesperson] = {
@@ -113,7 +133,17 @@ export default function EmployeeSalesTargets() {
         };
       });
       setSuggestions(sugMap);
+      setScopeMode(sugRes.data?.scope_mode || 'global');
+      // Filter branch summary to user-scoped branches
+      const allBranches = (compRes.data?.branches || []) as BranchSummary[];
+      let scopedBranches = allBranches;
+      const allowedBranchSet = new Set((perfRes.data?.salespeople || []).map((s: Salesperson) => s.branch.toUpperCase()));
+      if (allowedBranchSet.size > 0) {
+        scopedBranches = allBranches.filter(b => allowedBranchSet.has(b.branch.toUpperCase()));
+      }
+      setBranchSummary(scopedBranches);
       setEdits({});
+      setGpEdits({});
     } catch (e) {
       console.log('employee-sales-targets load error', e);
     } finally {
@@ -126,39 +156,71 @@ export default function EmployeeSalesTargets() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const handleSave = async () => {
-    const dirty = Object.entries(edits)
-      .map(([name, raw]) => ({ name, val: parseFloat(raw) }))
-      .filter(x => !isNaN(x.val) && x.val >= 0);
+    // Collect all dirty rows — both sales and gp inputs
+    const allNames = new Set<string>([...Object.keys(edits), ...Object.keys(gpEdits)]);
+    const dirty: Array<{ name: string; sales: number | null; gp: number | null }> = [];
+    allNames.forEach(name => {
+      const sales = edits[name] !== undefined ? parseFloat(edits[name]) : null;
+      const gp = gpEdits[name] !== undefined ? parseFloat(gpEdits[name]) : null;
+      const validSales = sales !== null && !isNaN(sales) && sales >= 0;
+      const validGp = gp !== null && !isNaN(gp) && gp >= 0;
+      if (validSales || validGp) {
+        dirty.push({
+          name,
+          sales: validSales ? sales : null,
+          gp: validGp ? gp : null,
+        });
+      }
+    });
 
     if (dirty.length === 0) {
-      Alert.alert('Nothing to save', 'Edit at least one salesperson target before saving.');
+      Alert.alert('Nothing to save', 'Edit at least one Sales or GP target before saving.');
       return;
     }
 
     const payload = dirty.map(x => {
       const sp = salespeople.find(s => s.sales_person === x.name);
-      return {
+      const item: any = {
         employee_name: x.name,
         branch: sp?.branch || '',
         month, year,
-        target_amount: x.val,
+        target_amount: x.sales !== null ? x.sales : (existingTargets[x.name] || 0),
       };
+      if (x.gp !== null) item.gp_target_amount = x.gp;
+      return item;
     });
 
     setSaving(true);
     try {
       const assignedBy = user?.employee_id || 'unknown';
-      await api.post(
+      const res = await api.post(
         `/sales-dashboard/targets/employee/bulk?assigned_by=${encodeURIComponent(assignedBy)}`,
         payload,
       );
-      Alert.alert('Saved', `${payload.length} target${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}`);
+      const auditCount = res.data?.audit_entries || 0;
+      Alert.alert(
+        'Saved',
+        `${payload.length} salesperson${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged in audit history.`
+      );
       await load();
     } catch (e: any) {
       const msg = e?.response?.data?.detail || e?.message || 'Save failed';
       Alert.alert('Error', String(msg));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openAudit = async (name: string) => {
+    setAuditModalFor(name);
+    setAuditEntries([]);
+    try {
+      const res = await api.get(
+        `/sales-dashboard/targets/audit?employee_name=${encodeURIComponent(name)}&limit=50`
+      );
+      setAuditEntries(res.data?.entries || []);
+    } catch (e) {
+      console.log('audit fetch error', e);
     }
   };
 
@@ -303,6 +365,50 @@ export default function EmployeeSalesTargets() {
               </View>
             </View>
 
+            {/* Branch summary chips — scoped to user's branches */}
+            {branchSummary.length > 0 && (
+              <View style={styles.branchChips}>
+                <Text style={styles.branchChipsTitle}>YOUR BRANCH MTD GOALS</Text>
+                {branchSummary.map(b => (
+                  <View key={b.branch} style={styles.branchChip} data-testid={`est-branch-${b.branch}`}>
+                    <Text style={styles.bcBranch}>{b.branch.toUpperCase()}</Text>
+                    <View style={styles.bcMetrics}>
+                      <View style={styles.bcMetric}>
+                        <Text style={styles.bcLabel}>Sales</Text>
+                        <Text style={styles.bcVal}>AED {fmt(b.mtd.sales.actual)} / {fmt(b.mtd.sales.target)}</Text>
+                        <Text style={[styles.bcPct, { color: b.mtd.sales.achievement_pct >= 95 ? '#16A34A' : b.mtd.sales.achievement_pct >= 70 ? '#F59E0B' : '#DC2626' }]}>
+                          {b.mtd.sales.achievement_pct}%
+                        </Text>
+                      </View>
+                      <View style={styles.bcMetric}>
+                        <Text style={styles.bcLabel}>GP</Text>
+                        <Text style={styles.bcVal}>AED {fmt(b.mtd.gp.actual)} / {fmt(b.mtd.gp.target)}</Text>
+                        <Text style={[styles.bcPct, { color: b.mtd.gp.achievement_pct >= 95 ? '#16A34A' : b.mtd.gp.achievement_pct >= 70 ? '#F59E0B' : '#DC2626' }]}>
+                          {b.mtd.gp.achievement_pct}%
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* Scope mode banner */}
+            <View style={[styles.scopeBanner, scopeMode === 'director_id' ? styles.scopeOk : styles.scopeWarn]}>
+              <Ionicons
+                name={scopeMode === 'director_id' ? 'shield-checkmark' : 'information-circle'}
+                size={13}
+                color={scopeMode === 'director_id' ? '#16A34A' : '#F59E0B'}
+              />
+              <Text style={[styles.scopeText, { color: scopeMode === 'director_id' ? '#16A34A' : '#92400E' }]}>
+                {scopeMode === 'director_id'
+                  ? `Director-mapped: only salespeople where you are the primary director.`
+                  : scopeMode === 'branch_fallback'
+                  ? `Branch-fallback: assign Director field per salesperson in Employee Management for cleaner ownership.`
+                  : `Global access (admin role).`}
+              </Text>
+            </View>
+
             {/* Search */}
             <View style={styles.searchBox}>
               <Ionicons name="search" size={16} color={Colors.textSecondary} />
@@ -372,13 +478,22 @@ export default function EmployeeSalesTargets() {
                     </View>
                   ) : null}
                   <View style={styles.rowMain}>
-                    <View style={{ flex: 1.6 }}>
-                      <Text style={styles.rowName} numberOfLines={1}>{sp.sales_person}</Text>
+                    <View style={{ flex: 1.4 }}>
+                      <View style={styles.rowNameRow}>
+                        <Text style={styles.rowName} numberOfLines={1}>{sp.sales_person}</Text>
+                        <TouchableOpacity
+                          onPress={() => openAudit(sp.sales_person)}
+                          style={styles.histBtn}
+                          data-testid={`est-history-${sp.sales_person}`}
+                        >
+                          <Ionicons name="time-outline" size={11} color={Colors.textSecondary} />
+                        </TouchableOpacity>
+                      </View>
                       <Text style={styles.rowBranch}>{sp.branch}</Text>
                     </View>
                     <View style={styles.numCol}>
                       <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
-                      <Text style={styles.numLabel}>actual</Text>
+                      <Text style={styles.numLabel}>sales</Text>
                     </View>
                     <View style={styles.numCol}>
                       <Text style={[styles.numActual, { color: sp.total_profit < 0 ? '#DC2626' : '#16A34A' }]}>
@@ -386,35 +501,46 @@ export default function EmployeeSalesTargets() {
                       </Text>
                       <Text style={styles.numLabel}>GP</Text>
                     </View>
-                    <View style={styles.inputCol}>
-                      <View style={styles.inputRow}>
-                        <TextInput
-                          style={[styles.targetInput, isDirty && styles.targetInputDirty]}
-                          keyboardType="numeric"
-                          placeholder={existing > 0 ? String(Math.round(existing)) : 'Set'}
-                          placeholderTextColor={Colors.textDisabled}
-                          value={editVal !== undefined ? editVal : (existing > 0 ? String(Math.round(existing)) : '')}
-                          onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
-                          data-testid={`est-input-${sp.sales_person}`}
-                        />
-                        {!!sug?.suggested_target && (
-                          <TouchableOpacity
-                            onPress={() => setEdits(prev => ({
-                              ...prev,
-                              [sp.sales_person]: String(Math.round(sug.suggested_target)),
-                            }))}
-                            style={styles.suggestBtn}
-                            data-testid={`est-suggest-${sp.sales_person}`}
-                          >
-                            <Ionicons name="sparkles" size={11} color={Colors.primary} />
-                            <Text style={styles.suggestBtnText}>{fmt(sug.suggested_target)}</Text>
-                            <View style={[styles.gpDot, { backgroundColor: healthColor }]} />
-                            <Text style={[styles.gpPctText, { color: healthColor }]}>
-                              {sug.avg_gp_pct}%
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-                      </View>
+                    <View style={styles.dualInputCol}>
+                      <TextInput
+                        style={[styles.targetInputSm, isDirty && styles.targetInputDirty]}
+                        keyboardType="numeric"
+                        placeholder={existing > 0 ? String(Math.round(existing)) : 'Sales'}
+                        placeholderTextColor={Colors.textDisabled}
+                        value={editVal !== undefined ? editVal : (existing > 0 ? String(Math.round(existing)) : '')}
+                        onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                        data-testid={`est-input-${sp.sales_person}`}
+                      />
+                      {(() => {
+                        const existingGp = existingGpTargets[sp.sales_person] ?? 0;
+                        const editGpVal = gpEdits[sp.sales_person];
+                        const isGpDirty = editGpVal !== undefined && editGpVal !== String(existingGp);
+                        return (
+                          <TextInput
+                            style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
+                            keyboardType="numeric"
+                            placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP'}
+                            placeholderTextColor={Colors.textDisabled}
+                            value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
+                            onChangeText={(v) => setGpEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                            data-testid={`est-gp-input-${sp.sales_person}`}
+                          />
+                        );
+                      })()}
+                      {!!sug?.suggested_target && (
+                        <TouchableOpacity
+                          onPress={() => setEdits(prev => ({
+                            ...prev,
+                            [sp.sales_person]: String(Math.round(sug.suggested_target)),
+                          }))}
+                          style={styles.suggestBtn}
+                          data-testid={`est-suggest-${sp.sales_person}`}
+                        >
+                          <Ionicons name="sparkles" size={10} color={Colors.primary} />
+                          <Text style={styles.suggestBtnText}>{fmt(sug.suggested_target)}</Text>
+                          <View style={[styles.gpDot, { backgroundColor: healthColor }]} />
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                   {/* Trend sparkline + current achievement */}
@@ -481,13 +607,13 @@ export default function EmployeeSalesTargets() {
           {/* Sticky save bar */}
           <View style={styles.saveBar}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.saveBarLabel}>{Object.keys(edits).length} edited</Text>
+              <Text style={styles.saveBarLabel}>{Object.keys(edits).length + Object.keys(gpEdits).length} edited</Text>
               <Text style={styles.saveBarSub}>{MONTHS_FULL[month-1]} {year}</Text>
             </View>
             <TouchableOpacity
-              style={[styles.saveBtn, (saving || Object.keys(edits).length === 0) && styles.saveBtnDisabled]}
+              style={[styles.saveBtn, (saving || (Object.keys(edits).length === 0 && Object.keys(gpEdits).length === 0)) && styles.saveBtnDisabled]}
               onPress={handleSave}
-              disabled={saving || Object.keys(edits).length === 0}
+              disabled={saving || (Object.keys(edits).length === 0 && Object.keys(gpEdits).length === 0)}
               data-testid="est-save-btn"
             >
               {saving ? (
@@ -500,6 +626,52 @@ export default function EmployeeSalesTargets() {
               )}
             </TouchableOpacity>
           </View>
+
+          {/* Audit history modal */}
+          <Modal
+            visible={!!auditModalFor}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setAuditModalFor(null)}
+          >
+            <View style={styles.modalBackdrop}>
+              <View style={styles.modalCard}>
+                <View style={styles.modalHead}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.modalTitle}>Change History</Text>
+                    <Text style={styles.modalSub}>{auditModalFor}</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setAuditModalFor(null)} data-testid="audit-close-btn">
+                    <Ionicons name="close" size={22} color={Colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+                <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ padding: 12 }}>
+                  {auditEntries.length === 0 ? (
+                    <Text style={styles.modalEmpty}>No changes recorded yet.</Text>
+                  ) : auditEntries.map((e, i) => (
+                    <View key={i} style={styles.auditEntry}>
+                      <View style={styles.auditHead}>
+                        <Text style={styles.auditField}>
+                          {e.field === 'gp_target_amount' ? 'GP Target' : 'Sales Target'} · {MONTHS[e.month-1]} {e.year}
+                        </Text>
+                        <Text style={styles.auditDate}>
+                          {new Date(e.changed_at).toLocaleDateString()}
+                        </Text>
+                      </View>
+                      <View style={styles.auditChange}>
+                        <Text style={styles.auditOld}>AED {fmt(e.old_value)}</Text>
+                        <Ionicons name="arrow-forward" size={11} color={Colors.textSecondary} />
+                        <Text style={styles.auditNew}>AED {fmt(e.new_value)}</Text>
+                      </View>
+                      <Text style={styles.auditMeta}>
+                        by {e.changed_by_name || e.changed_by} ({e.changed_by_role || 'unknown'})
+                      </Text>
+                    </View>
+                  ))}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
         </>
       )}
     </SafeAreaView>
@@ -533,6 +705,69 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border, marginBottom: 10,
   },
   searchInput: { flex: 1, fontSize: 13, color: Colors.textPrimary, paddingVertical: 4 },
+
+  branchChips: { marginBottom: 10, gap: 6 },
+  branchChipsTitle: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 1 },
+  branchChip: {
+    backgroundColor: '#FDF2F4', borderRadius: 8, padding: 10,
+    borderWidth: 1, borderColor: '#F0D4DB',
+  },
+  bcBranch: { fontSize: 12, fontWeight: '800', color: '#8B1A3A', letterSpacing: 0.5 },
+  bcMetrics: { flexDirection: 'row', gap: 12, marginTop: 6 },
+  bcMetric: { flex: 1 },
+  bcLabel: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 0.5 },
+  bcVal: { fontSize: 11, fontWeight: '600', color: Colors.textPrimary, marginTop: 1 },
+  bcPct: { fontSize: 12, fontWeight: '800', marginTop: 2 },
+
+  scopeBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, marginBottom: 8,
+  },
+  scopeOk: { backgroundColor: '#DCFCE7' },
+  scopeWarn: { backgroundColor: '#FEF3C7' },
+  scopeText: { fontSize: 10, fontWeight: '600', flex: 1 },
+
+  rowNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  histBtn: {
+    padding: 3, borderRadius: 4, backgroundColor: '#F3F4F6',
+  },
+
+  dualInputCol: { width: 90, gap: 3 },
+  targetInputSm: {
+    width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 5,
+    paddingHorizontal: 6, paddingVertical: Platform.OS === 'web' ? 5 : 3,
+    fontSize: 11, fontWeight: '700', color: Colors.textPrimary, textAlign: 'right',
+    backgroundColor: '#fff',
+  },
+  gpInputBg: { backgroundColor: '#F0FDF4' },
+
+  modalBackdrop: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#fff', borderRadius: 12, width: '100%', maxWidth: 460,
+    overflow: 'hidden',
+  },
+  modalHead: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  modalTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  modalSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
+  modalEmpty: { fontSize: 13, color: Colors.textSecondary, fontStyle: 'italic', textAlign: 'center', padding: 20 },
+  auditEntry: {
+    backgroundColor: '#F9FAFB', borderRadius: 6, padding: 8, marginBottom: 6,
+    borderLeftWidth: 3, borderLeftColor: Colors.primary,
+  },
+  auditHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
+  auditField: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  auditDate: { fontSize: 10, color: Colors.textSecondary },
+  auditChange: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
+  auditOld: { fontSize: 11, color: '#DC2626', textDecorationLine: 'line-through' },
+  auditNew: { fontSize: 12, fontWeight: '700', color: '#16A34A' },
+  auditMeta: { fontSize: 10, color: Colors.textSecondary, fontStyle: 'italic' },
 
   sugBar: {
     backgroundColor: '#FEF7F8', borderRadius: 10, padding: 10, marginBottom: 10,

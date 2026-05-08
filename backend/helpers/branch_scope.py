@@ -10,7 +10,7 @@ Usage:
     # allowed is ["KARAMA","BARSHA"] → filter results to these branches
 """
 from __future__ import annotations
-from typing import Optional, List
+from typing import Optional, List, Set
 import re
 
 
@@ -57,3 +57,24 @@ async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[
         return []  # Role-restricted but nothing assigned — block
 
     return list({normalize_branch(b) for b in raw if b})
+
+
+async def get_directee_names(db, director_id: str) -> Set[str]:
+    """Return UPPER-CASED names of all employees whose `director_id` matches.
+
+    Used for Option-A salesperson scoping: each salesperson is owned by exactly
+    one primary director (set in Employee Management → Reporting Hierarchy →
+    Director dropdown). Only that director can edit their target.
+    """
+    if not director_id:
+        return set()
+    names: Set[str] = set()
+    async for u in db.users.find(
+        {"director_id": director_id},
+        {"_id": 0, "name": 1},
+    ):
+        nm = (u.get("name") or "").upper().strip()
+        if nm:
+            names.add(nm)
+    return names
+
