@@ -253,9 +253,41 @@ export default function EmployeeSalesTargets() {
 
             {/* Suggestion bar — auto-fill all empty targets from last 3 months × growth */}
             <View style={styles.sugBar}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sugLabel}>SMART SUGGEST</Text>
-                <Text style={styles.sugHelper}>Avg of last 3 months × {growthPct}% growth</Text>
+              <View style={styles.sugHeaderRow}>
+                <Ionicons name="sparkles" size={14} color={Colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sugLabel}>SMART SUGGEST</Text>
+                  <Text style={styles.sugHelper}>Avg of last 3 months × {growthPct}% growth</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.applyAllBtn}
+                  onPress={() => {
+                    const next: Record<string, string> = { ...edits };
+                    let count = 0;
+                    Object.entries(suggestions).forEach(([name, sug]) => {
+                      if (!sug?.suggested_target || sug.suggested_target <= 0) return;
+                      const cur = next[name] !== undefined ? next[name] : (existingTargets[name] || '');
+                      if (!cur || parseFloat(String(cur)) === 0) {
+                        next[name] = String(Math.round(sug.suggested_target));
+                        count++;
+                      }
+                    });
+                    setEdits(next);
+                    if (count > 0) {
+                      const lossCount = Object.values(suggestions).filter(s => s.gp_health === 'loss').length;
+                      const lowCount = Object.values(suggestions).filter(s => s.gp_health === 'low').length;
+                      const warning = lossCount + lowCount > 0
+                        ? `\n\n⚠️ ${lossCount} loss-making + ${lowCount} low-GP salespeople flagged.`
+                        : '';
+                      Alert.alert('Auto-Filled', `Applied to ${count} salespeople. Review and Save.${warning}`);
+                    } else {
+                      Alert.alert('Already Filled', 'All targets already set. Use ✨ on rows to override.');
+                    }
+                  }}
+                  data-testid="est-apply-all-btn"
+                >
+                  <Text style={styles.applyAllText}>Apply All</Text>
+                </TouchableOpacity>
               </View>
               <View style={styles.growthPills}>
                 {[0, 5, 10, 15, 20].map(g => (
@@ -269,37 +301,6 @@ export default function EmployeeSalesTargets() {
                   </TouchableOpacity>
                 ))}
               </View>
-              <TouchableOpacity
-                style={styles.applyAllBtn}
-                onPress={() => {
-                  const next: Record<string, string> = { ...edits };
-                  let count = 0;
-                  Object.entries(suggestions).forEach(([name, sug]) => {
-                    if (!sug?.suggested_target || sug.suggested_target <= 0) return;
-                    const cur = next[name] !== undefined ? next[name] : (existingTargets[name] || '');
-                    // Only fill if currently empty/zero
-                    if (!cur || parseFloat(String(cur)) === 0) {
-                      next[name] = String(Math.round(sug.suggested_target));
-                      count++;
-                    }
-                  });
-                  setEdits(next);
-                  if (count > 0) {
-                    const lossCount = Object.values(suggestions).filter(s => s.gp_health === 'loss').length;
-                    const lowCount = Object.values(suggestions).filter(s => s.gp_health === 'low').length;
-                    const warning = lossCount + lowCount > 0
-                      ? `\n\n⚠️ ${lossCount} loss-making + ${lowCount} low-GP salespeople flagged in red/amber — review before saving.`
-                      : '';
-                    Alert.alert('Auto-Filled', `Suggested targets applied to ${count} salespeople. Review and tap Save.${warning}`);
-                  } else {
-                    Alert.alert('Already Filled', 'All salespeople already have a target. Use the ✨ button on individual rows to override.');
-                  }
-                }}
-                data-testid="est-apply-all-btn"
-              >
-                <Ionicons name="sparkles" size={14} color="#fff" />
-                <Text style={styles.applyAllText}>Suggest All</Text>
-              </TouchableOpacity>
             </View>
 
             {/* Search */}
@@ -535,22 +536,23 @@ const styles = StyleSheet.create({
 
   sugBar: {
     backgroundColor: '#FEF7F8', borderRadius: 10, padding: 10, marginBottom: 10,
-    borderWidth: 1, borderColor: '#FCE7E9', flexDirection: 'row', alignItems: 'center',
-    gap: 8, flexWrap: 'wrap',
+    borderWidth: 1, borderColor: '#FCE7E9',
   },
-  sugLabel: { fontSize: 10, fontWeight: '700', color: Colors.primary, letterSpacing: 1 },
+  sugHeaderRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8,
+  },
+  sugLabel: { fontSize: 11, fontWeight: '700', color: Colors.primary, letterSpacing: 1 },
   sugHelper: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
-  growthPills: { flexDirection: 'row', gap: 4 },
+  growthPills: { flexDirection: 'row', gap: 4, flexWrap: 'wrap' },
   growthPill: {
-    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12,
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12,
     backgroundColor: '#fff', borderWidth: 1, borderColor: '#FCE7E9',
   },
   growthPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   growthText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
   growthTextActive: { color: '#fff' },
   applyAllBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    backgroundColor: Colors.primary, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8,
+    backgroundColor: Colors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
   },
   applyAllText: { fontSize: 11, fontWeight: '700', color: '#fff' },
 
