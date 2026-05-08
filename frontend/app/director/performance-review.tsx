@@ -70,6 +70,7 @@ export default function PerformanceReview() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [openSp, setOpenSp] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>('all');
+  const [branchFilter, setBranchFilter] = useState<string>('all');
 
   const load = useCallback(async () => {
     try {
@@ -91,7 +92,44 @@ export default function PerformanceReview() {
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
-  const filtered = filter === 'all' ? rows : rows.filter(r => r.status === filter);
+  const branches = Array.from(new Set(rows.map(r => (r.branch || '').toUpperCase()))).filter(Boolean).sort();
+  const filtered = rows.filter(r =>
+    (filter === 'all' || r.status === filter) &&
+    (branchFilter === 'all' || (r.branch || '').toUpperCase() === branchFilter)
+  );
+
+  const exportCsv = () => {
+    if (filtered.length === 0) return;
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)'];
+    const rowsCsv = filtered.map(r => [
+      `"${r.salesperson.replace(/"/g, '""')}"`,
+      `"${r.branch || ''}"`,
+      r.status,
+      r.gp.toFixed(2),
+      r.gp_target.toFixed(2),
+      r.gap.toFixed(2),
+      r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
+      r.gp_pct.toFixed(2),
+      r.bill_count,
+      r.sales.toFixed(2),
+    ].join(','));
+    const csv = [headers.join(','), ...rowsCsv].join('\n');
+    const filename = `performance-review_${year}-${String(month).padStart(2,'0')}_${branchFilter}_${filter}.csv`;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } else {
+      console.log('CSV export only supported on web in this build:', filename);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -190,6 +228,54 @@ export default function PerformanceReview() {
                 </Text>
               </TouchableOpacity>
             ))}
+          </View>
+
+          {/* Branch filter chips + Export */}
+          {branches.length > 1 && (
+            <View style={styles.branchBar}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.branchChipsRow}>
+                <TouchableOpacity
+                  onPress={() => setBranchFilter('all')}
+                  style={[styles.branchChip, branchFilter === 'all' && styles.branchChipActive]}
+                  data-testid="pr-branch-all"
+                >
+                  <Text style={[styles.branchChipText, branchFilter === 'all' && styles.branchChipTextActive]}>
+                    All branches · {rows.length}
+                  </Text>
+                </TouchableOpacity>
+                {branches.map(b => {
+                  const c = rows.filter(r => (r.branch || '').toUpperCase() === b).length;
+                  const active = branchFilter === b;
+                  return (
+                    <TouchableOpacity
+                      key={b}
+                      onPress={() => setBranchFilter(b)}
+                      style={[styles.branchChip, active && styles.branchChipActive]}
+                      data-testid={`pr-branch-${b}`}
+                    >
+                      <Text style={[styles.branchChipText, active && styles.branchChipTextActive]}>
+                        {b} · {c}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* Result meta + CSV export */}
+          <View style={styles.resultMeta}>
+            <Text style={styles.resultMetaText}>
+              {filtered.length} salesperson{filtered.length === 1 ? '' : 's'}
+              {filter !== 'all' && ` · ${STATUS_LABELS[filter]}`}
+              {branchFilter !== 'all' && ` · ${branchFilter}`}
+            </Text>
+            {Platform.OS === 'web' && filtered.length > 0 && (
+              <TouchableOpacity onPress={exportCsv} style={styles.exportBtn} data-testid="pr-export-csv">
+                <Ionicons name="download-outline" size={14} color="#fff" />
+                <Text style={styles.exportBtnText}>Export CSV</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Rows */}
@@ -304,11 +390,32 @@ const styles = StyleSheet.create({
   gpChipLabel: { fontSize: 8, fontWeight: '700', color: Colors.textSecondary },
   gpChipVal: { fontSize: 11, fontWeight: '800', color: Colors.textPrimary },
 
-  filterRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 10 },
+  filterRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 8 },
   filterPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
   filterPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   filterText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
   filterTextActive: { color: '#fff' },
+
+  branchBar: { marginBottom: 6 },
+  branchChipsRow: { gap: 6, paddingRight: 10 },
+  branchChip: {
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12,
+    backgroundColor: '#FDF2F4', borderWidth: 1, borderColor: '#F0D4DB',
+  },
+  branchChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  branchChipText: { fontSize: 10, fontWeight: '700', color: '#8B1A3A', letterSpacing: 0.3 },
+  branchChipTextActive: { color: '#fff' },
+
+  resultMeta: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginBottom: 8, paddingHorizontal: 2,
+  },
+  resultMetaText: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
+  exportBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: Colors.primary, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6,
+  },
+  exportBtnText: { color: '#fff', fontSize: 11, fontWeight: '700' },
 
   emptyBox: { alignItems: 'center', padding: 30, gap: 8 },
   emptyText: { fontSize: 12, color: Colors.textSecondary, textAlign: 'center' },
