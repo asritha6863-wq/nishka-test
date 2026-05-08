@@ -227,6 +227,7 @@ async def get_target_suggestions(
     month: int = Query(...),
     growth_pct: float = Query(10.0, ge=-50, le=200, description="Growth percent over 3-month avg"),
     months_lookback: int = Query(3, ge=1, le=12),
+    employee_id: Optional[str] = Query(None, description="For role-based branch scoping"),
 ):
     """Per-salesperson suggested targets: avg(last N months sales) × (1 + growth_pct/100).
 
@@ -390,6 +391,15 @@ async def get_target_suggestions(
         })
 
     suggestions.sort(key=lambda x: x["avg_sales"], reverse=True)
+
+    # Apply branch scoping (directors limited to assigned_branches; admins bypass).
+    if employee_id:
+        from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_set = set(allowed)
+            suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
+
     return {
         "year": year,
         "month": month,
@@ -604,11 +614,15 @@ async def get_performance_dashboard(
     month: int = Query(...),
     year: int = Query(...),
     branch: Optional[str] = Query(None),
-    employee_name: Optional[str] = Query(None)
+    employee_name: Optional[str] = Query(None),
+    employee_id: Optional[str] = Query(None, description="For role-based branch scoping"),
 ):
     """
     Get sales performance data with target achievement and incentive calculation.
     Returns per-salesperson data with targets, actuals, achievement %, and incentives.
+
+    When `employee_id` is supplied, results are scoped to the user's allowed
+    branches (directors → assigned_branches; admins → all).
     """
     # Build date range for the month
     from_date = f"{year}-{month:02d}-01"
@@ -620,6 +634,14 @@ async def get_performance_dashboard(
     import calendar
     last_day = calendar.monthrange(year, month)[1]
     to_date = f"{year}-{month:02d}-{last_day}"
+
+    # Resolve branch scope from employee_id (if provided)
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    allowed_branches: Optional[set] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = set(allowed)
 
     # Get actual sales from sales_invoices (includes returns — negative amounts net out)
     match_filter = {
@@ -653,6 +675,10 @@ async def get_performance_dashboard(
         br = r["_id"]["branch"]
         cat = r["_id"]["cat"]
         bills = len(r["invoices"])
+
+        # Drop salespeople from branches the user is not allowed to see.
+        if allowed_branches is not None and normalize_branch(br) not in allowed_branches:
+            continue
 
         if sp not in sp_map:
             sp_map[sp] = {
@@ -1918,16 +1944,39 @@ async def get_targets_vs_actuals(
         date_from = f"{year}-01-01"
         date_to = f"{year}-12-31"
 
-    # Role-based branch visibility
+    # Role-based branch visibility — produce list of normalized variants
+    # (e.g., user has "AL BARSHA" assigned but DB stores "BARSHA"; we expand
+    # to match both). Bypassed for management roles.
+    from helpers.branch_scope import normalize_branch as _nb
     allowed_branches = None
     if role in MANAGEMENT_ROLES:
         allowed_branches = None
     elif role in DIRECTOR_ROLES:
-        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+        raw = assigned_branches if assigned_branches else ([branch_id] if branch_id else [])
+        if raw:
+            variants: set = set()
+            for b in raw:
+                if not b:
+                    continue
+                u = str(b).upper()
+                variants.add(u)
+                variants.add(_nb(b))
+                variants.add(f"AL {_nb(b)}")
+            allowed_branches = sorted(variants)
+        else:
+            allowed_branches = None
     elif role == "manager":
-        allowed_branches = [branch_id] if branch_id else None
+        if branch_id:
+            n = _nb(branch_id)
+            allowed_branches = sorted({branch_id, n, f"AL {n}"})
+        else:
+            allowed_branches = None
     else:
-        allowed_branches = [branch_id] if branch_id else None
+        if branch_id:
+            n = _nb(branch_id)
+            allowed_branches = sorted({branch_id, n, f"AL {n}"})
+        else:
+            allowed_branches = None
 
     items = []
 
