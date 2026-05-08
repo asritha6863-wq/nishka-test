@@ -1,12 +1,32 @@
 import { Stack } from 'expo-router';
 import { useEffect, useState, useCallback } from 'react';
 import { useAuthStore } from '../store/authStore';
-import { View, ActivityIndicator, Image, StyleSheet, Platform, Text } from 'react-native';
+import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, ScrollView, FlatList, SectionList } from 'react-native';
 import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
 import * as ScreenCapture from 'expo-screen-capture';
 import Colors from '../constants/Colors';
+
+// Globally hide scroll indicators & disable bouncy overscroll across the entire app
+// so every page feels like a clean enterprise tool. Individual screens may still
+// override per-instance via explicit props.
+[ScrollView, FlatList, SectionList].forEach((Comp: any) => {
+  if (!Comp) return;
+  Comp.defaultProps = Comp.defaultProps || {};
+  if (Comp.defaultProps.showsVerticalScrollIndicator === undefined) {
+    Comp.defaultProps.showsVerticalScrollIndicator = false;
+  }
+  if (Comp.defaultProps.showsHorizontalScrollIndicator === undefined) {
+    Comp.defaultProps.showsHorizontalScrollIndicator = false;
+  }
+  if (Comp.defaultProps.bounces === undefined) {
+    Comp.defaultProps.bounces = false;
+  }
+  if (Comp.defaultProps.overScrollMode === undefined) {
+    Comp.defaultProps.overScrollMode = 'never';
+  }
+});
 
 const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b2-44cb-83dc-c1a69c0808ed/images/84ed1ce9e38de5290ca99b58bd8f145d1995ceaad506b4c2e067b92d4d3dd73f.png';
 
