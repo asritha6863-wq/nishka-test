@@ -27,16 +27,19 @@ VISIBILITY_COL = "sales_visibility_settings"
 # User's GP formula:
 #   GP = (Collected Making Amount − Making Cost) + (Stone Charge − Stone Cost)
 # Diamond/Studded keep the raw profit column (more reliable for those types).
+# `$max: […, 0]` floors collected_making/stone_collected at 0 so a small number
+# of historical rows where the post-discount migration over-subtracted (because
+# they were already net-discount at import time) don't drag totals negative.
 SAFE_GP_EXPR = {
     "$cond": [
         {"$in": ["$article_type", ["GJW", "GCGB"]]},
         {"$add": [
             {"$subtract": [
-                {"$ifNull": ["$collected_making", 0]},
+                {"$max": [{"$ifNull": ["$collected_making", 0]}, 0]},
                 {"$ifNull": ["$making_cost", 0]},
             ]},
             {"$subtract": [
-                {"$ifNull": ["$stone_collected", 0]},
+                {"$max": [{"$ifNull": ["$stone_collected", 0]}, 0]},
                 {"$ifNull": ["$stone_cost", 0]},
             ]},
         ]},
