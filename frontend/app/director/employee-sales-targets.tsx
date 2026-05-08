@@ -101,6 +101,7 @@ export default function EmployeeSalesTargets() {
   const [canSelfAssign, setCanSelfAssign] = useState(false);
   const [assignBusy, setAssignBusy] = useState<string | null>(null);
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
+  const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
@@ -483,91 +484,137 @@ export default function EmployeeSalesTargets() {
                   />
                 </TouchableOpacity>
 
-                {unassignedExpanded && (
-                  <View style={styles.unassignedList}>
-                    {canSelfAssign && (
-                      <View style={styles.selectAllRow}>
-                        <TouchableOpacity
-                          onPress={() => {
-                            if (selectedClaim.size === unassigned.length) {
-                              setSelectedClaim(new Set());
-                            } else {
-                              setSelectedClaim(new Set(unassigned.map(s => s.employee_id || s.name)));
-                            }
-                          }}
-                          style={styles.selectAllBtn}
-                          data-testid="est-select-toggle-all"
+                {unassignedExpanded && (() => {
+                  const branches = Array.from(new Set(unassigned.map(s => (s.branch || '').toUpperCase()))).filter(Boolean).sort();
+                  const visible = unassignedBranchFilter === 'all'
+                    ? unassigned
+                    : unassigned.filter(s => (s.branch || '').toUpperCase() === unassignedBranchFilter);
+                  const visibleKeys = visible.map(s => s.employee_id || s.name);
+                  const allVisibleSelected = visibleKeys.length > 0 && visibleKeys.every(k => selectedClaim.has(k));
+                  return (
+                    <View style={styles.unassignedList}>
+                      {/* Branch filter chips */}
+                      {branches.length > 1 && (
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.branchFilterRow}
                         >
-                          <Ionicons
-                            name={
-                              selectedClaim.size === unassigned.length
-                                ? 'checkbox'
-                                : selectedClaim.size === 0
-                                ? 'square-outline'
-                                : 'remove-circle'
-                            }
-                            size={16}
-                            color="#92400E"
-                          />
-                          <Text style={styles.selectAllText}>
-                            {selectedClaim.size === unassigned.length ? 'Deselect all' : 'Select all'}
-                          </Text>
-                        </TouchableOpacity>
-                        <Text style={styles.selectCountText}>
-                          {selectedClaim.size} / {unassigned.length} selected
-                        </Text>
-                      </View>
-                    )}
-                    {unassigned.map(sp => {
-                      const key = sp.employee_id || sp.name;
-                      const checked = selectedClaim.has(key);
-                      return (
-                        <TouchableOpacity
-                          key={sp.name}
-                          activeOpacity={canSelfAssign ? 0.6 : 1}
-                          onPress={() => {
-                            if (!canSelfAssign) return;
-                            setSelectedClaim(prev => {
-                              const next = new Set(prev);
-                              if (next.has(key)) next.delete(key); else next.add(key);
-                              return next;
-                            });
-                          }}
-                          style={styles.unassignedRow}
-                          data-testid={`est-unassigned-row-${sp.name}`}
-                        >
-                          {canSelfAssign && (
-                            <Ionicons
-                              name={checked ? 'checkbox' : 'square-outline'}
-                              size={18}
-                              color={checked ? '#92400E' : '#A8A29E'}
-                            />
-                          )}
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.unassignedName} numberOfLines={1}>{sp.name}</Text>
-                            <Text style={styles.unassignedMeta}>
-                              {(sp.branch || '').toUpperCase()} · {sp.designation || '—'}
+                          <TouchableOpacity
+                            onPress={() => setUnassignedBranchFilter('all')}
+                            style={[styles.branchFilterChip, unassignedBranchFilter === 'all' && styles.branchFilterChipActive]}
+                            data-testid="est-branch-filter-all"
+                          >
+                            <Text style={[styles.branchFilterText, unassignedBranchFilter === 'all' && styles.branchFilterTextActive]}>
+                              All · {unassigned.length}
                             </Text>
-                          </View>
-                          {canSelfAssign && (
-                            <TouchableOpacity
-                              onPress={() => assignToMe([{ name: sp.name, employee_id: sp.employee_id }], `Claim ${sp.name}?`)}
-                              style={styles.claimRowBtn}
-                              disabled={assignBusy === sp.name}
-                              data-testid={`est-claim-${sp.name}`}
-                            >
-                              {assignBusy === sp.name ? (
-                                <ActivityIndicator size="small" color="#92400E" />
-                              ) : (
-                                <Text style={styles.claimRowText}>Just this</Text>
-                              )}
-                            </TouchableOpacity>
-                          )}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                )}
+                          </TouchableOpacity>
+                          {branches.map(b => {
+                            const count = unassigned.filter(s => (s.branch || '').toUpperCase() === b).length;
+                            const active = unassignedBranchFilter === b;
+                            return (
+                              <TouchableOpacity
+                                key={b}
+                                onPress={() => setUnassignedBranchFilter(b)}
+                                style={[styles.branchFilterChip, active && styles.branchFilterChipActive]}
+                                data-testid={`est-branch-filter-${b}`}
+                              >
+                                <Text style={[styles.branchFilterText, active && styles.branchFilterTextActive]}>
+                                  {b} · {count}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </ScrollView>
+                      )}
+
+                      {canSelfAssign && (
+                        <View style={styles.selectAllRow}>
+                          <TouchableOpacity
+                            onPress={() => {
+                              setSelectedClaim(prev => {
+                                const next = new Set(prev);
+                                if (allVisibleSelected) {
+                                  // Uncheck only the currently visible ones
+                                  visibleKeys.forEach(k => next.delete(k));
+                                } else {
+                                  visibleKeys.forEach(k => next.add(k));
+                                }
+                                return next;
+                              });
+                            }}
+                            style={styles.selectAllBtn}
+                            data-testid="est-select-toggle-all"
+                          >
+                            <Ionicons
+                              name={allVisibleSelected ? 'checkbox' : visibleKeys.some(k => selectedClaim.has(k)) ? 'remove-circle' : 'square-outline'}
+                              size={16}
+                              color="#92400E"
+                            />
+                            <Text style={styles.selectAllText}>
+                              {allVisibleSelected ? 'Deselect visible' : 'Select visible'}
+                            </Text>
+                          </TouchableOpacity>
+                          <Text style={styles.selectCountText}>
+                            {selectedClaim.size} / {unassigned.length} selected
+                          </Text>
+                        </View>
+                      )}
+                      {visible.length === 0 ? (
+                        <View style={{ padding: 16, alignItems: 'center' }}>
+                          <Text style={styles.unassignedMeta}>No salespeople in {unassignedBranchFilter}.</Text>
+                        </View>
+                      ) : visible.map(sp => {
+                        const key = sp.employee_id || sp.name;
+                        const checked = selectedClaim.has(key);
+                        return (
+                          <TouchableOpacity
+                            key={sp.name}
+                            activeOpacity={canSelfAssign ? 0.6 : 1}
+                            onPress={() => {
+                              if (!canSelfAssign) return;
+                              setSelectedClaim(prev => {
+                                const next = new Set(prev);
+                                if (next.has(key)) next.delete(key); else next.add(key);
+                                return next;
+                              });
+                            }}
+                            style={styles.unassignedRow}
+                            data-testid={`est-unassigned-row-${sp.name}`}
+                          >
+                            {canSelfAssign && (
+                              <Ionicons
+                                name={checked ? 'checkbox' : 'square-outline'}
+                                size={18}
+                                color={checked ? '#92400E' : '#A8A29E'}
+                              />
+                            )}
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.unassignedName} numberOfLines={1}>{sp.name}</Text>
+                              <Text style={styles.unassignedMeta}>
+                                {(sp.branch || '').toUpperCase()} · {sp.designation || '—'}
+                              </Text>
+                            </View>
+                            {canSelfAssign && (
+                              <TouchableOpacity
+                                onPress={() => assignToMe([{ name: sp.name, employee_id: sp.employee_id }], `Claim ${sp.name}?`)}
+                                style={styles.claimRowBtn}
+                                disabled={assignBusy === sp.name}
+                                data-testid={`est-claim-${sp.name}`}
+                              >
+                                {assignBusy === sp.name ? (
+                                  <ActivityIndicator size="small" color="#92400E" />
+                                ) : (
+                                  <Text style={styles.claimRowText}>Just this</Text>
+                                )}
+                              </TouchableOpacity>
+                            )}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  );
+                })()}
               </View>
             )}
 
@@ -1071,6 +1118,19 @@ const styles = StyleSheet.create({
   selectAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   selectAllText: { fontSize: 11, fontWeight: '700', color: '#92400E' },
   selectCountText: { flex: 1, fontSize: 10, color: '#92400E', textAlign: 'right', opacity: 0.85 },
+  branchFilterRow: {
+    flexDirection: 'row', gap: 6,
+    paddingHorizontal: 10, paddingVertical: 8,
+    backgroundColor: '#FFFBEB',
+    borderBottomWidth: 1, borderBottomColor: '#FCD34D',
+  },
+  branchFilterChip: {
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12,
+    backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D',
+  },
+  branchFilterChipActive: { backgroundColor: '#92400E', borderColor: '#92400E' },
+  branchFilterText: { fontSize: 10, fontWeight: '700', color: '#92400E', letterSpacing: 0.3 },
+  branchFilterTextActive: { color: '#fff' },
   unassignedRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     paddingHorizontal: 10, paddingVertical: 8,
