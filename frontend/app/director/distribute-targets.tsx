@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   TextInput,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -27,6 +28,7 @@ export default function DistributeTargets() {
   const user = useAuthStore((state) => state.user);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [storeTargets, setStoreTargets] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
   const [distributions, setDistributions] = useState<Record<string, string>>({});
@@ -46,6 +48,16 @@ export default function DistributeTargets() {
       loadTargets();
     }
   }, [selectedForm, selectedMonth, selectedYear]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadInitialData();
+      if (selectedForm && user?.branch_id) await loadTargets();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [selectedForm, user]);
 
   const loadInitialData = async () => {
     if (!user) return;
@@ -188,7 +200,11 @@ export default function DistributeTargets() {
         </View>
       )}
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
+      >
         {/* Form Selector */}
         <Text style={styles.sectionTitle}>Select Form</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>

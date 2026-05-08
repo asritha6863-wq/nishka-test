@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Platform,
   Alert,
   TextInput,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
@@ -18,12 +19,32 @@ import Colors from '../../constants/Colors';
 
 export default function Profile() {
   const router = useRouter();
-  const { user, logout, setUser } = useAuthStore();
+  const { user, logout, setUser, loadUser } = useAuthStore();
   const [uploading, setUploading] = useState(false);
   const [profilePic, setProfilePic] = useState(user?.profile_picture || '');
   const [editingDisplayName, setEditingDisplayName] = useState(false);
   const [displayNameInput, setDisplayNameInput] = useState(user?.display_name || '');
   const [savingName, setSavingName] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (user?.employee_id) {
+        const res = await api.get(`/users/${user.employee_id}`);
+        if (res.data) {
+          await setUser({ ...user, ...res.data });
+          setProfilePic(res.data.profile_picture || '');
+          setDisplayNameInput(res.data.display_name || '');
+        }
+      }
+      if (loadUser) await loadUser();
+    } catch (e) {
+      // silent — pull-to-refresh shouldn't disrupt
+    } finally {
+      setRefreshing(false);
+    }
+  }, [user, setUser, loadUser]);
 
   const pickImage = async () => {
     if (Platform.OS === 'web') {
@@ -84,7 +105,10 @@ export default function Profile() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView style={styles.scrollView}>
+      <ScrollView
+        style={styles.scrollView}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
+      >
         {/* Profile Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={pickImage} style={styles.avatar} data-testid="profile-picture-upload">

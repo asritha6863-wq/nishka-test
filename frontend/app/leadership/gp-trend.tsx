@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Dimensions, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import Svg, { Path, Line, Circle, Text as SvgText } from 'react-native-svg';
@@ -31,6 +31,7 @@ export default function GPTrendScreen() {
   const { branch } = useLocalSearchParams<{ branch: string }>();
   const [data, setData] = useState<TrendData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -40,8 +41,11 @@ export default function GPTrendScreen() {
       setData(null);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [branch]);
+
+  const onRefresh = useCallback(() => { setRefreshing(true); load(); }, [load]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -148,7 +152,10 @@ export default function GPTrendScreen() {
       ) : !data ? (
         <View style={styles.centerFill}><Text>Failed to load trend.</Text></View>
       ) : (
-        <ScrollView contentContainerStyle={{ padding: 16 }}>
+        <ScrollView
+          contentContainerStyle={{ padding: 16 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
+        >
           {/* Summary chips */}
           <View style={styles.kpiRow}>
             <View style={styles.kpi}>
