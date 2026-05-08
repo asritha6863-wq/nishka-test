@@ -112,7 +112,7 @@ export default function EmployeeSalesTargets() {
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
-        api.get(`/branch-targets/comprehensive?year=${year}&month=${month}`).catch(() => ({ data: { branches: [] } })),
+        api.get(`/branch-targets/comprehensive?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { branches: [] } })),
         api.get(`/sales-dashboard/targets/unassigned-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, can_assign: false, salespeople: [] } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);

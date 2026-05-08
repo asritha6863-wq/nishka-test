@@ -1467,13 +1467,22 @@ def _normalize_branch_name(name: str) -> str:
 
 
 @router.get("/branch-targets/achievement")
-async def branch_target_achievement(year: int, month: int, metric: str = "sales", granularity: str = "monthly"):
+async def branch_target_achievement(
+    year: int,
+    month: int,
+    metric: str = "sales",
+    granularity: str = "monthly",
+    employee_id: Optional[str] = None,
+):
     """Compute per-branch target achievement for a given month.
 
     Args:
       metric: "sales" or "gp"
       granularity: "monthly" | "daily" | "weekly" | "weekday" | "weekend".
         Only the target side is adjusted — actual is always MTD net_amount.
+      employee_id: when provided, scopes the result to the user's assigned
+        branches (directors / managers see only their own branches; admin /
+        coo / chairman / superadmin see all).
 
     Returns per-branch target/actual/achievement_pct + per-product breakdown.
     """
@@ -1577,6 +1586,16 @@ async def branch_target_achievement(year: int, month: int, metric: str = "sales"
     # Sort with worst performers first — that's what the user likely wants to notice
     branches_out.sort(key=lambda x: x["achievement_pct"])
 
+    # Director / manager scoping — limit to user's assigned branches.
+    # Admin / coo / md / chairman / superadmin (or can_view_all_branches=true)
+    # get the global view (allowed=None).
+    if employee_id:
+        from helpers.branch_scope import get_user_allowed_branches
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_lower = {a.lower() for a in allowed}
+            branches_out = [b for b in branches_out if b["branch"] in allowed_lower]
+
     return {
         "year": year,
         "month": month,
@@ -1618,12 +1637,16 @@ _BUCKET_TO_ARTICLE = {
 
 
 @router.get("/branch-targets/comprehensive")
-async def branch_targets_comprehensive(year: int, month: int):
+async def branch_targets_comprehensive(year: int, month: int, employee_id: Optional[str] = None):
     """One-shot endpoint powering the Sales Dashboard cards.
     Returns BOTH `sales` and `gp` actual-vs-target for:
       - MTD (selected month)
       - YTD (Jan 1 .. last day of selected month)
       - Per-branch × category bucket breakdown for the MTD month
+
+    When `employee_id` is provided, scopes the per-branch breakdown to the
+    user's assigned branches (directors / managers see only their own).
+    Admin-class roles get the global view.
 
     Replaces the need for the dashboard to call /branch-targets/achievement
     twice (sales+gp) and gives leadership year-to-date visibility next to MTD.
@@ -1740,9 +1763,23 @@ async def branch_targets_comprehensive(year: int, month: int):
     # Sort by MTD sales achievement ascending (worst first)
     branches_out.sort(key=lambda x: x["mtd"]["sales"]["achievement_pct"])
 
-    # Roll-up totals across all branches
+    # Director / manager scoping — restrict to assigned branches.
+    allowed_lower: Optional[set] = None
+    if employee_id:
+        from helpers.branch_scope import get_user_allowed_branches
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_lower = {a.lower() for a in allowed}
+            branches_out = [b for b in branches_out if b["branch"] in allowed_lower]
+
+    # Roll-up totals across all branches (scoped if applicable)
+    def _scoped(by_branch: Dict[str, float]) -> Dict[str, float]:
+        if allowed_lower is None:
+            return by_branch
+        return {k: v for k, v in by_branch.items() if k in allowed_lower}
+
     def _rollup(by_branch: Dict[str, float]) -> float:
-        return sum(by_branch.values())
+        return sum(_scoped(by_branch).values())
 
     totals = {
         "mtd": {

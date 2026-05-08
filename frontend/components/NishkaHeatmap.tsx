@@ -5,6 +5,7 @@ import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
+import { useAuthStore } from '../store/authStore';
 
 type TrendPoint = { pct: number | null };
 type TrendMap = Record<string, TrendPoint[]>;
@@ -58,6 +59,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString();
  */
 export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { year: number; month: number; metric?: 'sales' | 'gp' }) {
   const router = useRouter();
+  const user = useAuthStore((s) => s.user);
   const [granularity, setGranularity] = useState<Granularity>('monthly');
   const [metric, setMetric] = useState<'sales' | 'gp'>(metricProp);
   const [loading, setLoading] = useState(true);
@@ -71,8 +73,9 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
     try {
       setLoading(true);
       setError('');
+      const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
       const res = await api.get(
-        `/branch-targets/achievement?year=${year}&month=${month}&metric=${metric}&granularity=${granularity}`
+        `/branch-targets/achievement?year=${year}&month=${month}&metric=${metric}&granularity=${granularity}${eid}`
       );
       setHasTargets(!!res.data?.has_targets);
       setBranches(res.data?.branches || []);
@@ -81,7 +84,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
     } finally {
       setLoading(false);
     }
-  }, [year, month, metric, granularity]);
+  }, [year, month, metric, granularity, user]);
 
   useEffect(() => { load(); }, [load]);
 

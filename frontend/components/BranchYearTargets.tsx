@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
+import { useAuthStore } from '../store/authStore';
 
 interface MetricRow {
   actual: number;
@@ -43,6 +44,7 @@ const fmt = (n: number) =>
   new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
 export function BranchYearTargets({ year, month, focus = 'both' }: { year: number; month: number; focus?: 'mtd' | 'ytd' | 'both' }) {
+  const user = useAuthStore((s) => s.user);
   const [data, setData] = useState<ComprehensiveData | null>(null);
   const [loading, setLoading] = useState(true);
   const [openCat, setOpenCat] = useState<string | null>(null);
@@ -52,7 +54,8 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
     setLoading(true);
     (async () => {
       try {
-        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}`);
+        const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
+        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}`);
         if (mounted) setData(res.data);
       } catch (e) {
         console.log('BranchYearTargets load error', e);
@@ -61,7 +64,7 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
       }
     })();
     return () => { mounted = false; };
-  }, [year, month]);
+  }, [year, month, user]);
 
   if (loading) {
     return (
