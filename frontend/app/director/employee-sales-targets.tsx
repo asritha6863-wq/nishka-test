@@ -96,17 +96,22 @@ export default function EmployeeSalesTargets() {
   const [branchSummary, setBranchSummary] = useState<BranchSummary[]>([]);
   const [auditModalFor, setAuditModalFor] = useState<string | null>(null);
   const [auditEntries, setAuditEntries] = useState<any[]>([]);
+  const [unassigned, setUnassigned] = useState<{ name: string; branch: string; designation: string; employee_id: string }[]>([]);
+  const [unassignedExpanded, setUnassignedExpanded] = useState(false);
+  const [canSelfAssign, setCanSelfAssign] = useState(false);
+  const [assignBusy, setAssignBusy] = useState<string | null>(null);
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes, compRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes, compRes, unassignedRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
         api.get(`/branch-targets/comprehensive?year=${year}&month=${month}`).catch(() => ({ data: { branches: [] } })),
+        api.get(`/sales-dashboard/targets/unassigned-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, can_assign: false, salespeople: [] } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       const targetMap: Record<string, number> = {};
@@ -142,6 +147,8 @@ export default function EmployeeSalesTargets() {
         scopedBranches = allBranches.filter(b => allowedBranchSet.has(b.branch.toUpperCase()));
       }
       setBranchSummary(scopedBranches);
+      setUnassigned(unassignedRes.data?.salespeople || []);
+      setCanSelfAssign(!!unassignedRes.data?.can_assign);
       setEdits({});
       setGpEdits({});
     } catch (e) {
@@ -210,6 +217,32 @@ export default function EmployeeSalesTargets() {
       setAuditEntries(res.data?.entries || []);
     } catch (e) {
       console.log('audit fetch error', e);
+    }
+  };
+
+  const assignToMe = async (names: string[], confirmLabel: string) => {
+    if (!user?.employee_id || !canSelfAssign) return;
+    if (Platform.OS === 'web') {
+      // window.confirm is sync on web; native uses Alert.confirm
+      // eslint-disable-next-line no-alert
+      const ok = (typeof window !== 'undefined' && window.confirm)
+        ? window.confirm(`${confirmLabel}\n\nThis sets you as the primary director for ${names.length} salesperson(s).`)
+        : true;
+      if (!ok) return;
+    }
+    setAssignBusy(names.length === 1 ? names[0] : '__all__');
+    try {
+      const res = await api.post(
+        `/sales-dashboard/targets/assign-director?assigned_by=${encodeURIComponent(user.employee_id)}`,
+        { employee_names: names, director_employee_id: user.employee_id },
+      );
+      Alert.alert('Assigned', `${res.data?.modified || 0} salesperson(s) now report to you.`);
+      await load();
+    } catch (e: any) {
+      const msg = e?.response?.data?.detail || e?.message || 'Assign failed';
+      Alert.alert('Error', String(msg));
+    } finally {
+      setAssignBusy(null);
     }
   };
 
@@ -379,6 +412,81 @@ export default function EmployeeSalesTargets() {
                     </View>
                   </View>
                 ))}
+              </View>
+            )}
+
+            {/* Unassigned salespeople banner */}
+            {unassigned.length > 0 && (
+              <View style={styles.unassignedBanner} data-testid="est-unassigned-banner">
+                <TouchableOpacity
+                  onPress={() => setUnassignedExpanded(v => !v)}
+                  style={styles.unassignedHeader}
+                  activeOpacity={0.7}
+                  data-testid="est-unassigned-toggle"
+                >
+                  <Ionicons name="person-add-outline" size={16} color="#92400E" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.unassignedTitle}>
+                      {unassigned.length} unassigned salesperson{unassigned.length === 1 ? '' : 's'}
+                    </Text>
+                    <Text style={styles.unassignedHelper}>
+                      {canSelfAssign
+                        ? 'No primary director set — claim them so they appear in your scope.'
+                        : 'Assign each salesperson to a director in Employee Management for clean ownership.'}
+                    </Text>
+                  </View>
+                  {canSelfAssign && (
+                    <TouchableOpacity
+                      onPress={() => assignToMe(
+                        unassigned.map(s => s.name),
+                        `Claim all ${unassigned.length} salesperson(s) in your branches?`
+                      )}
+                      style={styles.claimAllBtn}
+                      disabled={assignBusy === '__all__'}
+                      data-testid="est-claim-all-btn"
+                    >
+                      {assignBusy === '__all__' ? (
+                        <ActivityIndicator size="small" color="#fff" />
+                      ) : (
+                        <Text style={styles.claimAllText}>Claim All</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                  <Ionicons
+                    name={unassignedExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color="#92400E"
+                  />
+                </TouchableOpacity>
+
+                {unassignedExpanded && (
+                  <View style={styles.unassignedList}>
+                    {unassigned.map(sp => (
+                      <View key={sp.name} style={styles.unassignedRow} data-testid={`est-unassigned-row-${sp.name}`}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.unassignedName} numberOfLines={1}>{sp.name}</Text>
+                          <Text style={styles.unassignedMeta}>
+                            {(sp.branch || '').toUpperCase()} · {sp.designation || '—'}
+                          </Text>
+                        </View>
+                        {canSelfAssign && (
+                          <TouchableOpacity
+                            onPress={() => assignToMe([sp.name], `Claim ${sp.name}?`)}
+                            style={styles.claimRowBtn}
+                            disabled={assignBusy === sp.name}
+                            data-testid={`est-claim-${sp.name}`}
+                          >
+                            {assignBusy === sp.name ? (
+                              <ActivityIndicator size="small" color="#92400E" />
+                            ) : (
+                              <Text style={styles.claimRowText}>Assign to me</Text>
+                            )}
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                )}
               </View>
             )}
 
@@ -859,4 +967,30 @@ const styles = StyleSheet.create({
   },
   saveBtnDisabled: { backgroundColor: Colors.textDisabled },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+
+  unassignedBanner: {
+    backgroundColor: '#FEF3C7', borderRadius: 8, marginBottom: 8,
+    borderWidth: 1, borderColor: '#FCD34D', overflow: 'hidden',
+  },
+  unassignedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10 },
+  unassignedTitle: { fontSize: 13, fontWeight: '700', color: '#92400E' },
+  unassignedHelper: { fontSize: 10, color: '#92400E', marginTop: 2, opacity: 0.85 },
+  claimAllBtn: {
+    backgroundColor: '#92400E', paddingHorizontal: 10, paddingVertical: 6,
+    borderRadius: 6, minWidth: 70, alignItems: 'center',
+  },
+  claimAllText: { color: '#fff', fontWeight: '700', fontSize: 11 },
+  unassignedList: { borderTopWidth: 1, borderTopColor: '#FCD34D', backgroundColor: '#FFFBEB' },
+  unassignedRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    paddingHorizontal: 10, paddingVertical: 8,
+    borderBottomWidth: 1, borderBottomColor: '#FEF3C7',
+  },
+  unassignedName: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
+  unassignedMeta: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
+  claimRowBtn: {
+    backgroundColor: '#fff', borderWidth: 1, borderColor: '#92400E',
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, minWidth: 80, alignItems: 'center',
+  },
+  claimRowText: { color: '#92400E', fontWeight: '700', fontSize: 10 },
 });

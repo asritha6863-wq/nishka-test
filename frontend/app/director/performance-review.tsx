@@ -22,7 +22,7 @@ interface ReviewRow {
   salesperson: string;
   branch: string;
   sales: number;
-  target: number;
+  gp_target: number;
   gap: number;
   achievement_pct: number | null;
   gp: number;
@@ -38,7 +38,7 @@ interface Summary {
   missed_count: number;
   no_target_count: number;
   total_sales: number;
-  total_target: number;
+  total_gp_target: number;
   total_achievement_pct: number | null;
   total_gp: number;
   total_gp_pct: number;
@@ -151,9 +151,9 @@ export default function PerformanceReview() {
           {summary && (
             <View style={styles.totalsBar}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.totalsLabel}>TOTAL SALES vs TARGET</Text>
+                <Text style={styles.totalsLabel}>TOTAL GP vs GP TARGET</Text>
                 <Text style={styles.totalsVal}>
-                  AED {fmt(summary.total_sales)} / {fmt(summary.total_target)}
+                  AED {fmt(summary.total_gp)} / {fmt(summary.total_gp_target)}
                 </Text>
               </View>
               {summary.total_achievement_pct !== null && (
@@ -170,7 +170,7 @@ export default function PerformanceReview() {
                 </View>
               )}
               <View style={[styles.gpChip]}>
-                <Text style={styles.gpChipLabel}>GP</Text>
+                <Text style={styles.gpChipLabel}>GP%</Text>
                 <Text style={styles.gpChipVal}>{summary.total_gp_pct}%</Text>
               </View>
             </View>
@@ -214,8 +214,8 @@ export default function PerformanceReview() {
                         <Text style={styles.rowBranch}>{r.branch}</Text>
                       </View>
                       <View style={styles.numCol}>
-                        <Text style={styles.numActual}>AED {fmt(r.sales)}</Text>
-                        <Text style={styles.numTarget}>/ {fmt(r.target)}</Text>
+                        <Text style={styles.numActual}>GP {fmt(r.gp)}</Text>
+                        <Text style={styles.numTarget}>/ {fmt(r.gp_target)}</Text>
                       </View>
                       <View style={styles.achCol}>
                         {ach !== null ? (
@@ -224,7 +224,7 @@ export default function PerformanceReview() {
                           <Text style={[styles.achPct, { color: '#6B7280', fontSize: 11 }]}>no target</Text>
                         )}
                         <Text style={[styles.gpInline, { color: gpBad ? '#DC2626' : '#16A34A' }]}>
-                          GP {r.gp_pct}%
+                          GP% {r.gp_pct}%
                         </Text>
                       </View>
                       <Ionicons
@@ -244,7 +244,8 @@ export default function PerformanceReview() {
                     <View style={styles.detail}>
                       <View style={styles.detailMeta}>
                         <Text style={styles.detailMetaItem}>📑 {r.bill_count} bills</Text>
-                        <Text style={styles.detailMetaItem}>🎯 Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
+                        <Text style={styles.detailMetaItem}>💵 Sales: AED {fmt(r.sales)}</Text>
+                        <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
                       <Text style={styles.detailHead}>By Category</Text>
                       {r.categories.map(c => (

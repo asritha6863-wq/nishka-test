@@ -1,0 +1,169 @@
+<analysis>### Handover Summary
+
+**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). The platform requires complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, robust employee profile management, complete attendance/leave workflows, a full payroll processing module, CRM module, and an automated Notification Center. Recent focus has been on Leadership/Director views, Salesperson Target Management, and accurate Gross Profit (GP) calculations. 
+
+**User's preferred language**: English (INSTRUCT next agent to respond in English only)
+
+**what currently exists?** 
+A robust full-stack application (FastAPI backend + React Native Expo frontend + MongoDB). The app features a comprehensive Sales Dashboard, Notification Center, and Role-Based Access Control (RBAC). In this session, a massive overhaul occurred:
+1. Created a **Salesperson Discount Leaderboard** + **Weekly Automated Email Digest**.
+2. Renamed Profit to **Gross Profit / Gross Margin** globally across web and mobile.
+3. Added a comprehensive **YTD/MTD Targets Dashboard** with category drill-downs on mobile.
+4. Created a mobile **Director Target Management Module** () allowing Directors to set targets for their salespeople. It includes **Smart GP-Aware Suggestions** (3-month history avg + growth %), health status indicators, and linear-regression trend arrows (▲/▼).
+5. Transitioned employee target setting to be **GP-Only** (Sales Target removed per user request) with an **Audit Log** for all changes.
+6. Implemented strict **Director Branch Scoping** (directees first, branch fallback).
+7. Added a **Director Performance Review Dashboard**.
+
+**Last working item**: 
+    - Last item agent was working: Mirroring the GP-driven approach to the **Director Performance Review Screen** (). The agent executed the  to calculate  using GP targets instead of Sales targets, but the context ended immediately after.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: N
+    - Which testing method agent to use? screenshot tool / manual testing by curl
+    - User Testing Done: N
+
+**All Pending/In progress Issue list**:  
+  Issue 1: Verify GP-Driven Performance Review Screen
+     - Attempted fixes: Agent updated the frontend to calculate achievement based on GP, but didn't verify if it renders correctly without breaking.
+     - Next debug checklist: Log in as a director (e.g., ) or superadmin. Navigate to the Performance Review screen. Ensure that the achievement % is calculating correctly based on  and no legacy  references are causing  or crashes. 
+     - Why fix this issue and what will be achieved with the fix? Completes the user's request to make the entire Director target workflow strictly GP-focused.
+     - Status: TESTING PENDING
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? both
+     - Blocked on other issue: None
+     - Priority: P0
+
+**In progress Task List**: 
+  Task 1: Unassigned Salespeople Alert & Quick Assign
+     - Where to resume: 
+     - What will be achieved with this? The agent proposed adding a banner at the top of the Target Settings page for Superadmins/Directors to easily see salespeople who do not have a  assigned, with a 1-click Assign to me button.
+     - Status: NOT STARTED
+     - Should Test frontend/backend/both after fix? both
+     - Blocked on something: Issue 1
+     - Priority: P1
+
+**Upcoming and Future Tasks**
+  - 🔴 P1: WhatsApp / SMS Notifications (Real implementation using User's Meta Cloud API credentials. Framework built, waiting on user keys).
+  - 🟡 P2: Excel bulk upload for salesperson GP targets (Web admin portal).
+  - 🟡 P2: UI View for the Target Audit Logs (Backend is storing , but directors need a way to view the history of target changes).
+  - 🟡 P2: Dirham Symbol Rollout Phase 2 (Add to Team tab, CRM page, HR User Detail, Walk-Ins).
+  - 🟡 P2: Add Level 4 drill-down (Category -> Individual Invoices) in the Sales Dashboard.
+  - 🟡 P2: Scheme Management Module.
+  - 🟢 P3: Custom Workflow Builder.
+  - 🟢 P3: Production Password Policy.
+  - 🟢 P3: Historical BioTime backfill (Past 30 days).
+
+**Completed work in this session**
+- Salesperson Discount Leaderboard UI & API (DONE)
+- Weekly Discount Digest Email + Notification Center config (DONE)
+- Global rename of Profit to Gross Profit (DONE)
+- Mobile YTD/MTD Targets Dashboard () (DONE)
+- Critical Bug Fix: Computed  using making/stone costs to bypass corrupt Excel Profit column data (DONE)
+- Fixed  returning 0 due to legacy collection (DONE)
+- Created  (DONE)
+- Smart GP-Aware Target Suggestions (3-mo avg, health tags, linear regression arrows) (DONE)
+- Strict Director Scoping via  (DONE)
+- Refactored Target Setting to be GP-Only + added Audit Logging (DONE)
+- Created  (DONE)
+
+**Earlier issues found/mentioned but not fixed**
+   - None
+
+**Known issue recurrence from previous fork**
+  - Issue recurrence in previous fork: Metro Bundler CI Mode Blocking Route Discovery
+  - Recurrence count: 3
+  - Status: RESOLVED
+  - Note: Whenever creating a *new*  file in the frontend, the Expo Metro Bundler occasionally stays stuck in CI mode and throws Unmatched Route. You MUST run expo: ERROR (not running)
+expo: started or execute a bash script to stop/start expo so it discovers the new file.
+
+**Code Architecture**
+
+
+**Key Technical Concepts**
+- FastAPI backend serving REST APIs.
+- React Native Expo for mobile/web frontend.
+- Aggregation pipelines in MongoDB for complex GP/Sales aggregations.
+- Linear Regression math for calculating 3-month sales trends.
+- Tiered Role-Based Access Control (Director directees vs. branch assignments).
+
+**key DB schema**
+  - : Now includes  and an  array tracking .
+  - : Uses  to map salespeople to directors. If missing, falls back to .
+  - : Core transactional data source. **DO NOT USE** the raw  column.
+
+**changes in tech stack**
+  - None
+
+**All files of reference** 
+-  (New GP target setting UI)
+-  (New review UI)
+-  (Critical new security logic)
+-  (Updated extensively for target APIs)
+-  (Updated for Weekly digest and GP alerts)
+
+**Areas that need refactoring**: 
+-  has grown to >3,600 lines. Similar to , it needs to be broken down into smaller modules (, , etc.) to prevent context exhaustion and file-editing timeouts.
+
+**key api endpoints**
+-  (Calculates GP health and trend arrows)
+-  (Saves GP targets and audit logs)
+-  (Feeds the review dashboard)
+-  (Sends weekly email)
+
+**Critical Info for New Agent** 
+- **SAFE GP CALCULATION IS MANDATORY**: You must *never* aggregate the raw  field in  for Gold items. The user uploaded corrupt Excel files where  was mathematically impossible (e.g., -4,000,000 AED). You MUST use the  variable defined in the backend which computes GP via .
+- **GP-Only Targets**: The user explicitly requested to remove Sales Amount targets. Directors now only set **GP Targets**. All achievement percentages must be calculated as .
+- **Director Scoping**: Use  from . It first looks for salespeople explicitly mapped to the director via . If none exist, it falls back to scoping by .
+
+**documents and test reports created in this job** 
+  - 
+  - 
+  -  (Updated)
+
+**Last 10 User Messages and any pending HUMAN messages** 
+ - User: Uploaded screenshots asking why ABU DHABI was in alerts.
+ - Agent: Realized test data leaked into DB; cleaned DB and filtered alerts.
+ - User: Complained Sameer (director) could see Mussafah branch, and web preview layout was broken.
+ - Agent: Fixed backend scoping () and temporarily broke web layouts with a  hack.
+ - User: Complained the web preview was ruined.
+ - Agent: Reverted the hack.
+ - User: Complained about SMART SUGGEST text wrapping weirdly on mobile preview.
+ - Agent: Restructured flex rows, restarted Metro bundler, fixed UI.
+ - User: Requested to **only set GP targets** (remove sales targets) and ensure achievement % is based on GP. Also asked how to handle Director overlaps (Sameer vs Shinoj).
+ - Agent: Removed Sales Target inputs, added GP Target inputs, added Audit Logging, and implemented  primary scoping.
+ - User: Confirmed they want to mirror this GP-driven approach to the Performance Review Screen as well.
+ - Agent: Executed the code change to the Performance Review screen. (Task ended here).
+
+**Project Health Check:**
+- Broken: None known, but the last code change requires immediate verification.
+- Mocked: WhatsApp Cloud API (pending Meta API keys).
+
+**3rd Party Integrations** 
+	• OpenAI / Claude (Active) — Uses Emergent LLM Key
+	• Microsoft SMTP (Active) — Uses User Credentials 
+	• ZKTeco BioTime 9.5 (Active) — Uses User Credentials
+
+**Testing status**
+  - Testing agent used after significant changes: YES (Iterations 154, 155 for backend endpoints).
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: None
+  - Known regressions: None
+
+**Credentials to test flow:**
+- SuperAdmin:  / 
+- Director (Sameer):  /  (Has assigned branches: BARSHA, KARAMA)
+- HR User:  / 
+
+**What agent forgot to execute**
+- The agent applied the final  to  to change the  math to use GP, but the job ended before taking a screenshot or verifying if the page renders correctly.
+
+**Debugging checklist for current issue**
+    Issue: Verify GP-Driven Performance Review Screen
+    
+    Frontend files to check: 
+    - 
+  
+    Next steps:
+    1. Log in to the application as SuperAdmin or Director ().
+    2. Navigate to the Performance Review screen.
+    3. Take a screenshot to ensure the UI renders without crashing and that the Achievement % is displaying correctly (based on GP actual vs GP target).
+    4. Check for any legacy Sales Target text that might need to be renamed.</analysis>

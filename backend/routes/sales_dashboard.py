@@ -284,6 +284,146 @@ async def get_target_audit(
     return {"count": len(out), "entries": out}
 
 
+# ============ UNASSIGNED SALESPEOPLE (no director_id) ============
+# Helps directors / superadmins quickly identify salespeople who haven't been
+# linked to a primary director and one-click-claim them. Without this mapping,
+# multiple directors sharing a branch see each other's salespeople.
+
+@router.get("/targets/unassigned-salespeople")
+async def get_unassigned_salespeople(
+    employee_id: Optional[str] = Query(None, description="Caller's employee_id for branch scoping"),
+):
+    """Salespeople (those who appear in sales_invoices) with no director_id set.
+
+    For directors/managers, scoped to their assigned branches. For
+    superadmin / coo / md / chairman, returns all unassigned salespeople
+    across the company.
+
+    Returns: {count, can_assign, director_employee_id, salespeople:[{name, branch}]}.
+    """
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+
+    # 1. Names that actually appear in sales_invoices
+    sp_names_raw = await db[SALES_COL].distinct("sales_person")
+    sp_names = {str(sp).upper().strip() for sp in sp_names_raw if sp and str(sp).strip()}
+
+    # 2. Lookup users matching those names with NO director_id
+    user_query: Dict = {
+        "name": {"$in": list(sp_names)},
+        "$or": [
+            {"director_id": {"$exists": False}},
+            {"director_id": None},
+            {"director_id": ""},
+        ],
+    }
+    unassigned = []
+    async for u in db.users.find(
+        user_query,
+        {"_id": 0, "name": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1, "employee_id": 1, "designation": 1},
+    ):
+        unassigned.append(u)
+
+    # 3. Branch-scope for non-admin callers
+    allowed: Optional[List[str]] = None
+    actor_role = ""
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        actor = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+        actor_role = (actor or {}).get("role", "").lower()
+
+    def in_scope(u: Dict) -> bool:
+        if allowed is None:
+            return True  # global view
+        u_branches = u.get("assigned_branches") or [u.get("branch") or u.get("branch_id") or ""]
+        u_norm = {normalize_branch(b) for b in u_branches if b}
+        return bool(u_norm & set(allowed))
+
+    rows = [
+        {
+            "name": u.get("name"),
+            "branch": (u.get("branch") or u.get("branch_id") or
+                       (u.get("assigned_branches") or [""])[0] or ""),
+            "designation": u.get("designation") or "",
+            "employee_id": u.get("employee_id") or "",
+        }
+        for u in unassigned if in_scope(u)
+    ]
+    rows.sort(key=lambda r: (r.get("branch") or "", r.get("name") or ""))
+
+    # Only directors can self-assign; admins manage via Employee Management.
+    can_assign = actor_role == "director"
+
+    return {
+        "count": len(rows),
+        "can_assign": can_assign,
+        "director_employee_id": employee_id if can_assign else None,
+        "scope": "global" if allowed is None else "branch",
+        "salespeople": rows,
+    }
+
+
+@router.post("/targets/assign-director")
+async def assign_director_to_salespeople(
+    data: Dict,
+    assigned_by: str = Query(..., description="Caller's employee_id (must be director/admin role)"),
+):
+    """Set director_id on one or more user documents.
+
+    Body: {employee_names: ["NAME1", "NAME2"], director_employee_id: "043"}
+
+    Authorization: only director (claiming for self), coo, md, chairman, or
+    superadmin may write director_id. A director may only assign to themselves.
+    """
+    actor = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0, "role": 1, "name": 1})
+    if not actor:
+        raise HTTPException(status_code=404, detail=f"Caller {assigned_by} not found")
+    actor_role = (actor.get("role") or "").lower()
+    allowed_roles = {"director", "coo", "md", "chairman", "superadmin"}
+    if actor_role not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Role '{actor_role}' not permitted to assign directors. Required: {sorted(allowed_roles)}"
+        )
+
+    target_director = (data.get("director_employee_id") or "").strip()
+    names: List[str] = [str(n).upper().strip() for n in (data.get("employee_names") or []) if str(n).strip()]
+    if not target_director or not names:
+        raise HTTPException(status_code=400, detail="employee_names and director_employee_id are required")
+
+    # Director can only claim to themselves
+    if actor_role == "director" and target_director != assigned_by:
+        raise HTTPException(
+            status_code=403,
+            detail="Directors may only assign salespeople to themselves."
+        )
+
+    # Confirm the target director exists & is actually a director
+    director_doc = await db.users.find_one(
+        {"employee_id": target_director},
+        {"_id": 0, "role": 1, "name": 1}
+    )
+    if not director_doc:
+        raise HTTPException(status_code=404, detail=f"Target director {target_director} not found")
+    if (director_doc.get("role") or "").lower() != "director":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Target user {target_director} is role '{director_doc.get('role')}', not director"
+        )
+
+    res = await db.users.update_many(
+        {"name": {"$in": names}},
+        {"$set": {"director_id": target_director, "director_updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+
+    return {
+        "success": True,
+        "matched": res.matched_count,
+        "modified": res.modified_count,
+        "director_employee_id": target_director,
+        "director_name": director_doc.get("name"),
+    }
+
+
 # ============ TARGET SUGGESTIONS ============
 # Suggests next-month sales targets per salesperson based on last 3 months of
 # actual sales × 1.10 (10% growth nudge). Helps directors avoid typing numbers
@@ -543,10 +683,16 @@ async def get_performance_review(
         bucket["total_gp"] += float(r.get("gp") or 0)
         bucket["bills"].update(r.get("invoices") or [])
 
-    # Look up monthly targets
+    # Look up monthly GP targets (we now drive achievement off GP, not sales)
     target_map: dict = {}
     async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
-        target_map[(t.get("employee_name") or "").upper().strip()] = float(t.get("target_amount") or 0)
+        sp_name = (t.get("employee_name") or "").upper().strip()
+        gp_t = t.get("gp_target_amount")
+        if gp_t is not None and gp_t > 0:
+            target_map[sp_name] = float(gp_t)
+        elif (t.get("target_amount") or 0) > 0 and sp_name not in target_map:
+            # Fallback: legacy sales target if no GP target was set yet
+            target_map[sp_name] = float(t.get("target_amount") or 0)
 
     # Branch scope
     allowed_branches: Optional[set] = None
@@ -561,7 +707,8 @@ async def get_performance_review(
         if allowed_branches is not None and branch_norm not in allowed_branches:
             continue
         target = target_map.get(sp.upper().strip(), 0.0)
-        ach_pct = round((info["total_sales"] / target) * 100, 1) if target else None
+        # Achievement % is GP-actual vs GP-target (matches the director's chosen metric)
+        ach_pct = round((info["total_gp"] / target) * 100, 1) if target else None
         gp_pct = round((info["total_gp"] / info["total_sales"]) * 100, 2) if info["total_sales"] else 0.0
 
         if target == 0:
@@ -590,8 +737,8 @@ async def get_performance_review(
             "salesperson": sp,
             "branch": info["branch"],
             "sales": round(info["total_sales"], 2),
-            "target": round(target, 2),
-            "gap": round(info["total_sales"] - target, 2) if target else 0.0,
+            "gp_target": round(target, 2),
+            "gap": round(info["total_gp"] - target, 2) if target else 0.0,
             "achievement_pct": ach_pct,
             "gp": round(info["total_gp"], 2),
             "gp_pct": gp_pct,
@@ -608,12 +755,13 @@ async def get_performance_review(
     missed = sum(1 for r in results if r["status"] == "missed")
     no_t = sum(1 for r in results if r["status"] == "no_target")
     total_sales = sum(r["sales"] for r in results)
-    total_target = sum(r["target"] for r in results)
+    total_target = sum(r["gp_target"] for r in results)
     total_gp = sum(r["gp"] for r in results)
 
     return {
         "year": year,
         "month": month,
+        "metric": "gp",  # achievement is now driven by GP, not sales
         "summary": {
             "salesperson_count": len(results),
             "hit_count": hits,
@@ -621,9 +769,9 @@ async def get_performance_review(
             "missed_count": missed,
             "no_target_count": no_t,
             "total_sales": round(total_sales, 2),
-            "total_target": round(total_target, 2),
-            "total_achievement_pct": round((total_sales / total_target) * 100, 1) if total_target else None,
+            "total_gp_target": round(total_target, 2),
             "total_gp": round(total_gp, 2),
+            "total_achievement_pct": round((total_gp / total_target) * 100, 1) if total_target else None,
             "total_gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales else 0.0,
         },
         "rows": results,
