@@ -291,6 +291,8 @@ export default function Login() {
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          bounces={false}
         >
           <View style={styles.header}>
             <View style={styles.logoContainer}>
@@ -502,43 +504,44 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
   },
   header: {
     alignItems: 'center',
-    marginBottom: 32,
+    marginBottom: 18,
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 8,
   },
   logoImage: {
-    width: 120,
-    height: 120,
-    marginBottom: 16,
+    width: 84,
+    height: 84,
+    marginBottom: 10,
   },
   brandName: {
-    fontSize: 28,
+    fontSize: 22,
     fontWeight: '600',
     color: Colors.primary,
     letterSpacing: 1,
   },
   brandTagline: {
-    fontSize: 14,
+    fontSize: 12,
     color: Colors.dustyLavender,
     letterSpacing: 0.5,
-    marginTop: 6,
+    marginTop: 4,
   },
   title: {
-    fontSize: 24,
+    fontSize: 20,
     fontWeight: '600',
     color: Colors.primary,
-    marginTop: 24,
+    marginTop: 12,
   },
   subtitle: {
-    fontSize: 14,
+    fontSize: 13,
     color: Colors.dustyLavender,
-    marginTop: 8,
+    marginTop: 4,
   },
   // Status banner styles
   statusBanner: {
@@ -595,8 +598,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: Colors.cardBackground,
     borderRadius: 12,
-    paddingHorizontal: 16,
-    marginBottom: 16,
+    paddingHorizontal: 14,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: Colors.border,
   },
@@ -606,23 +609,23 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: 56,
+    height: 48,
     color: Colors.textPrimary,
-    fontSize: 16,
+    fontSize: 15,
   },
   inputLabel: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: Colors.textPrimary,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   loginButton: {
     backgroundColor: Colors.primary,
-    height: 56,
+    height: 50,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
+    marginTop: 6,
     shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
@@ -637,14 +640,14 @@ const styles = StyleSheet.create({
   },
   loginButtonText: {
     color: Colors.white,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: 'bold',
   },
   footer: {
     textAlign: 'center',
     color: Colors.textDisabled,
-    marginTop: 32,
-    fontSize: 12,
+    marginTop: 16,
+    fontSize: 11,
   },
   // Modal styles
   modalOverlay: {
