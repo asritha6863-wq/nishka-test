@@ -705,7 +705,7 @@ export default function EmployeeSalesTargets() {
                     </View>
                   ) : null}
                   <View style={styles.rowMain}>
-                    <View style={{ flex: 1.4 }}>
+                    <View style={{ flex: 1.6, minWidth: 0 }}>
                       <View style={styles.rowNameRow}>
                         <Text style={styles.rowName} numberOfLines={1}>{sp.sales_person}</Text>
                         <TouchableOpacity
@@ -716,7 +716,7 @@ export default function EmployeeSalesTargets() {
                           <Ionicons name="time-outline" size={11} color={Colors.textSecondary} />
                         </TouchableOpacity>
                       </View>
-                      <Text style={styles.rowBranch}>{sp.branch}</Text>
+                      <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
                     </View>
                     <View style={styles.numCol}>
                       <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
@@ -947,8 +947,8 @@ const styles = StyleSheet.create({
   },
 
   dualInputCol: { width: 90, gap: 3 },
-  gpInputCol: { width: 100, gap: 3, alignItems: 'stretch' },
-  numCol: { width: 80, alignItems: 'flex-end' },
+  gpInputCol: { flex: 1.2, minWidth: 96, gap: 3, alignItems: 'stretch' },
+  numCol: { flex: 1, minWidth: 60, alignItems: 'flex-end' },
   targetInputSm: {
     width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 5,
     paddingHorizontal: 6, paddingVertical: Platform.OS === 'web' ? 5 : 3,
