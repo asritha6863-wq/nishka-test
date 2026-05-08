@@ -23,6 +23,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 ## Recent Changes
 ## Recent Changes
+- 2026-05-08: **GP-Only Target Mode** — based on user feedback that targets should be GP-driven (not sales-amount-driven). Changes: (1) Removed Sales Target input column entirely — only **GP Target AED** input remains per row. (2) Achievement % progress bar now uses `total_profit / gp_target × 100` (was `total_sales / sales_target`). (3) Smart Suggest chip below input now suggests GP value (`avg_sales × avg_gp_pct / 100`) instead of sales. (4) Save handler updated to only persist gp_target_amount changes; sticky bar counter only counts gp edits. (5) Number column alignment fixed (replaced `flex: 1` with explicit `width: 80` + `textAlign: 'right'`) so Sales/GP actuals line up under their headers. Branch-fallback scoping + audit log + branch chips at top remain untouched.
 - 2026-05-08: **Director Conflict Resolution + GP Targets + Audit Log** — addressed user concern about SAMEER vs SHINOJ both managing AL BARSHA + AL KARAMA. Implemented Option A (Primary Director per Salesperson):
   - Added `get_directee_names(db, director_id)` helper — returns salespeople whose `director_id` matches the user
   - Updated `/sales-dashboard/performance` and `/targets/suggestions` with hybrid scoping: if user has any directees mapped → strict (only those salespeople); else fall back to `assigned_branches`. Returns `scope_mode: 'director_id'|'branch_fallback'|'global'`

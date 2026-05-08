@@ -156,38 +156,27 @@ export default function EmployeeSalesTargets() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const handleSave = async () => {
-    // Collect all dirty rows — both sales and gp inputs
-    const allNames = new Set<string>([...Object.keys(edits), ...Object.keys(gpEdits)]);
-    const dirty: Array<{ name: string; sales: number | null; gp: number | null }> = [];
-    allNames.forEach(name => {
-      const sales = edits[name] !== undefined ? parseFloat(edits[name]) : null;
-      const gp = gpEdits[name] !== undefined ? parseFloat(gpEdits[name]) : null;
-      const validSales = sales !== null && !isNaN(sales) && sales >= 0;
-      const validGp = gp !== null && !isNaN(gp) && gp >= 0;
-      if (validSales || validGp) {
-        dirty.push({
-          name,
-          sales: validSales ? sales : null,
-          gp: validGp ? gp : null,
-        });
-      }
+    // Only GP target is editable now — Sales target input was removed.
+    const dirty: Array<{ name: string; gp: number }> = [];
+    Object.entries(gpEdits).forEach(([name, raw]) => {
+      const gp = parseFloat(raw);
+      if (!isNaN(gp) && gp >= 0) dirty.push({ name, gp });
     });
 
     if (dirty.length === 0) {
-      Alert.alert('Nothing to save', 'Edit at least one Sales or GP target before saving.');
+      Alert.alert('Nothing to save', 'Edit at least one GP target before saving.');
       return;
     }
 
     const payload = dirty.map(x => {
       const sp = salespeople.find(s => s.sales_person === x.name);
-      const item: any = {
+      return {
         employee_name: x.name,
         branch: sp?.branch || '',
         month, year,
-        target_amount: x.sales !== null ? x.sales : (existingTargets[x.name] || 0),
+        target_amount: existingTargets[x.name] || 0,  // keep existing sales (no UI to edit it)
+        gp_target_amount: x.gp,
       };
-      if (x.gp !== null) item.gp_target_amount = x.gp;
-      return item;
     });
 
     setSaving(true);
@@ -200,7 +189,7 @@ export default function EmployeeSalesTargets() {
       const auditCount = res.data?.audit_entries || 0;
       Alert.alert(
         'Saved',
-        `${payload.length} salesperson${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged in audit history.`
+        `${payload.length} GP target${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged.`
       );
       await load();
     } catch (e: any) {
@@ -432,7 +421,7 @@ export default function EmployeeSalesTargets() {
               <Text style={[styles.thName]}>Salesperson</Text>
               <Text style={[styles.thNum]}>Sales</Text>
               <Text style={[styles.thNum]}>GP</Text>
-              <Text style={[styles.thInput]}>Target AED</Text>
+              <Text style={[styles.thInput]}>GP Target AED</Text>
             </View>
 
             {filtered.length === 0 && (
@@ -442,12 +431,14 @@ export default function EmployeeSalesTargets() {
             )}
 
             {filtered.map(sp => {
-              const existing = existingTargets[sp.sales_person] ?? 0;
-              const editVal = edits[sp.sales_person];
-              const target = editVal !== undefined ? parseFloat(editVal) || 0 : existing;
-              const pct = target > 0 ? Math.round((sp.total_sales / target) * 100) : 0;
+              const existingGp = existingGpTargets[sp.sales_person] ?? 0;
+              const editGpVal = gpEdits[sp.sales_person];
+              const gpTarget = editGpVal !== undefined ? parseFloat(editGpVal) || 0 : existingGp;
+              // Achievement % is GP-actual vs GP-target (the user's target metric)
+              const pct = gpTarget > 0 ? Math.round((sp.total_profit / gpTarget) * 100) : 0;
               const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
-              const isDirty = editVal !== undefined && editVal !== String(existing);
+              const isGpDirty = editGpVal !== undefined && editGpVal !== String(existingGp);
+              const isDirty = isGpDirty;
               const sug = suggestions[sp.sales_person];
               const isLoss = sug?.gp_health === 'loss';
               const isLow = sug?.gp_health === 'low';
@@ -493,7 +484,7 @@ export default function EmployeeSalesTargets() {
                     </View>
                     <View style={styles.numCol}>
                       <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
-                      <Text style={styles.numLabel}>sales</Text>
+                      <Text style={styles.numLabel}>SALES</Text>
                     </View>
                     <View style={styles.numCol}>
                       <Text style={[styles.numActual, { color: sp.total_profit < 0 ? '#DC2626' : '#16A34A' }]}>
@@ -501,50 +492,37 @@ export default function EmployeeSalesTargets() {
                       </Text>
                       <Text style={styles.numLabel}>GP</Text>
                     </View>
-                    <View style={styles.dualInputCol}>
+                    <View style={styles.gpInputCol}>
                       <TextInput
-                        style={[styles.targetInputSm, isDirty && styles.targetInputDirty]}
+                        style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
                         keyboardType="numeric"
-                        placeholder={existing > 0 ? String(Math.round(existing)) : 'Sales'}
+                        placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP Target'}
                         placeholderTextColor={Colors.textDisabled}
-                        value={editVal !== undefined ? editVal : (existing > 0 ? String(Math.round(existing)) : '')}
-                        onChangeText={(v) => setEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
-                        data-testid={`est-input-${sp.sales_person}`}
+                        value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
+                        onChangeText={(v) => setGpEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                        data-testid={`est-gp-input-${sp.sales_person}`}
                       />
-                      {(() => {
-                        const existingGp = existingGpTargets[sp.sales_person] ?? 0;
-                        const editGpVal = gpEdits[sp.sales_person];
-                        const isGpDirty = editGpVal !== undefined && editGpVal !== String(existingGp);
-                        return (
-                          <TextInput
-                            style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
-                            keyboardType="numeric"
-                            placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP'}
-                            placeholderTextColor={Colors.textDisabled}
-                            value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
-                            onChangeText={(v) => setGpEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
-                            data-testid={`est-gp-input-${sp.sales_person}`}
-                          />
-                        );
-                      })()}
                       {!!sug?.suggested_target && (
                         <TouchableOpacity
-                          onPress={() => setEdits(prev => ({
-                            ...prev,
-                            [sp.sales_person]: String(Math.round(sug.suggested_target)),
-                          }))}
+                          onPress={() => {
+                            // Suggest GP target = avg sales × historical GP% (approx)
+                            const suggGp = Math.round(sug.suggested_target * (sug.avg_gp_pct / 100));
+                            setGpEdits(prev => ({ ...prev, [sp.sales_person]: String(suggGp) }));
+                          }}
                           style={styles.suggestBtn}
                           data-testid={`est-suggest-${sp.sales_person}`}
                         >
                           <Ionicons name="sparkles" size={10} color={Colors.primary} />
-                          <Text style={styles.suggestBtnText}>{fmt(sug.suggested_target)}</Text>
+                          <Text style={styles.suggestBtnText}>
+                            {fmt(Math.round(sug.suggested_target * (sug.avg_gp_pct / 100)))}
+                          </Text>
                           <View style={[styles.gpDot, { backgroundColor: healthColor }]} />
                         </TouchableOpacity>
                       )}
                     </View>
                   </View>
                   {/* Trend sparkline + current achievement */}
-                  {(sug?.history && sug.history.length > 0) || target > 0 ? (
+                  {(sug?.history && sug.history.length > 0) || gpTarget > 0 ? (
                     <View style={styles.trendRow}>
                       {sug?.history && sug.history.length > 0 && (
                         <View style={styles.sparkBox}>
@@ -588,7 +566,7 @@ export default function EmployeeSalesTargets() {
                           )}
                         </View>
                       )}
-                      {target > 0 && (
+                      {gpTarget > 0 && (
                         <View style={styles.progBarInline}>
                           <Text style={styles.progBarLabel}>This Month</Text>
                           <View style={styles.progBarBg}>
@@ -607,13 +585,13 @@ export default function EmployeeSalesTargets() {
           {/* Sticky save bar */}
           <View style={styles.saveBar}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.saveBarLabel}>{Object.keys(edits).length + Object.keys(gpEdits).length} edited</Text>
+              <Text style={styles.saveBarLabel}>{Object.keys(gpEdits).length} edited</Text>
               <Text style={styles.saveBarSub}>{MONTHS_FULL[month-1]} {year}</Text>
             </View>
             <TouchableOpacity
-              style={[styles.saveBtn, (saving || (Object.keys(edits).length === 0 && Object.keys(gpEdits).length === 0)) && styles.saveBtnDisabled]}
+              style={[styles.saveBtn, (saving || Object.keys(gpEdits).length === 0) && styles.saveBtnDisabled]}
               onPress={handleSave}
-              disabled={saving || (Object.keys(edits).length === 0 && Object.keys(gpEdits).length === 0)}
+              disabled={saving || Object.keys(gpEdits).length === 0}
               data-testid="est-save-btn"
             >
               {saving ? (
@@ -733,6 +711,8 @@ const styles = StyleSheet.create({
   },
 
   dualInputCol: { width: 90, gap: 3 },
+  gpInputCol: { width: 100, gap: 3, alignItems: 'stretch' },
+  numCol: { width: 80, alignItems: 'flex-end' },
   targetInputSm: {
     width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 5,
     paddingHorizontal: 6, paddingVertical: Platform.OS === 'web' ? 5 : 3,
@@ -827,9 +807,8 @@ const styles = StyleSheet.create({
   rowMain: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   rowBranch: { fontSize: 10, color: Colors.textSecondary, marginTop: 1, textTransform: 'uppercase' },
-  numCol: { flex: 1, alignItems: 'flex-end' },
-  numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
-  numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase' },
+  numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'right' },
+  numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase', textAlign: 'right' },
   inputCol: { flex: 1.2, alignItems: 'flex-end' },
   targetInput: {
     width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 6,
