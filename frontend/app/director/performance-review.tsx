@@ -295,9 +295,9 @@ export default function PerformanceReview() {
                   <TouchableOpacity onPress={() => setOpenSp(isOpen ? null : r.salesperson)} activeOpacity={0.7}>
                     <View style={styles.rowMain}>
                       <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[r.status] }]} />
-                      <View style={{ flex: 1.6 }}>
-                        <Text style={styles.rowName}>{r.salesperson}</Text>
-                        <Text style={styles.rowBranch}>{r.branch}</Text>
+                      <View style={{ flex: 1.6, minWidth: 0 }}>
+                        <Text style={styles.rowName} numberOfLines={1}>{r.salesperson}</Text>
+                        <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
                       </View>
                       <View style={styles.numCol}>
                         <Text style={styles.numActual}>GP {fmt(r.gp)}</Text>
