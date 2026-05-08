@@ -100,6 +100,7 @@ export default function EmployeeSalesTargets() {
   const [unassignedExpanded, setUnassignedExpanded] = useState(false);
   const [canSelfAssign, setCanSelfAssign] = useState(false);
   const [assignBusy, setAssignBusy] = useState<string | null>(null);
+  const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
@@ -147,7 +148,10 @@ export default function EmployeeSalesTargets() {
         scopedBranches = allBranches.filter(b => allowedBranchSet.has(b.branch.toUpperCase()));
       }
       setBranchSummary(scopedBranches);
-      setUnassigned(unassignedRes.data?.salespeople || []);
+      const unsList = unassignedRes.data?.salespeople || [];
+      setUnassigned(unsList);
+      // Default: select every unassigned salesperson — director can uncheck the few they don't want
+      setSelectedClaim(new Set(unsList.map((s: any) => s.employee_id || s.name)));
       setCanSelfAssign(!!unassignedRes.data?.can_assign);
       setEdits({});
       setGpEdits({});
@@ -434,27 +438,44 @@ export default function EmployeeSalesTargets() {
                     </Text>
                     <Text style={styles.unassignedHelper}>
                       {canSelfAssign
-                        ? 'No primary director set — claim them so they appear in your scope.'
+                        ? unassignedExpanded
+                          ? `Tap rows to uncheck, then claim only the ones you want.`
+                          : 'No primary director set — tap to review & claim selectively.'
                         : 'Assign each salesperson to a director in Employee Management for clean ownership.'}
                     </Text>
                   </View>
-                  {canSelfAssign && (
-                    <TouchableOpacity
-                      onPress={() => assignToMe(
-                        unassigned.map(s => ({ name: s.name, employee_id: s.employee_id })),
-                        `Claim all ${unassigned.length} salesperson(s) in your branches?`
-                      )}
-                      style={styles.claimAllBtn}
-                      disabled={assignBusy === '__all__'}
-                      data-testid="est-claim-all-btn"
-                    >
-                      {assignBusy === '__all__' ? (
-                        <ActivityIndicator size="small" color="#fff" />
-                      ) : (
-                        <Text style={styles.claimAllText}>Claim All</Text>
-                      )}
-                    </TouchableOpacity>
-                  )}
+                  {canSelfAssign && (() => {
+                    const count = selectedClaim.size;
+                    const label = count === unassigned.length
+                      ? 'Claim All'
+                      : count === 0
+                      ? 'Pick rows'
+                      : `Claim ${count}`;
+                    const disabled = count === 0 || assignBusy === '__all__';
+                    return (
+                      <TouchableOpacity
+                        onPress={() => {
+                          const picks = unassigned.filter(s => selectedClaim.has(s.employee_id || s.name));
+                          if (picks.length === 0) return;
+                          assignToMe(
+                            picks.map(s => ({ name: s.name, employee_id: s.employee_id })),
+                            picks.length === unassigned.length
+                              ? `Claim all ${picks.length} salesperson(s)?`
+                              : `Claim ${picks.length} selected salesperson(s)?`
+                          );
+                        }}
+                        style={[styles.claimAllBtn, disabled && styles.claimAllBtnDisabled]}
+                        disabled={disabled}
+                        data-testid="est-claim-all-btn"
+                      >
+                        {assignBusy === '__all__' ? (
+                          <ActivityIndicator size="small" color="#fff" />
+                        ) : (
+                          <Text style={styles.claimAllText}>{label}</Text>
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })()}
                   <Ionicons
                     name={unassignedExpanded ? 'chevron-up' : 'chevron-down'}
                     size={16}
@@ -464,30 +485,87 @@ export default function EmployeeSalesTargets() {
 
                 {unassignedExpanded && (
                   <View style={styles.unassignedList}>
-                    {unassigned.map(sp => (
-                      <View key={sp.name} style={styles.unassignedRow} data-testid={`est-unassigned-row-${sp.name}`}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.unassignedName} numberOfLines={1}>{sp.name}</Text>
-                          <Text style={styles.unassignedMeta}>
-                            {(sp.branch || '').toUpperCase()} · {sp.designation || '—'}
+                    {canSelfAssign && (
+                      <View style={styles.selectAllRow}>
+                        <TouchableOpacity
+                          onPress={() => {
+                            if (selectedClaim.size === unassigned.length) {
+                              setSelectedClaim(new Set());
+                            } else {
+                              setSelectedClaim(new Set(unassigned.map(s => s.employee_id || s.name)));
+                            }
+                          }}
+                          style={styles.selectAllBtn}
+                          data-testid="est-select-toggle-all"
+                        >
+                          <Ionicons
+                            name={
+                              selectedClaim.size === unassigned.length
+                                ? 'checkbox'
+                                : selectedClaim.size === 0
+                                ? 'square-outline'
+                                : 'remove-circle'
+                            }
+                            size={16}
+                            color="#92400E"
+                          />
+                          <Text style={styles.selectAllText}>
+                            {selectedClaim.size === unassigned.length ? 'Deselect all' : 'Select all'}
                           </Text>
-                        </View>
-                        {canSelfAssign && (
-                          <TouchableOpacity
-                            onPress={() => assignToMe([{ name: sp.name, employee_id: sp.employee_id }], `Claim ${sp.name}?`)}
-                            style={styles.claimRowBtn}
-                            disabled={assignBusy === sp.name}
-                            data-testid={`est-claim-${sp.name}`}
-                          >
-                            {assignBusy === sp.name ? (
-                              <ActivityIndicator size="small" color="#92400E" />
-                            ) : (
-                              <Text style={styles.claimRowText}>Assign to me</Text>
-                            )}
-                          </TouchableOpacity>
-                        )}
+                        </TouchableOpacity>
+                        <Text style={styles.selectCountText}>
+                          {selectedClaim.size} / {unassigned.length} selected
+                        </Text>
                       </View>
-                    ))}
+                    )}
+                    {unassigned.map(sp => {
+                      const key = sp.employee_id || sp.name;
+                      const checked = selectedClaim.has(key);
+                      return (
+                        <TouchableOpacity
+                          key={sp.name}
+                          activeOpacity={canSelfAssign ? 0.6 : 1}
+                          onPress={() => {
+                            if (!canSelfAssign) return;
+                            setSelectedClaim(prev => {
+                              const next = new Set(prev);
+                              if (next.has(key)) next.delete(key); else next.add(key);
+                              return next;
+                            });
+                          }}
+                          style={styles.unassignedRow}
+                          data-testid={`est-unassigned-row-${sp.name}`}
+                        >
+                          {canSelfAssign && (
+                            <Ionicons
+                              name={checked ? 'checkbox' : 'square-outline'}
+                              size={18}
+                              color={checked ? '#92400E' : '#A8A29E'}
+                            />
+                          )}
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.unassignedName} numberOfLines={1}>{sp.name}</Text>
+                            <Text style={styles.unassignedMeta}>
+                              {(sp.branch || '').toUpperCase()} · {sp.designation || '—'}
+                            </Text>
+                          </View>
+                          {canSelfAssign && (
+                            <TouchableOpacity
+                              onPress={() => assignToMe([{ name: sp.name, employee_id: sp.employee_id }], `Claim ${sp.name}?`)}
+                              style={styles.claimRowBtn}
+                              disabled={assignBusy === sp.name}
+                              data-testid={`est-claim-${sp.name}`}
+                            >
+                              {assignBusy === sp.name ? (
+                                <ActivityIndicator size="small" color="#92400E" />
+                              ) : (
+                                <Text style={styles.claimRowText}>Just this</Text>
+                              )}
+                            </TouchableOpacity>
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
                 )}
               </View>
@@ -982,8 +1060,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#92400E', paddingHorizontal: 10, paddingVertical: 6,
     borderRadius: 6, minWidth: 70, alignItems: 'center',
   },
+  claimAllBtnDisabled: { backgroundColor: '#D6CFC4' },
   claimAllText: { color: '#fff', fontWeight: '700', fontSize: 11 },
   unassignedList: { borderTopWidth: 1, borderTopColor: '#FCD34D', backgroundColor: '#FFFBEB' },
+  selectAllRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    paddingHorizontal: 10, paddingVertical: 6,
+    backgroundColor: '#FEF3C7', borderBottomWidth: 1, borderBottomColor: '#FCD34D',
+  },
+  selectAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  selectAllText: { fontSize: 11, fontWeight: '700', color: '#92400E' },
+  selectCountText: { flex: 1, fontSize: 10, color: '#92400E', textAlign: 'right', opacity: 0.85 },
   unassignedRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     paddingHorizontal: 10, paddingVertical: 8,
