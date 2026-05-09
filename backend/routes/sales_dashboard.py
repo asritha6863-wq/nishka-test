@@ -2891,7 +2891,6 @@ async def get_product_categories(
 # ============ EXPORT REPORT (PDF / Excel) ============
 
 from fastapi import Body
-from fastapi.responses import StreamingResponse
 import io
 
 

@@ -167,35 +167,38 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
 
             {isOpen && b.categories.length > 0 && (
               <View style={styles.catBox}>
-                <Text style={styles.catTitle}>Category Breakdown ({MONTHS[data.month]} MTD)</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View>
-                    <View style={[styles.catRow, styles.catHead]}>
-                      <Text style={[styles.catCell, { width: 100 }]}>Category</Text>
-                      <Text style={[styles.catCell, { width: 70, textAlign: 'right' }]}>Sales %</Text>
-                      <Text style={[styles.catCell, { width: 70, textAlign: 'right' }]}>GP %</Text>
-                      <Text style={[styles.catCell, { width: 110, textAlign: 'right' }]}>Sales (A/T)</Text>
-                      <Text style={[styles.catCell, { width: 110, textAlign: 'right' }]}>GP (A/T)</Text>
-                    </View>
-                    {b.categories.map(c => (
-                      <View key={c.category} style={styles.catRow}>
-                        <Text style={[styles.catCell, { width: 100, fontWeight: '700' }]}>{c.category}</Text>
-                        <Text style={[styles.catCell, { width: 70, textAlign: 'right', color: tierColor(c.sales.tier, c.sales.achievement_pct), fontWeight: '700' }]}>
-                          {c.sales.achievement_pct}%
-                        </Text>
-                        <Text style={[styles.catCell, { width: 70, textAlign: 'right', color: tierColor(c.gp.tier, c.gp.achievement_pct), fontWeight: '700' }]}>
-                          {c.gp.achievement_pct}%
-                        </Text>
-                        <Text style={[styles.catCell, { width: 110, textAlign: 'right', fontSize: 10 }]}>
-                          {fmt(c.sales.actual)}/{fmt(c.sales.target)}
-                        </Text>
-                        <Text style={[styles.catCell, { width: 110, textAlign: 'right', fontSize: 10 }]}>
-                          {fmt(c.gp.actual)}/{fmt(c.gp.target)}
-                        </Text>
+                <Text style={styles.catTitle}>GP Margin Health · {MONTHS[data.month]} MTD</Text>
+                <Text style={styles.catSubtitle}>Bar width = sales share · Color = actual GP%</Text>
+                {(() => {
+                  const totalSales = b.categories.reduce((acc, c) => acc + c.sales.actual, 0);
+                  const sorted = [...b.categories].sort((a, c) => c.sales.actual - a.sales.actual);
+                  return sorted.map(c => {
+                    const sales = c.sales.actual;
+                    const gp = c.gp.actual;
+                    const gpPct = sales > 0 ? (gp / sales) * 100 : 0;
+                    const sharePct = totalSales > 0 ? (sales / totalSales) * 100 : 0;
+                    let barColor = '#9CA3AF';  // neutral
+                    if (gp < 0) barColor = '#DC2626';
+                    else if (gpPct < 3) barColor = '#F59E0B';
+                    else if (gpPct > 8) barColor = '#16A34A';
+                    return (
+                      <View key={c.category} style={styles.gpBarRow}>
+                        <Text style={styles.gpBarCategory} numberOfLines={1}>{c.category}</Text>
+                        <View style={styles.gpBarTrack}>
+                          <View style={[styles.gpBarFill, {
+                            width: `${Math.max(2, Math.min(sharePct, 100))}%`,
+                            backgroundColor: barColor,
+                          }]} />
+                          <Text style={styles.gpBarShareTxt}>{sharePct.toFixed(0)}% share</Text>
+                        </View>
+                        <View style={styles.gpBarMetrics}>
+                          <Text style={[styles.gpBarPct, { color: barColor }]}>{gpPct.toFixed(1)}%</Text>
+                          <Text style={styles.gpBarGp}>AED {fmt(gp)}</Text>
+                        </View>
                       </View>
-                    ))}
-                  </View>
-                </ScrollView>
+                    );
+                  });
+                })()}
               </View>
             )}
           </View>
@@ -310,7 +313,27 @@ const styles = StyleSheet.create({
   metricPct: { fontSize: 11, fontWeight: '800', marginTop: 2 },
 
   catBox: { marginTop: 8, padding: 8, backgroundColor: '#fff', borderRadius: 6, borderWidth: 1, borderColor: '#F3F4F6' },
-  catTitle: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
+  catTitle: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, marginBottom: 2, textTransform: 'uppercase', letterSpacing: 0.5 },
+  catSubtitle: { fontSize: 9, color: Colors.textSecondary, marginBottom: 8, fontStyle: 'italic' },
+
+  gpBarRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  gpBarCategory: { width: 100, fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  gpBarTrack: {
+    flex: 1, height: 18, backgroundColor: '#F3F4F6', borderRadius: 9,
+    justifyContent: 'center', overflow: 'hidden', position: 'relative',
+  },
+  gpBarFill: {
+    position: 'absolute', left: 0, top: 0, bottom: 0,
+    borderRadius: 9, opacity: 0.85,
+  },
+  gpBarShareTxt: {
+    position: 'absolute', left: 8, fontSize: 9, fontWeight: '700',
+    color: Colors.textPrimary, letterSpacing: 0.3,
+  },
+  gpBarMetrics: { width: 90, alignItems: 'flex-end' },
+  gpBarPct: { fontSize: 12, fontWeight: '800' },
+  gpBarGp: { fontSize: 9, color: Colors.textSecondary, marginTop: 1 },
+
   catRow: { flexDirection: 'row', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
   catHead: { backgroundColor: '#F9FAFB' },
   catCell: { fontSize: 11, color: Colors.textPrimary, paddingHorizontal: 4 },
