@@ -432,13 +432,16 @@ async def export_gp_reconciliation(
     month: int = Query(...),
     branch: Optional[str] = Query(None, description="Filter to a single branch (case-insensitive)"),
     employee_id: Optional[str] = Query(None, description="For director / manager scoping"),
+    format: str = Query("csv", regex="^(csv|xlsx)$", description="csv (plain) or xlsx (color-coded)"),
 ):
-    """Per-invoice GP breakdown CSV. Columns: date, invoice, salesperson,
+    """Per-invoice GP breakdown export. Columns: date, invoice, salesperson,
     article_type, category, net_amount, collected_making, making_cost,
     stone_collected, stone_cost, discount, gp, gp_pct.
 
-    Director / manager callers are scoped to their assigned branches; the
-    `branch` filter is then intersected with that allow-list.
+    `format=xlsx` returns a coloured workbook: red for negative GP, amber for
+    GP% < 3%, green for GP% > 8%. `format=csv` is the plain default.
+
+    Director / manager callers are scoped to their assigned branches.
     """
     from helpers.branch_scope import get_user_allowed_branches
 
@@ -468,58 +471,118 @@ async def export_gp_reconciliation(
     if target_branches:
         match["branch"] = {"$in": target_branches}
 
+    HEADERS = [
+        "Date", "Invoice", "Branch", "Salesperson", "Article Type", "Category",
+        "Net Amount (AED)", "Collected Making (AED)", "Making Cost (AED)",
+        "Stone Collected (AED)", "Stone Cost (AED)", "Discount (AED)",
+        "GP (AED)", "GP %",
+    ]
+    proj = {
+        "_id": 0, "date": 1, "invoice_no": 1, "branch": 1, "sales_person": 1,
+        "article_type": 1, "category": 1, "net_amount": 1,
+        "collected_making": 1, "making_cost": 1,
+        "stone_collected": 1, "stone_cost": 1, "discount": 1, "profit": 1,
+    }
+
+    def _row_values(r: Dict) -> List:
+        net = float(r.get("net_amount") or 0)
+        cm = max(float(r.get("collected_making") or 0), 0.0)
+        mc = float(r.get("making_cost") or 0)
+        sc_collected = max(float(r.get("stone_collected") or 0), 0.0)
+        sc_cost = float(r.get("stone_cost") or 0)
+        disc = float(r.get("discount") or 0)
+        article = r.get("article_type") or ""
+        if article in ("GJW", "GCGB"):
+            gp = (cm - mc) + (sc_collected - sc_cost)
+        else:
+            gp = float(r.get("profit") or 0)
+        gp_pct = round(gp / net * 100, 2) if net else 0.0
+        return [
+            r.get("date") or "",
+            r.get("invoice_no") or "",
+            r.get("branch") or "",
+            r.get("sales_person") or "",
+            article,
+            r.get("category") or "",
+            round(net, 2), round(cm, 2), round(mc, 2),
+            round(sc_collected, 2), round(sc_cost, 2), round(disc, 2),
+            round(gp, 2), round(gp_pct, 2),
+        ]
+
+    fname_branch = (target_branches[0] if target_branches and len(target_branches) == 1 else "all-branches")
+
+    if format == "xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import PatternFill, Font, Alignment
+        from openpyxl.utils import get_column_letter
+        from io import BytesIO
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = f"{fname_branch[:20]}_{year}-{month:02d}"
+
+        # Header styling
+        header_fill = PatternFill(start_color="8B1A3A", end_color="8B1A3A", fill_type="solid")
+        header_font = Font(color="FFFFFF", bold=True, size=11)
+        for col_idx, h in enumerate(HEADERS, 1):
+            cell = ws.cell(row=1, column=col_idx, value=h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        # Color-code fills for GP outliers
+        red_fill = PatternFill(start_color="FECACA", end_color="FECACA", fill_type="solid")    # negative GP
+        amber_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")  # GP% < 3%
+        green_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")  # GP% > 8%
+
+        row_idx = 2
+        cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
+        async for r in cursor:
+            values = _row_values(r)
+            gp = values[12]
+            gp_pct = values[13]
+            net = values[6]
+            fill = None
+            if gp < 0:
+                fill = red_fill
+            elif net > 0 and gp_pct < 3:
+                fill = amber_fill
+            elif gp_pct > 8:
+                fill = green_fill
+            for col_idx, v in enumerate(values, 1):
+                cell = ws.cell(row=row_idx, column=col_idx, value=v)
+                if fill is not None:
+                    cell.fill = fill
+            row_idx += 1
+
+        # Auto-width approximation
+        widths = [12, 18, 12, 26, 12, 18, 14, 16, 14, 14, 14, 14, 14, 8]
+        for col_idx, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(col_idx)].width = w
+        ws.freeze_panes = "A2"
+
+        bio = BytesIO()
+        wb.save(bio)
+        bio.seek(0)
+        filename = f"gp-reconciliation_{year}-{month:02d}_{fname_branch}.xlsx"
+        return StreamingResponse(
+            iter([bio.getvalue()]),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # Default: plain CSV
     async def csv_iter():
         buf = StringIO()
         w = csv.writer(buf)
-        # Header
-        w.writerow([
-            "Date", "Invoice", "Branch", "Salesperson", "Article Type", "Category",
-            "Net Amount (AED)", "Collected Making (AED)", "Making Cost (AED)",
-            "Stone Collected (AED)", "Stone Cost (AED)", "Discount (AED)",
-            "GP (AED)", "GP %"
-        ])
+        w.writerow(HEADERS)
         yield buf.getvalue(); buf.seek(0); buf.truncate(0)
 
-        proj = {
-            "_id": 0, "date": 1, "invoice_no": 1, "branch": 1, "sales_person": 1,
-            "article_type": 1, "category": 1, "net_amount": 1,
-            "collected_making": 1, "making_cost": 1,
-            "stone_collected": 1, "stone_cost": 1, "discount": 1, "profit": 1,
-        }
         cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
         async for r in cursor:
-            net = float(r.get("net_amount") or 0)
-            cm = max(float(r.get("collected_making") or 0), 0.0)
-            mc = float(r.get("making_cost") or 0)
-            sc_collected = max(float(r.get("stone_collected") or 0), 0.0)
-            sc_cost = float(r.get("stone_cost") or 0)
-            disc = float(r.get("discount") or 0)
-            article = r.get("article_type") or ""
-            # Same logic as helpers.gp_expr.SAFE_GP_EXPR
-            if article in ("GJW", "GCGB"):
-                gp = (cm - mc) + (sc_collected - sc_cost)
-            else:
-                gp = float(r.get("profit") or 0)
-            gp_pct = round(gp / net * 100, 2) if net else 0
-            w.writerow([
-                r.get("date") or "",
-                r.get("invoice_no") or "",
-                r.get("branch") or "",
-                r.get("sales_person") or "",
-                article,
-                r.get("category") or "",
-                f"{net:.2f}",
-                f"{cm:.2f}",
-                f"{mc:.2f}",
-                f"{sc_collected:.2f}",
-                f"{sc_cost:.2f}",
-                f"{disc:.2f}",
-                f"{gp:.2f}",
-                f"{gp_pct:.2f}",
-            ])
+            w.writerow(_row_values(r))
             yield buf.getvalue(); buf.seek(0); buf.truncate(0)
 
-    fname_branch = (target_branches[0] if target_branches and len(target_branches) == 1 else "all-branches")
     filename = f"gp-reconciliation_{year}-{month:02d}_{fname_branch}.csv"
     return StreamingResponse(
         csv_iter(),

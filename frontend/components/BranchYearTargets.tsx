@@ -90,6 +90,7 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
     const params = new URLSearchParams({
       year: String(year),
       month: String(month),
+      format: 'xlsx',
     });
     if (branch) params.append('branch', branch);
     if (user?.employee_id) params.append('employee_id', user.employee_id);
