@@ -538,11 +538,16 @@ async def export_gp_reconciliation(
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
 
-        # Data rows + per-salesperson aggregation
+        # Data rows + per-salesperson AND per-category aggregation
         from collections import defaultdict
         sp_agg: Dict[str, Dict[str, float]] = defaultdict(lambda: {
             "branch": "", "bills": 0, "sales": 0.0, "gp": 0.0,
             "neg_rows": 0, "low_margin_rows": 0, "high_margin_rows": 0,
+        })
+        cat_agg: Dict[str, Dict[str, float]] = defaultdict(lambda: {
+            "rows": 0, "sales": 0.0, "gp": 0.0,
+            "neg_rows": 0, "low_margin_rows": 0, "high_margin_rows": 0,
+            "invoices": set(),
         })
         total_sales = total_gp = 0.0
         invoice_set: set = set()
@@ -565,9 +570,10 @@ async def export_gp_reconciliation(
                     cell.fill = fill
             row_idx += 1
 
-            # Aggregate
+            # Aggregate per salesperson AND per category
             sp = (r.get("sales_person") or "—").strip().upper()
             br = (r.get("branch") or "").upper()
+            cat = (r.get("category") or "—").strip().upper() or "—"
             agg = sp_agg[sp]
             if not agg["branch"]:
                 agg["branch"] = br
@@ -579,6 +585,16 @@ async def export_gp_reconciliation(
             if gp < 0: agg["neg_rows"] += 1
             elif net > 0 and gp_pct < 3: agg["low_margin_rows"] += 1
             elif gp_pct > 8: agg["high_margin_rows"] += 1
+
+            cat_a = cat_agg[cat]
+            cat_a["rows"] += 1
+            cat_a["sales"] += net
+            cat_a["gp"] += gp
+            if inv:
+                cat_a["invoices"].add(inv)
+            if gp < 0: cat_a["neg_rows"] += 1
+            elif net > 0 and gp_pct < 3: cat_a["low_margin_rows"] += 1
+            elif gp_pct > 8: cat_a["high_margin_rows"] += 1
 
             total_sales += net
             total_gp += gp
@@ -669,6 +685,70 @@ async def export_gp_reconciliation(
         for col_idx, w in enumerate(sp_widths, 1):
             ws2.column_dimensions[get_column_letter(col_idx)].width = w
         ws2.freeze_panes = "A2"
+
+        # ---- Sheet 3: Per-category summary ----
+        ws3 = wb.create_sheet("By Category")
+        CAT_HEADERS = [
+            "Category", "Bills", "Lines",
+            "Sales (AED)", "GP (AED)", "GP %",
+            "Negative-GP rows", "Low-margin rows (<3%)", "High-margin rows (>8%)",
+        ]
+        for col_idx, h in enumerate(CAT_HEADERS, 1):
+            cell = ws3.cell(row=1, column=col_idx, value=h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        sorted_cat = sorted(cat_agg.items(), key=lambda x: -x[1]["sales"])
+        cat_total_sales = cat_total_gp = 0.0
+        cat_total_lines = cat_total_bills = 0
+        r3 = 2
+        for cat, info in sorted_cat:
+            sales = round(info["sales"], 2)
+            gp = round(info["gp"], 2)
+            pct = round(gp / sales * 100, 2) if sales else 0.0
+            bills = len(info["invoices"])
+            row_vals = [
+                cat, bills, info["rows"],
+                sales, gp, pct,
+                info["neg_rows"], info["low_margin_rows"], info["high_margin_rows"],
+            ]
+            row_fill = None
+            if gp < 0:
+                row_fill = red_fill
+            elif sales > 0 and pct < 3:
+                row_fill = amber_fill
+            elif pct > 8:
+                row_fill = green_fill
+            for col_idx, v in enumerate(row_vals, 1):
+                cell = ws3.cell(row=r3, column=col_idx, value=v)
+                if row_fill is not None:
+                    cell.fill = row_fill
+            cat_total_sales += sales
+            cat_total_gp += gp
+            cat_total_lines += info["rows"]
+            cat_total_bills += bills
+            r3 += 1
+
+        cat_weighted_pct = round(cat_total_gp / cat_total_sales * 100, 2) if cat_total_sales else 0.0
+        cat_footer = [
+            "TOTALS", cat_total_bills, cat_total_lines,
+            round(cat_total_sales, 2), round(cat_total_gp, 2), cat_weighted_pct,
+            sum(i["neg_rows"] for _, i in cat_agg.items()),
+            sum(i["low_margin_rows"] for _, i in cat_agg.items()),
+            sum(i["high_margin_rows"] for _, i in cat_agg.items()),
+        ]
+        for col_idx, v in enumerate(cat_footer, 1):
+            cell = ws3.cell(row=r3, column=col_idx, value=v)
+            cell.fill = footer_fill
+            cell.font = footer_font
+            cell.border = thick_border
+            cell.alignment = Alignment(horizontal="right" if col_idx >= 2 else "center")
+
+        cat_widths = [22, 8, 10, 14, 14, 8, 14, 18, 18]
+        for col_idx, w in enumerate(cat_widths, 1):
+            ws3.column_dimensions[get_column_letter(col_idx)].width = w
+        ws3.freeze_panes = "A2"
 
         bio = BytesIO()
         wb.save(bio)
