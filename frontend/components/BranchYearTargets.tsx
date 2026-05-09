@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
@@ -85,11 +85,33 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
   const showMtd = focus === 'mtd' || focus === 'both';
   const showYtd = focus === 'ytd' || focus === 'both';
 
+  const downloadGpReconciliation = (branch?: string) => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const params = new URLSearchParams({
+      year: String(year),
+      month: String(month),
+    });
+    if (branch) params.append('branch', branch);
+    if (user?.employee_id) params.append('employee_id', user.employee_id);
+    const base = (process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
+    window.open(`${base}/api/sales-dashboard/gp-reconciliation/export?${params.toString()}`, '_blank');
+  };
+
   return (
     <View style={styles.card} data-testid="branch-year-targets">
       <View style={styles.headerRow}>
         <Text style={styles.titleSmall}>BRANCH TARGETS · MTD + YTD</Text>
         <View style={{ flex: 1 }} />
+        {Platform.OS === 'web' && (
+          <TouchableOpacity
+            onPress={() => downloadGpReconciliation()}
+            style={styles.gpAuditBtnAll}
+            data-testid="bt-gp-audit-all"
+          >
+            <Ionicons name="download-outline" size={11} color="#fff" />
+            <Text style={styles.gpAuditTextAll}>GP audit · all</Text>
+          </TouchableOpacity>
+        )}
         <Text style={styles.dateLabel}>YTD: {data.ytd_range.from} → {data.ytd_range.to}</Text>
       </View>
 
@@ -119,6 +141,20 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
                 style={{ marginRight: 6 }}
               />
               <Text style={styles.branchName}>{b.branch.toUpperCase()}</Text>
+              <View style={{ flex: 1 }} />
+              {Platform.OS === 'web' && (
+                <TouchableOpacity
+                  onPress={(e) => {
+                    e.stopPropagation?.();
+                    downloadGpReconciliation(b.branch);
+                  }}
+                  style={styles.gpAuditBtn}
+                  data-testid={`bt-gp-audit-${b.branch}`}
+                >
+                  <Ionicons name="download-outline" size={11} color={Colors.primary} />
+                  <Text style={styles.gpAuditText}>GP audit</Text>
+                </TouchableOpacity>
+              )}
             </TouchableOpacity>
 
             <View style={styles.metricGrid}>
@@ -243,6 +279,19 @@ const styles = StyleSheet.create({
   },
   branchHead: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4 },
   branchName: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, letterSpacing: 0.5 },
+
+  gpAuditBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4,
+    backgroundColor: '#FDF2F4', borderWidth: 1, borderColor: '#F0D4DB',
+  },
+  gpAuditText: { fontSize: 9, fontWeight: '700', color: Colors.primary, letterSpacing: 0.3 },
+  gpAuditBtnAll: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 5,
+    backgroundColor: Colors.primary, marginRight: 8,
+  },
+  gpAuditTextAll: { fontSize: 10, fontWeight: '700', color: '#fff', letterSpacing: 0.3 },
 
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },
   metricCell: {

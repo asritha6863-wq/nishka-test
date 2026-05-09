@@ -4,8 +4,11 @@ Connects uploaded sales data (sales_invoices) with targets and incentive slabs.
 Each role sees a personalized view based on configurable visibility permissions.
 """
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
+from io import StringIO
+import csv
 import uuid
 import logging
 
@@ -417,6 +420,112 @@ async def assign_director_to_salespeople(
         "director_employee_id": target_director,
         "director_name": director_doc.get("name"),
     }
+
+
+# ============ GP RECONCILIATION CSV EXPORT ============
+# Streams a per-row safe-GP breakdown for a branch + month so users can
+# verify the dashboard against their Excel without leaving the app.
+
+@router.get("/gp-reconciliation/export")
+async def export_gp_reconciliation(
+    year: int = Query(...),
+    month: int = Query(...),
+    branch: Optional[str] = Query(None, description="Filter to a single branch (case-insensitive)"),
+    employee_id: Optional[str] = Query(None, description="For director / manager scoping"),
+):
+    """Per-invoice GP breakdown CSV. Columns: date, invoice, salesperson,
+    article_type, category, net_amount, collected_making, making_cost,
+    stone_collected, stone_cost, discount, gp, gp_pct.
+
+    Director / manager callers are scoped to their assigned branches; the
+    `branch` filter is then intersected with that allow-list.
+    """
+    from helpers.branch_scope import get_user_allowed_branches
+
+    # Date range
+    from calendar import monthrange
+    last_day = monthrange(year, month)[1]
+    start = f"{year}-{month:02d}-01"
+    end = f"{year}-{month:02d}-{last_day:02d}"
+
+    # Branch scoping
+    allowed_branches: Optional[List[str]] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = list(allowed)
+
+    target_branches: Optional[List[str]] = None
+    if branch:
+        b_norm = branch.strip().upper()
+        if allowed_branches is not None and b_norm not in {a.upper() for a in allowed_branches}:
+            raise HTTPException(status_code=403, detail=f"You don't have access to branch '{branch}'")
+        target_branches = [b_norm]
+    elif allowed_branches is not None:
+        target_branches = [a.upper() for a in allowed_branches]
+
+    match: Dict = {"date": {"$gte": start, "$lte": end}}
+    if target_branches:
+        match["branch"] = {"$in": target_branches}
+
+    async def csv_iter():
+        buf = StringIO()
+        w = csv.writer(buf)
+        # Header
+        w.writerow([
+            "Date", "Invoice", "Branch", "Salesperson", "Article Type", "Category",
+            "Net Amount (AED)", "Collected Making (AED)", "Making Cost (AED)",
+            "Stone Collected (AED)", "Stone Cost (AED)", "Discount (AED)",
+            "GP (AED)", "GP %"
+        ])
+        yield buf.getvalue(); buf.seek(0); buf.truncate(0)
+
+        proj = {
+            "_id": 0, "date": 1, "invoice_no": 1, "branch": 1, "sales_person": 1,
+            "article_type": 1, "category": 1, "net_amount": 1,
+            "collected_making": 1, "making_cost": 1,
+            "stone_collected": 1, "stone_cost": 1, "discount": 1, "profit": 1,
+        }
+        cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
+        async for r in cursor:
+            net = float(r.get("net_amount") or 0)
+            cm = max(float(r.get("collected_making") or 0), 0.0)
+            mc = float(r.get("making_cost") or 0)
+            sc_collected = max(float(r.get("stone_collected") or 0), 0.0)
+            sc_cost = float(r.get("stone_cost") or 0)
+            disc = float(r.get("discount") or 0)
+            article = r.get("article_type") or ""
+            # Same logic as helpers.gp_expr.SAFE_GP_EXPR
+            if article in ("GJW", "GCGB"):
+                gp = (cm - mc) + (sc_collected - sc_cost)
+            else:
+                gp = float(r.get("profit") or 0)
+            gp_pct = round(gp / net * 100, 2) if net else 0
+            w.writerow([
+                r.get("date") or "",
+                r.get("invoice_no") or "",
+                r.get("branch") or "",
+                r.get("sales_person") or "",
+                article,
+                r.get("category") or "",
+                f"{net:.2f}",
+                f"{cm:.2f}",
+                f"{mc:.2f}",
+                f"{sc_collected:.2f}",
+                f"{sc_cost:.2f}",
+                f"{disc:.2f}",
+                f"{gp:.2f}",
+                f"{gp_pct:.2f}",
+            ])
+            yield buf.getvalue(); buf.seek(0); buf.truncate(0)
+
+    fname_branch = (target_branches[0] if target_branches and len(target_branches) == 1 else "all-branches")
+    filename = f"gp-reconciliation_{year}-{month:02d}_{fname_branch}.csv"
+    return StreamingResponse(
+        csv_iter(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ============ TARGET SUGGESTIONS ============
