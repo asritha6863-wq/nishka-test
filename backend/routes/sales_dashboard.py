@@ -513,7 +513,7 @@ async def export_gp_reconciliation(
 
     if format == "xlsx":
         from openpyxl import Workbook
-        from openpyxl.styles import PatternFill, Font, Alignment
+        from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
         from openpyxl.utils import get_column_letter
         from io import BytesIO
 
@@ -521,27 +521,37 @@ async def export_gp_reconciliation(
         ws = wb.active
         ws.title = f"{fname_branch[:20]}_{year}-{month:02d}"
 
-        # Header styling
+        # Styles
         header_fill = PatternFill(start_color="8B1A3A", end_color="8B1A3A", fill_type="solid")
         header_font = Font(color="FFFFFF", bold=True, size=11)
+        red_fill = PatternFill(start_color="FECACA", end_color="FECACA", fill_type="solid")
+        amber_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+        green_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+        footer_fill = PatternFill(start_color="2D1B27", end_color="2D1B27", fill_type="solid")
+        footer_font = Font(color="FFFFFF", bold=True, size=11)
+        thick_border = Border(top=Side(style="medium", color="8B1A3A"))
+
+        # Header row (sheet 1)
         for col_idx, h in enumerate(HEADERS, 1):
             cell = ws.cell(row=1, column=col_idx, value=h)
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
 
-        # Color-code fills for GP outliers
-        red_fill = PatternFill(start_color="FECACA", end_color="FECACA", fill_type="solid")    # negative GP
-        amber_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")  # GP% < 3%
-        green_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")  # GP% > 8%
+        # Data rows + per-salesperson aggregation
+        from collections import defaultdict
+        sp_agg: Dict[str, Dict[str, float]] = defaultdict(lambda: {
+            "branch": "", "bills": 0, "sales": 0.0, "gp": 0.0,
+            "neg_rows": 0, "low_margin_rows": 0, "high_margin_rows": 0,
+        })
+        total_sales = total_gp = 0.0
+        invoice_set: set = set()
 
         row_idx = 2
         cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
         async for r in cursor:
             values = _row_values(r)
-            gp = values[12]
-            gp_pct = values[13]
-            net = values[6]
+            net = values[6]; gp = values[12]; gp_pct = values[13]
             fill = None
             if gp < 0:
                 fill = red_fill
@@ -555,11 +565,110 @@ async def export_gp_reconciliation(
                     cell.fill = fill
             row_idx += 1
 
-        # Auto-width approximation
+            # Aggregate
+            sp = (r.get("sales_person") or "—").strip().upper()
+            br = (r.get("branch") or "").upper()
+            agg = sp_agg[sp]
+            if not agg["branch"]:
+                agg["branch"] = br
+            agg["sales"] += net
+            agg["gp"] += gp
+            inv = r.get("invoice_no") or ""
+            if inv:
+                invoice_set.add((sp, inv))
+            if gp < 0: agg["neg_rows"] += 1
+            elif net > 0 and gp_pct < 3: agg["low_margin_rows"] += 1
+            elif gp_pct > 8: agg["high_margin_rows"] += 1
+
+            total_sales += net
+            total_gp += gp
+
+        # Footer totals row
+        weighted_pct = round(total_gp / total_sales * 100, 2) if total_sales else 0.0
+        footer_values = [
+            "TOTALS", "", "", "", "", "",
+            round(total_sales, 2), "", "", "", "", "",
+            round(total_gp, 2), weighted_pct,
+        ]
+        for col_idx, v in enumerate(footer_values, 1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=v)
+            cell.fill = footer_fill
+            cell.font = footer_font
+            cell.border = thick_border
+            cell.alignment = Alignment(horizontal="right" if col_idx > 5 else "center", vertical="center")
+
+        # Column widths + freeze
         widths = [12, 18, 12, 26, 12, 18, 14, 16, 14, 14, 14, 14, 14, 8]
         for col_idx, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(col_idx)].width = w
         ws.freeze_panes = "A2"
+
+        # ---- Sheet 2: Per-salesperson summary ----
+        ws2 = wb.create_sheet("By Salesperson")
+        SP_HEADERS = [
+            "Salesperson", "Branch", "Bills",
+            "Sales (AED)", "GP (AED)", "GP %",
+            "Negative-GP rows", "Low-margin rows (<3%)", "High-margin rows (>8%)",
+        ]
+        for col_idx, h in enumerate(SP_HEADERS, 1):
+            cell = ws2.cell(row=1, column=col_idx, value=h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        # Count distinct invoices per salesperson
+        bills_by_sp: Dict[str, int] = defaultdict(int)
+        for sp, _inv in invoice_set:
+            bills_by_sp[sp] += 1
+
+        # Sort salespeople by GP descending so leaders are at top
+        sorted_sp = sorted(sp_agg.items(), key=lambda x: -x[1]["gp"])
+        sp_total_sales = sp_total_gp = 0.0
+        r2 = 2
+        for sp, info in sorted_sp:
+            sales = round(info["sales"], 2)
+            gp = round(info["gp"], 2)
+            pct = round(gp / sales * 100, 2) if sales else 0.0
+            row_vals = [
+                sp, info["branch"], bills_by_sp.get(sp, 0),
+                sales, gp, pct,
+                info["neg_rows"], info["low_margin_rows"], info["high_margin_rows"],
+            ]
+            row_fill = None
+            if gp < 0:
+                row_fill = red_fill
+            elif pct < 3 and sales > 0:
+                row_fill = amber_fill
+            elif pct > 8:
+                row_fill = green_fill
+            for col_idx, v in enumerate(row_vals, 1):
+                cell = ws2.cell(row=r2, column=col_idx, value=v)
+                if row_fill is not None:
+                    cell.fill = row_fill
+            sp_total_sales += sales
+            sp_total_gp += gp
+            r2 += 1
+
+        # Footer row in sheet 2
+        sp_weighted_pct = round(sp_total_gp / sp_total_sales * 100, 2) if sp_total_sales else 0.0
+        sp_footer = [
+            "TOTALS", "", sum(bills_by_sp.values()),
+            round(sp_total_sales, 2), round(sp_total_gp, 2), sp_weighted_pct,
+            sum(i["neg_rows"] for _, i in sp_agg.items()),
+            sum(i["low_margin_rows"] for _, i in sp_agg.items()),
+            sum(i["high_margin_rows"] for _, i in sp_agg.items()),
+        ]
+        for col_idx, v in enumerate(sp_footer, 1):
+            cell = ws2.cell(row=r2, column=col_idx, value=v)
+            cell.fill = footer_fill
+            cell.font = footer_font
+            cell.border = thick_border
+            cell.alignment = Alignment(horizontal="right" if col_idx >= 3 else "center")
+
+        sp_widths = [28, 14, 8, 14, 14, 8, 14, 18, 18]
+        for col_idx, w in enumerate(sp_widths, 1):
+            ws2.column_dimensions[get_column_letter(col_idx)].width = w
+        ws2.freeze_panes = "A2"
 
         bio = BytesIO()
         wb.save(bio)
