@@ -16,6 +16,8 @@ interface CategoryRow {
   category: string;
   sales: MetricRow;
   gp: MetricRow;
+  prev_gp_pct?: number | null;
+  gp_pct_change?: number | null;
 }
 
 interface BranchRow {
@@ -181,6 +183,15 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
                     if (gp < 0) barColor = '#DC2626';
                     else if (gpPct < 3) barColor = '#F59E0B';
                     else if (gpPct > 8) barColor = '#16A34A';
+
+                    const delta = c.gp_pct_change;
+                    let trendIcon: 'arrow-up' | 'arrow-down' | 'remove' = 'remove';
+                    let trendColor = '#9CA3AF';
+                    if (delta != null) {
+                      if (delta > 0.5) { trendIcon = 'arrow-up'; trendColor = '#16A34A'; }
+                      else if (delta < -0.5) { trendIcon = 'arrow-down'; trendColor = '#DC2626'; }
+                    }
+
                     return (
                       <View key={c.category} style={styles.gpBarRow}>
                         <Text style={styles.gpBarCategory} numberOfLines={1}>{c.category}</Text>
@@ -192,7 +203,17 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
                           <Text style={styles.gpBarShareTxt}>{sharePct.toFixed(0)}% share</Text>
                         </View>
                         <View style={styles.gpBarMetrics}>
-                          <Text style={[styles.gpBarPct, { color: barColor }]}>{gpPct.toFixed(1)}%</Text>
+                          <View style={styles.gpBarPctRow}>
+                            <Text style={[styles.gpBarPct, { color: barColor }]}>{gpPct.toFixed(1)}%</Text>
+                            {delta != null && (
+                              <View style={styles.gpTrendChip}>
+                                <Ionicons name={trendIcon} size={9} color={trendColor} />
+                                <Text style={[styles.gpTrendText, { color: trendColor }]}>
+                                  {delta > 0 ? '+' : ''}{delta.toFixed(1)}pp
+                                </Text>
+                              </View>
+                            )}
+                          </View>
                           <Text style={styles.gpBarGp}>AED {fmt(gp)}</Text>
                         </View>
                       </View>
@@ -330,8 +351,15 @@ const styles = StyleSheet.create({
     position: 'absolute', left: 8, fontSize: 9, fontWeight: '700',
     color: Colors.textPrimary, letterSpacing: 0.3,
   },
-  gpBarMetrics: { width: 90, alignItems: 'flex-end' },
+  gpBarMetrics: { width: 110, alignItems: 'flex-end' },
+  gpBarPctRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   gpBarPct: { fontSize: 12, fontWeight: '800' },
+  gpTrendChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 1,
+    paddingHorizontal: 4, paddingVertical: 1, borderRadius: 3,
+    backgroundColor: '#F9FAFB',
+  },
+  gpTrendText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.2 },
   gpBarGp: { fontSize: 9, color: Colors.textSecondary, marginTop: 1 },
 
   catRow: { flexDirection: 'row', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },

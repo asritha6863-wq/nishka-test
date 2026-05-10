@@ -1711,6 +1711,17 @@ async def branch_targets_comprehensive(year: int, month: int, employee_id: Optio
     sales_a_ytd, _ = await _aggregate_actuals("sales", ytd_from, ytd_to)
     gp_a_ytd,    _ = await _aggregate_actuals("gp", ytd_from, ytd_to)
 
+    # Previous month full-month actuals → drives MoM trend arrows on each category
+    if month == 1:
+        prev_year, prev_month = year - 1, 12
+    else:
+        prev_year, prev_month = year, month - 1
+    prev_last_day = calendar.monthrange(prev_year, prev_month)[1]
+    prev_from = f"{prev_year}-{prev_month:02d}-01"
+    prev_to   = f"{prev_year}-{prev_month:02d}-{prev_last_day}"
+    _, sales_prev_acat = await _aggregate_actuals("sales", prev_from, prev_to)
+    _, gp_prev_acat    = await _aggregate_actuals("gp", prev_from, prev_to)
+
     branches = sorted(set(sales_t_mtd) | set(gp_t_mtd) | set(sales_a_mtd) | set(gp_a_mtd))
 
     def _row(actual: float, target: float):
@@ -1728,10 +1739,20 @@ async def branch_targets_comprehensive(year: int, month: int, employee_id: Optio
             g_a = gp_acat.get((b, label), 0.0)
             if not (s_t or s_a or g_t or g_a):
                 continue
+
+            # MoM trend on GP%
+            curr_gp_pct = (g_a / s_a * 100) if s_a else 0.0
+            prev_s = sales_prev_acat.get((b, label), 0.0)
+            prev_g = gp_prev_acat.get((b, label), 0.0)
+            prev_gp_pct = (prev_g / prev_s * 100) if prev_s else None
+            gp_pct_change = round(curr_gp_pct - prev_gp_pct, 2) if prev_gp_pct is not None else None
+
             cat_rows.append({
                 "category": label,
                 "sales": _row(s_a, s_t),
                 "gp": _row(g_a, g_t),
+                "prev_gp_pct": round(prev_gp_pct, 2) if prev_gp_pct is not None else None,
+                "gp_pct_change": gp_pct_change,
             })
         branches_out.append({
             "branch": b,
