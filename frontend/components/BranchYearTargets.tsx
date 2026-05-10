@@ -107,6 +107,21 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
     <View style={styles.card} data-testid="branch-year-targets">
       <View style={styles.headerRow}>
         <Text style={styles.titleSmall}>BRANCH TARGETS · MTD + YTD</Text>
+        {usingCustomRange && (() => {
+          // Days in range, inclusive
+          let days = 1;
+          try {
+            const d1 = new Date(dateFrom!);
+            const d2 = new Date(dateTo!);
+            days = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1);
+          } catch { /* ignore */ }
+          return (
+            <View style={styles.proRatedBadge} data-testid="bt-prorated-badge">
+              <Ionicons name="time-outline" size={10} color="#92400E" />
+              <Text style={styles.proRatedText}>Target pro-rated for {days} day{days === 1 ? '' : 's'}</Text>
+            </View>
+          );
+        })()}
         <View style={{ flex: 1 }} />
         {Platform.OS === 'web' && (
           <TouchableOpacity
@@ -320,6 +335,14 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary, marginRight: 8,
   },
   gpAuditTextAll: { fontSize: 10, fontWeight: '700', color: '#fff', letterSpacing: 0.3 },
+
+  proRatedBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4,
+    backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D',
+    marginLeft: 8,
+  },
+  proRatedText: { fontSize: 9, fontWeight: '700', color: '#92400E', letterSpacing: 0.2 },
 
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },
   metricCell: {
