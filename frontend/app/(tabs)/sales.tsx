@@ -207,6 +207,8 @@ export default function SalesTab() {
           year={year}
           month={period === 'month' ? month : (new Date().getMonth() + 1)}
           focus={period === 'year' ? 'ytd' : 'both'}
+          dateFrom={period === 'custom' ? fromDate : undefined}
+          dateTo={period === 'custom' ? toDate : undefined}
         />
 
         {/* KPI Row 1: Turnover */}

@@ -1652,26 +1652,52 @@ _BUCKET_TO_ARTICLE = {
 
 
 @router.get("/branch-targets/comprehensive")
-async def branch_targets_comprehensive(year: int, month: int, employee_id: Optional[str] = None):
+async def branch_targets_comprehensive(
+    year: int,
+    month: int,
+    employee_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+):
     """One-shot endpoint powering the Sales Dashboard cards.
     Returns BOTH `sales` and `gp` actual-vs-target for:
-      - MTD (selected month)
-      - YTD (Jan 1 .. last day of selected month)
-      - Per-branch × category bucket breakdown for the MTD month
+      - MTD (selected month, or [date_from, date_to] if supplied)
+      - YTD (Jan 1 .. mtd_to)
+      - Per-branch × category bucket breakdown for the MTD window
 
     When `employee_id` is provided, scopes the per-branch breakdown to the
     user's assigned branches (directors / managers see only their own).
     Admin-class roles get the global view.
 
-    Replaces the need for the dashboard to call /branch-targets/achievement
-    twice (sales+gp) and gives leadership year-to-date visibility next to MTD.
+    When `date_from`/`date_to` are provided, the MTD slice is replaced with
+    that explicit range AND monthly targets are pro-rated by
+    `(days_in_range / days_in_month)` so achievement % stays apples-to-apples
+    even for single-day or arbitrary windows.
     """
     import calendar
     last_day = calendar.monthrange(year, month)[1]
-    mtd_from = f"{year}-{month:02d}-01"
-    mtd_to   = f"{year}-{month:02d}-{last_day}"
+    full_month_from = f"{year}-{month:02d}-01"
+    full_month_to = f"{year}-{month:02d}-{last_day}"
+
+    use_custom_range = bool(date_from and date_to and date_from <= date_to)
+    if use_custom_range:
+        mtd_from = max(date_from, full_month_from)
+        mtd_to = min(date_to, full_month_to)
+        try:
+            from datetime import datetime as _dt
+            d1 = _dt.strptime(mtd_from, "%Y-%m-%d")
+            d2 = _dt.strptime(mtd_to, "%Y-%m-%d")
+            days_in_range = max(1, (d2 - d1).days + 1)
+        except Exception:
+            days_in_range = 1
+        target_scale = days_in_range / last_day
+    else:
+        mtd_from = full_month_from
+        mtd_to = full_month_to
+        target_scale = 1.0
+
     ytd_from = f"{year}-01-01"
-    ytd_to   = mtd_to
+    ytd_to = mtd_to
 
     async def _aggregate_targets(metric: str, month_filter):
         """Sum monthly targets in branch_monthly_targets for the given metric & month range."""
@@ -1733,6 +1759,15 @@ async def branch_targets_comprehensive(year: int, month: int, employee_id: Optio
     gp_t_mtd,    gp_tcat    = await _aggregate_targets("gp", month)
     sales_a_mtd, sales_acat = await _aggregate_actuals("sales", mtd_from, mtd_to)
     gp_a_mtd,    gp_acat    = await _aggregate_actuals("gp", mtd_from, mtd_to)
+
+    # Pro-rate MTD targets when an explicit date range is in play so achievement
+    # % stays apples-to-apples (e.g., picking 1 day shouldn't be measured against
+    # the full monthly target).
+    if target_scale != 1.0:
+        sales_t_mtd = {b: v * target_scale for b, v in sales_t_mtd.items()}
+        gp_t_mtd    = {b: v * target_scale for b, v in gp_t_mtd.items()}
+        sales_tcat  = {k: v * target_scale for k, v in sales_tcat.items()}
+        gp_tcat     = {k: v * target_scale for k, v in gp_tcat.items()}
 
     # YTD targets (sum Jan..month) + actuals (Jan 1 .. mtd_to)
     sales_t_ytd, _ = await _aggregate_targets("sales", None)

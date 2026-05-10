@@ -45,11 +45,13 @@ const tierColor = (tier: string, pct: number) => {
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
-export function BranchYearTargets({ year, month, focus = 'both' }: { year: number; month: number; focus?: 'mtd' | 'ytd' | 'both' }) {
+export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateTo }: { year: number; month: number; focus?: 'mtd' | 'ytd' | 'both'; dateFrom?: string; dateTo?: string }) {
   const user = useAuthStore((s) => s.user);
   const [data, setData] = useState<ComprehensiveData | null>(null);
   const [loading, setLoading] = useState(true);
   const [openCat, setOpenCat] = useState<string | null>(null);
+
+  const usingCustomRange = !!(dateFrom && dateTo);
 
   useEffect(() => {
     let mounted = true;
@@ -57,7 +59,8 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
     (async () => {
       try {
         const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
-        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}`);
+        const range = usingCustomRange ? `&date_from=${dateFrom}&date_to=${dateTo}` : '';
+        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}${range}`);
         if (mounted) setData(res.data);
       } catch (e) {
         console.log('BranchYearTargets load error', e);
@@ -66,7 +69,7 @@ export function BranchYearTargets({ year, month, focus = 'both' }: { year: numbe
       }
     })();
     return () => { mounted = false; };
-  }, [year, month, user]);
+  }, [year, month, user, dateFrom, dateTo, usingCustomRange]);
 
   if (loading) {
     return (
