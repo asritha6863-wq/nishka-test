@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform, Modal, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
@@ -52,6 +52,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
   const [openCat, setOpenCat] = useState<string | null>(null);
 
   const usingCustomRange = !!(dateFrom && dateTo);
+  const [mathOpen, setMathOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -116,10 +117,16 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
             days = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1);
           } catch { /* ignore */ }
           return (
-            <View style={styles.proRatedBadge} data-testid="bt-prorated-badge">
+            <TouchableOpacity
+              onPress={() => setMathOpen(true)}
+              style={styles.proRatedBadge}
+              data-testid="bt-prorated-badge"
+              activeOpacity={0.7}
+            >
               <Ionicons name="time-outline" size={10} color="#92400E" />
               <Text style={styles.proRatedText}>Target pro-rated for {days} day{days === 1 ? '' : 's'}</Text>
-            </View>
+              <Ionicons name="information-circle-outline" size={11} color="#92400E" />
+            </TouchableOpacity>
           );
         })()}
         <View style={{ flex: 1 }} />
@@ -243,6 +250,72 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
           </View>
         );
       })}
+
+      {/* Math tooltip when user taps the pro-rated badge */}
+      {usingCustomRange && (() => {
+        let days = 1;
+        try {
+          const d1 = new Date(dateFrom!);
+          const d2 = new Date(dateTo!);
+          days = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1);
+        } catch { /* ignore */ }
+        // Days in month from data.month (1..12)
+        const monthIdx = data.month;
+        const yr = data.year;
+        const daysInMonth = new Date(yr, monthIdx, 0).getDate();
+        const ratio = days / daysInMonth;
+        const monthlySales = data.totals.mtd.sales.target / ratio;
+        const monthlyGp = data.totals.mtd.gp.target / ratio;
+        return (
+          <Modal visible={mathOpen} transparent animationType="fade" onRequestClose={() => setMathOpen(false)}>
+            <Pressable style={styles.mathBackdrop} onPress={() => setMathOpen(false)}>
+              <Pressable style={styles.mathCard} onPress={() => {}}>
+                <View style={styles.mathHead}>
+                  <Ionicons name="calculator-outline" size={16} color={Colors.primary} />
+                  <Text style={styles.mathTitle}>How the target is pro-rated</Text>
+                  <View style={{ flex: 1 }} />
+                  <TouchableOpacity onPress={() => setMathOpen(false)}>
+                    <Ionicons name="close" size={18} color={Colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.mathBody}>
+                  <Text style={styles.mathLine}>
+                    Selected window: <Text style={styles.mathStrong}>{dateFrom} → {dateTo}</Text>
+                  </Text>
+                  <Text style={styles.mathLine}>
+                    Days in window: <Text style={styles.mathStrong}>{days}</Text>
+                    <Text style={styles.mathDim}> · {MONTHS[monthIdx]} has {daysInMonth} days</Text>
+                  </Text>
+                  <Text style={styles.mathLine}>
+                    Pro-ration ratio: <Text style={styles.mathStrong}>{days} / {daysInMonth} = {(ratio * 100).toFixed(1)}%</Text>
+                  </Text>
+
+                  <View style={styles.mathDivider} />
+
+                  <Text style={styles.mathSubhead}>Sales</Text>
+                  <Text style={styles.mathLine}>
+                    Monthly target: <Text style={styles.mathStrong}>AED {fmt(monthlySales)}</Text>
+                  </Text>
+                  <Text style={styles.mathLine}>
+                    × {(ratio * 100).toFixed(1)}% = <Text style={styles.mathStrong}>AED {fmt(data.totals.mtd.sales.target)}</Text>
+                  </Text>
+
+                  <View style={styles.mathDivider} />
+
+                  <Text style={styles.mathSubhead}>GP</Text>
+                  <Text style={styles.mathLine}>
+                    Monthly target: <Text style={styles.mathStrong}>AED {fmt(monthlyGp)}</Text>
+                  </Text>
+                  <Text style={styles.mathLine}>
+                    × {(ratio * 100).toFixed(1)}% = <Text style={styles.mathStrong}>AED {fmt(data.totals.mtd.gp.target)}</Text>
+                  </Text>
+                </View>
+              </Pressable>
+            </Pressable>
+          </Modal>
+        );
+      })()}
     </View>
   );
 }
@@ -343,6 +416,26 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   proRatedText: { fontSize: 9, fontWeight: '700', color: '#92400E', letterSpacing: 0.2 },
+
+  // Math tooltip modal
+  mathBackdrop: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center', alignItems: 'center', padding: 20,
+  },
+  mathCard: {
+    backgroundColor: '#fff', borderRadius: 10, padding: 16,
+    width: '100%', maxWidth: 380,
+    shadowColor: '#000', shadowOpacity: 0.15, shadowOffset: { width: 0, height: 4 }, shadowRadius: 12,
+    elevation: 6,
+  },
+  mathHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  mathTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  mathBody: { gap: 6 },
+  mathLine: { fontSize: 12, color: Colors.textSecondary, lineHeight: 18 },
+  mathStrong: { fontWeight: '700', color: Colors.textPrimary },
+  mathDim: { fontSize: 11, color: Colors.textSecondary, opacity: 0.7 },
+  mathDivider: { height: 1, backgroundColor: '#E5E7EB', marginVertical: 8 },
+  mathSubhead: { fontSize: 10, fontWeight: '700', color: Colors.primary, letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 2 },
 
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },
   metricCell: {
