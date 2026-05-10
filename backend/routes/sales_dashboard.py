@@ -2919,27 +2919,47 @@ async def export_sales_report(
     # Clamp date_to so "Year 2025" selection doesn't show 20/04/2026:
     # - Past year: show through 31/12 of that year
     # - Current year: cap at min(last_data_date, 31/12)
+    # Also defensively clamp month / custom periods to last_data_date when present
+    # (catches frontend bugs like hardcoded month-end day).
     try:
+        from datetime import datetime as _dt
+        from calendar import monthrange as _monthrange
         p_type = (period_info.get("period") or "").lower()
         label = (period_info.get("label") or "").strip()
+        last_dd = period_info.get("last_data_date") or ""
+
         sel_year = None
         if label and label.isdigit() and len(label) == 4:
             sel_year = int(label)
         elif period_info.get("date_from") and len(period_info["date_from"]) >= 4:
             sel_year = int(period_info["date_from"][:4])
+
         if p_type == "year" and sel_year:
-            from datetime import datetime as _dt
             current_year = _dt.utcnow().year
             year_end = f"{sel_year:04d}-12-31"
-            last_dd = period_info.get("last_data_date") or ""
             if sel_year < current_year:
                 period_info["date_to"] = year_end
             else:
-                # Current year — cap at last_data_date but no later than year_end
                 if last_dd and last_dd <= year_end:
                     period_info["date_to"] = last_dd
                 else:
                     period_info["date_to"] = year_end if not last_dd else min(last_dd, year_end)
+
+        elif p_type == "month":
+            # Compute true last day of selected month and cap at last_data_date
+            df = period_info.get("date_from") or ""
+            if len(df) >= 7:
+                y, m = int(df[:4]), int(df[5:7])
+                _last = _monthrange(y, m)[1]
+                month_end = f"{y:04d}-{m:02d}-{_last:02d}"
+                period_info["date_to"] = (
+                    last_dd if (last_dd and last_dd <= month_end) else month_end
+                )
+
+        elif p_type == "custom":
+            # Custom: never let date_to exceed last_data_date when provided
+            if last_dd and period_info.get("date_to") and period_info["date_to"] > last_dd:
+                period_info["date_to"] = last_dd
     except Exception as _ce:
         logger.warning(f"export-report: date_to clamp failed: {_ce}")
 

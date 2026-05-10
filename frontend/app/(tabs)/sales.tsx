@@ -359,7 +359,41 @@ export default function SalesTab() {
       </ScrollView>
 
       {/* Generic Breakdown Modal */}
-      <BreakdownModal activeType={activeBreakdown} kpi={kpi} onClose={() => setActiveBreakdown(null)} filterParams={{employee_id: user?.employee_id, period, year, month: period==='month'?month:undefined, from_date: period==='custom'?fromDate:undefined, to_date: period==='custom'?toDate:undefined, branch: selectedBranches.length?selectedBranches.join(','):undefined}} periodInfo={{label: period==='month'?`${MONTH_NAMES[month]} ${year}`:period==='year'?`${year}`:'Custom', date_from: period==='custom'?fromDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-01`:period==='year'?`${year}-01-01`:undefined, date_to: period==='custom'?toDate:period==='month'?`${year}-${String(month).padStart(2,'0')}-28`:period==='year'?`${year}-12-31`:undefined}} dashboardData={data} />
+      {(() => {
+        // Compute correct date_to for month period:
+        //   = min(last_data_date, last_day_of_month) for current month
+        //   = last_day_of_month for past months
+        const lastDataDate: string = data?.last_data_date || '';
+        const computeMonthEnd = (y: number, m: number): string => {
+          const lastDay = new Date(y, m, 0).getDate();   // m is 1-12, Date(y,m,0) gives last day
+          const monthEnd = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+          if (lastDataDate && lastDataDate < monthEnd) return lastDataDate;
+          return monthEnd;
+        };
+        const monthDateTo = period === 'month' ? computeMonthEnd(year, month) : undefined;
+        return (
+          <BreakdownModal
+            activeType={activeBreakdown}
+            kpi={kpi}
+            onClose={() => setActiveBreakdown(null)}
+            filterParams={{
+              employee_id: user?.employee_id,
+              period,
+              year,
+              month: period === 'month' ? month : undefined,
+              from_date: period === 'custom' ? fromDate : undefined,
+              to_date: period === 'custom' ? toDate : undefined,
+              branch: selectedBranches.length ? selectedBranches.join(',') : undefined,
+            }}
+            periodInfo={{
+              label: period === 'month' ? `${MONTH_NAMES[month]} ${year}` : period === 'year' ? `${year}` : 'Custom',
+              date_from: period === 'custom' ? fromDate : period === 'month' ? `${year}-${String(month).padStart(2, '0')}-01` : period === 'year' ? `${year}-01-01` : undefined,
+              date_to: period === 'custom' ? toDate : period === 'month' ? monthDateTo : period === 'year' ? `${year}-12-31` : undefined,
+            }}
+            dashboardData={data}
+          />
+        );
+      })()}
 
       {/* Multi-Select Branch Picker */}
       <MultiPicker
