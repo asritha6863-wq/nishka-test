@@ -750,6 +750,27 @@ async def export_gp_reconciliation(
             ws3.column_dimensions[get_column_letter(col_idx)].width = w
         ws3.freeze_panes = "A2"
 
+        # Apply Nishka brand band (logo + title + tagline) to all sheets.
+        # `brand_all_sheets` inserts 5 rows at the top of each sheet, so
+        # the existing data + freeze_panes shift down automatically.
+        try:
+            from helpers.excel_branding import brand_all_sheets
+            from calendar import month_name as _mn
+            period_label = f"{_mn[month]} {year}"
+            scope_label = fname_branch.replace("-", " ").upper()
+            brand_all_sheets(
+                wb,
+                title=f"GP Reconciliation · {scope_label}",
+                subtitle=f"Nishka Jewellery · {period_label}",
+                span_cols=14,
+            )
+            # After branding, header rows are now at row 6 (band occupies 1-5),
+            # so the freeze on each sheet should sit just below the band header.
+            for sheet in wb.sheetnames:
+                wb[sheet].freeze_panes = "A7"
+        except Exception as _be:
+            logger.warning(f"gp-reconciliation: branding skipped — {_be}")
+
         bio = BytesIO()
         wb.save(bio)
         bio.seek(0)
