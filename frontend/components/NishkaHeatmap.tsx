@@ -57,7 +57,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString();
  *
  * Driven by: GET /branch-targets/achievement
  */
-export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { year: number; month: number; metric?: 'sales' | 'gp' }) {
+export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateFrom, dateTo }: { year: number; month: number; metric?: 'sales' | 'gp'; dateFrom?: string; dateTo?: string }) {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const [granularity, setGranularity] = useState<Granularity>('monthly');
@@ -69,13 +69,16 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [trend, setTrend] = useState<TrendMap>({});
 
+  const usingCustomRange = !!(dateFrom && dateTo);
+
   const load = useCallback(async () => {
     try {
       setLoading(true);
       setError('');
       const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
+      const range = usingCustomRange ? `&date_from=${dateFrom}&date_to=${dateTo}` : '';
       const res = await api.get(
-        `/branch-targets/achievement?year=${year}&month=${month}&metric=${metric}&granularity=${granularity}${eid}`
+        `/branch-targets/achievement?year=${year}&month=${month}&metric=${metric}&granularity=${granularity}${eid}${range}`
       );
       setHasTargets(!!res.data?.has_targets);
       setBranches(res.data?.branches || []);
@@ -84,7 +87,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
     } finally {
       setLoading(false);
     }
-  }, [year, month, metric, granularity, user]);
+  }, [year, month, metric, granularity, user, dateFrom, dateTo, usingCustomRange]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -136,7 +139,9 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales' }: { y
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>NISHKA BRANCH TARGET HEATMAP</Text>
           <Text style={styles.title}>
-            {MONTH_NAMES[month]} {year} · {metric === 'gp' ? 'GP' : 'Sales'} {GRANULARITY_TABS.find(t => t.key === granularity)?.label} vs Actual
+            {usingCustomRange
+              ? `${dateFrom} → ${dateTo} · ${metric === 'gp' ? 'GP' : 'Sales'} (target pro-rated)`
+              : `${MONTH_NAMES[month]} ${year} · ${metric === 'gp' ? 'GP' : 'Sales'} ${GRANULARITY_TABS.find(t => t.key === granularity)?.label} vs Actual`}
           </Text>
         </View>
         <View style={styles.legend}>

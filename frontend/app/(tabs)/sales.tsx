@@ -195,7 +195,12 @@ export default function SalesTab() {
         {error ? <Text style={s.errorText}>{error}</Text> : null}
 
         {/* Nishka Branch Target Heatmap — monthly/weekly/daily/weekday/weekend toggle */}
-        <NishkaHeatmap year={year} month={period === 'month' ? month : (new Date().getMonth() + 1)} />
+        <NishkaHeatmap
+          year={year}
+          month={period === 'month' ? month : (new Date().getMonth() + 1)}
+          dateFrom={period === 'custom' ? fromDate : undefined}
+          dateTo={period === 'custom' ? toDate : undefined}
+        />
 
         {/* Yearly + MTD branch targets — Sales & GP achievement (matches user's "Year" tab intent) */}
         <BranchYearTargets

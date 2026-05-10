@@ -1459,16 +1459,23 @@ async def branch_target_achievement(
     metric: str = "sales",
     granularity: str = "monthly",
     employee_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ):
-    """Compute per-branch target achievement for a given month.
+    """Compute per-branch target achievement for a given month / date range.
 
     Args:
       metric: "sales" or "gp"
       granularity: "monthly" | "daily" | "weekly" | "weekday" | "weekend".
-        Only the target side is adjusted — actual is always MTD net_amount.
+        Only used when no explicit date_from / date_to is given.
       employee_id: when provided, scopes the result to the user's assigned
         branches (directors / managers see only their own branches; admin /
         coo / chairman / superadmin see all).
+      date_from / date_to: optional explicit range (YYYY-MM-DD). When given,
+        actuals are computed for that range AND the monthly target is pro-rated
+        by `(days_in_range / days_in_month)` so the achievement % stays
+        apples-to-apples (e.g., for a single-day filter you see the daily
+        target equivalent, not the full monthly target).
 
     Returns per-branch target/actual/achievement_pct + per-product breakdown.
     """
@@ -1486,8 +1493,30 @@ async def branch_target_achievement(
     tf = target_field_map[granularity]
     import calendar
     last_day = calendar.monthrange(year, month)[1]
-    date_from = f"{year}-{month:02d}-01"
-    date_to = f"{year}-{month:02d}-{last_day}"
+    full_month_from = f"{year}-{month:02d}-01"
+    full_month_to = f"{year}-{month:02d}-{last_day}"
+
+    # If caller supplies an explicit range, both actual and target shrink to it.
+    # We force granularity='monthly' (so we read full monthly target totals) and
+    # then pro-rate that monthly target by `days_in_range / days_in_month`.
+    use_custom_range = bool(date_from and date_to and date_from <= date_to)
+    if use_custom_range:
+        tf = "amount"  # always read the monthly base; we'll pro-rate below
+        actual_from = max(date_from, full_month_from)
+        actual_to = min(date_to, full_month_to)
+        # days in selected range, counted in full days inclusive
+        try:
+            from datetime import datetime as _dt
+            d1 = _dt.strptime(actual_from, "%Y-%m-%d")
+            d2 = _dt.strptime(actual_to, "%Y-%m-%d")
+            days_in_range = max(1, (d2 - d1).days + 1)
+        except Exception:
+            days_in_range = 1
+        target_scale = days_in_range / last_day
+    else:
+        actual_from = full_month_from
+        actual_to = full_month_to
+        target_scale = 1.0
 
     # 1) Load monthly targets for the month
     targets_by_branch: dict[str, dict[str, float]] = {}  # branch → {product: total_amount}
@@ -1498,7 +1527,7 @@ async def branch_target_achievement(
     ):
         b = _normalize_branch_name(t.get("branch"))
         p = (t.get("product") or "").lower()
-        amt = float(t.get(tf) or 0)
+        amt = float(t.get(tf) or 0) * target_scale
         targets_by_branch.setdefault(b, {"gold": 0.0, "diamond": 0.0})
         targets_by_branch[b][p] = targets_by_branch[b].get(p, 0.0) + amt
         total_targets_by_branch[b] = total_targets_by_branch.get(b, 0.0) + amt
@@ -1518,7 +1547,7 @@ async def branch_target_achievement(
         amount_expr = _SAFE_GP_EXPR
     pipeline = [
         {"$match": {
-            "date": {"$gte": date_from, "$lte": date_to},
+            "date": {"$gte": actual_from, "$lte": actual_to},
         }},
         {"$group": {
             "_id": {"branch": "$branch", "article_type": "$article_type"},
