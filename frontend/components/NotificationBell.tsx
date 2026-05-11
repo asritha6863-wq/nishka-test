@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import Colors from '../constants/Colors';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 interface Notification {
   notification_id: string;
@@ -146,7 +147,7 @@ export default function NotificationBell() {
     if (diffMins < 60) return `${diffMins}m ago`;
     if (diffHours < 24) return `${diffHours}h ago`;
     if (diffDays < 7) return `${diffDays}d ago`;
-    return date.toLocaleDateString();
+    return formatDateDDMMYYYY(date);
   };
 
   return (

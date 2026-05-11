@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView, Modal, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
@@ -68,6 +68,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
   const [error, setError] = useState('');
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [trend, setTrend] = useState<TrendMap>({});
+  const [showTrendInfo, setShowTrendInfo] = useState(false);
 
   const usingCustomRange = !!(dateFrom && dateTo);
 
@@ -151,6 +152,20 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
         </View>
       </View>
 
+      {/* Trend explainer row */}
+      <TouchableOpacity
+        onPress={() => setShowTrendInfo(true)}
+        style={styles.trendLegendRow}
+        activeOpacity={0.7}
+        data-testid="trend-info-btn"
+      >
+        <Svg width={28} height={10}>
+          <Path d="M1,8 L7,3 L14,6 L21,1 L27,4" stroke={Colors.primary} strokeWidth={1.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+        <Text style={styles.trendLegendText}>6-month GP% trend per branch</Text>
+        <Ionicons name="information-circle-outline" size={14} color={Colors.primary} />
+      </TouchableOpacity>
+
       {/* Metric toggle: Sales vs GP */}
       <View style={styles.metricRow}>
         {(['sales', 'gp'] as const).map(m => {
@@ -231,6 +246,34 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
           );
         })}
       </View>
+
+      {/* Trend explanation modal */}
+      <Modal visible={showTrendInfo} transparent animationType="fade" onRequestClose={() => setShowTrendInfo(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setShowTrendInfo(false)}>
+          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()} data-testid="trend-info-modal">
+            <View style={styles.modalHeader}>
+              <Ionicons name="trending-up" size={18} color={Colors.primary} />
+              <Text style={styles.modalTitle}>What is this graph?</Text>
+              <TouchableOpacity onPress={() => setShowTrendInfo(false)} hitSlop={10}>
+                <Ionicons name="close" size={18} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalBody}>
+              The small line on each branch tile is a <Text style={{ fontWeight: '800' }}>6-month Gross Profit % trend</Text>.
+              {'\n\n'}
+              • Each point = one month of sales{'\n'}
+              • ▲ green arrow = improving GP%{'\n'}
+              • ▼ red arrow = declining GP%{'\n'}
+              • The number on the right = latest month's GP%
+              {'\n\n'}
+              Tap any branch's trend line to open the full 12-month GP breakdown by purity.
+            </Text>
+            <TouchableOpacity onPress={() => setShowTrendInfo(false)} style={styles.modalBtn} data-testid="trend-info-close">
+              <Text style={styles.modalBtnText}>Got it</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -448,16 +491,92 @@ const styles = StyleSheet.create({
     flex: 1,
     lineHeight: 16,
   },
+  trendLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginBottom: 8,
+    backgroundColor: '#FFF8F9',
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: '#F3C3D0',
+    borderStyle: 'dashed',
+  },
+  trendLegendText: {
+    fontSize: 10.5,
+    color: Colors.primary,
+    fontWeight: '600',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 18,
+    maxWidth: 380,
+    width: '100%',
+    borderWidth: 1,
+    borderColor: '#F3C3D0',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  modalTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+  },
+  modalBody: {
+    fontSize: 13,
+    color: '#374151',
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  modalBtn: {
+    backgroundColor: Colors.primary,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  modalBtnText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 13,
+  },
 });
 
 export default NishkaHeatmap;
 
 // ==================== Sparkline subcomponent ====================
 function Sparkline({ data, color, onPress }: { data: TrendPoint[] | null; color: string; onPress?: () => void }) {
-  if (!data || data.length < 2) return null;
+  if (!data || data.length < 2) {
+    return (
+      <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} data-testid="sparkline-empty">
+        <Text style={sparkStyles.fallback}>Trend: data loading…</Text>
+      </TouchableOpacity>
+    );
+  }
   const vals = data.map(d => (d && d.pct !== null && d.pct !== undefined ? d.pct : null));
   const nums = vals.filter((v): v is number => v !== null);
-  if (nums.length < 2) return null;
+  if (nums.length < 2) {
+    return (
+      <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} data-testid="sparkline-empty">
+        <Text style={sparkStyles.fallback}>Trend: needs 2+ months</Text>
+      </TouchableOpacity>
+    );
+  }
   const min = Math.min(...nums);
   const max = Math.max(...nums);
   const span = max - min || 1;
@@ -490,5 +609,6 @@ function Sparkline({ data, color, onPress }: { data: TrendPoint[] | null; color:
 const sparkStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
   arrow: { fontSize: 9, fontWeight: '700' },
+  fallback: { fontSize: 9, fontWeight: '600', color: '#9CA3AF', fontStyle: 'italic' },
 });
 

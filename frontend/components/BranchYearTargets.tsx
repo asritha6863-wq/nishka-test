@@ -53,6 +53,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
 
   const usingCustomRange = !!(dateFrom && dateTo);
   const [mathOpen, setMathOpen] = useState(false);
+  const [dayFilter, setDayFilter] = useState<'all' | 'weekends' | 'weekdays'>('all');
 
   useEffect(() => {
     let mounted = true;
@@ -61,7 +62,8 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
       try {
         const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
         const range = usingCustomRange ? `&date_from=${dateFrom}&date_to=${dateTo}` : '';
-        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}${range}`);
+        const dfp = dayFilter !== 'all' ? `&day_filter=${dayFilter}` : '';
+        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}${range}${dfp}`);
         if (mounted) setData(res.data);
       } catch (e) {
         console.log('BranchYearTargets load error', e);
@@ -70,7 +72,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
       }
     })();
     return () => { mounted = false; };
-  }, [year, month, user, dateFrom, dateTo, usingCustomRange]);
+  }, [year, month, user, dateFrom, dateTo, usingCustomRange, dayFilter]);
 
   if (loading) {
     return (
@@ -130,6 +132,23 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
           );
         })()}
         <View style={{ flex: 1 }} />
+
+        {/* Day-of-week filter toggle */}
+        <View style={styles.dayFilterRow} data-testid="bt-day-filter">
+          {(['all', 'weekends', 'weekdays'] as const).map(opt => (
+            <TouchableOpacity
+              key={opt}
+              onPress={() => setDayFilter(opt)}
+              style={[styles.dayFilterChip, dayFilter === opt && styles.dayFilterChipActive]}
+              data-testid={`bt-dayfilter-${opt}`}
+            >
+              <Text style={[styles.dayFilterText, dayFilter === opt && styles.dayFilterTextActive]}>
+                {opt === 'all' ? 'All days' : opt === 'weekends' ? 'Fri–Sun' : 'Mon–Thu'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         {Platform.OS === 'web' && (
           <TouchableOpacity
             onPress={() => downloadGpReconciliation()}
@@ -416,6 +435,15 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   proRatedText: { fontSize: 9, fontWeight: '700', color: '#92400E', letterSpacing: 0.2 },
+
+  dayFilterRow: { flexDirection: 'row', gap: 4, marginRight: 8 },
+  dayFilterChip: {
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4,
+    backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E5E7EB',
+  },
+  dayFilterChipActive: { backgroundColor: '#1F2937', borderColor: '#1F2937' },
+  dayFilterText: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 0.3 },
+  dayFilterTextActive: { color: '#fff' },
 
   // Math tooltip modal
   mathBackdrop: {

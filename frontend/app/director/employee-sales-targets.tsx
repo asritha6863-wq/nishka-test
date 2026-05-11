@@ -19,6 +19,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 interface Salesperson {
   sales_person: string;
@@ -869,7 +870,7 @@ export default function EmployeeSalesTargets() {
                           {e.field === 'gp_target_amount' ? 'GP Target' : 'Sales Target'} · {MONTHS[e.month-1]} {e.year}
                         </Text>
                         <Text style={styles.auditDate}>
-                          {new Date(e.changed_at).toLocaleDateString()}
+                          {formatDateDDMMYYYY(e.changed_at)}
                         </Text>
                       </View>
                       <View style={styles.auditChange}>

@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 import { Ionicons } from '@expo/vector-icons';
 
 interface MetricType {
@@ -233,7 +234,7 @@ export default function MetricsScreen() {
                     <Text style={styles.metricEmployeeName}>{emp?.name || metric.employee_id}</Text>
                     <Text style={styles.metricType}>{typeInfo.label}</Text>
                     <Text style={styles.metricDate}>
-                      {new Date(metric.date).toLocaleDateString()}
+                      {formatDateDDMMYYYY(metric.date)}
                     </Text>
                   </View>
                   <View style={styles.metricValueContainer}>

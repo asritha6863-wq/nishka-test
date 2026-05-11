@@ -1658,6 +1658,7 @@ async def branch_targets_comprehensive(
     employee_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    day_filter: str = "all",
 ):
     """One-shot endpoint powering the Sales Dashboard cards.
     Returns BOTH `sales` and `gp` actual-vs-target for:
@@ -1665,35 +1666,63 @@ async def branch_targets_comprehensive(
       - YTD (Jan 1 .. mtd_to)
       - Per-branch × category bucket breakdown for the MTD window
 
-    When `employee_id` is provided, scopes the per-branch breakdown to the
-    user's assigned branches (directors / managers see only their own).
-    Admin-class roles get the global view.
+    `day_filter`:
+      - "all" (default): every day counts
+      - "weekends": only Fri/Sat/Sun (UAE retail peak)
+      - "weekdays": only Mon-Thu
 
-    When `date_from`/`date_to` are provided, the MTD slice is replaced with
-    that explicit range AND monthly targets are pro-rated by
-    `(days_in_range / days_in_month)` so achievement % stays apples-to-apples
-    even for single-day or arbitrary windows.
+    When a day_filter narrows the window, BOTH actuals and the monthly
+    target are pro-rated by `(matching_days_in_range / matching_days_in_month)`
+    so achievement % stays apples-to-apples.
     """
     import calendar
+    from datetime import datetime as _dt, timedelta as _td
     last_day = calendar.monthrange(year, month)[1]
     full_month_from = f"{year}-{month:02d}-01"
     full_month_to = f"{year}-{month:02d}-{last_day}"
+
+    # Normalize day filter
+    day_filter = (day_filter or "all").lower()
+    if day_filter not in ("all", "weekends", "weekdays"):
+        day_filter = "all"
+
+    def _is_match(dt: _dt) -> bool:
+        if day_filter == "all":
+            return True
+        # Python weekday: Mon=0..Sun=6. Fri=4, Sat=5, Sun=6
+        wd = dt.weekday()
+        if day_filter == "weekends":
+            return wd in (4, 5, 6)
+        return wd in (0, 1, 2, 3)  # weekdays
+
+    def _count_matching_days(d_from: str, d_to: str) -> int:
+        try:
+            d1 = _dt.strptime(d_from, "%Y-%m-%d")
+            d2 = _dt.strptime(d_to, "%Y-%m-%d")
+        except Exception:
+            return 1
+        n = 0
+        cur = d1
+        while cur <= d2:
+            if _is_match(cur):
+                n += 1
+            cur += _td(days=1)
+        return max(1, n) if (d2 - d1).days + 1 > 0 else 0
 
     use_custom_range = bool(date_from and date_to and date_from <= date_to)
     if use_custom_range:
         mtd_from = max(date_from, full_month_from)
         mtd_to = min(date_to, full_month_to)
-        try:
-            from datetime import datetime as _dt
-            d1 = _dt.strptime(mtd_from, "%Y-%m-%d")
-            d2 = _dt.strptime(mtd_to, "%Y-%m-%d")
-            days_in_range = max(1, (d2 - d1).days + 1)
-        except Exception:
-            days_in_range = 1
-        target_scale = days_in_range / last_day
     else:
         mtd_from = full_month_from
         mtd_to = full_month_to
+
+    # Compute target_scale: matching_days_in_window / total_days_in_full_month
+    # so weekend-only / weekday-only / partial-window all compare apples-to-apples.
+    if day_filter != "all" or use_custom_range:
+        match_in_range = _count_matching_days(mtd_from, mtd_to)
+        target_scale = match_in_range / last_day
+    else:
         target_scale = 1.0
 
     ytd_from = f"{year}-01-01"
@@ -1721,13 +1750,18 @@ async def branch_targets_comprehensive(
     async def _aggregate_actuals(metric: str, date_from: str, date_to: str):
         """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→safe expr)."""
         amount_expr = "$net_amount" if metric == "sales" else _SAFE_GP_EXPR
-        pipeline = [
-            {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
-            {"$group": {
-                "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity"},
-                "amount": {"$sum": amount_expr},
-            }},
-        ]
+        match_stage: Dict = {"date": {"$gte": date_from, "$lte": date_to}}
+        pipeline: List[Dict] = [{"$match": match_stage}]
+        # Day-of-week filter (UAE retail: Fri-Sat-Sun = weekend)
+        if day_filter != "all":
+            pipeline.append({"$addFields": {"_dow": {"$dayOfWeek": {"$dateFromString": {"dateString": "$date"}}}}})
+            # $dayOfWeek: 1=Sun, 2=Mon, 3=Tue, 4=Wed, 5=Thu, 6=Fri, 7=Sat
+            allowed_dow = [6, 7, 1] if day_filter == "weekends" else [2, 3, 4, 5]
+            pipeline.append({"$match": {"_dow": {"$in": allowed_dow}}})
+        pipeline.append({"$group": {
+            "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity"},
+            "amount": {"$sum": amount_expr},
+        }})
         by_branch: Dict[str, float] = {}
         by_branch_category: Dict[tuple, float] = {}
         async for row in db["sales_invoices"].aggregate(pipeline):
@@ -3051,8 +3085,10 @@ async def resolve_gp_alert(alert_id: str):
 async def gp_trend(months: int = 6):
     """Return the last N months of aggregate GP% per branch for sparkline rendering.
 
-    Aggregates `gold_sales_gp_monthly` (populated by /excel/analyze-gold-sales) as
-    sum(gold_gp) / sum(net_amount) × 100 per (branch, year, month).
+    Primary source: `gold_sales_gp_monthly` (populated by /excel/analyze-gold-sales).
+    Fallback: `sales_invoices` aggregated by (branch, YYYY-MM) using the centralized
+    `SAFE_GP_EXPR`. This ensures EVERY branch with sales data gets a trend, even
+    when historical Gold Sales Excel uploads are missing.
     """
     months = max(1, min(int(months or 6), 24))
     uae_now = datetime.utcnow() + _UAE_OFFSET
@@ -3077,23 +3113,80 @@ async def gp_trend(months: int = 6):
         ] if y_lo != y_hi else [{"year": y_lo, "month": {"$gte": m_lo, "$lte": m_hi}}],
     }, {"_id": 0})]
 
-    # Aggregate per (branch, year, month)
+    # Aggregate per (branch, year, month) from primary source
     agg: dict = {}  # (branch_key, y, m) -> {net, gp}
     for d in docs:
         b = str(d.get("branch") or "").upper()
-        y = int(d.get("year") or 0)
+        yy = int(d.get("year") or 0)
         mo = int(d.get("month") or 0)
         net = float(d.get("net_amount") or 0)
         gp = float(d.get("gold_gp") or 0)
-        k = (b, y, mo)
+        k = (b, yy, mo)
         if k not in agg:
             agg[k] = {"net": 0.0, "gp": 0.0}
         agg[k]["net"] += net
         agg[k]["gp"] += gp
 
+    # ── Fallback: aggregate from `sales_invoices` using centralized safe-GP expr ──
+    # Compute the same (branch, year, month) → GP%, then fill gaps for branches
+    # that don't have ≥2 months of data in the primary collection.
+    date_from_str = f"{y_lo:04d}-{m_lo:02d}-01"
+    # last day of (y_hi, m_hi)
+    if m_hi == 12:
+        ny, nm = y_hi + 1, 1
+    else:
+        ny, nm = y_hi, m_hi + 1
+    last_day = (datetime(ny, nm, 1) - timedelta(days=1)).day
+    date_to_str = f"{y_hi:04d}-{m_hi:02d}-{last_day:02d}"
+
+    fallback_pipeline = [
+        {"$match": {"date": {"$gte": date_from_str, "$lte": date_to_str}}},
+        {"$project": {
+            "branch": {"$toUpper": {"$ifNull": ["$branch", ""]}},
+            "ym": {"$substr": ["$date", 0, 7]},  # YYYY-MM
+            "net": {"$ifNull": ["$sales_amount", 0]},
+            "gp": _SAFE_GP_EXPR,
+        }},
+        {"$group": {
+            "_id": {"branch": "$branch", "ym": "$ym"},
+            "net": {"$sum": "$net"},
+            "gp": {"$sum": "$gp"},
+        }},
+    ]
+    fb_agg: dict = {}
+    try:
+        async for r in db.sales_invoices.aggregate(fallback_pipeline):
+            b = r["_id"]["branch"]
+            ym = r["_id"]["ym"] or ""
+            if len(ym) < 7 or not b:
+                continue
+            yy = int(ym[:4])
+            mo = int(ym[5:7])
+            fb_agg[(b, yy, mo)] = {"net": float(r["net"] or 0), "gp": float(r["gp"] or 0)}
+    except Exception as _e:
+        logger.warning(f"gp-alerts/trend fallback aggregation failed: {_e}")
+
+    # Build the per-branch GP% map. Branches in either source are included.
     branches: dict = {}
+    primary_branches = {b for (b, _y, _m) in agg.keys()}
+    # Determine which branches need fallback (< 2 non-null months in primary)
+    primary_month_count: dict = {}
     for (b, y, mo), v in agg.items():
-        branches.setdefault(b, {})[(y, mo)] = (v["gp"] / v["net"] * 100) if v["net"] else None
+        if v["net"]:
+            primary_month_count[b] = primary_month_count.get(b, 0) + 1
+
+    all_branches = primary_branches | {b for (b, _y, _m) in fb_agg.keys()}
+    for b in all_branches:
+        use_fallback = primary_month_count.get(b, 0) < 2
+        for (y, mo) in window:
+            if use_fallback:
+                v = fb_agg.get((b, y, mo))
+            else:
+                v = agg.get((b, y, mo))
+                # Backfill a single missing month with the fallback so the line connects
+                if (not v or not v["net"]) and (b, y, mo) in fb_agg:
+                    v = fb_agg.get((b, y, mo))
+            branches.setdefault(b, {})[(y, mo)] = (v["gp"] / v["net"] * 100) if (v and v["net"]) else None
 
     # Render a list per branch in the fixed window order (missing months → null)
     out = {}

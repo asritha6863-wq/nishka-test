@@ -17,6 +17,7 @@ import { formAPI, userAPI, departmentsAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const AVAILABLE_ROLES = [
   { key: 'employee', label: 'Employee' },
@@ -688,7 +689,7 @@ export default function PublishForm() {
             <Text style={styles.summaryLabel}>Assessment Period:</Text>
             <Text style={styles.summaryValue}>
               {startDate && endDate
-                ? `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()}`
+                ? `${formatDateDDMMYYYY(startDate)} - ${formatDateDDMMYYYY(endDate)}`
                 : 'Not set'}
             </Text>
           </View>

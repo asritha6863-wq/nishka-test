@@ -774,7 +774,7 @@ async def export_gp_reconciliation(
         bio = BytesIO()
         wb.save(bio)
         bio.seek(0)
-        filename = f"gp-reconciliation_{year}-{month:02d}_{fname_branch}.xlsx"
+        filename = f"gp-reconciliation_{month:02d}-{year}_{fname_branch}.xlsx"
         return StreamingResponse(
             iter([bio.getvalue()]),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -793,7 +793,7 @@ async def export_gp_reconciliation(
             w.writerow(_row_values(r))
             yield buf.getvalue(); buf.seek(0); buf.truncate(0)
 
-    filename = f"gp-reconciliation_{year}-{month:02d}_{fname_branch}.csv"
+    filename = f"gp-reconciliation_{month:02d}-{year}_{fname_branch}.csv"
     return StreamingResponse(
         csv_iter(),
         media_type="text/csv",

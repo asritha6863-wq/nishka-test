@@ -1142,7 +1142,7 @@ async def download_payment_template(branch_id: Optional[str] = None):
     wb.save(output)
     output.seek(0)
     
-    filename = f"payment_template_{branch_id or 'all_branches'}_{datetime.utcnow().strftime('%Y%m%d')}.xlsx"
+    filename = f"payment_template_{branch_id or 'all_branches'}_{datetime.utcnow().strftime('%d%m%Y')}.xlsx"
     
     return StreamingResponse(
         output,
