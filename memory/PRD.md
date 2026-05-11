@@ -22,7 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-11: **P0 follow-up — additional date format fix + 2 new web-portal features (per user screenshots)**
+- 2026-05-11: **Primary-Branch Lock for Multi-Director Branches** (per user screenshot: 'both Sameer and Shinoj will see Barsha employees')
+  - **Problem**: Multiple directors sharing a branch (Sameer 043 + Shinoj 012 both seeing BARSHA) could overwrite each other's targets. Also, salesperson names were truncated to 'K..' on small screens.
+  - **Solution — Primary branch concept**: Each director now has a *primary* store (existing `users.branch_id`). They can EDIT targets only for that store; other branches in `assigned_branches` show as **VIEW ONLY**. Bypass roles: superadmin, COO, Chairman, MD.
+  - **Frontend** (`/app/frontend/app/director/employee-sales-targets.tsx`):
+    - Blue lock banner at top: *"You can edit targets for AL KARAMA only. Salespeople from other branches are visible as VIEW ONLY."*
+    - Non-primary rows render a grey **VIEW ONLY** pill + read-only `—` cell instead of the GP target input.
+    - Name column flex 1.6→2.2 + `numberOfLines=2`; numeric column `minWidth` 60→48 → long names now display fully.
+    - Apply-All-Suggested skips locked rows. handleSave() filters out non-editable edits client-side.
+  - **Backend** (`/app/backend/routes/sales_dashboard.py::bulk_save_employee_targets`):
+    - New defense-in-depth check: rejects any row whose branch ≠ caller's `users.branch_id` when caller role is `director` (skipped silently and returned in `skipped_locked: [...]`).
+    - Response now includes `skipped_locked` + `skipped_count`.
+  - **Tests** (`/app/backend/tests/test_primary_branch_lock_v160.py` + extended file by testing agent): 8/8 GREEN. SAMEER blocked from BARSHA/HAMDAN, SHINOJ blocked from KARAMA, COO bypass works, mixed payload only persists primary-branch rows.
+  - **Iteration 160 report**: visually verified across SAMEER / SHINOJ / SUPERADMIN. No regressions.
+- 2026-05-11: **YTD date format + Excel bulk upload features**
   - **YTD date next to "GP audit · all" tab**: `BranchYearTargets.tsx` was rendering `data.ytd_range.from → data.ytd_range.to` in raw ISO format. Now wrapped with `isoToDisplayDate()` → DD/MM/YYYY (line 163 + 304). Also applied to `NishkaHeatmap` "Selected window" badge (line 145).
   - **NEW: Salesperson Sales+GP Target Excel Template & Bulk Upload** — Web admins can now download a pre-filled per-salesperson Excel template (`GET /api/sales-dashboard/targets/employee/template?year=...&month=...&branch=...`), edit the two numeric columns, and upload via `POST /api/sales-dashboard/targets/employee/upload?overwrite=true`. Round-trip reuses the same `employee_sales_targets` write path (audit log preserved). Found at the Data Upload page in the portal as a pink/maroon card (`data-testid='sgt-upload-btn'`).
   - **NEW: Historical Gold-Sales Excel Upload card** — Quick-access gold-coloured card in the Data Upload page (`data-testid='gs-upload-btn'`) that wraps the existing `POST /api/excel/analyze-gold-sales` endpoint. Lets directors backfill HAMDAN / KARAMA / MUSAFFAH so the GP Alerts Center matches the dashboard sparklines.

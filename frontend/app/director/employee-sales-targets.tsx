@@ -433,7 +433,7 @@ export default function EmployeeSalesTargets() {
               <View style={styles.primaryBranchBanner} data-testid="primary-branch-banner">
                 <Ionicons name="lock-closed-outline" size={14} color="#1E40AF" />
                 <Text style={styles.primaryBranchText}>
-                  You can edit targets for <Text style={styles.primaryBranchStrong}>{user?.branch_id}</Text> only.
+                  You can edit targets for <Text style={styles.primaryBranchStrong}>{String(user?.branch_id || '').toUpperCase()}</Text> only.
                   Salespeople from other branches are visible as <Text style={styles.primaryBranchStrong}>VIEW ONLY</Text>.
                 </Text>
               </View>
