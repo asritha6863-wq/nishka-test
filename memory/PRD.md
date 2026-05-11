@@ -22,7 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-11: **🚨 CRITICAL FIX — Branch Alias Canonicalisation (silent edit failure)**
+- 2026-05-11: **Frontend bundle cache cleared + "Last edited by" inline caption**
+  - User saw VIEW ONLY pills on KARAMA rows for Sameer (his primary branch) — root cause: Metro CI-mode bundle was stale, still serving the OLD `normBranch()` that didn't handle "AL " prefix. Cleared `/app/frontend/.metro-cache` and restarted Expo; the fresh bundle now contains `canonBranch` + alias map (verified 16 occurrences in entry.bundle).
+  - **NEW: "Updated by X · N ago" caption per row** — Added `GET /api/sales-dashboard/targets/last-edited?year=Y&month=M` returning the latest audit entry per salesperson. Inline caption shows first name + relative time (e.g., *"Updated by Sameer · 2h ago"*) under each row's progress bar. Directors immediately spot HQ vs self-set targets without opening the audit modal.
+  - **Tests**: All 9 backend tests still green (6 primary-branch + 3 upload).
+- 2026-05-11: **🚨 CRITICAL FIX — Branch Alias Canonicalisation**
   - **Bug discovered via user screenshot**: Sameer's recent target edit appeared NOT to be saved — Change History still showed the old `superadmin` entry from 3 days ago. RCA: `users.branch_id` stores mixed-case full names (`AL Karama`, `Al Barsha`, `Mussafah`) while salesperson rows use the short UPPER form (`KARAMA`, `BARSHA`, `MUSAFFAH`). The previous primary-branch lock normaliser `_norm()` only stripped non-alphanumerics → `ALKARAMA` ≠ `KARAMA`. Result: **every director's save was silently skipped** server-side. The audit log was correctly attributing the OLD superadmin edit; no new entries were being created because nothing was being written.
   - **Fix**: Added a `_canon_branch()` alias map on both backend (`sales_dashboard.py`) and frontend (`employee-sales-targets.tsx`) that resolves all variants to one canonical key:
     - `KARAMA`, `ALKARAMA`, `Al-Karama` → `KARAMA`

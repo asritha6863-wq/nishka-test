@@ -320,6 +320,40 @@ async def get_target_audit(
     return {"count": len(out), "entries": out}
 
 
+@router.get("/targets/last-edited")
+async def get_target_last_edited(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+):
+    """Return the most recent GP-target audit entry per salesperson for a given month.
+
+    Powers the inline "Updated by X · N ago" caption on each row of the
+    Set Sales Targets screen.
+    """
+    pipeline = [
+        {"$match": {"year": int(year), "month": int(month), "field": "gp_target_amount"}},
+        {"$sort": {"changed_at": -1}},
+        {"$group": {
+            "_id": "$employee_name",
+            "changed_by": {"$first": "$changed_by"},
+            "changed_by_name": {"$first": "$changed_by_name"},
+            "changed_by_role": {"$first": "$changed_by_role"},
+            "changed_at": {"$first": "$changed_at"},
+            "new_value": {"$first": "$new_value"},
+        }},
+    ]
+    out: Dict[str, Dict] = {}
+    async for r in db.employee_target_audit.aggregate(pipeline):
+        out[r["_id"]] = {
+            "by_id": r.get("changed_by"),
+            "by_name": r.get("changed_by_name"),
+            "by_role": r.get("changed_by_role"),
+            "at": r.get("changed_at"),
+            "value": r.get("new_value"),
+        }
+    return {"year": int(year), "month": int(month), "rows": out}
+
+
 # ============ Salesperson Sales/GP Target — Excel Template & Bulk Upload ============
 # Allows web admins to download a populated Excel template (1 row per
 # salesperson currently in `employee_sales_targets` for the selected

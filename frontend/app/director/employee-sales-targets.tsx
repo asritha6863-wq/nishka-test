@@ -74,6 +74,23 @@ interface Suggestion {
 
 const ALLOWED_ROLES = ['director','coo','chairman','superadmin','md'];
 
+const timeAgo = (iso?: string): string => {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return '';
+  const diff = Math.max(0, Date.now() - t);
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `${d}d ago`;
+  const w = Math.floor(d / 7);
+  if (w < 5) return `${w}w ago`;
+  return new Date(iso).toLocaleDateString('en-GB'); // DD/MM/YYYY fallback
+};
+
 export default function EmployeeSalesTargets() {
   const router = useRouter();
   const user = useAuthStore(s => s.user);
@@ -103,18 +120,20 @@ export default function EmployeeSalesTargets() {
   const [assignBusy, setAssignBusy] = useState<string | null>(null);
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
+  const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes, compRes, unassignedRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
         api.get(`/branch-targets/comprehensive?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { branches: [] } })),
         api.get(`/sales-dashboard/targets/unassigned-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, can_assign: false, salespeople: [] } })),
+        api.get(`/sales-dashboard/targets/last-edited?year=${year}&month=${month}`).catch(() => ({ data: { rows: {} } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       const targetMap: Record<string, number> = {};
@@ -155,6 +174,7 @@ export default function EmployeeSalesTargets() {
       // Default: select every unassigned salesperson — director can uncheck the few they don't want
       setSelectedClaim(new Set(unsList.map((s: any) => s.employee_id || s.name)));
       setCanSelfAssign(!!unassignedRes.data?.can_assign);
+      setLastEdited(lastEditedRes.data?.rows || {});
       setEdits({});
       setGpEdits({});
     } catch (e) {
@@ -891,6 +911,20 @@ export default function EmployeeSalesTargets() {
                           <Text style={[styles.progBarPct, { color: tone }]}>{pct}%</Text>
                         </View>
                       )}
+                      {/* Last-edited caption — most recent audit entry. Helps
+                          directors immediately spot HQ-set vs self-set targets. */}
+                      {lastEdited[sp.sales_person]?.by_name && (
+                        <View style={styles.lastEditedRow} data-testid={`est-lastedit-${sp.sales_person}`}>
+                          <Ionicons name="person-circle-outline" size={11} color="#6B7280" />
+                          <Text style={styles.lastEditedText} numberOfLines={1}>
+                            Updated by{' '}
+                            <Text style={styles.lastEditedStrong}>
+                              {(lastEdited[sp.sales_person]!.by_name || '').split(' ')[0]}
+                            </Text>
+                            {' · '}{timeAgo(lastEdited[sp.sales_person]!.at)}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   ) : null}
                 </View>
@@ -1060,6 +1094,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   targetReadOnlyText: { fontSize: 12, color: '#6B7280', fontWeight: '600' },
+  lastEditedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  lastEditedText: { flex: 1, fontSize: 10, color: '#6B7280' },
+  lastEditedStrong: { fontWeight: '700', color: Colors.primary },
   histBtn: {
     padding: 3, borderRadius: 4, backgroundColor: '#F3F4F6',
   },
