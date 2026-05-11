@@ -170,27 +170,34 @@ export default function EmployeeSalesTargets() {
 
   const handleSave = async () => {
     // Only GP target is editable now — Sales target input was removed.
-    const dirty: Array<{ name: string; gp: number }> = [];
+    const dirty: Array<{ name: string; gp: number; branch: string }> = [];
     Object.entries(gpEdits).forEach(([name, raw]) => {
       const gp = parseFloat(raw);
-      if (!isNaN(gp) && gp >= 0) dirty.push({ name, gp });
+      if (!isNaN(gp) && gp >= 0) {
+        const sp = salespeople.find(s => s.sales_person === name);
+        dirty.push({ name, gp, branch: sp?.branch || '' });
+      }
     });
 
-    if (dirty.length === 0) {
-      Alert.alert('Nothing to save', 'Edit at least one GP target before saving.');
+    // Strip rows the user isn't allowed to edit (defense in depth — the UI hides
+    // these inputs but a stale state could still slip through).
+    const blocked = dirty.filter(d => !canEditBranch(d.branch));
+    const editableDirty = dirty.filter(d => canEditBranch(d.branch));
+
+    if (editableDirty.length === 0) {
+      Alert.alert('Nothing to save', blocked.length > 0
+        ? `All ${blocked.length} edited row(s) are in a branch you don't own. Open the app as the director of that store to edit.`
+        : 'Edit at least one GP target before saving.');
       return;
     }
 
-    const payload = dirty.map(x => {
-      const sp = salespeople.find(s => s.sales_person === x.name);
-      return {
-        employee_name: x.name,
-        branch: sp?.branch || '',
-        month, year,
-        target_amount: existingTargets[x.name] || 0,  // keep existing sales (no UI to edit it)
-        gp_target_amount: x.gp,
-      };
-    });
+    const payload = editableDirty.map(x => ({
+      employee_name: x.name,
+      branch: x.branch,
+      month, year,
+      target_amount: existingTargets[x.name] || 0,  // keep existing sales (no UI to edit it)
+      gp_target_amount: x.gp,
+    }));
 
     setSaving(true);
     try {
@@ -200,10 +207,16 @@ export default function EmployeeSalesTargets() {
         payload,
       );
       const auditCount = res.data?.audit_entries || 0;
-      Alert.alert(
-        'Saved',
-        `${payload.length} GP target${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged.`
-      );
+      const serverSkipped = res.data?.skipped_count || 0;
+      const successMsg =
+        `${payload.length} GP target${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged.` +
+        (blocked.length > 0
+          ? `\n\n${blocked.length} row(s) skipped client-side (other branch).`
+          : '') +
+        (serverSkipped > 0
+          ? `\n${serverSkipped} row(s) blocked by server (primary-branch lock).`
+          : '');
+      Alert.alert('Saved', successMsg);
       await load();
     } catch (e: any) {
       const msg = e?.response?.data?.detail || e?.message || 'Save failed';
@@ -261,6 +274,21 @@ export default function EmployeeSalesTargets() {
       .filter(s => !q || s.sales_person.toLowerCase().includes(q) || s.branch.toLowerCase().includes(q))
       .sort((a, b) => (b.total_sales || 0) - (a.total_sales || 0));
   }, [salespeople, search]);
+
+  // Normalize a branch label so 'Al Barsha', 'AL BARSHA', 'al-barsha' all match.
+  const normBranch = (s?: string) => String(s || '').replace(/[\s_-]+/g, '').toUpperCase();
+  // Director's *primary* branch — editing is allowed only for this branch.
+  // Other rows are shown read-only with a clear badge so multiple directors
+  // sharing a branch don't accidentally overwrite each other.
+  const primaryBranchKey = useMemo(() => normBranch(user?.branch_id), [user?.branch_id]);
+  // Roles that bypass the primary-branch lock entirely (HQ-wide editors)
+  const ROLES_BYPASS_LOCK = new Set(['superadmin', 'coo', 'chairman', 'md']);
+  const bypassLock = ROLES_BYPASS_LOCK.has(userRole);
+  const canEditBranch = useCallback((branch?: string) => {
+    if (bypassLock) return true;
+    if (!primaryBranchKey) return true; // no primary set → fallback to current behaviour
+    return normBranch(branch) === primaryBranchKey;
+  }, [bypassLock, primaryBranchKey]);
 
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
@@ -359,6 +387,9 @@ export default function EmployeeSalesTargets() {
                     let count = 0;
                     Object.entries(suggestions).forEach(([name, sug]) => {
                       if (!sug?.suggested_target || sug.suggested_target <= 0) return;
+                      // Skip rows the user can't edit (other-branch / view-only)
+                      const sp = salespeople.find(s => s.sales_person === name);
+                      if (!canEditBranch(sp?.branch)) return;
                       const cur = next[name] !== undefined ? next[name] : (existingTargets[name] || '');
                       if (!cur || parseFloat(String(cur)) === 0) {
                         next[name] = String(Math.round(sug.suggested_target));
@@ -395,6 +426,18 @@ export default function EmployeeSalesTargets() {
                 ))}
               </View>
             </View>
+
+            {/* Primary branch lock banner — clarifies what's editable when a
+                director oversees multiple branches but owns only one. */}
+            {!bypassLock && primaryBranchKey && (
+              <View style={styles.primaryBranchBanner} data-testid="primary-branch-banner">
+                <Ionicons name="lock-closed-outline" size={14} color="#1E40AF" />
+                <Text style={styles.primaryBranchText}>
+                  You can edit targets for <Text style={styles.primaryBranchStrong}>{user?.branch_id}</Text> only.
+                  Salespeople from other branches are visible as <Text style={styles.primaryBranchStrong}>VIEW ONLY</Text>.
+                </Text>
+              </View>
+            )}
 
             {/* Branch summary chips — scoped to user's branches */}
             {branchSummary.length > 0 && (
@@ -681,6 +724,7 @@ export default function EmployeeSalesTargets() {
               const isLow = sug?.gp_health === 'low';
               const isWatch = sug?.gp_health === 'watch';
               const healthColor = isLoss ? '#DC2626' : isLow ? '#F59E0B' : isWatch ? '#FBBF24' : '#16A34A';
+              const editable = canEditBranch(sp.branch);
 
               return (
                 <View
@@ -690,6 +734,7 @@ export default function EmployeeSalesTargets() {
                     isDirty && styles.rowDirty,
                     isLoss && styles.rowLoss,
                     (isLow || isWatch) && !isLoss && !isDirty && styles.rowWatch,
+                    !editable && styles.rowReadOnly,
                   ]}
                   data-testid={`est-row-${sp.sales_person}`}
                 >
@@ -706,9 +751,9 @@ export default function EmployeeSalesTargets() {
                     </View>
                   ) : null}
                   <View style={styles.rowMain}>
-                    <View style={{ flex: 1.6, minWidth: 0 }}>
+                    <View style={{ flex: 2.2, minWidth: 0 }}>
                       <View style={styles.rowNameRow}>
-                        <Text style={styles.rowName} numberOfLines={1}>{sp.sales_person}</Text>
+                        <Text style={styles.rowName} numberOfLines={2}>{sp.sales_person}</Text>
                         <TouchableOpacity
                           onPress={() => openAudit(sp.sales_person)}
                           style={styles.histBtn}
@@ -717,7 +762,15 @@ export default function EmployeeSalesTargets() {
                           <Ionicons name="time-outline" size={11} color={Colors.textSecondary} />
                         </TouchableOpacity>
                       </View>
-                      <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
+                      <View style={styles.rowBranchRow}>
+                        <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
+                        {!editable && (
+                          <View style={styles.viewOnlyPill} data-testid={`est-viewonly-${sp.sales_person}`}>
+                            <Ionicons name="eye-outline" size={9} color="#6B7280" />
+                            <Text style={styles.viewOnlyPillText}>VIEW ONLY</Text>
+                          </View>
+                        )}
+                      </View>
                     </View>
                     <View style={styles.numCol}>
                       <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
@@ -730,16 +783,24 @@ export default function EmployeeSalesTargets() {
                       <Text style={styles.numLabel}>GP</Text>
                     </View>
                     <View style={styles.gpInputCol}>
-                      <TextInput
-                        style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
-                        keyboardType="numeric"
-                        placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP Target'}
-                        placeholderTextColor={Colors.textDisabled}
-                        value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
-                        onChangeText={(v) => setGpEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
-                        data-testid={`est-gp-input-${sp.sales_person}`}
-                      />
-                      {!!sug?.suggested_target && (
+                      {editable ? (
+                        <TextInput
+                          style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
+                          keyboardType="numeric"
+                          placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP Target'}
+                          placeholderTextColor={Colors.textDisabled}
+                          value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
+                          onChangeText={(v) => setGpEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
+                          data-testid={`est-gp-input-${sp.sales_person}`}
+                        />
+                      ) : (
+                        <View style={styles.targetReadOnly} data-testid={`est-gp-readonly-${sp.sales_person}`}>
+                          <Text style={styles.targetReadOnlyText}>
+                            {existingGp > 0 ? fmt(Math.round(existingGp)) : '—'}
+                          </Text>
+                        </View>
+                      )}
+                      {editable && !!sug?.suggested_target && (
                         <TouchableOpacity
                           onPress={() => {
                             // Suggest GP target = avg sales × historical GP% (approx)
@@ -943,13 +1004,51 @@ const styles = StyleSheet.create({
   scopeText: { fontSize: 10, fontWeight: '600', flex: 1 },
 
   rowNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  rowBranchRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1, flexWrap: 'wrap' },
+  primaryBranchBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 10,
+    marginHorizontal: 12,
+    marginTop: 8,
+    marginBottom: 4,
+    backgroundColor: '#DBEAFE',
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    borderRadius: 8,
+  },
+  primaryBranchText: { flex: 1, fontSize: 11, color: '#1E40AF', lineHeight: 15 },
+  primaryBranchStrong: { fontWeight: '800' },
+  rowReadOnly: { backgroundColor: '#F9FAFB', borderColor: '#E5E7EB' },
+  viewOnlyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: '#E5E7EB',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 3,
+  },
+  viewOnlyPillText: { fontSize: 8, fontWeight: '700', color: '#4B5563', letterSpacing: 0.3 },
+  targetReadOnly: {
+    height: 30,
+    borderRadius: 6,
+    backgroundColor: '#F3F4F6',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  targetReadOnlyText: { fontSize: 12, color: '#6B7280', fontWeight: '600' },
   histBtn: {
     padding: 3, borderRadius: 4, backgroundColor: '#F3F4F6',
   },
 
   dualInputCol: { width: 90, gap: 3 },
-  gpInputCol: { flex: 1.2, minWidth: 96, gap: 3, alignItems: 'stretch' },
-  numCol: { flex: 1, minWidth: 60, alignItems: 'flex-end' },
+  gpInputCol: { flex: 1.1, minWidth: 84, gap: 3, alignItems: 'stretch' },
+  numCol: { flex: 0.85, minWidth: 48, alignItems: 'flex-end' },
   targetInputSm: {
     width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 5,
     paddingHorizontal: 6, paddingVertical: Platform.OS === 'web' ? 5 : 3,

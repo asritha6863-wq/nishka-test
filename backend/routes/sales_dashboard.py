@@ -174,13 +174,15 @@ async def set_employee_targets_bulk(
     # Resolve role from assigned_by (employee_id). Block if not permitted.
     actor_role = ""
     actor_name = ""
+    actor_primary_branch = ""
     if assigned_by and assigned_by.upper() != "SYSTEM":
         actor = await db.users.find_one(
             {"employee_id": assigned_by},
-            {"_id": 0, "role": 1, "name": 1}
+            {"_id": 0, "role": 1, "name": 1, "branch_id": 1}
         )
         actor_role = (actor or {}).get("role", "").lower()
         actor_name = (actor or {}).get("name", "")
+        actor_primary_branch = (actor or {}).get("branch_id", "") or ""
         allowed = {"director", "coo", "chairman", "md", "superadmin"}
         if actor_role not in allowed:
             raise HTTPException(
@@ -189,7 +191,18 @@ async def set_employee_targets_bulk(
                        f"Required: {sorted(allowed)}"
             )
 
+    # Roles that may edit any branch (HQ-level). Directors are scoped to their
+    # PRIMARY branch only — this prevents two directors sharing a branch (e.g.
+    # SAMEER + SHINOJ both seeing BARSHA) from accidentally overwriting each
+    # other's targets.
+    bypass_branch_lock = {"superadmin", "coo", "chairman", "md"}
+    def _norm(b: str) -> str:
+        return "".join(ch for ch in str(b or "").upper() if ch.isalnum())
+    actor_primary_key = _norm(actor_primary_branch)
+    enforce_lock = actor_role == "director" and actor_primary_key and actor_role not in bypass_branch_lock
+
     updated = 0
+    skipped_locked: List[str] = []
     audit_inserts = []
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -200,6 +213,11 @@ async def set_employee_targets_bulk(
         year = item["year"]
         new_sales = float(item.get("target_amount") or 0)
         new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
+
+        # Primary-branch lock: directors can only mutate rows of their primary store.
+        if enforce_lock and _norm(branch) != actor_primary_key:
+            skipped_locked.append(f"{emp_name} ({branch})")
+            continue
 
         # Read existing for diff
         existing = await db[EMP_TARGETS_COL].find_one(
@@ -247,7 +265,13 @@ async def set_employee_targets_bulk(
     if audit_inserts:
         await db.employee_target_audit.insert_many(audit_inserts)
 
-    return {"success": True, "updated": updated, "audit_entries": len(audit_inserts)}
+    return {
+        "success": True,
+        "updated": updated,
+        "audit_entries": len(audit_inserts),
+        "skipped_locked": skipped_locked,
+        "skipped_count": len(skipped_locked),
+    }
 
 
 @router.get("/targets/audit")
