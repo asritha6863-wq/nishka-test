@@ -774,7 +774,7 @@ async def export_gp_reconciliation(
         bio = BytesIO()
         wb.save(bio)
         bio.seek(0)
-        filename = f"gp-reconciliation-NEW_{month:02d}-{year}_{fname_branch}.xlsx"
+        filename = f"gp-reconciliation_{month:02d}-{year}_{fname_branch}.xlsx"
         return StreamingResponse(
             iter([bio.getvalue()]),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

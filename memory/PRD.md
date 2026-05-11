@@ -22,6 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-11: **P0 — Sparkline Fix for All Branches + DD/MM/YYYY Date Format Rollout** (responds to user screenshot questions)
+  - **Sparkline fix**: `/api/gp-alerts/trend` previously sourced ONLY from `gold_sales_gp_monthly` (Excel-uploaded historical Gold Sales GP). Since only BARSHA had ≥2 months uploaded, only BARSHA had a sparkline. Now the endpoint falls back to aggregating `sales_invoices` per (branch, YYYY-MM) with the centralized `_SAFE_GP_EXPR` whenever a branch has <2 primary-source months. **Result**: HAMDAN, KARAMA, MUSAFFAH now show full 5-month sparklines like BARSHA (verified: HAMDAN[7.22,9.73,6.59,6.19,9.17], KARAMA[7.65,7.21,8.14,6.63,9.28], MUSAFFAH[4.63,5.46,4.71,5.1,2.09], BARSHA[3.27,4.0,3.57,2.94,7.44]).
+  - **UX explanation**: Added a "6-month GP% trend per branch" chip below the Nishka Heatmap header (`trend-info-btn`) that opens a modal (`trend-info-modal`) explaining: each point = one month, ▲ green = improving, ▼ red = declining, last number = current month's GP%. Sparkline fallback text "Trend: needs 2+ months" replaces empty render when insufficient data.
+  - **DD/MM/YYYY rollout**: Fixed 4 frontend bugs where `toLocaleDateString()` produced MM/DD/YYYY in en-US locale — now all use `formatDateDDMMYYYY()` from `/app/frontend/utils/dateFormat.ts`:
+    - `director/employee-sales-targets.tsx` (audit log entry date)
+    - `hr/metrics.tsx` (metric date)
+    - `hr/publish-form.tsx` (Assessment Period range)
+    - `components/NotificationBell.tsx` (older notification dates)
+  - **Backend export filenames**: `gp-reconciliation` XLSX/CSV → `MM-YYYY` ordering (e.g., `gp-reconciliation_05-2026_all-branches.xlsx`). `payment_template` filename suffix now uses `DDMMYYYY` (e.g., `payment_template_all_branches_11052026.xlsx`).
 - 2026-05-08: **CRITICAL Gold GP Reconciliation Fix** —
   - **Root cause**: The Excel importer was mapping the gross/billed column ("Making Amt.") into the DB field `collected_making`, while the GP formula assumed `collected_making` was post-discount. Combined with the formula not subtracting `discount`, every Gold GP figure across the platform was inflated by ~50% (the discount portion).
   - **Fix 1** — `excel_upload.py` line 338 now recognises Nishka's actual Excel header **"Collected Making Amount"** as the source for `collected_making`.
