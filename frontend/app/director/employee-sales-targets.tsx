@@ -734,12 +734,12 @@ export default function EmployeeSalesTargets() {
               )}
             </View>
 
-            {/* Header strip */}
+            {/* Header strip — now reflects the stacked row layout
+                (name on its own line, metrics below). */}
             <View style={styles.tableHead}>
-              <Text style={[styles.thName]}>Salesperson</Text>
-              <Text style={[styles.thNum]}>Sales</Text>
-              <Text style={[styles.thNum]}>GP</Text>
-              <Text style={[styles.thInput]}>GP Target AED</Text>
+              <Text style={[styles.thMetric]}>Sales</Text>
+              <Text style={[styles.thMetric]}>GP</Text>
+              <Text style={[styles.thMetric, { textAlign: 'right' }]}>GP Target</Text>
             </View>
 
             {filtered.length === 0 && (
@@ -789,72 +789,80 @@ export default function EmployeeSalesTargets() {
                     </View>
                   ) : null}
                   <View style={styles.rowMain}>
-                    <View style={{ flex: 2.2, minWidth: 0 }}>
-                      <View style={styles.rowNameRow}>
-                        <Text style={styles.rowName} numberOfLines={2}>{sp.sales_person}</Text>
-                        <TouchableOpacity
-                          onPress={() => openAudit(sp.sales_person)}
-                          style={styles.histBtn}
-                          data-testid={`est-history-${sp.sales_person}`}
-                        >
-                          <Ionicons name="time-outline" size={11} color={Colors.textSecondary} />
-                        </TouchableOpacity>
-                      </View>
-                      <View style={styles.rowBranchRow}>
-                        <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
-                        {!editable && (
-                          <View style={styles.viewOnlyPill} data-testid={`est-viewonly-${sp.sales_person}`}>
-                            <Ionicons name="eye-outline" size={9} color="#6B7280" />
-                            <Text style={styles.viewOnlyPillText}>VIEW ONLY</Text>
-                          </View>
-                        )}
-                      </View>
-                    </View>
-                    <View style={styles.numCol}>
-                      <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
-                      <Text style={styles.numLabel}>SALES</Text>
-                    </View>
-                    <View style={styles.numCol}>
-                      <Text style={[styles.numActual, { color: sp.total_profit < 0 ? '#DC2626' : '#16A34A' }]}>
-                        {fmt(sp.total_profit)}
-                      </Text>
-                      <Text style={styles.numLabel}>GP</Text>
-                    </View>
-                    <View style={styles.gpInputCol}>
-                      {editable ? (
-                        <TextInput
-                          style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
-                          keyboardType="numeric"
-                          placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP Target'}
-                          placeholderTextColor={Colors.textDisabled}
-                          value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
-                          onChangeText={(v) => setGpEdits(prev => ({ ...prev, [sp.sales_person]: v }))}
-                          data-testid={`est-gp-input-${sp.sales_person}`}
-                        />
-                      ) : (
-                        <View style={styles.targetReadOnly} data-testid={`est-gp-readonly-${sp.sales_person}`}>
-                          <Text style={styles.targetReadOnlyText}>
-                            {existingGp > 0 ? fmt(Math.round(existingGp)) : '—'}
-                          </Text>
+                    {/* Top: name + history + view-only on its own line so long
+                        names like "SHIBIN MOYIN NELLIKUNNUMMAL" wrap cleanly. */}
+                    <View style={styles.rowTop}>
+                      <Text style={styles.rowName} numberOfLines={2}>{sp.sales_person}</Text>
+                      {!editable && (
+                        <View style={styles.viewOnlyPill} data-testid={`est-viewonly-${sp.sales_person}`}>
+                          <Ionicons name="eye-outline" size={9} color="#6B7280" />
+                          <Text style={styles.viewOnlyPillText}>VIEW ONLY</Text>
                         </View>
                       )}
-                      {editable && !!sug?.suggested_target && (
-                        <TouchableOpacity
-                          onPress={() => {
-                            // Suggest GP target = avg sales × historical GP% (approx)
-                            const suggGp = Math.round(sug.suggested_target * (sug.avg_gp_pct / 100));
-                            setGpEdits(prev => ({ ...prev, [sp.sales_person]: String(suggGp) }));
-                          }}
-                          style={styles.suggestBtn}
-                          data-testid={`est-suggest-${sp.sales_person}`}
-                        >
-                          <Ionicons name="sparkles" size={10} color={Colors.primary} />
-                          <Text style={styles.suggestBtnText}>
-                            {fmt(Math.round(sug.suggested_target * (sug.avg_gp_pct / 100)))}
-                          </Text>
-                          <View style={[styles.gpDot, { backgroundColor: healthColor }]} />
-                        </TouchableOpacity>
-                      )}
+                      <TouchableOpacity
+                        onPress={() => openAudit(sp.sales_person)}
+                        style={styles.histBtn}
+                        hitSlop={10}
+                        data-testid={`est-history-${sp.sales_person}`}
+                      >
+                        <Ionicons name="time-outline" size={13} color={Colors.textSecondary} />
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
+
+                    {/* Bottom: 3-column metric strip — full width, no name competing. */}
+                    <View style={styles.rowMetrics}>
+                      <View style={styles.numCol}>
+                        <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
+                        <Text style={styles.numLabel}>SALES</Text>
+                      </View>
+                      <View style={styles.numCol}>
+                        <Text style={[styles.numActual, { color: sp.total_profit < 0 ? '#DC2626' : '#16A34A' }]}>
+                          {fmt(sp.total_profit)}
+                        </Text>
+                        <Text style={styles.numLabel}>GP</Text>
+                      </View>
+                      <View style={styles.gpInputCol}>
+                        {editable ? (
+                          <TextInput
+                            style={[styles.targetInputSm, styles.gpInputBg, isGpDirty && styles.targetInputDirty]}
+                            keyboardType="numeric"
+                            inputMode="numeric"
+                            placeholder={existingGp > 0 ? String(Math.round(existingGp)) : 'GP Target'}
+                            placeholderTextColor={Colors.textDisabled}
+                            value={editGpVal !== undefined ? editGpVal : (existingGp > 0 ? String(Math.round(existingGp)) : '')}
+                            onChangeText={(v) => {
+                              // Strip non-digits — web keyboardType doesn't enforce it.
+                              const clean = String(v).replace(/[^0-9]/g, '');
+                              setGpEdits(prev => ({ ...prev, [sp.sales_person]: clean }));
+                            }}
+                            data-testid={`est-gp-input-${sp.sales_person}`}
+                          />
+                        ) : (
+                          <View style={styles.targetReadOnly} data-testid={`est-gp-readonly-${sp.sales_person}`}>
+                            <Text style={styles.targetReadOnlyText}>
+                              {existingGp > 0 ? fmt(Math.round(existingGp)) : '—'}
+                            </Text>
+                          </View>
+                        )}
+                        {editable && !!sug?.suggested_target && (
+                          <TouchableOpacity
+                            onPress={() => {
+                              // Suggest GP target = avg sales × historical GP% (approx)
+                              const suggGp = Math.round(sug.suggested_target * (sug.avg_gp_pct / 100));
+                              setGpEdits(prev => ({ ...prev, [sp.sales_person]: String(suggGp) }));
+                            }}
+                            style={styles.suggestBtn}
+                            data-testid={`est-suggest-${sp.sales_person}`}
+                          >
+                            <Ionicons name="sparkles" size={10} color={Colors.primary} />
+                            <Text style={styles.suggestBtnText}>
+                              {fmt(Math.round(sug.suggested_target * (sug.avg_gp_pct / 100)))}
+                            </Text>
+                            <View style={[styles.gpDot, { backgroundColor: healthColor }]} />
+                          </TouchableOpacity>
+                        )}
+                      </View>
                     </View>
                   </View>
                   {/* Trend sparkline + current achievement */}
@@ -1179,8 +1187,9 @@ const styles = StyleSheet.create({
 
   tableHead: {
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 6,
-    backgroundColor: '#FDF2F4', borderRadius: 6, marginBottom: 6,
+    backgroundColor: '#FDF2F4', borderRadius: 6, marginBottom: 6, gap: 8,
   },
+  thMetric: { flex: 1, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textTransform: 'uppercase', textAlign: 'center' },
   thName: { flex: 1.6, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textTransform: 'uppercase' },
   thNum: { flex: 1, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textAlign: 'right', textTransform: 'uppercase' },
   thInput: { flex: 1.2, fontSize: 10, fontWeight: '700', color: '#8B1A3A', textAlign: 'right', textTransform: 'uppercase' },
@@ -1203,11 +1212,13 @@ const styles = StyleSheet.create({
   healthBannerText: { fontSize: 10, fontWeight: '600', flex: 1 },
   gpDot: { width: 5, height: 5, borderRadius: 3, marginLeft: 3 },
   gpPctText: { fontSize: 9, fontWeight: '700' },
-  rowMain: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
-  rowBranch: { fontSize: 10, color: Colors.textSecondary, marginTop: 1, textTransform: 'uppercase' },
-  numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'right' },
-  numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase', textAlign: 'right' },
+  rowMain: { gap: 4 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  rowMetrics: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  rowName: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.textPrimary, minWidth: 120 },
+  rowBranch: { fontSize: 10, color: Colors.textSecondary, marginTop: 0, textTransform: 'uppercase' },
+  numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'center' },
+  numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase', textAlign: 'center' },
   inputCol: { flex: 1.2, alignItems: 'flex-end' },
   targetInput: {
     width: '100%', borderWidth: 1, borderColor: Colors.border, borderRadius: 6,
@@ -1225,7 +1236,7 @@ const styles = StyleSheet.create({
   progPct: { fontSize: 10, fontWeight: '700', position: 'absolute', right: 4, top: 0 },
 
   trendRow: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: 12,
+    flexDirection: 'row', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap',
     marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F3F4F6',
   },
   sparkBox: { flexDirection: 'row', alignItems: 'flex-end', gap: 3 },
