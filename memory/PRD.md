@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-11: **🐛 Bug fix — employee 014 (and all sales employees) can now see their target & incentive on the Sales tab**
+  - **Root cause (two parts)**:
+    1. `/api/sales-dashboard/v2/dashboard` populated `my_data` with only `sales / profit / weight / bills / rank` — the keys `target_amount`, `gp_target_amount`, `achievement_pct`, `gp_achievement_pct`, and `incentive` were never written, so the UI had nothing to render even when targets and slab config existed.
+    2. The `employee` role's RBAC defaults stored `sales_dashboard: []` and `incentives: []`. That hid the Sales tab and Incentives tab from every salesperson on `role=employee`, including SURESH MULLUKANDY (014, AL Karama, "SENIOR EXECUTIVE-SALES").
+  - **Fix**:
+    - Backend: appended a focused per-user enrichment block to `/v2/dashboard` that looks up `employee_sales_targets` for `(year, month, employee_name)`, re-aggregates the salesperson's per-article totals (`gold_gjw_wt`, `diamond_making`, `precious_making`, `uncut_making`, `total_bills`), runs `calc_incentive(achievement_pct, …, slabs)`, and writes `target_amount / gp_target_amount / achievement_pct / gp_achievement_pct / target_month / target_year / incentive` into `my_data`.
+    - Backend RBAC: updated `DEFAULT_RBAC_PERMISSIONS["employee"]` (code) and the saved `rbac_permissions` collection (live PUT) to grant `["view"]` on both `sales_dashboard` and `incentives`. Module visibility now flips on for all 89 sales employees by default. The PUT also auto-syncs the change into `DEFAULT_MODULE_PERMISSIONS["employee"]` for consistency.
+    - Frontend: extended the "My Performance" card on `/app/frontend/app/(tabs)/sales.tsx` with two new sections — **MAY TARGET** (renders `TargetProgressRow` for GP and optionally Sales with achievement bar) and **INCENTIVE EARNED** (green block showing total + slab pill + per-article breakdown).
+  - **Verified** (iteration_163.json — 12/12 pytest PASS, frontend 8/8 acceptance): 014 on Sales tab now sees `MAY TARGET — GP 7% — AED 646.68 of AED 8,834` and `INCENTIVE EARNED — AED 2.76 — slab 0%–59.99% (0.15 AED/gm gold) — Gold AED 2.76`. Director 043 regression PASS; no other roles affected.
+
 - 2026-05-11: **"Auto-fill N · Smart suggestions" bulk-suggest FAB**
   - New violet pill FAB stacked above the existing blue "N missing · Tap to jump" FAB on `/director/employee-sales-targets`. Tap once to populate every editable empty GP target with that salesperson's smart suggestion (`avg_sales × avg_gp_pct / 100`).
   - Only counts rows that are (a) editable by the current director (respects primary-branch lock), (b) currently empty / zero, and (c) have a usable suggestion (positive avg_gp_pct from history). Skipped rows surface in the success alert with a `⚠️ Review N loss + M low-GP row(s)` warning so margin risks aren't hidden.
