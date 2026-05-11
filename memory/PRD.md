@@ -22,7 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-11: **Mobile 'Set Sales Targets' UX overhaul** (all 5 user-reported bugs fixed, iteration 161 green)
+- 2026-05-11: **"Jump to next missing GP target" floating FAB**
+  - New blue pill button at the bottom-right (above the sticky Save bar) that appears whenever ≥1 editable salesperson has no GP target set for the selected month.
+  - Counts missing targets (`{N} missing · Tap to jump`) and on tap, scrolls the ScrollView directly to that row. Each subsequent tap cycles to the next missing one — useful when a director has 20+ salespeople and might have missed a couple.
+  - Disappears automatically when all editable rows have a target.
+  - Only counts rows the director CAN edit (respects primary-branch lock — won't count VIEW-ONLY rows from other branches).
+  - **Bundle refreshed** (1118 modules, 10.2 MB) — Metro cache cleared and Expo restarted to ensure the new FAB code is delivered.
+- 2026-05-11: **Mobile 'Set Sales Targets' UX overhaul**
   - **Restructured row layout**: Was a cramped 5-column horizontal strip; now a vertical stack →
     1. Top row: NAME (wraps to 2 lines) + VIEW ONLY pill (if applicable) + history icon — no overlap.
     2. Branch label.

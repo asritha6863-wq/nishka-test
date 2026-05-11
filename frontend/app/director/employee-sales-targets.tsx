@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -121,6 +121,12 @@ export default function EmployeeSalesTargets() {
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
+
+  // Refs/state for the floating "Jump to next missing target" button.
+  const scrollRef = useRef<ScrollView>(null);
+  const rowOffsets = useRef<Record<string, number>>({}).current;
+  const scrollerYRef = useRef<number>(0);
+  const [jumpCursor, setJumpCursor] = useState<number>(0);
 
   const userRole = (user?.role || '').toLowerCase();
   const allowed = ALLOWED_ROLES.includes(userRole);
@@ -376,6 +382,8 @@ export default function EmployeeSalesTargets() {
       ) : (
         <>
           <ScrollView
+            ref={scrollRef}
+            onLayout={(e) => { scrollerYRef.current = e.nativeEvent.layout.y; }}
             style={{ flex: 1 }}
             contentContainerStyle={{ padding: 14, paddingBottom: 100 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
@@ -767,6 +775,7 @@ export default function EmployeeSalesTargets() {
               return (
                 <View
                   key={sp.sales_person}
+                  onLayout={(e) => { rowOffsets[sp.sales_person] = e.nativeEvent.layout.y; }}
                   style={[
                     styles.row,
                     isDirty && styles.rowDirty,
@@ -939,6 +948,41 @@ export default function EmployeeSalesTargets() {
               );
             })}
           </ScrollView>
+
+          {/* Floating FAB — jump to next salesperson missing a GP target.
+              Visible only when at least 1 editable row needs a target. */}
+          {(() => {
+            const missing = filtered.filter(sp => {
+              if (!canEditBranch(sp.branch)) return false;
+              const ex = existingGpTargets[sp.sales_person] ?? 0;
+              const pending = gpEdits[sp.sales_person];
+              const pendingNum = pending !== undefined ? parseFloat(pending) || 0 : null;
+              return (pendingNum ?? ex) <= 0;
+            });
+            if (missing.length === 0) return null;
+            return (
+              <TouchableOpacity
+                style={styles.findMissingFab}
+                activeOpacity={0.85}
+                data-testid="find-missing-fab"
+                onPress={() => {
+                  // Cycle through the missing list each time the button is tapped.
+                  const next = missing[jumpCursor % missing.length];
+                  setJumpCursor(c => c + 1);
+                  const y = rowOffsets[next.sales_person];
+                  if (typeof y === 'number') {
+                    scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+                  }
+                }}
+              >
+                <Ionicons name="navigate-circle" size={20} color="#fff" />
+                <Text style={styles.findMissingFabText}>
+                  {missing.length} missing
+                </Text>
+                <Text style={styles.findMissingFabHint}>Tap to jump</Text>
+              </TouchableOpacity>
+            );
+          })()}
 
           {/* Sticky save bar */}
           <View style={styles.saveBar}>
@@ -1113,6 +1157,27 @@ const styles = StyleSheet.create({
   },
   lastEditedText: { flex: 1, fontSize: 10, color: '#6B7280' },
   lastEditedStrong: { fontWeight: '700', color: Colors.primary },
+
+  findMissingFab: {
+    position: 'absolute',
+    bottom: 90,           // sits above the sticky Save bar (~80px tall)
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#1E40AF',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 8,
+    elevation: 8,
+    zIndex: 1000,
+  },
+  findMissingFabText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  findMissingFabHint: { color: '#BFDBFE', fontWeight: '600', fontSize: 10 },
   histBtn: {
     padding: 3, borderRadius: 4, backgroundColor: '#F3F4F6',
   },
