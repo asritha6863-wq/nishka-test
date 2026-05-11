@@ -2729,7 +2729,47 @@ async def get_dashboard_v2(
         achievement_pct = (my_data["total_sales"] / sales_target * 100) if sales_target > 0 else 0
         gp_achievement_pct = (my_data["total_profit"] / gp_target * 100) if gp_target > 0 else 0
         slabs = await get_incentive_slabs()
-        incentive = calc_incentive(achievement_pct, sd, slabs)
+        # When the user is on a GP-driven target (no sales target set), use
+        # GP achievement to pick the slab so the forecast/incentive math
+        # stays meaningful. Otherwise stick with the historical sales-based
+        # achievement.
+        slab_match_pct = achievement_pct if sales_target > 0 else gp_achievement_pct
+        incentive = calc_incentive(slab_match_pct, sd, slabs)
+
+        # Forecast the next slab — what does the user need to push to the
+        # next higher tier? This powers the "Incentive Forecast" nudge on
+        # the Sales tab. If they're already at the top tier, `next_slab` is
+        # None and the widget hides.
+        next_slab = None
+        gp_needed_for_next = None
+        sales_needed_for_next = None
+        forecast_basis = None  # "sales" | "gp" — drives the nudge phrasing
+        active_target = sales_target if sales_target > 0 else gp_target
+        active_actual = my_data["total_sales"] if sales_target > 0 else my_data["total_profit"]
+        if active_target > 0 and active_actual is not None:
+            forecast_basis = "sales" if sales_target > 0 else "gp"
+            upcoming = [
+                s for s in slabs
+                if (s.get("min_achievement") or 0) > slab_match_pct
+            ]
+            if upcoming:
+                next_slab = min(upcoming, key=lambda s: s.get("min_achievement") or 0)
+                target_pct = next_slab.get("min_achievement") or 0
+                # How much MORE of the active metric is required.
+                needed = max(0.0, (target_pct / 100.0) * active_target - active_actual)
+                if forecast_basis == "sales":
+                    sales_needed_for_next = round(needed, 2)
+                    # Approximate GP uplift using the user's running GP ratio.
+                    if my_data["total_sales"] > 0 and my_data["total_profit"] is not None:
+                        gp_ratio = my_data["total_profit"] / my_data["total_sales"]
+                        gp_needed_for_next = round(max(0.0, needed * gp_ratio), 2)
+                else:
+                    gp_needed_for_next = round(needed, 2)
+                    # Approximate sales uplift using running GP ratio.
+                    if my_data["total_profit"] not in (None, 0) and my_data["total_sales"] > 0:
+                        gp_ratio = my_data["total_profit"] / my_data["total_sales"]
+                        if gp_ratio > 0:
+                            sales_needed_for_next = round(max(0.0, needed / gp_ratio), 2)
 
         my_data["target_amount"] = round(sales_target, 2)
         my_data["gp_target_amount"] = round(gp_target, 2)
@@ -2738,6 +2778,10 @@ async def get_dashboard_v2(
         my_data["target_month"] = target_month
         my_data["target_year"] = target_year
         my_data["incentive"] = incentive
+        my_data["next_slab"] = next_slab
+        my_data["sales_needed_for_next_slab"] = sales_needed_for_next
+        my_data["gp_needed_for_next_slab"] = gp_needed_for_next
+        my_data["forecast_basis"] = forecast_basis
 
     # Last data date
     last_date_doc = await db[SALES_COL].find_one(

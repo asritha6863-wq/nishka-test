@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 const DIRHAM_ICON = require('../../assets/images/dirham.png');
 // Render "AED 1,234.56" style strings with the Dirham glyph instead of the "AED" text.
 function DhValue({value, style}:{value:string; style?:any}) {
@@ -384,6 +385,17 @@ export default function SalesTab() {
                     )}
                   </View>
                 </View>
+              )}
+
+              {/* Incentive forecast — friendly nudge showing the GP/sales
+                  required to unlock the next slab. Hides when the user is
+                  already at the top tier or has no target set. */}
+              {data.my_data.next_slab && (
+                <IncentiveForecast my={data.my_data} avgBill={
+                  (data.my_data.total_sales && data.my_data.total_bills)
+                    ? (data.my_data.total_sales / data.my_data.total_bills)
+                    : 0
+                } />
               )}
             </View>
           </View>
@@ -1269,6 +1281,49 @@ function TargetProgressRow({label, actual, target, pct}:{label:string; actual:nu
   );
 }
 
+/**
+ * Incentive Forecast — friendly nudge showing the GP/sales required to unlock
+ * the next slab. Re-uses the backend `next_slab` + `gp_needed_for_next_slab`
+ * + `sales_needed_for_next_slab` so the maths is single-sourced.
+ */
+function IncentiveForecast({my, avgBill}:{my:any; avgBill:number}) {
+  const next = my.next_slab || {};
+  const nextLo = next.min_achievement ?? 0;
+  const nextHi = next.max_achievement;
+  const nextRate = next.gold_per_gm ?? next.gold_fills_per_gm ?? 0;
+  const currRate = my.incentive?.slab_applied?.gold_per_gm ?? my.incentive?.slab_applied?.gold_fills_per_gm ?? 0;
+  const uplift = Math.max(0, nextRate - currRate);
+  // Prefer the metric the salesperson is being measured on.
+  const basis = my.forecast_basis === 'gp' ? 'GP' : 'sales';
+  const needAmt = basis === 'GP' ? (my.gp_needed_for_next_slab || 0) : (my.sales_needed_for_next_slab || 0);
+  const billsEst = (avgBill > 0 && my.sales_needed_for_next_slab > 0)
+    ? Math.max(1, Math.ceil((my.sales_needed_for_next_slab || 0) / avgBill))
+    : 0;
+  return (
+    <View style={s.forecastBlock} data-testid="my-forecast-block">
+      <View style={s.forecastHeader}>
+        <Ionicons name="rocket" size={14} color="#92400E" />
+        <Text style={s.forecastTitle}>Next Slab Unlock</Text>
+        <Text style={s.forecastSlabPill}>
+          {nextHi == null ? `${nextLo}%+` : `${nextLo}%–${nextHi}%`}
+        </Text>
+      </View>
+      <Text style={s.forecastHeadline}>
+        AED {formatNum(needAmt)} more in {basis}
+      </Text>
+      <Text style={s.forecastSubline}>
+        to unlock {nextRate} AED/gm gold
+        {uplift > 0 ? ` (+${uplift.toFixed(2)} from your current ${currRate})` : ''}
+      </Text>
+      {billsEst > 0 && (
+        <Text style={s.forecastHint}>
+          ~{billsEst} more {billsEst === 1 ? 'bill' : 'bills'} at your average AED {formatNum(avgBill)}/bill.
+        </Text>
+      )}
+    </View>
+  );
+}
+
 function TrendChart({data}:{data:any[]}) {
   const items = data;
   const maxVal = Math.max(...items.map(d => d.amount||0), 1);
@@ -1532,6 +1587,17 @@ const s = StyleSheet.create({
   incentiveSlabHint:{fontSize:10,color:'#166534',opacity:0.75},
   incentiveBreak:{flexDirection:'row',flexWrap:'wrap',gap:8},
   incentiveBreakItem:{fontSize:10,color:'#166534',fontWeight:'600'},
+  // Forecast block — amber accent, sits below the green incentive block.
+  forecastBlock:{
+    marginTop:10,paddingTop:10,paddingHorizontal:10,paddingBottom:10,
+    borderRadius:10,backgroundColor:'#FFFBEB',borderWidth:1,borderColor:'#FDE68A',
+  },
+  forecastHeader:{flexDirection:'row',alignItems:'center',gap:6,marginBottom:4,flexWrap:'wrap'},
+  forecastTitle:{fontSize:11,fontWeight:'800',color:'#92400E',letterSpacing:0.8,textTransform:'uppercase'},
+  forecastSlabPill:{fontSize:10,fontWeight:'700',color:'#92400E',backgroundColor:'#FDE68A',paddingHorizontal:6,paddingVertical:2,borderRadius:4,marginLeft:'auto'},
+  forecastHeadline:{fontSize:15,fontWeight:'800',color:'#92400E',marginTop:2},
+  forecastSubline:{fontSize:11,color:'#92400E',fontWeight:'600',marginTop:2,opacity:0.9},
+  forecastHint:{fontSize:10,color:'#92400E',fontStyle:'italic',marginTop:4,opacity:0.75},
   breakdownRow:{flexDirection:'row',justifyContent:'space-between',backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,marginBottom:6,borderWidth:1,borderColor:Colors.border},
   breakdownRowGold:{borderLeftWidth:3,borderLeftColor:'#D4A017'},
   breakdownLabel:{fontSize:13,fontWeight:'600',color:Colors.textPrimary},
