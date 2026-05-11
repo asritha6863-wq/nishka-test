@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-11: **"Auto-fill N · Smart suggestions" bulk-suggest FAB**
+  - New violet pill FAB stacked above the existing blue "N missing · Tap to jump" FAB on `/director/employee-sales-targets`. Tap once to populate every editable empty GP target with that salesperson's smart suggestion (`avg_sales × avg_gp_pct / 100`).
+  - Only counts rows that are (a) editable by the current director (respects primary-branch lock), (b) currently empty / zero, and (c) have a usable suggestion (positive avg_gp_pct from history). Skipped rows surface in the success alert with a `⚠️ Review N loss + M low-GP row(s)` warning so margin risks aren't hidden.
+  - Power-user shortcut: `onLongPress` on the existing blue FAB also triggers the bulk-fill (450ms delay).
+  - **Verified** (iteration_162.json — 8/8 acceptance criteria PASS): Sameer (043, AL Karama) saw blue FAB "15 missing" + violet FAB "Auto-fill 13". Tap filled 13 inputs with values 18934, 32605, etc. 2 rows skipped (no history), 1 pre-filled row untouched, 8 VIEW-ONLY rows untouched. Sticky bar incremented to "13 edited". Save POST → 200 OK.
 - 2026-05-11: **"Jump to next missing GP target" floating FAB**
   - New blue pill button at the bottom-right (above the sticky Save bar) that appears whenever ≥1 editable salesperson has no GP target set for the selected month.
   - Counts missing targets (`{N} missing · Tap to jump`) and on tap, scrolls the ScrollView directly to that row. Each subsequent tap cycles to the next missing one — useful when a director has 20+ salespeople and might have missed a couple.

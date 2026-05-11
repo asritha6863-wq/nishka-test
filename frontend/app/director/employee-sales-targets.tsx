@@ -1007,6 +1007,7 @@ export default function EmployeeSalesTargets() {
                   <TouchableOpacity
                     style={styles.bulkSuggestFab}
                     activeOpacity={0.85}
+                    testID="bulk-suggest-fab"
                     data-testid="bulk-suggest-fab"
                     onPress={bulkSuggestMissing}
                   >
