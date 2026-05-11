@@ -22,6 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-11: **"Next Slab Unlock" incentive forecast widget (Sales tab)**
+  - Amber-accented nudge directly below the green INCENTIVE EARNED block. Shows the salesperson exactly how much more GP / sales they need to push to unlock the next slab — headline "AED 4,470 more in GP", subline "to unlock 0.25 AED/gm gold (+0.10 from your current 0.15)", hint "~22 more bills at your average AED 5,300/bill".
+  - Backend: `/v2/dashboard` now returns `next_slab`, `gp_needed_for_next_slab`, `sales_needed_for_next_slab`, `forecast_basis`. Forecast adapts to whichever target is set (GP-only vs sales) — uses GP achievement to pick the slab when only `gp_target_amount` is set. Guards against degenerate suggestions: `next_slab` is `None` whenever the upcoming slab's gold rate does not exceed the user's current rate (no "unlock 0.15 → 0.15" nudges).
+  - Backend: `calc_incentive` totals now floored at 0 so directors with negative GP no longer see `AED -7.61` on their tile.
+  - Frontend: new `IncentiveForecast` component in `sales.tsx`, missing `import { Ionicons } from '@expo/vector-icons'` added at top of file (was crashing the entire Sales tab when next_slab was non-null).
+  - **Verified** (iteration_164.json + post-fix re-run): pytest 13/13 PASS (new `test_my_dashboard_next_slab_forecast_present_for_employee`). 014 sees amber widget with rocket icon, `60%–79.99%` pill, `AED 4,470 more in GP`, `to unlock 0.25 AED/gm gold (+0.10 from your current 0.15)`, `~22 more bills`. 043 (negative GP) now sees `INCENTIVE EARNED AED 0.00` and the widget hides (no meaningless suggestion).
+
 - 2026-05-11: **🐛 Bug fix — employee 014 (and all sales employees) can now see their target & incentive on the Sales tab**
   - **Root cause (two parts)**:
     1. `/api/sales-dashboard/v2/dashboard` populated `my_data` with only `sales / profit / weight / bills / rank` — the keys `target_amount`, `gp_target_amount`, `achievement_pct`, `gp_achievement_pct`, and `incentive` were never written, so the UI had nothing to render even when targets and slab config existed.

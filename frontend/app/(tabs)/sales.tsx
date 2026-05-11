@@ -389,14 +389,23 @@ export default function SalesTab() {
 
               {/* Incentive forecast — friendly nudge showing the GP/sales
                   required to unlock the next slab. Hides when the user is
-                  already at the top tier or has no target set. */}
-              {data.my_data.next_slab && (
-                <IncentiveForecast my={data.my_data} avgBill={
-                  (data.my_data.total_sales && data.my_data.total_bills)
-                    ? (data.my_data.total_sales / data.my_data.total_bills)
-                    : 0
-                } />
-              )}
+                  already at the top tier or when the next slab does not
+                  improve their gold rate. */}
+              {data.my_data.next_slab && (() => {
+                const next = data.my_data.next_slab;
+                const nextRate = next.gold_per_gm ?? next.gold_fills_per_gm ?? 0;
+                const currRate = data.my_data.incentive?.slab_applied?.gold_per_gm
+                  ?? data.my_data.incentive?.slab_applied?.gold_fills_per_gm
+                  ?? 0;
+                if (nextRate <= currRate) return null;
+                return (
+                  <IncentiveForecast my={data.my_data} avgBill={
+                    (data.my_data.total_sales && data.my_data.total_bills)
+                      ? (data.my_data.total_sales / data.my_data.total_bills)
+                      : 0
+                  } />
+                );
+              })()}
             </View>
           </View>
         )}

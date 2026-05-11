@@ -1503,6 +1503,14 @@ def calc_incentive(achievement_pct, sales_data, slabs):
     bills_incentive = total_bills * bills_per_bill
 
     total = gold_incentive + diamond_incentive + precious_incentive + uncut_incentive + bills_incentive
+    # Negative incentives are a confusing signal on the salesperson's tile
+    # (e.g. when GP is negative). Floor each component and the total at 0.
+    gold_incentive = max(0.0, gold_incentive)
+    diamond_incentive = max(0.0, diamond_incentive)
+    precious_incentive = max(0.0, precious_incentive)
+    uncut_incentive = max(0.0, uncut_incentive)
+    bills_incentive = max(0.0, bills_incentive)
+    total = max(0.0, total)
 
     return {
         "slab_applied": matched_slab,
@@ -2754,22 +2762,36 @@ async def get_dashboard_v2(
             ]
             if upcoming:
                 next_slab = min(upcoming, key=lambda s: s.get("min_achievement") or 0)
-                target_pct = next_slab.get("min_achievement") or 0
-                # How much MORE of the active metric is required.
-                needed = max(0.0, (target_pct / 100.0) * active_target - active_actual)
-                if forecast_basis == "sales":
-                    sales_needed_for_next = round(needed, 2)
-                    # Approximate GP uplift using the user's running GP ratio.
-                    if my_data["total_sales"] > 0 and my_data["total_profit"] is not None:
-                        gp_ratio = my_data["total_profit"] / my_data["total_sales"]
-                        gp_needed_for_next = round(max(0.0, needed * gp_ratio), 2)
+                # Guard: a "next" slab is only useful if it actually offers a
+                # better gold rate than what the user is on right now. This
+                # prevents degenerate suggestions like "to unlock 0.15 AED/gm"
+                # for a user already on 0.15 AED/gm (happens with negative
+                # achievement that falls back to the lowest slab).
+                current_rate = (
+                    incentive.get("slab_applied", {}).get("gold_per_gm")
+                    or incentive.get("slab_applied", {}).get("gold_fills_per_gm")
+                    or 0
+                )
+                next_rate = next_slab.get("gold_per_gm") or next_slab.get("gold_fills_per_gm") or 0
+                if next_rate <= current_rate:
+                    next_slab = None
                 else:
-                    gp_needed_for_next = round(needed, 2)
-                    # Approximate sales uplift using running GP ratio.
-                    if my_data["total_profit"] not in (None, 0) and my_data["total_sales"] > 0:
-                        gp_ratio = my_data["total_profit"] / my_data["total_sales"]
-                        if gp_ratio > 0:
-                            sales_needed_for_next = round(max(0.0, needed / gp_ratio), 2)
+                    target_pct = next_slab.get("min_achievement") or 0
+                    # How much MORE of the active metric is required.
+                    needed = max(0.0, (target_pct / 100.0) * active_target - active_actual)
+                    if forecast_basis == "sales":
+                        sales_needed_for_next = round(needed, 2)
+                        # Approximate GP uplift using the user's running GP ratio.
+                        if my_data["total_sales"] > 0 and my_data["total_profit"] is not None:
+                            gp_ratio = my_data["total_profit"] / my_data["total_sales"]
+                            gp_needed_for_next = round(max(0.0, needed * gp_ratio), 2)
+                    else:
+                        gp_needed_for_next = round(needed, 2)
+                        # Approximate sales uplift using running GP ratio.
+                        if my_data["total_profit"] not in (None, 0) and my_data["total_sales"] > 0:
+                            gp_ratio = my_data["total_profit"] / my_data["total_sales"]
+                            if gp_ratio > 0:
+                                sales_needed_for_next = round(max(0.0, needed / gp_ratio), 2)
 
         my_data["target_amount"] = round(sales_target, 2)
         my_data["gp_target_amount"] = round(gp_target, 2)
