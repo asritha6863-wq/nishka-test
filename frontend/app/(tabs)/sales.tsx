@@ -307,6 +307,84 @@ export default function SalesTab() {
                 <MiniMetric label="Weight" value={`${data.my_data.total_gross_wt?.toFixed(1)} gm`} color="#D4A017"/>
                 <MiniMetric label="Bills" value={`${data.my_data.total_bills}`} color="#374151"/>
               </View>
+
+              {/* GP Target progress — the team is on GP-driven targets now,
+                  so show the GP target with its achievement bar. Sales target
+                  is included only when it is actually set (>0). */}
+              {((data.my_data.gp_target_amount || 0) > 0 || (data.my_data.target_amount || 0) > 0) && (
+                <View style={s.targetBlock} data-testid="my-target-block">
+                  <Text style={s.targetBlockTitle}>
+                    {MONTH_NAMES[data.my_data.target_month || month]} Target
+                  </Text>
+                  {(data.my_data.gp_target_amount || 0) > 0 && (
+                    <TargetProgressRow
+                      label="GP"
+                      actual={data.my_data.total_profit || 0}
+                      target={data.my_data.gp_target_amount || 0}
+                      pct={data.my_data.gp_achievement_pct || 0}
+                    />
+                  )}
+                  {(data.my_data.target_amount || 0) > 0 && (
+                    <TargetProgressRow
+                      label="Sales"
+                      actual={data.my_data.total_sales || 0}
+                      target={data.my_data.target_amount || 0}
+                      pct={data.my_data.achievement_pct || 0}
+                    />
+                  )}
+                </View>
+              )}
+              {(data.my_data.gp_target_amount || 0) === 0 && (data.my_data.target_amount || 0) === 0 && (
+                <View style={s.targetEmpty} data-testid="my-target-empty">
+                  <Text style={s.targetEmptyText}>
+                    No target set for {MONTH_NAMES[data.my_data.target_month || month]} yet. Ask your director to set your GP target.
+                  </Text>
+                </View>
+              )}
+
+              {/* Incentive earned this period */}
+              {data.my_data.incentive && (
+                <View style={s.incentiveBlock} data-testid="my-incentive-block">
+                  <View style={s.incentiveHeader}>
+                    <Text style={s.incentiveTitle}>Incentive Earned</Text>
+                    <DhValue
+                      value={`AED ${formatNum(data.my_data.incentive.total_incentive || 0)}`}
+                      style={s.incentiveTotal}
+                    />
+                  </View>
+                  <View style={s.incentiveSlabRow}>
+                    <Text style={s.incentiveSlabLabel}>Slab</Text>
+                    <Text style={s.incentiveSlabValue}>
+                      {(() => {
+                        const slab = data.my_data.incentive.slab_applied || {};
+                        const lo = slab.min_achievement ?? 0;
+                        const hi = slab.max_achievement;
+                        return hi == null ? `${lo}%+` : `${lo}%–${hi}%`;
+                      })()}
+                    </Text>
+                    <Text style={s.incentiveSlabHint}>
+                      ({(data.my_data.incentive.slab_applied?.gold_fills_per_gm ?? data.my_data.incentive.slab_applied?.gold_per_gm ?? 0)} AED/gm gold)
+                    </Text>
+                  </View>
+                  <View style={s.incentiveBreak}>
+                    {(data.my_data.incentive.gold_incentive || 0) > 0 && (
+                      <Text style={s.incentiveBreakItem}>Gold: AED {formatNum(data.my_data.incentive.gold_incentive)}</Text>
+                    )}
+                    {(data.my_data.incentive.diamond_incentive || 0) > 0 && (
+                      <Text style={s.incentiveBreakItem}>Diamond: AED {formatNum(data.my_data.incentive.diamond_incentive)}</Text>
+                    )}
+                    {(data.my_data.incentive.precious_incentive || 0) > 0 && (
+                      <Text style={s.incentiveBreakItem}>Precious: AED {formatNum(data.my_data.incentive.precious_incentive)}</Text>
+                    )}
+                    {(data.my_data.incentive.uncut_incentive || 0) > 0 && (
+                      <Text style={s.incentiveBreakItem}>Uncut: AED {formatNum(data.my_data.incentive.uncut_incentive)}</Text>
+                    )}
+                    {(data.my_data.incentive.bills_incentive || 0) > 0 && (
+                      <Text style={s.incentiveBreakItem}>Bills: AED {formatNum(data.my_data.incentive.bills_incentive)}</Text>
+                    )}
+                  </View>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -1171,6 +1249,26 @@ function MiniMetric({label,value,color}:{label:string;value:string;color:string}
   );
 }
 
+function TargetProgressRow({label, actual, target, pct}:{label:string; actual:number; target:number; pct:number}) {
+  // Achievement tone — same thresholds used elsewhere on the dashboard.
+  const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
+  const fillPct = Math.min(Math.max(pct, 0), 100);
+  return (
+    <View style={s.targetProgRow}>
+      <View style={s.targetProgHeader}>
+        <Text style={s.targetProgLabel}>{label}</Text>
+        <Text style={[s.targetProgPct, {color: tone}]}>{Math.round(pct)}%</Text>
+      </View>
+      <View style={s.targetProgBg}>
+        <View style={[s.targetProgFill, {width: `${fillPct}%`, backgroundColor: tone}]} />
+      </View>
+      <Text style={s.targetProgValues}>
+        AED {formatNum(actual)} <Text style={s.targetProgOf}>of AED {formatNum(target)}</Text>
+      </Text>
+    </View>
+  );
+}
+
 function TrendChart({data}:{data:any[]}) {
   const items = data;
   const maxVal = Math.max(...items.map(d => d.amount||0), 1);
@@ -1407,6 +1505,33 @@ const s = StyleSheet.create({
   miniMetric:{width:'48%' as any,backgroundColor:Colors.background,borderRadius:8,padding:8,borderWidth:1,borderColor:Colors.border},
   miniMetricLbl:{fontSize:10,color:Colors.textSecondary,fontWeight:'600'},
   miniMetricVal:{fontSize:14,fontWeight:'700',marginTop:1},
+  // Target progress block — sits between MiniMetric grid and incentive block.
+  targetBlock:{marginTop:14,paddingTop:12,borderTopWidth:1,borderTopColor:Colors.border,gap:8},
+  targetBlockTitle:{fontSize:10,fontWeight:'800',color:Colors.textSecondary,letterSpacing:1,textTransform:'uppercase'},
+  targetEmpty:{marginTop:12,paddingTop:10,borderTopWidth:1,borderTopColor:Colors.border},
+  targetEmptyText:{fontSize:11,color:Colors.textSecondary,fontStyle:'italic'},
+  targetProgRow:{gap:3},
+  targetProgHeader:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
+  targetProgLabel:{fontSize:11,fontWeight:'700',color:Colors.textPrimary,textTransform:'uppercase',letterSpacing:0.3},
+  targetProgPct:{fontSize:13,fontWeight:'800'},
+  targetProgBg:{height:6,backgroundColor:'#F3F4F6',borderRadius:3,overflow:'hidden'},
+  targetProgFill:{height:6,borderRadius:3},
+  targetProgValues:{fontSize:10,color:Colors.textPrimary,fontWeight:'600'},
+  targetProgOf:{color:Colors.textSecondary,fontWeight:'500'},
+  // Incentive block — green accent matches the GP card colour family.
+  incentiveBlock:{
+    marginTop:14,paddingTop:12,paddingHorizontal:10,paddingBottom:10,
+    borderRadius:10,backgroundColor:'#F0FDF4',borderWidth:1,borderColor:'#BBF7D0',
+  },
+  incentiveHeader:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:4},
+  incentiveTitle:{fontSize:11,fontWeight:'800',color:'#166534',letterSpacing:0.8,textTransform:'uppercase'},
+  incentiveTotal:{fontSize:18,fontWeight:'800',color:'#166534'},
+  incentiveSlabRow:{flexDirection:'row',alignItems:'center',gap:6,marginBottom:6,flexWrap:'wrap'},
+  incentiveSlabLabel:{fontSize:9,fontWeight:'700',color:'#166534',letterSpacing:0.5,textTransform:'uppercase'},
+  incentiveSlabValue:{fontSize:11,fontWeight:'700',color:'#166534',backgroundColor:'#DCFCE7',paddingHorizontal:6,paddingVertical:2,borderRadius:4},
+  incentiveSlabHint:{fontSize:10,color:'#166534',opacity:0.75},
+  incentiveBreak:{flexDirection:'row',flexWrap:'wrap',gap:8},
+  incentiveBreakItem:{fontSize:10,color:'#166534',fontWeight:'600'},
   breakdownRow:{flexDirection:'row',justifyContent:'space-between',backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,marginBottom:6,borderWidth:1,borderColor:Colors.border},
   breakdownRowGold:{borderLeftWidth:3,borderLeftColor:'#D4A017'},
   breakdownLabel:{fontSize:13,fontWeight:'600',color:Colors.textPrimary},

@@ -2681,6 +2681,64 @@ async def get_dashboard_v2(
             my_data = sp
             break
 
+    # Attach target + incentive for the logged-in user.
+    # We only compute for the current user (not the whole salespeople list)
+    # to keep this endpoint snappy — employees never need the full list anyway.
+    if my_data:
+        # Resolve the month used for the target lookup. Always prefer the
+        # explicit `month` arg; fall back to today's month for yearly/custom
+        # views so the most recent monthly target is shown rather than nothing.
+        target_month = month or now.month
+        target_year = year
+        emp_target_doc = await db[EMP_TARGETS_COL].find_one({
+            "year": target_year,
+            "month": target_month,
+            "employee_name": my_data["sales_person"],
+        }, {"_id": 0})
+        sales_target = float((emp_target_doc or {}).get("target_amount", 0) or 0)
+        gp_target = float((emp_target_doc or {}).get("gp_target_amount", 0) or 0)
+
+        # Per-article aggregation scoped to the user (needed for incentive math).
+        my_match = {**match_filter, "sales_person": my_data["sales_person"]}
+        art_rows = await db[SALES_COL].aggregate([
+            {"$match": my_match},
+            {"$group": {
+                "_id": "$article_type",
+                "gross_wt": {"$sum": "$gross_wt"},
+                "collected_making": {"$sum": "$collected_making"},
+            }},
+        ]).to_list(None)
+        sd = {
+            "gold_gjw_wt": 0.0,
+            "diamond_making": 0.0,
+            "precious_making": 0.0,
+            "uncut_making": 0.0,
+            "total_bills": my_data.get("total_bills", 0),
+        }
+        for r in art_rows:
+            cat = r.get("_id")
+            if cat == "GJW":
+                sd["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
+            elif cat == "DJW":
+                sd["diamond_making"] += r.get("collected_making", 0) or 0
+            elif cat == "PRJW":
+                sd["precious_making"] += r.get("collected_making", 0) or 0
+            elif cat == "UDJW":
+                sd["uncut_making"] += r.get("collected_making", 0) or 0
+
+        achievement_pct = (my_data["total_sales"] / sales_target * 100) if sales_target > 0 else 0
+        gp_achievement_pct = (my_data["total_profit"] / gp_target * 100) if gp_target > 0 else 0
+        slabs = await get_incentive_slabs()
+        incentive = calc_incentive(achievement_pct, sd, slabs)
+
+        my_data["target_amount"] = round(sales_target, 2)
+        my_data["gp_target_amount"] = round(gp_target, 2)
+        my_data["achievement_pct"] = round(achievement_pct, 1)
+        my_data["gp_achievement_pct"] = round(gp_achievement_pct, 1)
+        my_data["target_month"] = target_month
+        my_data["target_year"] = target_year
+        my_data["incentive"] = incentive
+
     # Last data date
     last_date_doc = await db[SALES_COL].find_one(
         {"date": {"$ne": None}}, {"_id": 0, "date": 1}, sort=[("date", -1)]

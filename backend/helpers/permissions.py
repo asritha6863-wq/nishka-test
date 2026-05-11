@@ -449,7 +449,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop_library": [],
         "sop_daily": [],
         "sop_generate": [],
-        "sales_dashboard": [],
+        "sales_dashboard": ["view"],
+        "incentives": ["view"],
         "task_management": [],
         "task_my_tasks": [],
         "task_assign": [],
@@ -461,8 +462,8 @@ DEFAULT_RBAC_PERMISSIONS = {
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {
-        "sales": False, "forms": False, "hr_team": False, "sop": False,
-        "incentives": False, "attendance": False, "tasks": False, "tickets": False,
+        "sales": True, "forms": False, "hr_team": False, "sop": False,
+        "incentives": True, "attendance": False, "tasks": False, "tickets": False,
         "appraisals": False, "quarterly": False, "workflows": False, "reports": False,
         "incidents": False, "branch-performance": False, "branches": False,
         "walk_ins": False,
