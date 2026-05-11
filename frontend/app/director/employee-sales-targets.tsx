@@ -949,7 +949,7 @@ export default function EmployeeSalesTargets() {
             })}
           </ScrollView>
 
-          {/* Floating FAB — jump to next salesperson missing a GP target.
+          {/* Floating FABs — jump-to-next + bulk auto-fill.
               Visible only when at least 1 editable row needs a target. */}
           {(() => {
             const missing = filtered.filter(sp => {
@@ -960,27 +960,86 @@ export default function EmployeeSalesTargets() {
               return (pendingNum ?? ex) <= 0;
             });
             if (missing.length === 0) return null;
+
+            // How many of the missing rows actually have a usable suggestion?
+            // Avoids showing a stale count on the bulk-fill button.
+            const suggestable = missing.filter(sp => {
+              const sug = suggestions[sp.sales_person];
+              if (!sug || !sug.suggested_target || sug.suggested_target <= 0) return false;
+              if (!sug.avg_gp_pct || sug.avg_gp_pct <= 0) return false;
+              return Math.round(sug.suggested_target * (sug.avg_gp_pct / 100)) > 0;
+            });
+
+            const bulkSuggestMissing = () => {
+              if (suggestable.length === 0) {
+                Alert.alert(
+                  'Nothing to Auto-fill',
+                  'No missing salespeople have a usable suggestion (need positive average GP% from history). Use the ✨ button on individual rows to set them manually.'
+                );
+                return;
+              }
+              const nextEdits: Record<string, string> = { ...gpEdits };
+              let count = 0;
+              let lossFlagged = 0;
+              let lowFlagged = 0;
+              suggestable.forEach(sp => {
+                const sug = suggestions[sp.sales_person];
+                const suggGp = Math.round(sug.suggested_target * (sug.avg_gp_pct / 100));
+                nextEdits[sp.sales_person] = String(suggGp);
+                count++;
+                if (sug.gp_health === 'loss') lossFlagged++;
+                else if (sug.gp_health === 'low') lowFlagged++;
+              });
+              setGpEdits(nextEdits);
+              const skipped = missing.length - suggestable.length;
+              const parts = [`Filled ${count} GP target${count > 1 ? 's' : ''} from smart suggestions.`];
+              if (skipped > 0) parts.push(`${skipped} row(s) skipped (no historical data).`);
+              if (lossFlagged + lowFlagged > 0) {
+                parts.push(`⚠️ Review ${lossFlagged} loss + ${lowFlagged} low-GP row(s) before saving.`);
+              }
+              parts.push('Tap Save Targets to commit.');
+              Alert.alert('Auto-filled Suggestions', parts.join('\n\n'));
+            };
+
             return (
-              <TouchableOpacity
-                style={styles.findMissingFab}
-                activeOpacity={0.85}
-                data-testid="find-missing-fab"
-                onPress={() => {
-                  // Cycle through the missing list each time the button is tapped.
-                  const next = missing[jumpCursor % missing.length];
-                  setJumpCursor(c => c + 1);
-                  const y = rowOffsets[next.sales_person];
-                  if (typeof y === 'number') {
-                    scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
-                  }
-                }}
-              >
-                <Ionicons name="navigate-circle" size={20} color="#fff" />
-                <Text style={styles.findMissingFabText}>
-                  {missing.length} missing
-                </Text>
-                <Text style={styles.findMissingFabHint}>Tap to jump</Text>
-              </TouchableOpacity>
+              <>
+                {suggestable.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.bulkSuggestFab}
+                    activeOpacity={0.85}
+                    data-testid="bulk-suggest-fab"
+                    onPress={bulkSuggestMissing}
+                  >
+                    <Ionicons name="flash" size={18} color="#fff" />
+                    <Text style={styles.bulkSuggestFabText}>
+                      Auto-fill {suggestable.length}
+                    </Text>
+                    <Text style={styles.bulkSuggestFabHint}>Smart suggestions</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={styles.findMissingFab}
+                  activeOpacity={0.85}
+                  data-testid="find-missing-fab"
+                  onPress={() => {
+                    // Cycle through the missing list each time the button is tapped.
+                    const next = missing[jumpCursor % missing.length];
+                    setJumpCursor(c => c + 1);
+                    const y = rowOffsets[next.sales_person];
+                    if (typeof y === 'number') {
+                      scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+                    }
+                  }}
+                  onLongPress={bulkSuggestMissing}
+                  delayLongPress={450}
+                >
+                  <Ionicons name="navigate-circle" size={20} color="#fff" />
+                  <Text style={styles.findMissingFabText}>
+                    {missing.length} missing
+                  </Text>
+                  <Text style={styles.findMissingFabHint}>Tap to jump · Hold for ⚡</Text>
+                </TouchableOpacity>
+              </>
             );
           })()}
 
@@ -1178,6 +1237,26 @@ const styles = StyleSheet.create({
   },
   findMissingFabText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   findMissingFabHint: { color: '#BFDBFE', fontWeight: '600', fontSize: 10 },
+  bulkSuggestFab: {
+    position: 'absolute',
+    bottom: 144,          // sits above the jump-to-missing FAB (which sits at 90)
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#7C3AED', // violet — distinct from blue "jump" FAB
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 8,
+    elevation: 8,
+    zIndex: 1000,
+  },
+  bulkSuggestFabText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  bulkSuggestFabHint: { color: '#DDD6FE', fontWeight: '600', fontSize: 10 },
   histBtn: {
     padding: 3, borderRadius: 4, backgroundColor: '#F3F4F6',
   },
