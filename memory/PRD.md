@@ -22,7 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-11: **Primary-Branch Lock for Multi-Director Branches** (per user screenshot: 'both Sameer and Shinoj will see Barsha employees')
+- 2026-05-11: **🚨 CRITICAL FIX — Branch Alias Canonicalisation (silent edit failure)**
+  - **Bug discovered via user screenshot**: Sameer's recent target edit appeared NOT to be saved — Change History still showed the old `superadmin` entry from 3 days ago. RCA: `users.branch_id` stores mixed-case full names (`AL Karama`, `Al Barsha`, `Mussafah`) while salesperson rows use the short UPPER form (`KARAMA`, `BARSHA`, `MUSAFFAH`). The previous primary-branch lock normaliser `_norm()` only stripped non-alphanumerics → `ALKARAMA` ≠ `KARAMA`. Result: **every director's save was silently skipped** server-side. The audit log was correctly attributing the OLD superadmin edit; no new entries were being created because nothing was being written.
+  - **Fix**: Added a `_canon_branch()` alias map on both backend (`sales_dashboard.py`) and frontend (`employee-sales-targets.tsx`) that resolves all variants to one canonical key:
+    - `KARAMA`, `ALKARAMA`, `Al-Karama` → `KARAMA`
+    - `BARSHA`, `ALBARSHA`, `al barsha` → `BARSHA`
+    - `MUSAFFAH`, `MUSSAFAH`, `MUSSAFFAH` → `MUSAFFAH`
+    - `HAMDAN`, `MEENABAZAR`, `HO` → as-is
+  - **Verified**: Sameer (043) now saves KARAMA targets successfully (audit: `043 | SAMEER KARAYIL MOHAMED RAFEEK`). Sameer still blocked from BARSHA. Tests 6/6 PASS (added `test_alias_canonicalisation_AL_prefix_matches_short_form` + `test_alias_canonicalisation_MUSAFFAH_typo_variants`).
+- 2026-05-11: **Primary-Branch Lock for Multi-Director Branches**
   - **Problem**: Multiple directors sharing a branch (Sameer 043 + Shinoj 012 both seeing BARSHA) could overwrite each other's targets. Also, salesperson names were truncated to 'K..' on small screens.
   - **Solution — Primary branch concept**: Each director now has a *primary* store (existing `users.branch_id`). They can EDIT targets only for that store; other branches in `assigned_branches` show as **VIEW ONLY**. Bypass roles: superadmin, COO, Chairman, MD.
   - **Frontend** (`/app/frontend/app/director/employee-sales-targets.tsx`):

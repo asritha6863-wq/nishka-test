@@ -276,18 +276,36 @@ export default function EmployeeSalesTargets() {
   }, [salespeople, search]);
 
   // Normalize a branch label so 'Al Barsha', 'AL BARSHA', 'al-barsha' all match.
-  const normBranch = (s?: string) => String(s || '').replace(/[\s_-]+/g, '').toUpperCase();
+  // Mirrors backend's `_canon_branch` so the UI editability matches the
+  // server-side lock decision exactly. WARNING: keep this in sync with
+  // /app/backend/routes/sales_dashboard.py::_canon_branch.
+  const BRANCH_ALIASES: Record<string, string[]> = {
+    KARAMA: ['ALKARAMA', 'KARAMA'],
+    BARSHA: ['ALBARSHA', 'BARSHA'],
+    HAMDAN: ['HAMDAN'],
+    MUSAFFAH: ['MUSAFFAH', 'MUSSAFAH', 'MUSSAFFAH'],
+    MEENABAZAR: ['MEENABAZAR', 'MEENABAZAAR'],
+    HO: ['HO', 'HEADOFFICE'],
+  };
+  const canonBranch = (s?: string) => {
+    const key = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!key) return '';
+    for (const canon of Object.keys(BRANCH_ALIASES)) {
+      if (BRANCH_ALIASES[canon].includes(key)) return canon;
+    }
+    return key;
+  };
   // Director's *primary* branch — editing is allowed only for this branch.
   // Other rows are shown read-only with a clear badge so multiple directors
   // sharing a branch don't accidentally overwrite each other.
-  const primaryBranchKey = useMemo(() => normBranch(user?.branch_id), [user?.branch_id]);
+  const primaryBranchKey = useMemo(() => canonBranch(user?.branch_id), [user?.branch_id]);
   // Roles that bypass the primary-branch lock entirely (HQ-wide editors)
   const ROLES_BYPASS_LOCK = new Set(['superadmin', 'coo', 'chairman', 'md']);
   const bypassLock = ROLES_BYPASS_LOCK.has(userRole);
   const canEditBranch = useCallback((branch?: string) => {
     if (bypassLock) return true;
     if (!primaryBranchKey) return true; // no primary set → fallback to current behaviour
-    return normBranch(branch) === primaryBranchKey;
+    return canonBranch(branch) === primaryBranchKey;
   }, [bypassLock, primaryBranchKey]);
 
   const fmt = (n: number) =>

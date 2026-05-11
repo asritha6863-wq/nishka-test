@@ -196,9 +196,32 @@ async def set_employee_targets_bulk(
     # SAMEER + SHINOJ both seeing BARSHA) from accidentally overwriting each
     # other's targets.
     bypass_branch_lock = {"superadmin", "coo", "chairman", "md"}
-    def _norm(b: str) -> str:
-        return "".join(ch for ch in str(b or "").upper() if ch.isalnum())
-    actor_primary_key = _norm(actor_primary_branch)
+
+    # ── Branch alias canonicaliser ────────────────────────────────────────
+    # users.branch_id is stored in mixed-case ("AL Karama", "Al Barsha",
+    # "Mussafah") while sales_invoices.branch & employee_sales_targets.branch
+    # are stored short+UPPER ("KARAMA", "BARSHA", "MUSAFFAH"). A simple
+    # case-fold compare would always fail, which previously caused EVERY
+    # director's save to be silently blocked. Map both sides to a canonical
+    # key so the lock works correctly.
+    _BRANCH_ALIASES = {
+        "KARAMA":   {"ALKARAMA", "KARAMA"},
+        "BARSHA":   {"ALBARSHA", "BARSHA"},
+        "HAMDAN":   {"HAMDAN"},
+        "MUSAFFAH": {"MUSAFFAH", "MUSSAFAH", "MUSSAFFAH"},
+        "MEENABAZAR": {"MEENABAZAR", "MEENABAZAAR"},
+        "HO":       {"HO", "HEADOFFICE"},
+    }
+    def _canon_branch(b: str) -> str:
+        """Map any branch-string variant to its canonical short key."""
+        key = "".join(ch for ch in str(b or "").upper() if ch.isalnum())
+        if not key:
+            return ""
+        for canon, aliases in _BRANCH_ALIASES.items():
+            if key in aliases:
+                return canon
+        return key  # unknown branch → use raw key (still consistent compare)
+    actor_primary_key = _canon_branch(actor_primary_branch)
     enforce_lock = actor_role == "director" and actor_primary_key and actor_role not in bypass_branch_lock
 
     updated = 0
@@ -215,7 +238,7 @@ async def set_employee_targets_bulk(
         new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
 
         # Primary-branch lock: directors can only mutate rows of their primary store.
-        if enforce_lock and _norm(branch) != actor_primary_key:
+        if enforce_lock and _canon_branch(branch) != actor_primary_key:
             skipped_locked.append(f"{emp_name} ({branch})")
             continue
 
