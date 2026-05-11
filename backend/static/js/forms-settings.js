@@ -1054,6 +1054,71 @@ async function upload(type, prefix) {
   btn.disabled=false; btn.textContent='Upload';
 }
 
+async function uploadSalespersonTargets() {
+  const input = document.getElementById('sgt-file');
+  const month = document.getElementById('sgt-month').value;
+  const year = document.getElementById('sgt-year').value;
+  const result = document.getElementById('sgt-result');
+  const btn = document.getElementById('sgt-btn');
+  if(!input.files.length) return;
+  btn.disabled=true; btn.innerHTML='<span class="loading"></span> Uploading...';
+  const fd = new FormData(); fd.append('file', input.files[0]);
+  try {
+    const url = API+'/sales-dashboard/targets/employee/upload?month='+month+'&year='+year;
+    const res = await fetch(url, {method:'POST', body:fd});
+    const data = await res.json();
+    if(res.ok) {
+      let msg = `${data.rows_processed||0} rows processed (inserted: ${data.inserted||0}, updated: ${data.updated||0}, audit: ${data.audit_entries||0})`;
+      if(data.errors && data.errors.length) msg += ' | Errors: '+data.errors.slice(0,5).join('; ');
+      result.className='result show success';
+      result.textContent='Success: '+msg;
+    } else {
+      result.className='result show error';
+      result.textContent='Error: '+(data.detail||data.message||'Upload failed');
+    }
+  } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
+  btn.disabled=false; btn.textContent='Upload Salesperson Targets';
+}
+
+function dlSalespersonTargets() {
+  const branch = window._uploadBranch || '';
+  const month = document.getElementById('sgt-month').value;
+  const year = document.getElementById('sgt-year').value;
+  let url = API+'/sales-dashboard/targets/employee/template?year='+year+'&month='+month;
+  if(branch) url += '&branch='+encodeURIComponent(branch);
+  window.open(url, '_blank');
+}
+
+async function uploadGoldSales() {
+  const input = document.getElementById('gs-file');
+  const month = document.getElementById('gs-month').value;
+  const year = document.getElementById('gs-year').value;
+  const result = document.getElementById('gs-result');
+  const btn = document.getElementById('gs-btn');
+  const branch = window._uploadBranch || '';
+  if(!input.files.length) return;
+  btn.disabled=true; btn.innerHTML='<span class="loading"></span> Uploading...';
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
+  fd.append('month', month);
+  fd.append('year', year);
+  if(branch) fd.append('branch', branch);
+  try {
+    const url = API+'/excel/analyze-gold-sales';
+    const res = await fetch(url, {method:'POST', body:fd});
+    const data = await res.json();
+    if(res.ok) {
+      const rows = (data.upserted ?? data.rows_processed ?? data.count ?? 0);
+      result.className='result show success';
+      result.textContent='Success: '+rows+' Gold-Sales row(s) saved for '+(branch||'all branches')+' · '+month+'/'+year;
+    } else {
+      result.className='result show error';
+      result.textContent='Error: '+(data.detail||data.message||'Upload failed');
+    }
+  } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
+  btn.disabled=false; btn.textContent='Upload Gold Sales';
+}
+
 async function uploadEmployees() {
   const input = document.getElementById('emp-file');
   const pwd = document.getElementById('emp-password').value;

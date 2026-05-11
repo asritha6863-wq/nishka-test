@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
+import { isoToDisplayDate } from '../utils/dateFormat';
 
 interface MetricRow {
   actual: number;
@@ -159,7 +160,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
             <Text style={styles.gpAuditTextAll}>GP audit · all</Text>
           </TouchableOpacity>
         )}
-        <Text style={styles.dateLabel}>YTD: {data.ytd_range.from} → {data.ytd_range.to}</Text>
+        <Text style={styles.dateLabel}>YTD: {isoToDisplayDate(data.ytd_range.from)} → {isoToDisplayDate(data.ytd_range.to)}</Text>
       </View>
 
       {/* KPI Strip — top-level totals */}
@@ -300,7 +301,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
 
                 <View style={styles.mathBody}>
                   <Text style={styles.mathLine}>
-                    Selected window: <Text style={styles.mathStrong}>{dateFrom} → {dateTo}</Text>
+                    Selected window: <Text style={styles.mathStrong}>{isoToDisplayDate(dateFrom)} → {isoToDisplayDate(dateTo)}</Text>
                   </Text>
                   <Text style={styles.mathLine}>
                     Days in window: <Text style={styles.mathStrong}>{days}</Text>

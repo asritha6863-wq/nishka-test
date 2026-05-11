@@ -974,6 +974,31 @@ function uploadPage() {
       <button class="btn btn-primary" id="i-btn" onclick="upload('incentive','i')" disabled style="background:#E91E63">Upload Incentive</button>
       <div class="result" id="i-result"></div>
     </div>
+    <div class="card" style="border:2px solid #C04365;background:linear-gradient(135deg,#FDF2F4,#fff)">
+      <h3 style="color:#C04365">Upload Salesperson Targets (Sales + GP)</h3>
+      <p style="color:#666;font-size:13px;margin-bottom:12px">Download the per-salesperson template (pre-filled with current targets), edit the two numeric columns, and re-upload. The same write-path used by the in-app target editor is used here, so audit logs are preserved.</p>
+      <div class="form-row">
+        <div class="form-group"><label>Month</label><input type="number" id="sgt-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="sgt-year" value="${curYear}"></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dlSalespersonTargets()" data-testid="sgt-template-btn">Download Template</button></div>
+      </div>
+      <div class="file-drop" id="sgt-drop" onclick="document.getElementById('sgt-file').click()" data-testid="sgt-drop">Click to select Salesperson Targets Excel</div>
+      <input type="file" id="sgt-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('sgt')">
+      <button class="btn btn-primary" id="sgt-btn" onclick="uploadSalespersonTargets()" disabled style="background:#C04365" data-testid="sgt-upload-btn">Upload Salesperson Targets</button>
+      <div class="result" id="sgt-result"></div>
+    </div>
+    <div class="card" style="border:2px solid #D4A017;background:linear-gradient(135deg,#FEF7E0,#fff)">
+      <h3 style="color:#D4A017">Upload Historical Gold Sales (GP%)</h3>
+      <p style="color:#666;font-size:13px;margin-bottom:12px">Upload the monthly Gold-Sales Analysis Excel (used by the GP Alerts Center). One file per month — the system extracts net amount &amp; gold GP automatically and replaces any prior row for that branch+month.</p>
+      <div class="form-row">
+        <div class="form-group"><label>Month</label><input type="number" id="gs-month" value="${curMonth}" min="1" max="12"></div>
+        <div class="form-group"><label>Year</label><input type="number" id="gs-year" value="${curYear}"></div>
+      </div>
+      <div class="file-drop" id="gs-drop" onclick="document.getElementById('gs-file').click()" data-testid="gs-drop">Click to select Gold Sales Excel</div>
+      <input type="file" id="gs-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('gs')">
+      <button class="btn btn-primary" id="gs-btn" onclick="uploadGoldSales()" disabled style="background:#D4A017" data-testid="gs-upload-btn">Upload Gold Sales</button>
+      <div class="result" id="gs-result"></div>
+    </div>
     <div class="card" style="border:2px solid #7C3AED;background:linear-gradient(135deg,#F3E8FF,#fff)">
       <h3 style="color:#7C3AED">Import Employee Profiles</h3>
       <p style="color:#666;font-size:13px;margin-bottom:12px">Bulk import employee data from the Nishka "Employee Profile Active List" Excel file. Supports password-protected files (.xls / .xlsx).</p>

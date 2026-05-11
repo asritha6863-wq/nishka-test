@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { isoToDisplayDate } from '../utils/dateFormat';
 
 type TrendPoint = { pct: number | null };
 type TrendMap = Record<string, TrendPoint[]>;
@@ -141,7 +142,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
           <Text style={styles.kicker}>NISHKA BRANCH TARGET HEATMAP</Text>
           <Text style={styles.title}>
             {usingCustomRange
-              ? `${dateFrom} → ${dateTo} · ${metric === 'gp' ? 'GP' : 'Sales'} (target pro-rated)`
+              ? `${isoToDisplayDate(dateFrom)} → ${isoToDisplayDate(dateTo)} · ${metric === 'gp' ? 'GP' : 'Sales'} (target pro-rated)`
               : `${MONTH_NAMES[month]} ${year} · ${metric === 'gp' ? 'GP' : 'Sales'} ${GRANULARITY_TABS.find(t => t.key === granularity)?.label} vs Actual`}
           </Text>
         </View>

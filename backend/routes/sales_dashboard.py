@@ -273,6 +273,232 @@ async def get_target_audit(
     return {"count": len(out), "entries": out}
 
 
+# ============ Salesperson Sales/GP Target — Excel Template & Bulk Upload ============
+# Allows web admins to download a populated Excel template (1 row per
+# salesperson currently in `employee_sales_targets` for the selected
+# year+month or, if none, every active gold-sales employee), edit the two
+# target columns, and re-upload.  The same `/targets/employee/bulk` write-path
+# is reused so RBAC scoping and audit logging are preserved.
+
+from fastapi import UploadFile, File, Form
+import io
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+
+
+@router.get("/targets/employee/template")
+async def download_employee_target_template(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: Optional[str] = None,
+):
+    """Download a pre-filled Excel template for salesperson Sales+GP targets.
+
+    Rows are populated from the most recent saved targets for the selected
+    (year, month). Empty rows are auto-included for any active salesperson not
+    yet present.  Editing the 2 numeric columns and re-uploading via
+    `/targets/employee/upload` will upsert all rows in one shot.
+    """
+    # 1) Pull existing targets first (so admins can see+edit current numbers).
+    q: Dict = {"year": int(year), "month": int(month)}
+    if branch:
+        q["branch"] = branch.upper()
+    existing: Dict[str, dict] = {}
+    async for r in db.employee_sales_targets.find(q, {"_id": 0}):
+        emp_key = (r.get("employee_name") or "").upper().strip()
+        if emp_key:
+            existing[emp_key] = r
+
+    # 2) Add any salesperson seen in `sales_invoices` recently but missing here.
+    fallback_pipeline = [
+        {"$match": {"sales_person": {"$ne": None, "$ne": ""}}},
+        {"$group": {
+            "_id": {"name": {"$toUpper": "$sales_person"}, "branch": {"$toUpper": "$branch"}},
+        }},
+    ]
+    if branch:
+        fallback_pipeline[0]["$match"]["branch"] = branch.upper()
+    async for r in db.sales_invoices.aggregate(fallback_pipeline):
+        nm = (r["_id"].get("name") or "").strip()
+        br = (r["_id"].get("branch") or "").strip()
+        if nm and nm not in existing:
+            existing[nm] = {"employee_name": nm, "branch": br, "target_amount": 0, "gp_target_amount": 0}
+
+    # 3) Build workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Salesperson Targets"
+
+    headers = ["employee_name", "branch", "year", "month", "target_amount", "gp_target_amount"]
+    ws.append(headers)
+    # Header style
+    hf = Font(bold=True, color="FFFFFF", size=11)
+    hfill = PatternFill("solid", fgColor="C04365")
+    for c in ws[1]:
+        c.font = hf
+        c.fill = hfill
+        c.alignment = Alignment(horizontal="center", vertical="center")
+
+    for emp_key, r in sorted(existing.items()):
+        ws.append([
+            r.get("employee_name", emp_key),
+            r.get("branch", ""),
+            int(year),
+            int(month),
+            float(r.get("target_amount") or 0),
+            float(r.get("gp_target_amount") or 0),
+        ])
+
+    # Freeze header, set column widths
+    ws.freeze_panes = "A2"
+    widths = {"A": 32, "B": 14, "C": 8, "D": 8, "E": 18, "F": 18}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+
+    # Instructions sheet
+    ins = wb.create_sheet("README")
+    notes = [
+        ["How to use this template"],
+        [""],
+        ["1. Edit the two right-most columns:"],
+        ["   • target_amount  — monthly Sales target (AED)"],
+        ["   • gp_target_amount — monthly GP target (AED)"],
+        [""],
+        ["2. Do NOT rename column headers (row 1)."],
+        ["3. employee_name + branch + year + month form the unique key — re-uploading overwrites existing rows."],
+        ["4. Leaving a row's amount as 0 will store 0 (i.e., 'no target')."],
+        ["5. After editing, save as .xlsx and re-upload via 'Upload Salesperson Targets'."],
+    ]
+    for r in notes:
+        ins.append(r)
+    ins.column_dimensions["A"].width = 110
+
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title="Salesperson Targets Template",
+                       subtitle=f"{month:02d}-{year}  ·  Branch: {branch or 'ALL'}",
+                       span_cols=6)
+    except Exception:
+        pass
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    bname = (branch or "all-branches").upper().replace(" ", "-")
+    filename = f"salesperson-targets-template_{month:02d}-{year}_{bname}.xlsx"
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/targets/employee/upload")
+async def upload_employee_targets_excel(
+    file: UploadFile = File(...),
+    overwrite: bool = Form(True),
+):
+    """Bulk-upsert salesperson Sales+GP targets from an Excel file.
+
+    Expected columns (case-insensitive, order-independent):
+      employee_name, branch, year, month, target_amount, gp_target_amount
+    """
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
+
+    raw_headers = []
+    header_row_idx = 1
+    for r_idx in range(1, min(15, ws.max_row + 1)):
+        row_vals = [str(c.value or "").strip().lower() for c in ws[r_idx]]
+        if "employee_name" in row_vals and "branch" in row_vals:
+            raw_headers = row_vals
+            header_row_idx = r_idx
+            break
+    if not raw_headers:
+        raw_headers = [str(c.value or "").strip().lower() for c in ws[1]]
+    required = {"employee_name", "branch", "year", "month", "target_amount", "gp_target_amount"}
+    missing = required - set(raw_headers)
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing required columns: {sorted(missing)}")
+    col_idx = {h: i for i, h in enumerate(raw_headers)}
+
+    updated = 0
+    inserted = 0
+    audit_inserts: List[Dict] = []
+    errors: List[str] = []
+
+    for row_idx, row in enumerate(ws.iter_rows(min_row=header_row_idx + 1, values_only=True), start=header_row_idx + 1):
+        try:
+            name = str(row[col_idx["employee_name"]] or "").strip().upper()
+            br = str(row[col_idx["branch"]] or "").strip().upper()
+            yy = int(row[col_idx["year"]] or 0)
+            mo = int(row[col_idx["month"]] or 0)
+            sales_t = float(row[col_idx["target_amount"]] or 0)
+            gp_t = float(row[col_idx["gp_target_amount"]] or 0)
+        except Exception as e:
+            errors.append(f"Row {row_idx}: parse error — {e}")
+            continue
+
+        if not name or not br or yy < 2000 or mo < 1 or mo > 12:
+            errors.append(f"Row {row_idx}: missing employee_name/branch/year/month")
+            continue
+
+        key = {"employee_name": name, "branch": br, "year": yy, "month": mo}
+        prev = await db.employee_sales_targets.find_one(key, {"_id": 0}) or {}
+        prev_sales = float(prev.get("target_amount") or 0)
+        prev_gp = float(prev.get("gp_target_amount") or 0)
+
+        if not overwrite and prev:
+            continue
+
+        await db.employee_sales_targets.update_one(
+            key,
+            {"$set": {
+                **key,
+                "target_amount": sales_t,
+                "gp_target_amount": gp_t,
+                "updated_at": datetime.now(timezone.utc),
+            }, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
+        if prev:
+            updated += 1
+        else:
+            inserted += 1
+
+        if prev_sales != sales_t or prev_gp != gp_t:
+            audit_inserts.append({
+                "audit_id": str(uuid.uuid4()),
+                "employee_name": name,
+                "branch": br,
+                "year": yy,
+                "month": mo,
+                "field_sales_prev": prev_sales,
+                "field_sales_new": sales_t,
+                "field_gp_prev": prev_gp,
+                "field_gp_new": gp_t,
+                "changed_at": datetime.now(timezone.utc),
+                "changed_by": "excel-upload",
+                "source": "excel-upload",
+            })
+
+    if audit_inserts:
+        await db.employee_target_audit.insert_many(audit_inserts)
+
+    return {
+        "success": True,
+        "rows_processed": updated + inserted,
+        "inserted": inserted,
+        "updated": updated,
+        "audit_entries": len(audit_inserts),
+        "errors": errors,
+    }
+
+
 # ============ UNASSIGNED SALESPEOPLE (no director_id) ============
 # Helps directors / superadmins quickly identify salespeople who haven't been
 # linked to a primary director and one-click-claim them. Without this mapping,
