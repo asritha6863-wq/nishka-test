@@ -22,7 +22,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-11: **Frontend bundle cache cleared + "Last edited by" inline caption**
+- 2026-05-11: **Mobile 'Set Sales Targets' UX overhaul** (all 5 user-reported bugs fixed, iteration 161 green)
+  - **Restructured row layout**: Was a cramped 5-column horizontal strip; now a vertical stack →
+    1. Top row: NAME (wraps to 2 lines) + VIEW ONLY pill (if applicable) + history icon — no overlap.
+    2. Branch label.
+    3. Metric strip: Sales | GP | GP Target (3 equal columns).
+  - **Header simplified**: `Sales | GP | GP Target` (was `Salesperson | Sales | GP | GP Target AED`).
+  - **Numeric-only input**: `onChangeText` strips non-digits via `/[^0-9]/g` (defense for web where `keyboardType='numeric'` is just a hint).
+  - **% badge overflow fixed**: trend row uses `flexWrap: 'wrap'` so "THIS MONTH 30%" stays inside the 420px viewport.
+  - **Metro cache cleared**: ensured the fresh bundle (1118 modules, 10.2 MB) is served via Expo CI mode.
+  - **Verified**: SAMBASIVA PAILA name fully renders, primary-branch banner shows "AL KARAMA only", VIEW ONLY pills appear on non-primary rows.
+- 2026-05-11: **"Updated by X · N ago" caption per row**
   - User saw VIEW ONLY pills on KARAMA rows for Sameer (his primary branch) — root cause: Metro CI-mode bundle was stale, still serving the OLD `normBranch()` that didn't handle "AL " prefix. Cleared `/app/frontend/.metro-cache` and restarted Expo; the fresh bundle now contains `canonBranch` + alias map (verified 16 occurrences in entry.bundle).
   - **NEW: "Updated by X · N ago" caption per row** — Added `GET /api/sales-dashboard/targets/last-edited?year=Y&month=M` returning the latest audit entry per salesperson. Inline caption shows first name + relative time (e.g., *"Updated by Sameer · 2h ago"*) under each row's progress bar. Directors immediately spot HQ vs self-set targets without opening the audit modal.
   - **Tests**: All 9 backend tests still green (6 primary-branch + 3 upload).
