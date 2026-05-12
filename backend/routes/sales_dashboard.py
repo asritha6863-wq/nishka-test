@@ -5149,3 +5149,190 @@ async def get_branch_incentive_trend(
         "months_back": months_back,
         "months": out_months,
     }
+
+
+# ============ INCENTIVE AUDIT — retroactive top-up identifier ============
+
+@router.get("/incentive-audit")
+async def incentive_audit(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: str | None = Query(None),
+    min_topup_aed: float = Query(0.0, ge=0),
+):
+    """Per-salesperson incentive recompute with the corrected pieces math.
+
+    Surfaces how much retroactive top-up each salesperson is owed because
+    of the May-2026 `pieces` → `pcs` field-name bug — the pieces incentive
+    silently came out to AED 0 since the 08/05 policy launched. This
+    endpoint re-runs `calc_incentive` for everyone with sales in the
+    period and exposes:
+      • `direct_now`            — corrected 75% direct take
+      • `direct_before_fix`     — what the buggy old math returned
+                                  (i.e. without pieces)
+      • `topup_owed`            — direct_now - direct_before_fix
+                                  (= pieces_incentive × 75%)
+
+    Filters: optional `branch` (case-insensitive variants resolved),
+    optional `min_topup_aed` to hide noise.
+    """
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    date_from = f"{year}-{month:02d}-01"
+    date_to = f"{year}-{month:02d}-{last_day}"
+
+    match: dict = {"date": {"$gte": date_from, "$lte": date_to}}
+    if branch:
+        # Resolve branch to all DB variants
+        sales_branches = await db[SALES_COL].distinct("branch")
+        sales_set = {b.upper() for b in sales_branches if b}
+
+        def _norm(s: str) -> str:
+            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+            out = []
+            for c in s:
+                if not out or c != out[-1]:
+                    out.append(c)
+            return "".join(out)
+
+        user_norm = _norm(branch)
+        variants = {sb for sb in sales_set
+                    if sb in branch.upper() or branch.upper() in sb or _norm(sb) == user_norm}
+        variants.update(get_all_variants(branch.upper()))
+        if variants:
+            match["branch"] = {"$in": list(variants)}
+
+    pipe = [
+        {"$match": match},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "art": "$article_type"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "sales": {"$sum": "$sales_amount"},
+            "collected_making": {"$sum": "$collected_making"},
+            "gp": {"$sum": "$_row_gp"},
+            "pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+            "invoices": {"$addToSet": "$invoice_no"},
+        }},
+    ]
+    rows = await db[SALES_COL].aggregate(pipe).to_list(None)
+
+    # Roll up per salesperson
+    per_sp: dict[str, dict] = {}
+    for r in rows:
+        sp = r["_id"]["sp"]
+        br = r["_id"]["branch"]
+        cat = r["_id"]["art"]
+        if sp not in per_sp:
+            per_sp[sp] = {
+                "name": sp, "branch": br,
+                "gold_gjw_wt": 0.0, "gold_gp": 0.0,
+                "diamond_making": 0.0, "diamond_gp": 0.0,
+                "precious_making": 0.0, "precious_gp": 0.0,
+                "uncut_making": 0.0, "uncut_gp": 0.0,
+                "total_pieces": 0, "total_bills": set(),
+                "total_sales": 0.0, "total_gp": 0.0,
+            }
+        b = per_sp[sp]
+        b["total_pieces"] += int(r.get("pieces", 0) or 0)
+        b["total_bills"].update(r.get("invoices") or [])
+        b["total_sales"] += r.get("sales", 0) or 0
+        b["total_gp"] += r.get("gp", 0) or 0
+        r_wt = r.get("gross_wt", 0) or 0
+        r_gp = r.get("gp", 0) or 0
+        if cat == "GJW":
+            b["gold_gjw_wt"] += r_wt
+            b["gold_gp"] += r_gp
+        elif cat == "GCGB":
+            b["gold_gjw_wt"] += r_wt
+            b["gold_gp"] += r_gp
+        elif cat == "DJW":
+            b["diamond_making"] += r.get("collected_making", 0) or 0
+            b["diamond_gp"] += r_gp
+        elif cat == "PTJW":
+            b["diamond_gp"] += r_gp
+        elif cat == "PRJW":
+            b["precious_making"] += r.get("collected_making", 0) or 0
+            b["precious_gp"] += r_gp
+        elif cat == "UDJW":
+            b["uncut_making"] += r.get("collected_making", 0) or 0
+            b["uncut_gp"] += r_gp
+
+    setting = await get_incentive_setting()
+    pool_pct = float(setting.get("common_pool_pct") or 0)
+    pool_pct = max(0.0, min(100.0, pool_pct))
+    direct_pct = (100.0 - pool_pct) / 100.0
+
+    salespeople: list[dict] = []
+    total_topup = 0.0
+    for sp_name, b in per_sp.items():
+        # Lookup target to get achievement %
+        tdoc = await db[EMP_TARGETS_COL].find_one(
+            {"year": year, "month": month, "employee_name": sp_name},
+            {"_id": 0, "target_amount": 1, "gp_target_amount": 1},
+        )
+        sales_t = float((tdoc or {}).get("target_amount") or 0)
+        gp_t = float((tdoc or {}).get("gp_target_amount") or 0)
+        if sales_t <= 0 and gp_t <= 0:
+            ach_pct = 0
+        else:
+            ach_pct = (b["total_sales"] / sales_t * 100) if sales_t > 0 else (
+                b["total_gp"] / gp_t * 100
+            )
+
+        # Resolve employee_id for the salesperson name (best-effort, may
+        # not exist for ad-hoc names captured in invoices).
+        user_doc = await db.users.find_one(
+            {"name": sp_name},
+            {"_id": 0, "employee_id": 1},
+        )
+        emp_id = (user_doc or {}).get("employee_id") if user_doc else None
+
+        sd_input = {
+            k: b[k] for k in (
+                "gold_gjw_wt", "diamond_making", "precious_making", "uncut_making",
+                "gold_gp", "diamond_gp", "precious_gp", "uncut_gp", "total_pieces",
+            )
+        }
+        sd_input["total_bills"] = len(b["total_bills"])
+        # Corrected math — includes pieces incentive.
+        inc_now = calc_incentive(ach_pct, sd_input, setting)
+        # Simulate the pre-fix math (pieces always read as 0).
+        sd_before = dict(sd_input, total_pieces=0)
+        inc_before = calc_incentive(ach_pct, sd_before, setting)
+        direct_now = float(inc_now.get("direct_to_staff") or 0)
+        direct_before = float(inc_before.get("direct_to_staff") or 0)
+        topup = round(direct_now - direct_before, 2)
+        pieces_inc = float(inc_now.get("pieces_incentive") or 0)
+        if topup < min_topup_aed:
+            continue
+        total_topup += topup
+        salespeople.append({
+            "employee_id": emp_id,
+            "name": sp_name,
+            "branch": b["branch"],
+            "total_sales": round(b["total_sales"], 2),
+            "total_gp": round(b["total_gp"], 2),
+            "achievement_pct": round(ach_pct, 1),
+            "total_pieces": b["total_pieces"],
+            "total_bills": len(b["total_bills"]),
+            "pieces_incentive": round(pieces_inc, 2),
+            "direct_now": round(direct_now, 2),
+            "direct_before_fix": round(direct_before, 2),
+            "topup_owed": topup,
+        })
+
+    salespeople.sort(key=lambda x: x["topup_owed"], reverse=True)
+    return {
+        "year": year,
+        "month": month,
+        "branch": branch,
+        "pool_pct": pool_pct,
+        "direct_share_pct": round(direct_pct * 100, 2),
+        "salespeople": salespeople,
+        "summary": {
+            "salespeople_count": len(salespeople),
+            "total_topup_owed": round(total_topup, 2),
+            "total_pieces_credited": sum(s["total_pieces"] for s in salespeople),
+        },
+    }

@@ -89,6 +89,12 @@ const PLATFORM_MODULES = [
     roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.7
   },
   { 
+    key: 'incentive-audit', icon: 'shield-checkmark-outline', title: 'Incentive Audit', 
+    description: 'Retroactive top-up owed (pieces fix)',
+    color: '#B45309', route: '/director/incentive-audit', 
+    roles: ['director', 'coo', 'chairman', 'md', 'hr', 'superadmin'], priority: 6.8
+  },
+  { 
     key: 'workflows', icon: 'git-network-outline', title: 'Workflow Builder', 
     description: 'Custom approval workflows',
     color: '#00BCD4', route: null, roles: ['hr', 'superadmin'], comingSoon: true, priority: 7

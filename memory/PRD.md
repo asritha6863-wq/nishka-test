@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v4): **🛡 Incentive Audit page — retroactive top-up identifier**
+  - **New endpoint** `GET /api/sales-dashboard/incentive-audit?year=Y&month=M&branch=...&min_topup_aed=...` runs `calc_incentive` for every salesperson with sales in the period, simulating both the corrected math (with pieces) and the buggy old math (pieces forced to 0). Returns per-salesperson rows + a summary roll-up (total top-up owed, salespeople affected, pieces uncredited).
+  - **New admin page** `/director/incentive-audit` (visible to director / coo / chairman / md / hr / superadmin) with month navigator, branch filter, three summary cards, banner explaining the bug, and a sortable table of who is owed what. CSV export for HR/payroll.
+  - May 2026 verified: 28 salespeople owed AED 732 total for 976 uncredited pieces. Top recipient MUHAMMED BILAL owed AED 64 (85 pcs missed).
+  - 5 pytests in `test_incentive_audit_v176.py` cover shape / column completeness / top-up = pieces × direct-share / summary == sum-of-rows / branch filter narrowing. All pass.
+
 - 2026-05-12 (PM v3): **🧮 Pieces-incentive bug fix + simplified Gold/Diamond breakdown**
   - **Critical bug fix**: The MongoDB sales-invoices field is `pcs`, not `pieces` — the aggregation pipeline was always reading 0 so `pieces_incentive` quietly returned AED 0 for every salesperson since the policy launch. Fixed both pipelines in `sales_dashboard.py`. SURESH MELMURI May 2026: pieces_incentive now AED 27 (27 pcs × AED 1/pc), Gross AED 190, Direct take **AED 142.74** (was AED 122.49 → +AED 20.25).
   - **Simplified breakdown rows**: The user found 4-line stacks too noisy. Diamond bucket now rolls up DJW + PTJW + **UDJW (Uncut)** + **PRJW (Precious)** into one display row alongside Gold. Gold + Diamond reconciles to the headline total at zero diff for Sales / Weight / GP. calc_incentive math remains untouched — Diamond/Uncut/Precious are still distinct streams with their own slab rates.
