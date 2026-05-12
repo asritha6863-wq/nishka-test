@@ -181,6 +181,17 @@ function MyBillsTimeline({data}:{data:any}) {
   const bills = (data?.bills || []) as any[];
   if (!data || bills.length === 0) return null;
 
+  // Best & Worst — exclude RETURN rows since their GP% is not directly
+  // comparable. If only one non-return bill exists, hide the highlights.
+  const nonReturns = bills.filter(b => !b.is_return);
+  const best = nonReturns.length >= 2
+    ? nonReturns.reduce((a, b) => (b.gp_pct > a.gp_pct ? b : a))
+    : null;
+  const worst = nonReturns.length >= 2
+    ? nonReturns.reduce((a, b) => (b.gp_pct < a.gp_pct ? b : a))
+    : null;
+  const showHighlights = best && worst && best.invoice_no !== worst.invoice_no;
+
   // Format date as DD/MM (matches the global DD/MM/YYYY convention).
   const fmtDate = (iso: string) => {
     if (!iso) return '';
@@ -206,6 +217,34 @@ function MyBillsTimeline({data}:{data:any}) {
         </View>
       </View>
       <View style={{marginTop:10, gap:6}}>
+        {showHighlights && (
+          <View style={personalStyles.highlightRow} data-testid="my-bills-highlights">
+            <View style={[personalStyles.highlightCard, personalStyles.highlightBest]}>
+              <View style={personalStyles.highlightHeader}>
+                <Ionicons name="trophy" size={13} color="#166534" />
+                <Text style={personalStyles.highlightBestLabel}>Best bill</Text>
+              </View>
+              <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{best!.invoice_no}</Text>
+              <Text style={personalStyles.highlightStats}>
+                <Text style={personalStyles.highlightStrong}>GP {Number(best!.gp_pct || 0).toFixed(1)}%</Text>
+                {'  · AED '}{formatNum(best!.total_sales)}
+              </Text>
+              <Text style={personalStyles.highlightHintBest}>Replicate this</Text>
+            </View>
+            <View style={[personalStyles.highlightCard, personalStyles.highlightWorst]}>
+              <View style={personalStyles.highlightHeader}>
+                <Ionicons name="search" size={13} color="#991B1B" />
+                <Text style={personalStyles.highlightWorstLabel}>Lowest bill</Text>
+              </View>
+              <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{worst!.invoice_no}</Text>
+              <Text style={personalStyles.highlightStats}>
+                <Text style={personalStyles.highlightStrong}>GP {Number(worst!.gp_pct || 0).toFixed(1)}%</Text>
+                {'  · AED '}{formatNum(worst!.total_sales)}
+              </Text>
+              <Text style={personalStyles.highlightHintWorst}>What went different here?</Text>
+            </View>
+          </View>
+        )}
         {bills.map((b: any, idx: number) => {
           const dotColor = b.is_return ? '#6B7280' : (b.above_avg_gp ? '#16A34A' : '#DC2626');
           return (
@@ -287,6 +326,21 @@ const personalStyles = StyleSheet.create({
   billArticle: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
   billAmount: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   billGp: { fontSize: 10, fontWeight: '700', marginTop: 1 },
+  // Best & Worst highlight cards (top of My Bills timeline)
+  highlightRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  highlightCard: {
+    flex: 1, padding: 10, borderRadius: 10, borderWidth: 1,
+  },
+  highlightBest: { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' },
+  highlightWorst: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
+  highlightHeader: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 },
+  highlightBestLabel: { fontSize: 10, fontWeight: '800', color: '#166534', letterSpacing: 0.5, textTransform: 'uppercase' },
+  highlightWorstLabel: { fontSize: 10, fontWeight: '800', color: '#991B1B', letterSpacing: 0.5, textTransform: 'uppercase' },
+  highlightInvoice: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary, marginBottom: 2 },
+  highlightStats: { fontSize: 10, color: Colors.textPrimary, fontWeight: '600' },
+  highlightStrong: { fontWeight: '800' },
+  highlightHintBest: { fontSize: 9, color: '#166534', fontStyle: 'italic', marginTop: 4 },
+  highlightHintWorst: { fontSize: 9, color: '#991B1B', fontStyle: 'italic', marginTop: 4 },
 });
 
 export default function IncentivesTab() {
