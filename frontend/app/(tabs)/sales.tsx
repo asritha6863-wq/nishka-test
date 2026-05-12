@@ -17,6 +17,7 @@ function DhValue({value, style}:{value:string; style?:any}) {
   );
 }
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -35,6 +36,8 @@ function toDisplay(iso: string) { return iso ? iso.split('-').reverse().join('/'
 
 export default function SalesTab() {
   const user = useAuthStore((s) => s.user);
+  const router = useRouter();
+  const [salesAllowed, setSalesAllowed] = useState<boolean | null>(null);
   const [period, setPeriod] = useState<PeriodType>('custom');
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth() + 1);
@@ -56,6 +59,26 @@ export default function SalesTab() {
   const [showFromCal, setShowFromCal] = useState(false);
   const [showToCal, setShowToCal] = useState(false);
   const [rankingsLimit, setRankingsLimit] = useState(5);
+
+  // Route-level guard — block direct URL navigation. The Sales tab is hidden
+  // from the bottom-nav for regular employees, but typing /sales as a URL
+  // would otherwise still load the full company-wide dashboard. Redirect to
+  // /incentives so they see their personal page instead.
+  useEffect(() => {
+    if (!user?.employee_id) return;
+    (async () => {
+      try {
+        const r = await api.get(`/my-modules/${user.employee_id}`);
+        const ok = !!r.data?.modules?.sales;
+        setSalesAllowed(ok);
+        if (!ok) router.replace('/incentives');
+      } catch {
+        // On failure fall back to allowing — better than 403-ing a director
+        // by accident. The bottom-nav still hides the tab where needed.
+        setSalesAllowed(true);
+      }
+    })();
+  }, [user?.employee_id, router]);
 
   // On mount, fetch the latest data date and set defaults accordingly
   useEffect(() => {
@@ -85,6 +108,14 @@ export default function SalesTab() {
       setLoading(false);
       return;
     }
+    // Don't fetch company-wide data for users who aren't allowed to see it.
+    // The route guard above will redirect them to /incentives; refusing the
+    // fetch here prevents any accidental leak of turnover figures even if
+    // the redirect is briefly delayed.
+    if (salesAllowed === false) {
+      setLoading(false);
+      return;
+    }
     try {
       setError('');
       let url = `/sales-dashboard/v2/dashboard?employee_id=${user?.employee_id}&period=${period}&year=${year}`;
@@ -109,13 +140,19 @@ export default function SalesTab() {
     } finally {
       setLoading(false); setRefreshing(false);
     }
-  }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, user, initialized]);
+  }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, user, initialized, salesAllowed]);
 
   useEffect(() => { if (initialized) { setLoading(true); loadData(); } }, [loadData, initialized]);
   const onRefresh = () => { setRefreshing(true); loadData(); };
 
   if (loading) return <SafeAreaView style={s.container}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
   if (data?.access === 'none') return <SafeAreaView style={s.container}><View style={s.center}><Text style={s.emptyTitle}>No Access</Text><Text style={s.emptyText}>{data.reason}</Text></View></SafeAreaView>;
+  // Block render until we know whether this user is allowed to see the
+  // company-wide Sales tab. Prevents a flash of company turnover for
+  // employees who land on /sales via a direct URL while the redirect to
+  // /incentives is mid-flight.
+  if (salesAllowed === false) return <SafeAreaView style={s.container}><View style={s.center}><Text style={s.emptyTitle}>Redirecting…</Text><Text style={s.emptyText}>Loading your personal Incentives page.</Text></View></SafeAreaView>;
+  if (salesAllowed === null) return <SafeAreaView style={s.container}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
 
   const kpi = data?.kpi || {};
   const lastDateFmt = data?.last_data_date ? data.last_data_date.split('-').reverse().join('/') : null;
