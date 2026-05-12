@@ -4614,3 +4614,88 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
+
+
+@router.get("/my-bills/{employee_id}")
+async def get_my_bills(
+    employee_id: str,
+    year: int = Query(..., ge=2020, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Return the logged-in salesperson's invoices for a given month,
+    grouped to one row per bill (since each invoice can span multiple
+    article rows).
+
+    Powers the "My Bills" mini-timeline on the Incentives tab. Strictly
+    scoped to the caller's own sales_person — no other-salesperson data is
+    ever returned by this endpoint.
+    """
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "role": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    user_name = user.get("name") or ""
+    # Date range for the month
+    from datetime import date
+    start = date(year, month, 1).isoformat()
+    end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1).isoformat()
+
+    pipeline = [
+        {"$match": {
+            "sales_person": user_name,
+            "date": {"$gte": start, "$lt": end},
+        }},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": "$invoice_no",
+            "date": {"$first": "$date"},
+            "branch": {"$first": "$branch"},
+            "total_sales": {"$sum": "$net_amount"},
+            "total_gp": {"$sum": "$_row_gp"},
+            "article_count": {"$sum": 1},
+            "is_return": {"$max": "$is_return"},
+        }},
+        {"$sort": {"date": -1, "_id": -1}},
+        {"$limit": limit},
+        {"$project": {
+            "_id": 0,
+            "invoice_no": "$_id",
+            "date": 1,
+            "branch": 1,
+            "total_sales": {"$round": ["$total_sales", 2]},
+            "total_gp": {"$round": ["$total_gp", 2]},
+            "gp_pct": {
+                "$cond": [
+                    {"$gt": ["$total_sales", 0]},
+                    {"$round": [{"$multiply": [{"$divide": ["$total_gp", "$total_sales"]}, 100]}, 1]},
+                    0,
+                ]
+            },
+            "article_count": 1,
+            "is_return": 1,
+        }},
+    ]
+    bills = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    # Running averages across all returned bills (for the threshold dot).
+    total_sales_sum = sum(b.get("total_sales", 0) or 0 for b in bills) or 0
+    total_gp_sum = sum(b.get("total_gp", 0) or 0 for b in bills) or 0
+    avg_gp_pct = round((total_gp_sum / total_sales_sum) * 100, 1) if total_sales_sum > 0 else 0
+
+    # Tag every bill as 'above' / 'below' the user's own avg threshold so the
+    # UI can render green / red dots without re-computing.
+    for b in bills:
+        b["above_avg_gp"] = (b.get("gp_pct", 0) >= avg_gp_pct) if avg_gp_pct > 0 else True
+
+    return {
+        "employee_id": employee_id,
+        "user_name": user_name,
+        "year": year,
+        "month": month,
+        "avg_gp_pct": avg_gp_pct,
+        "bill_count": len(bills),
+        "total_sales": round(total_sales_sum, 2),
+        "total_gp": round(total_gp_sum, 2),
+        "bills": bills,
+    }

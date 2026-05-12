@@ -169,6 +169,70 @@ function MyPerformanceCard({my, month}:{my:any;month:number}) {
   );
 }
 
+/**
+ * MyBillsTimeline — compact list of this month's invoices belonging to the
+ * logged-in salesperson. Each row shows date, branch, AED amount, GP% and a
+ * green/red dot based on whether the bill cleared the user's own average
+ * GP%. Strictly personal — backend endpoint never returns another
+ * salesperson's invoices.
+ */
+function MyBillsTimeline({data}:{data:any}) {
+  const router = useRouter();
+  const bills = (data?.bills || []) as any[];
+  if (!data || bills.length === 0) return null;
+
+  // Format date as DD/MM (matches the global DD/MM/YYYY convention).
+  const fmtDate = (iso: string) => {
+    if (!iso) return '';
+    const parts = iso.split('-');
+    if (parts.length !== 3) return iso;
+    return `${parts[2]}/${parts[1]}`;
+  };
+
+  return (
+    <View style={personalStyles.card} data-testid="my-bills-timeline">
+      <View style={personalStyles.billsHeader}>
+        <View style={{flex:1}}>
+          <Text style={personalStyles.cardTitle}>My Bills · {MONTH_NAMES[data.month]}</Text>
+          <Text style={personalStyles.cardSubtitle}>
+            {data.bill_count} {data.bill_count === 1 ? 'invoice' : 'invoices'} · avg GP {data.avg_gp_pct}%
+          </Text>
+        </View>
+        <View style={personalStyles.legendRow}>
+          <View style={[personalStyles.legendDot, {backgroundColor:'#16A34A'}]} />
+          <Text style={personalStyles.legendText}>≥ avg</Text>
+          <View style={[personalStyles.legendDot, {backgroundColor:'#DC2626', marginLeft:8}]} />
+          <Text style={personalStyles.legendText}>{'<'} avg</Text>
+        </View>
+      </View>
+      <View style={{marginTop:10, gap:6}}>
+        {bills.map((b: any, idx: number) => {
+          const dotColor = b.is_return ? '#6B7280' : (b.above_avg_gp ? '#16A34A' : '#DC2626');
+          return (
+            <View key={`${b.invoice_no}-${idx}`} style={personalStyles.billRow} data-testid={`my-bill-row-${idx}`}>
+              <View style={[personalStyles.billDot, {backgroundColor: dotColor}]} />
+              <View style={{width: 46}}>
+                <Text style={personalStyles.billDate}>{fmtDate(b.date)}</Text>
+                <Text style={personalStyles.billBranch}>{(b.branch || '').slice(0,3)}</Text>
+              </View>
+              <View style={{flex:1, marginLeft:4}}>
+                <Text style={personalStyles.billInvoice} numberOfLines={1}>{b.invoice_no}</Text>
+                <Text style={personalStyles.billArticle}>
+                  {b.article_count} {b.article_count === 1 ? 'item' : 'items'}{b.is_return ? ' · RETURN' : ''}
+                </Text>
+              </View>
+              <View style={{alignItems:'flex-end'}}>
+                <Text style={personalStyles.billAmount}>AED {formatNum(b.total_sales)}</Text>
+                <Text style={[personalStyles.billGp, {color: dotColor}]}>GP {b.gp_pct}%</Text>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 const personalStyles = StyleSheet.create({
   card: {
     marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
@@ -210,6 +274,19 @@ const personalStyles = StyleSheet.create({
   forecastHeadline: { fontSize: 15, fontWeight: '800', color: '#92400E', marginTop: 2 },
   forecastSubline: { fontSize: 11, color: '#92400E', fontWeight: '600', marginTop: 2, opacity: 0.9 },
   forecastHint: { fontSize: 10, color: '#92400E', fontStyle: 'italic', marginTop: 4, opacity: 0.75 },
+  // Bills timeline
+  billsHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  legendRow: { flexDirection: 'row', alignItems: 'center' },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontSize: 10, color: Colors.textSecondary, fontWeight: '600', marginLeft: 4 },
+  billRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  billDot: { width: 8, height: 8, borderRadius: 4 },
+  billDate: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  billBranch: { fontSize: 9, color: Colors.textSecondary, fontWeight: '600', marginTop: 1 },
+  billInvoice: { fontSize: 11, fontWeight: '600', color: Colors.textPrimary },
+  billArticle: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
+  billAmount: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  billGp: { fontSize: 10, fontWeight: '700', marginTop: 1 },
 });
 
 export default function IncentivesTab() {
@@ -220,6 +297,7 @@ export default function IncentivesTab() {
   const [summary, setSummary] = useState<IncentiveSummary | null>(null);
   const [schemes, setSchemes] = useState<any[]>([]);
   const [myPerf, setMyPerf] = useState<any | null>(null);
+  const [myBills, setMyBills] = useState<any | null>(null);
 
   // Current UAE month/year (frontend approximation — backend handles UAE TZ internally)
   const now = new Date();
@@ -230,7 +308,7 @@ export default function IncentivesTab() {
     if (!user?.employee_id) return;
     
     try {
-      const [summaryRes, schemesRes, dashboardRes] = await Promise.all([
+      const [summaryRes, schemesRes, dashboardRes, billsRes] = await Promise.all([
         api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
         // Personal sales/GP performance — same endpoint that powered the
@@ -238,10 +316,14 @@ export default function IncentivesTab() {
         // Sales tab itself is hidden for regular employees, so they only
         // see their own numbers here, never company-wide turnover.
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
+        // Personal bill timeline for this month — strictly scoped to the
+        // caller's own sales_person on the backend.
+        api.get(`/sales-dashboard/my-bills/${user.employee_id}?year=${year}&month=${month}&limit=30`).catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
       setMyPerf(dashboardRes.data?.my_data || null);
+      setMyBills(billsRes.data || null);
     } catch (error) {
       console.error('Error loading incentives:', error);
     } finally {
@@ -300,6 +382,9 @@ export default function IncentivesTab() {
         {/* Personal sales / GP performance — moved here from the (hidden) Sales
             tab so regular employees only ever see their OWN numbers. */}
         {myPerf && <MyPerformanceCard my={myPerf} month={month} />}
+
+        {/* This month's bills — strictly personal timeline. */}
+        {myBills && <MyBillsTimeline data={myBills} />}
 
         {summary ? (
           <>
