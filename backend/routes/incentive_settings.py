@@ -38,11 +38,17 @@ class CategoryConfig(BaseModel):
 class TargetSlab(BaseModel):
     min_achievement: float = Field(..., description="Min target achievement % (inclusive)")
     max_achievement: Optional[float] = Field(None, description="Max target achievement % (exclusive). None = unlimited")
-    gold_fills_per_gm: float = Field(0, description="Fils per gram of gold sold. 0 = not considered")
-    diamond_pct: float = Field(0, description="% of diamond sale value. 0 = not considered")
-    precious_pct: float = Field(0, description="% of precious stone sale value. 0 = not considered")
-    uncut_pct: float = Field(0, description="% of uncut stone sale value. 0 = not considered")
+    # Legacy fields — kept for backwards compatibility on older settings rows.
+    gold_fills_per_gm: float = Field(0, description="AED per gram of gold sold (legacy field name kept for back-compat). 0 = not considered")
+    diamond_pct: float = Field(0, description="% of diamond making/sale. 0 = not considered")
+    precious_pct: float = Field(0, description="% of precious stone making/sale. 0 = not considered")
+    uncut_pct: float = Field(0, description="% of uncut stone making/sale. 0 = not considered")
     bills_incentive_per_bill: float = Field(0, description="AED per bill/customer. 0 = not considered")
+    # New fields driven by the 08/05/2026 'Monthly Sales & Scheme Incentive Policy'.
+    gold_gp_rate: float = Field(0, description="% of gold GROSS PROFIT awarded as incentive (NEW, replaces a portion of legacy gold_fills_per_gm logic).")
+    other_gp_rate: float = Field(0, description="% applied to combined diamond+precious+uncut GP (NEW, supersedes individual pct fields when set).")
+    pieces_aed: float = Field(0, description="Flat AED per piece sold (NEW, uses Pcs column from sales upload).")
+    description: Optional[str] = Field(None, description="Human label, e.g. 'Entry Level', 'Top Performer'.")
 
 class GPSlab(BaseModel):
     min_gp_pct: float = Field(..., description="Min GP achievement % (inclusive)")
@@ -57,6 +63,13 @@ class IncentiveSettingCreate(BaseModel):
     gp_slabs: Optional[List[GPSlab]] = Field(None, description="GP bonus slabs (optional)")
     category_config: Optional[Dict] = Field(None, description="Enable/mandatory toggles per category")
     is_active: bool = Field(True)
+    # 08/05/2026 policy additions — all optional so older clients keep working.
+    min_eligibility_pct: Optional[float] = Field(None, description="GP achievement %% below which no incentive is paid. Defaults to 0 (off).")
+    common_pool_pct: Optional[float] = Field(None, description="%% of every salesperson's gross incentive that goes into the team common pool. Default 0 (off).")
+    pool_store_pct: Optional[float] = Field(None, description="%% of the common pool redistributed to the store team.")
+    pool_ho_pct: Optional[float] = Field(None, description="%% of the common pool redistributed to head-office staff.")
+    special_duty_aed_per_day: Optional[float] = Field(None, description="AED compensation per day for store staff assigned to HO/IT/SCM/HR/Accounts.")
+    scheme_first_installment_pct: Optional[float] = Field(None, description="%% of first instalment paid out as scheme incentive (retention rules applied separately).")
 
 class IncentiveSettingUpdate(BaseModel):
     name: Optional[str] = None
@@ -66,6 +79,12 @@ class IncentiveSettingUpdate(BaseModel):
     gp_slabs: Optional[List[GPSlab]] = None
     category_config: Optional[Dict] = None
     is_active: Optional[bool] = None
+    min_eligibility_pct: Optional[float] = None
+    common_pool_pct: Optional[float] = None
+    pool_store_pct: Optional[float] = None
+    pool_ho_pct: Optional[float] = None
+    special_duty_aed_per_day: Optional[float] = None
+    scheme_first_installment_pct: Optional[float] = None
 
 
 # --- Default Structures ---
@@ -188,6 +207,13 @@ async def create_incentive_setting(
         "gp_slabs": [s.dict() for s in (data.gp_slabs or [])],
         "category_config": data.category_config or DEFAULT_CATEGORY_CONFIG,
         "is_active": data.is_active,
+        # 08/05/2026 policy additions — None means "fall back to legacy math".
+        "min_eligibility_pct": data.min_eligibility_pct,
+        "common_pool_pct": data.common_pool_pct,
+        "pool_store_pct": data.pool_store_pct,
+        "pool_ho_pct": data.pool_ho_pct,
+        "special_duty_aed_per_day": data.special_duty_aed_per_day,
+        "scheme_first_installment_pct": data.scheme_first_installment_pct,
         "created_by": created_by,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -244,6 +270,14 @@ async def update_incentive_setting(
                 {"applies_to_all_branches": True, "is_active": True, "setting_id": {"$ne": setting_id}},
                 {"$set": {"is_active": False, "updated_at": datetime.now(timezone.utc).isoformat()}}
             )
+    # 08/05/2026 policy fields — only update when explicitly provided.
+    for fld in (
+        "min_eligibility_pct", "common_pool_pct", "pool_store_pct", "pool_ho_pct",
+        "special_duty_aed_per_day", "scheme_first_installment_pct",
+    ):
+        v = getattr(data, fld, None)
+        if v is not None:
+            update_data[fld] = v
 
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     update_data["updated_by"] = updated_by

@@ -84,7 +84,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
   );
 }
 
-function MyPerformanceCard({my, month}:{my:any;month:number}) {
+function MyPerformanceCard({my, month, specialDuty}:{my:any;month:number;specialDuty?:any}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
@@ -132,34 +132,82 @@ function MyPerformanceCard({my, month}:{my:any;month:number}) {
         </View>
       )}
 
-      {/* Monthly incentive earned */}
+      {/* Monthly incentive earned — under the 08/05/2026 policy this card
+          surfaces eligibility, slab tier, per-stream breakdown, and the
+          75% Direct vs 25% Common Pool split. */}
       {my.incentive && (
-        <View style={personalStyles.incentiveBlock} data-testid="my-monthly-incentive-block">
+        <View style={[personalStyles.incentiveBlock, my.incentive.eligible === false && personalStyles.incentiveBlockMuted]} data-testid="my-monthly-incentive-block">
           <View style={personalStyles.incentiveHeader}>
-            <Text style={personalStyles.incentiveTitle}>This Month's Incentive</Text>
-            <Text style={personalStyles.incentiveTotal}>AED {formatNum(my.incentive.total_incentive || 0)}</Text>
-          </View>
-          <View style={personalStyles.incentiveSlabRow}>
-            <Text style={personalStyles.incentiveSlabLabel}>Slab</Text>
-            <Text style={personalStyles.incentiveSlabValue}>
-              {(() => {
-                const slab = my.incentive.slab_applied || {};
-                const lo = slab.min_achievement ?? 0;
-                const hi = slab.max_achievement;
-                return hi == null ? `${lo}%+` : `${lo}%–${hi}%`;
-              })()}
+            <Text style={personalStyles.incentiveTitle}>
+              {my.incentive.eligible === false ? 'Incentive (Not eligible)' : "This Month's Incentive"}
             </Text>
-            <Text style={personalStyles.incentiveSlabHint}>
-              ({(my.incentive.slab_applied?.gold_fills_per_gm ?? my.incentive.slab_applied?.gold_per_gm ?? 0)} AED/gm gold)
+            <Text style={[personalStyles.incentiveTotal, my.incentive.eligible === false && {color:'#92400E'}]}>
+              AED {formatNum(my.incentive.total_incentive || 0)}
             </Text>
           </View>
-          <View style={personalStyles.incentiveBreak}>
-            {(my.incentive.gold_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Gold: AED {formatNum(my.incentive.gold_incentive)}</Text>}
-            {(my.incentive.diamond_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Diamond: AED {formatNum(my.incentive.diamond_incentive)}</Text>}
-            {(my.incentive.precious_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Precious: AED {formatNum(my.incentive.precious_incentive)}</Text>}
-            {(my.incentive.uncut_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Uncut: AED {formatNum(my.incentive.uncut_incentive)}</Text>}
-            {(my.incentive.bills_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Bills: AED {formatNum(my.incentive.bills_incentive)}</Text>}
-          </View>
+
+          {my.incentive.eligible === false ? (
+            <Text style={personalStyles.eligibilityHint}>
+              Reach {my.incentive.min_eligibility_pct}% of your GP target to start earning. You're at {my.gp_achievement_pct || 0}% right now.
+            </Text>
+          ) : (
+            <>
+              <View style={personalStyles.incentiveSlabRow}>
+                <Text style={personalStyles.incentiveSlabLabel}>Slab</Text>
+                <Text style={personalStyles.incentiveSlabValue}>
+                  {(() => {
+                    const slab = my.incentive.slab_applied || {};
+                    const lo = slab.min_achievement ?? 0;
+                    const hi = slab.max_achievement;
+                    return hi == null ? `${lo}%+` : `${lo}%–${hi}%`;
+                  })()}
+                </Text>
+                {my.incentive.slab_applied?.description && (
+                  <Text style={personalStyles.incentiveSlabHint}>
+                    · {my.incentive.slab_applied.description}
+                  </Text>
+                )}
+              </View>
+
+              {/* Per-stream breakdown */}
+              <View style={personalStyles.incentiveBreak}>
+                {(my.incentive.gold_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Gold: AED {formatNum(my.incentive.gold_incentive)}</Text>}
+                {(my.incentive.diamond_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Diamond: AED {formatNum(my.incentive.diamond_incentive)}</Text>}
+                {(my.incentive.precious_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Precious: AED {formatNum(my.incentive.precious_incentive)}</Text>}
+                {(my.incentive.uncut_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Uncut: AED {formatNum(my.incentive.uncut_incentive)}</Text>}
+                {(my.incentive.pieces_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Pieces: AED {formatNum(my.incentive.pieces_incentive)}</Text>}
+                {(my.incentive.bills_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Bills: AED {formatNum(my.incentive.bills_incentive)}</Text>}
+              </View>
+
+              {/* Gross / direct / pool split — only when pool is configured */}
+              {(my.incentive.common_pool_pct || 0) > 0 && (
+                <View style={personalStyles.splitRow}>
+                  <View style={personalStyles.splitCol}>
+                    <Text style={personalStyles.splitLabel}>Gross</Text>
+                    <Text style={personalStyles.splitValue}>AED {formatNum(my.incentive.gross_incentive)}</Text>
+                  </View>
+                  <View style={personalStyles.splitCol}>
+                    <Text style={personalStyles.splitLabel}>Direct ({100 - (my.incentive.common_pool_pct || 0)}%)</Text>
+                    <Text style={[personalStyles.splitValue,{color:'#166534'}]}>AED {formatNum(my.incentive.direct_to_staff)}</Text>
+                  </View>
+                  <View style={personalStyles.splitCol}>
+                    <Text style={personalStyles.splitLabel}>Pool ({my.incentive.common_pool_pct}%)</Text>
+                    <Text style={[personalStyles.splitValue,{color:'#6B7280'}]}>AED {formatNum(my.incentive.common_pool_contribution)}</Text>
+                  </View>
+                </View>
+              )}
+            </>
+          )}
+
+          {/* Special-duty compensation — additive to the sales incentive. */}
+          {specialDuty && (specialDuty.days || 0) > 0 && (
+            <View style={personalStyles.specialDutyRow} data-testid="my-special-duty">
+              <Ionicons name="briefcase-outline" size={13} color="#1E3A8A" />
+              <Text style={personalStyles.specialDutyText}>
+                Special Duty · {specialDuty.days} {specialDuty.days === 1 ? 'day' : 'days'} × AED {specialDuty.aed_per_day} = <Text style={personalStyles.specialDutyAmount}>AED {formatNum(specialDuty.total_aed)}</Text>
+              </Text>
+            </View>
+          )}
         </View>
       )}
 
@@ -294,6 +342,18 @@ const personalStyles = StyleSheet.create({
     marginTop: 12, paddingTop: 10, paddingHorizontal: 10, paddingBottom: 10,
     borderRadius: 10, backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0',
   },
+  incentiveBlockMuted: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  eligibilityHint: { fontSize: 11, color: '#92400E', fontStyle: 'italic', marginTop: 6 },
+  splitRow: { flexDirection: 'row', marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#BBF7D0', gap: 8 },
+  splitCol: { flex: 1, alignItems: 'center' },
+  splitLabel: { fontSize: 9, fontWeight: '700', color: '#166534', letterSpacing: 0.3, textTransform: 'uppercase' },
+  splitValue: { fontSize: 12, fontWeight: '800', color: '#166534', marginTop: 2 },
+  specialDutyRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingTop: 8,
+    borderTopWidth: 1, borderTopColor: '#BBF7D0',
+  },
+  specialDutyText: { fontSize: 11, color: '#1E3A8A', fontWeight: '600', flex: 1 },
+  specialDutyAmount: { fontWeight: '800', color: '#1E3A8A' },
   incentiveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   incentiveTitle: { fontSize: 11, fontWeight: '800', color: '#166534', letterSpacing: 0.8, textTransform: 'uppercase' },
   incentiveTotal: { fontSize: 18, fontWeight: '800', color: '#166534' },
@@ -352,6 +412,7 @@ export default function IncentivesTab() {
   const [schemes, setSchemes] = useState<any[]>([]);
   const [myPerf, setMyPerf] = useState<any | null>(null);
   const [myBills, setMyBills] = useState<any | null>(null);
+  const [specialDuty, setSpecialDuty] = useState<any | null>(null);
 
   // Current UAE month/year (frontend approximation — backend handles UAE TZ internally)
   const now = new Date();
@@ -362,7 +423,7 @@ export default function IncentivesTab() {
     if (!user?.employee_id) return;
     
     try {
-      const [summaryRes, schemesRes, dashboardRes, billsRes] = await Promise.all([
+      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes] = await Promise.all([
         api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
         // Personal sales/GP performance — same endpoint that powered the
@@ -373,11 +434,14 @@ export default function IncentivesTab() {
         // Personal bill timeline for this month — strictly scoped to the
         // caller's own sales_person on the backend.
         api.get(`/sales-dashboard/my-bills/${user.employee_id}?year=${year}&month=${month}&limit=30`).catch(() => ({ data: null })),
+        // Special duty days for this month + AED owed (08/05/2026 policy)
+        api.get(`/special-duty/monthly-total/${user.employee_id}?year=${year}&month=${month}`).catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
       setMyPerf(dashboardRes.data?.my_data || null);
       setMyBills(billsRes.data || null);
+      setSpecialDuty(specialDutyRes.data || null);
     } catch (error) {
       console.error('Error loading incentives:', error);
     } finally {
@@ -435,7 +499,7 @@ export default function IncentivesTab() {
 
         {/* Personal sales / GP performance — moved here from the (hidden) Sales
             tab so regular employees only ever see their OWN numbers. */}
-        {myPerf && <MyPerformanceCard my={myPerf} month={month} />}
+        {myPerf && <MyPerformanceCard my={myPerf} month={month} specialDuty={specialDuty} />}
 
         {/* This month's bills — strictly personal timeline. */}
         {myBills && <MyBillsTimeline data={myBills} />}

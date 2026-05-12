@@ -64,23 +64,39 @@ function _renderIncList(c) {
       html += '<button class="btn" onclick="_incDeleteSetting(\''+s.setting_id+'\')" style="padding:4px 12px;font-size:12px;background:#f4433620;color:#C62828;border:1px solid #f44336">Delete</button>';
       html += '</div></div>';
 
+      // Top-level 08/05/2026 policy summary chips — only show when any
+      // of the new fields are set on this setting.
+      const elig = s.min_eligibility_pct;
+      const pool = s.common_pool_pct;
+      const sdAed = s.special_duty_aed_per_day;
+      const schemePct = s.scheme_first_installment_pct;
+      const hasPolicy = (elig != null) || (pool != null) || (sdAed != null) || (schemePct != null);
+      if (hasPolicy) {
+        html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px 0;font-size:11px">';
+        if (elig != null) html += '<span style="background:#FEF3C7;color:#92400E;padding:3px 8px;border-radius:999px;font-weight:700">Eligibility floor: '+elig+'% GP</span>';
+        if (pool != null) html += '<span style="background:#E0E7FF;color:#3730A3;padding:3px 8px;border-radius:999px;font-weight:700">Common pool: '+pool+'%</span>';
+        if (sdAed != null) html += '<span style="background:#DBEAFE;color:#1E3A8A;padding:3px 8px;border-radius:999px;font-weight:700">Special duty: AED '+sdAed+'/day</span>';
+        if (schemePct != null) html += '<span style="background:#FCE7F3;color:#9D174D;padding:3px 8px;border-radius:999px;font-weight:700">Scheme: '+schemePct+'% of 1st instalment</span>';
+        html += '</div>';
+      }
+
       // Show slab table preview
       if (s.target_slabs && s.target_slabs.length > 0) {
         html += '<table style="width:100%;border-collapse:collapse;margin-top:10px;font-size:12px">';
-        html += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Target Achievement</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Gold (per GM)</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Diamond (%)</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Precious (%)</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Uncut (%)</th>';
-        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Bills (per Bill)</th></tr>';
+        html += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">GP Achievement</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Pieces (AED)</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Gold GP Rate</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Gold (AED/gm)</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Other GP Rate</th>';
+        html += '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Tier</th></tr>';
         s.target_slabs.forEach(sl => {
           const range = sl.max_achievement === null ? sl.min_achievement+'% and above' : sl.min_achievement+'% - '+sl.max_achievement+'%';
           html += '<tr><td style="padding:6px 8px;border:1px solid #eee">'+range+'</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+((sl.pieces_aed||0).toFixed ? (sl.pieces_aed||0).toFixed(2) : (sl.pieces_aed||0))+'</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#166534">'+((sl.gold_gp_rate||0)+'%')+'</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">'+formatGoldRate(sl.gold_fills_per_gm||0)+'</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.diamond_pct||0)+'%</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.precious_pct||0)+'%</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+(sl.uncut_pct||0)+'%</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;color:#1565C0">'+formatIncentiveValue(sl.bills_incentive_per_bill||0)+'</td></tr>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#1E3A8A">'+((sl.other_gp_rate||0)+'%')+'</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-style:italic;color:#6B7280">'+(sl.description||'-')+'</td></tr>';
         });
         html += '</table>';
       }
@@ -128,11 +144,17 @@ function _incNewSetting() {
     applies_to_all_branches: true,
     branch_ids: [],
     target_slabs: [
-      {min_achievement:0, max_achievement:59.99, gold_fills_per_gm:15, diamond_pct:0.50, precious_pct:0.50, uncut_pct:0.50, bills_incentive_per_bill:0},
-      {min_achievement:60, max_achievement:79.99, gold_fills_per_gm:25, diamond_pct:0.75, precious_pct:0.75, uncut_pct:0.75, bills_incentive_per_bill:0},
-      {min_achievement:80, max_achievement:99.99, gold_fills_per_gm:40, diamond_pct:1.00, precious_pct:1.00, uncut_pct:1.00, bills_incentive_per_bill:0},
-      {min_achievement:100, max_achievement:null, gold_fills_per_gm:50, diamond_pct:1.25, precious_pct:1.25, uncut_pct:1.25, bills_incentive_per_bill:0},
+      {min_achievement:30, max_achievement:50, pieces_aed:1.0, gold_gp_rate:1.00, gold_fills_per_gm:0.10, other_gp_rate:2.00, diamond_pct:0, precious_pct:0, uncut_pct:0, bills_incentive_per_bill:0, description:'Entry Level'},
+      {min_achievement:50, max_achievement:75, pieces_aed:1.0, gold_gp_rate:1.25, gold_fills_per_gm:0.15, other_gp_rate:2.50, diamond_pct:0, precious_pct:0, uncut_pct:0, bills_incentive_per_bill:0, description:'Standard'},
+      {min_achievement:75, max_achievement:100, pieces_aed:1.0, gold_gp_rate:1.50, gold_fills_per_gm:0.20, other_gp_rate:3.00, diamond_pct:0, precious_pct:0, uncut_pct:0, bills_incentive_per_bill:0, description:'High Performer'},
+      {min_achievement:100, max_achievement:null, pieces_aed:1.0, gold_gp_rate:1.75, gold_fills_per_gm:0.25, other_gp_rate:3.25, diamond_pct:0, precious_pct:0, uncut_pct:0, bills_incentive_per_bill:0, description:'Top Performer'},
     ],
+    min_eligibility_pct: 30,
+    common_pool_pct: 25,
+    pool_store_pct: 75,
+    pool_ho_pct: 25,
+    special_duty_aed_per_day: 40,
+    scheme_first_installment_pct: 5,
     gp_slabs: [
       {min_gp_pct:0, max_gp_pct:29.99, bonus_pct:0},
       {min_gp_pct:30, max_gp_pct:49.99, bonus_pct:0.25},

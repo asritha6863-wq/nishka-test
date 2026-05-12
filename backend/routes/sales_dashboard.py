@@ -1463,15 +1463,77 @@ async def get_performance_review(
 # ============ INCENTIVE CALCULATION ============
 
 async def get_incentive_slabs():
-    """Get active incentive slab configuration."""
+    """Get active incentive slab configuration (slabs only)."""
     setting = await db[INCENTIVE_COL].find_one({}, {"_id": 0})
     if setting and setting.get("target_slabs"):
         return setting["target_slabs"]
     return DEFAULT_TARGET_SLABS
 
 
-def calc_incentive(achievement_pct, sales_data, slabs):
-    """Calculate incentive based on achievement % and slab rates."""
+async def get_incentive_setting():
+    """Get the FULL active incentive setting doc — includes top-level
+    policy fields (eligibility threshold, common-pool split, special-duty
+    AED/day, scheme % etc.) that calc_incentive needs for the new 08/05/2026
+    structure."""
+    setting = await db[INCENTIVE_COL].find_one({}, {"_id": 0})
+    if not setting:
+        return {"target_slabs": DEFAULT_TARGET_SLABS}
+    return setting
+
+
+def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
+    """Calculate incentive based on achievement % and slab rates.
+
+    Accepts either a list of slabs (legacy) or a full setting dict that
+    carries the new 08/05/2026 policy fields (min_eligibility_pct,
+    common_pool_pct, pool_store_pct, pool_ho_pct). When the setting dict
+    is supplied, the new gold_gp_rate / other_gp_rate / pieces_aed math is
+    applied. Otherwise we fall back to the legacy gold-per-gm + per-
+    category-% formula so older callers keep working.
+    """
+    # Accept either a raw slab list or a full setting dict.
+    if isinstance(slabs_or_setting, dict) and "target_slabs" in slabs_or_setting:
+        setting = slabs_or_setting
+        slabs = setting.get("target_slabs") or []
+    else:
+        setting = {}
+        slabs = slabs_or_setting or []
+    if not slabs:
+        slabs = [{
+            "min_achievement": 0, "max_achievement": None,
+            "gold_fills_per_gm": 0, "diamond_pct": 0, "precious_pct": 0,
+            "uncut_pct": 0, "bills_incentive_per_bill": 0,
+        }]
+
+    # Eligibility floor — below this, no incentive is paid (08/05/2026 policy).
+    min_elig = setting.get("min_eligibility_pct")
+    pool_pct_for_floor = setting.get("common_pool_pct") or 0
+    if min_elig is not None and achievement_pct < min_elig:
+        return {
+            "slab_applied": {
+                "min_achievement": 0,
+                "max_achievement": min_elig,
+                "gold_per_gm": 0,
+                "gold_fills_per_gm": 0,
+                "description": "Not eligible (<{}% GP)".format(min_elig),
+            },
+            "eligible": False,
+            "min_eligibility_pct": min_elig,
+            "gold_incentive": 0.0,
+            "gold_incentive_gp_part": 0.0,
+            "gold_incentive_weight_part": 0.0,
+            "diamond_incentive": 0.0,
+            "precious_incentive": 0.0,
+            "uncut_incentive": 0.0,
+            "bills_incentive": 0.0,
+            "pieces_incentive": 0.0,
+            "gross_incentive": 0.0,
+            "direct_to_staff": 0.0,
+            "common_pool_contribution": 0.0,
+            "common_pool_pct": pool_pct_for_floor,
+            "total_incentive": 0.0,
+        }
+
     matched_slab = slabs[0]
     for slab in slabs:
         mn = slab.get("min_achievement", 0)
@@ -1484,42 +1546,95 @@ def calc_incentive(achievement_pct, sales_data, slabs):
             matched_slab = slab
             break
 
-    gold_per_gm = matched_slab.get("gold_per_gm", matched_slab.get("gold_fills_per_gm", 0))
-    diamond_pct = matched_slab.get("diamond_pct", 0)
-    precious_pct = matched_slab.get("precious_pct", 0)
-    uncut_pct = matched_slab.get("uncut_pct", 0)
-    bills_per_bill = matched_slab.get("bills_per_bill", matched_slab.get("bills_incentive_per_bill", 0))
+    # Slab-driven rates — new policy fields take precedence when set.
+    gold_per_gm = matched_slab.get("gold_per_gm", matched_slab.get("gold_fills_per_gm", 0)) or 0
+    diamond_pct = matched_slab.get("diamond_pct", 0) or 0
+    precious_pct = matched_slab.get("precious_pct", 0) or 0
+    uncut_pct = matched_slab.get("uncut_pct", 0) or 0
+    bills_per_bill = matched_slab.get("bills_per_bill", matched_slab.get("bills_incentive_per_bill", 0)) or 0
+    # New policy fields
+    gold_gp_rate = matched_slab.get("gold_gp_rate", 0) or 0       # % of gold GP
+    other_gp_rate = matched_slab.get("other_gp_rate", 0) or 0     # % across non-gold GP
+    pieces_aed = matched_slab.get("pieces_aed", 0) or 0           # AED per piece
 
-    gold_wt = sales_data.get("gold_gjw_wt", 0)
-    diamond_making = sales_data.get("diamond_making", 0)
-    precious_making = sales_data.get("precious_making", 0)
-    uncut_making = sales_data.get("uncut_making", 0)
-    total_bills = sales_data.get("total_bills", 0)
+    # Sales-side inputs.
+    gold_wt = sales_data.get("gold_gjw_wt", 0) or 0
+    gold_gp_val = sales_data.get("gold_gp", 0) or 0
+    diamond_making = sales_data.get("diamond_making", 0) or 0
+    precious_making = sales_data.get("precious_making", 0) or 0
+    uncut_making = sales_data.get("uncut_making", 0) or 0
+    diamond_gp_val = sales_data.get("diamond_gp", diamond_making) or 0
+    precious_gp_val = sales_data.get("precious_gp", precious_making) or 0
+    uncut_gp_val = sales_data.get("uncut_gp", uncut_making) or 0
+    total_bills = sales_data.get("total_bills", 0) or 0
+    total_pieces = sales_data.get("total_pieces", 0) or 0
 
-    gold_incentive = gold_wt * gold_per_gm
-    diamond_incentive = diamond_making * (diamond_pct / 100)
-    precious_incentive = precious_making * (precious_pct / 100)
-    uncut_incentive = uncut_making * (uncut_pct / 100)
+    # === Gold incentive ===
+    # The 08/05/2026 policy combines two streams: a % of gold GP (gold_gp_rate)
+    # AND a fixed AED-per-gram weight component (gold_per_gm). Either can be
+    # zero — legacy settings only use the per-gram component.
+    gold_incentive_gp = (gold_gp_val * gold_gp_rate / 100.0) if gold_gp_rate else 0.0
+    gold_incentive_wt = gold_wt * gold_per_gm
+    gold_incentive = gold_incentive_gp + gold_incentive_wt
+
+    # === Non-gold (diamond/precious/uncut) ===
+    # New policy: a SINGLE other_gp_rate applied across diamond+precious+uncut
+    # GP. Legacy: separate per-category percentages on the making charge.
+    if other_gp_rate:
+        other_gp_total = diamond_gp_val + precious_gp_val + uncut_gp_val
+        other_incentive = other_gp_total * other_gp_rate / 100.0
+        # Allocate proportionally so the breakdown stays informative.
+        denom = other_gp_total or 1.0
+        diamond_incentive = other_incentive * (diamond_gp_val / denom)
+        precious_incentive = other_incentive * (precious_gp_val / denom)
+        uncut_incentive = other_incentive * (uncut_gp_val / denom)
+    else:
+        diamond_incentive = diamond_making * (diamond_pct / 100.0)
+        precious_incentive = precious_making * (precious_pct / 100.0)
+        uncut_incentive = uncut_making * (uncut_pct / 100.0)
+
     bills_incentive = total_bills * bills_per_bill
+    pieces_incentive = total_pieces * pieces_aed
 
-    total = gold_incentive + diamond_incentive + precious_incentive + uncut_incentive + bills_incentive
-    # Negative incentives are a confusing signal on the salesperson's tile
-    # (e.g. when GP is negative). Floor each component and the total at 0.
+    # === Gross & pool split ===
+    # Floor each component & the gross at 0 so negative GP / returns don't
+    # render confusing 'negative incentive' chips on the salesperson tile.
     gold_incentive = max(0.0, gold_incentive)
     diamond_incentive = max(0.0, diamond_incentive)
     precious_incentive = max(0.0, precious_incentive)
     uncut_incentive = max(0.0, uncut_incentive)
     bills_incentive = max(0.0, bills_incentive)
-    total = max(0.0, total)
+    pieces_incentive = max(0.0, pieces_incentive)
+    gross = gold_incentive + diamond_incentive + precious_incentive + uncut_incentive + bills_incentive + pieces_incentive
+
+    # Common-pool contribution — 25% of gross goes to the team pool when the
+    # new policy is in force; remainder is the salesperson's direct payout.
+    pool_pct = setting.get("common_pool_pct")
+    if pool_pct is None:
+        pool_pct = 0  # legacy behaviour — no pool
+    pool_pct = max(0.0, min(100.0, float(pool_pct)))
+    pool_contribution = gross * pool_pct / 100.0
+    direct_to_staff = gross - pool_contribution
 
     return {
         "slab_applied": matched_slab,
+        "eligible": True,
+        "min_eligibility_pct": min_elig,
         "gold_incentive": round(gold_incentive, 2),
+        "gold_incentive_gp_part": round(gold_incentive_gp, 2),
+        "gold_incentive_weight_part": round(gold_incentive_wt, 2),
         "diamond_incentive": round(diamond_incentive, 2),
         "precious_incentive": round(precious_incentive, 2),
         "uncut_incentive": round(uncut_incentive, 2),
         "bills_incentive": round(bills_incentive, 2),
-        "total_incentive": round(total, 2)
+        "pieces_incentive": round(pieces_incentive, 2),
+        "gross_incentive": round(gross, 2),
+        "direct_to_staff": round(direct_to_staff, 2),
+        "common_pool_contribution": round(pool_contribution, 2),
+        "common_pool_pct": pool_pct,
+        # total_incentive kept for backwards compatibility with existing UI —
+        # under the new policy it represents the DIRECT payout (after pool).
+        "total_incentive": round(direct_to_staff if pool_pct > 0 else gross, 2),
     }
 
 
@@ -2710,10 +2825,13 @@ async def get_dashboard_v2(
         my_match = {**match_filter, "sales_person": my_data["sales_person"]}
         art_rows = await db[SALES_COL].aggregate([
             {"$match": my_match},
+            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
             {"$group": {
                 "_id": "$article_type",
                 "gross_wt": {"$sum": "$gross_wt"},
                 "collected_making": {"$sum": "$collected_making"},
+                "gp": {"$sum": "$_row_gp"},
+                "pieces": {"$sum": {"$ifNull": ["$pieces", 0]}},
             }},
         ]).to_list(None)
         sd = {
@@ -2721,28 +2839,43 @@ async def get_dashboard_v2(
             "diamond_making": 0.0,
             "precious_making": 0.0,
             "uncut_making": 0.0,
+            # New 08/05/2026 policy inputs.
+            "gold_gp": 0.0,
+            "diamond_gp": 0.0,
+            "precious_gp": 0.0,
+            "uncut_gp": 0.0,
+            "total_pieces": 0,
             "total_bills": my_data.get("total_bills", 0),
         }
         for r in art_rows:
             cat = r.get("_id")
+            sd["total_pieces"] += int(r.get("pieces", 0) or 0)
             if cat == "GJW":
                 sd["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
+                sd["gold_gp"] += r.get("gp", 0) or 0
             elif cat == "DJW":
                 sd["diamond_making"] += r.get("collected_making", 0) or 0
+                sd["diamond_gp"] += r.get("gp", 0) or 0
             elif cat == "PRJW":
                 sd["precious_making"] += r.get("collected_making", 0) or 0
+                sd["precious_gp"] += r.get("gp", 0) or 0
             elif cat == "UDJW":
                 sd["uncut_making"] += r.get("collected_making", 0) or 0
+                sd["uncut_gp"] += r.get("gp", 0) or 0
 
         achievement_pct = (my_data["total_sales"] / sales_target * 100) if sales_target > 0 else 0
         gp_achievement_pct = (my_data["total_profit"] / gp_target * 100) if gp_target > 0 else 0
-        slabs = await get_incentive_slabs()
+        # Load the FULL incentive setting (includes top-level policy fields
+        # like eligibility threshold, pool split). calc_incentive falls back
+        # to legacy math when the new fields are absent.
+        setting = await get_incentive_setting()
+        slabs = setting.get("target_slabs") or DEFAULT_TARGET_SLABS
         # When the user is on a GP-driven target (no sales target set), use
         # GP achievement to pick the slab so the forecast/incentive math
         # stays meaningful. Otherwise stick with the historical sales-based
         # achievement.
         slab_match_pct = achievement_pct if sales_target > 0 else gp_achievement_pct
-        incentive = calc_incentive(slab_match_pct, sd, slabs)
+        incentive = calc_incentive(slab_match_pct, sd, setting)
 
         # Forecast the next slab — what does the user need to push to the
         # next higher tier? This powers the "Incentive Forecast" nudge on
