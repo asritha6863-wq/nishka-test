@@ -43,10 +43,13 @@ const TabIconWithBadge = ({ emoji, focused, color, badgeCount }: { emoji: string
 // Role-based tab configuration
 const getTabsForRole = (role: string) => {
   const roleConfig: Record<string, { tabs: string[], labels: Record<string, string> }> = {
-    // Employee: Home, Assessments, SOPs, Sales, Profile
+    // Employee: Home, Assessments, SOPs, Incentives, Profile.
+    // Sales tab is intentionally hidden — employees see ONLY their personal
+    // numbers (sales/GP achievement + incentive earned + next-slab forecast)
+    // inside the Incentives tab. They must never see company-wide turnover.
     employee: {
-      tabs: ['index', 'assessments', 'sops', 'sales', 'profile'],
-      labels: { index: 'Home', assessments: 'Assessments', sops: 'SOPs', sales: 'Sales', profile: 'Profile' }
+      tabs: ['index', 'assessments', 'sops', 'incentives', 'profile'],
+      labels: { index: 'Home', assessments: 'Assessments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
     },
     // MD: Home, Sales, Team, Admin, Profile
     md: {

@@ -8,6 +8,9 @@ import { api } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { useRouter } from 'expo-router';
 
+const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
+const formatNum = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+
 interface IncentiveSummary {
   employee_id: string;
   total_schemes_enrolled: number;
@@ -23,6 +26,192 @@ interface IncentiveSummary {
   balance_to_pay: number;
 }
 
+/* ── PERSONAL PERFORMANCE — moved here from the Sales tab so regular employees
+   only see their own numbers, never company-wide turnover. */
+function MyTargetProgressRow({label, actual, target, pct}:{label:string;actual:number;target:number;pct:number}) {
+  const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
+  const fillPct = Math.min(Math.max(pct, 0), 100);
+  return (
+    <View style={{gap:3}}>
+      <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+        <Text style={{fontSize:11,fontWeight:'700',color:Colors.textPrimary,textTransform:'uppercase',letterSpacing:0.3}}>{label}</Text>
+        <Text style={{fontSize:13,fontWeight:'800',color:tone}}>{Math.round(pct)}%</Text>
+      </View>
+      <View style={{height:6,backgroundColor:'#F3F4F6',borderRadius:3,overflow:'hidden'}}>
+        <View style={{height:6,borderRadius:3,width:`${fillPct}%`,backgroundColor:tone}} />
+      </View>
+      <Text style={{fontSize:11,color:Colors.textPrimary,fontWeight:'600'}}>
+        AED {formatNum(actual)} <Text style={{color:Colors.textSecondary,fontWeight:'500'}}>of AED {formatNum(target)}</Text>
+      </Text>
+    </View>
+  );
+}
+
+function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
+  const next = my.next_slab || {};
+  const nextLo = next.min_achievement ?? 0;
+  const nextHi = next.max_achievement;
+  const nextRate = next.gold_per_gm ?? next.gold_fills_per_gm ?? 0;
+  const currRate = my.incentive?.slab_applied?.gold_per_gm ?? my.incentive?.slab_applied?.gold_fills_per_gm ?? 0;
+  const uplift = Math.max(0, nextRate - currRate);
+  const basis = my.forecast_basis === 'gp' ? 'GP' : 'sales';
+  const needAmt = basis === 'GP' ? (my.gp_needed_for_next_slab || 0) : (my.sales_needed_for_next_slab || 0);
+  const billsEst = (avgBill > 0 && my.sales_needed_for_next_slab > 0)
+    ? Math.max(1, Math.ceil((my.sales_needed_for_next_slab || 0) / avgBill))
+    : 0;
+  return (
+    <View style={personalStyles.forecastBlock} data-testid="my-forecast-block">
+      <View style={personalStyles.forecastHeader}>
+        <Ionicons name="rocket" size={14} color="#92400E" />
+        <Text style={personalStyles.forecastTitle}>Next Slab Unlock</Text>
+        <Text style={personalStyles.forecastSlabPill}>
+          {nextHi == null ? `${nextLo}%+` : `${nextLo}%–${nextHi}%`}
+        </Text>
+      </View>
+      <Text style={personalStyles.forecastHeadline}>
+        AED {formatNum(needAmt)} more in {basis}
+      </Text>
+      <Text style={personalStyles.forecastSubline}>
+        to unlock {nextRate} AED/gm gold
+        {uplift > 0 ? ` (+${uplift.toFixed(2)} from your current ${currRate})` : ''}
+      </Text>
+      {billsEst > 0 && (
+        <Text style={personalStyles.forecastHint}>
+          ~{billsEst} more {billsEst === 1 ? 'bill' : 'bills'} at your average AED {formatNum(avgBill)}/bill.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function MyPerformanceCard({my, month}:{my:any;month:number}) {
+  const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
+  const showForecast = my.next_slab && (() => {
+    const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
+    const cr = my.incentive?.slab_applied?.gold_per_gm ?? my.incentive?.slab_applied?.gold_fills_per_gm ?? 0;
+    return nr > cr;
+  })();
+  return (
+    <View style={personalStyles.card} data-testid="my-performance">
+      <View style={personalStyles.cardHeader}>
+        <View style={{flex:1}}>
+          <Text style={personalStyles.cardTitle}>{MONTH_NAMES[my.target_month || month]} Performance</Text>
+          <Text style={personalStyles.cardSubtitle}>{my.sales_person}</Text>
+        </View>
+        {typeof my.rank === 'number' && (
+          <View style={personalStyles.rankPill}>
+            <Text style={personalStyles.rankNum}>#{my.rank}</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Mini metrics — sales/profit/weight/bills */}
+      <View style={personalStyles.miniRow}>
+        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>My Sales</Text><Text style={[personalStyles.miniVal,{color:Colors.primary}]}>AED {formatNum(my.total_sales)}</Text></View>
+        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>My GP</Text><Text style={[personalStyles.miniVal,{color:'#2d6a4f'}]}>AED {formatNum(my.total_profit)}</Text></View>
+        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>Weight</Text><Text style={[personalStyles.miniVal,{color:'#D4A017'}]}>{(my.total_gross_wt||0).toFixed(1)} gm</Text></View>
+        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>Bills</Text><Text style={[personalStyles.miniVal,{color:'#374151'}]}>{my.total_bills||0}</Text></View>
+      </View>
+
+      {/* Target progress */}
+      {((my.gp_target_amount || 0) > 0 || (my.target_amount || 0) > 0) ? (
+        <View style={personalStyles.targetBlock} data-testid="my-target-block">
+          <Text style={personalStyles.targetBlockTitle}>{MONTH_NAMES[my.target_month || month]} Target</Text>
+          {(my.gp_target_amount || 0) > 0 && (
+            <MyTargetProgressRow label="GP" actual={my.total_profit||0} target={my.gp_target_amount||0} pct={my.gp_achievement_pct||0} />
+          )}
+          {(my.target_amount || 0) > 0 && (
+            <MyTargetProgressRow label="Sales" actual={my.total_sales||0} target={my.target_amount||0} pct={my.achievement_pct||0} />
+          )}
+        </View>
+      ) : (
+        <View style={personalStyles.targetEmpty} data-testid="my-target-empty">
+          <Text style={personalStyles.targetEmptyText}>
+            No target set for {MONTH_NAMES[my.target_month || month]} yet. Ask your director to set your GP target.
+          </Text>
+        </View>
+      )}
+
+      {/* Monthly incentive earned */}
+      {my.incentive && (
+        <View style={personalStyles.incentiveBlock} data-testid="my-monthly-incentive-block">
+          <View style={personalStyles.incentiveHeader}>
+            <Text style={personalStyles.incentiveTitle}>This Month's Incentive</Text>
+            <Text style={personalStyles.incentiveTotal}>AED {formatNum(my.incentive.total_incentive || 0)}</Text>
+          </View>
+          <View style={personalStyles.incentiveSlabRow}>
+            <Text style={personalStyles.incentiveSlabLabel}>Slab</Text>
+            <Text style={personalStyles.incentiveSlabValue}>
+              {(() => {
+                const slab = my.incentive.slab_applied || {};
+                const lo = slab.min_achievement ?? 0;
+                const hi = slab.max_achievement;
+                return hi == null ? `${lo}%+` : `${lo}%–${hi}%`;
+              })()}
+            </Text>
+            <Text style={personalStyles.incentiveSlabHint}>
+              ({(my.incentive.slab_applied?.gold_fills_per_gm ?? my.incentive.slab_applied?.gold_per_gm ?? 0)} AED/gm gold)
+            </Text>
+          </View>
+          <View style={personalStyles.incentiveBreak}>
+            {(my.incentive.gold_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Gold: AED {formatNum(my.incentive.gold_incentive)}</Text>}
+            {(my.incentive.diamond_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Diamond: AED {formatNum(my.incentive.diamond_incentive)}</Text>}
+            {(my.incentive.precious_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Precious: AED {formatNum(my.incentive.precious_incentive)}</Text>}
+            {(my.incentive.uncut_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Uncut: AED {formatNum(my.incentive.uncut_incentive)}</Text>}
+            {(my.incentive.bills_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Bills: AED {formatNum(my.incentive.bills_incentive)}</Text>}
+          </View>
+        </View>
+      )}
+
+      {/* Forecast nudge */}
+      {showForecast && <MyIncentiveForecast my={my} avgBill={avgBill} />}
+    </View>
+  );
+}
+
+const personalStyles = StyleSheet.create({
+  card: {
+    marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
+    borderRadius: 12, padding: 14, borderWidth: 1, borderColor: Colors.border,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  cardTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  cardSubtitle: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
+  rankPill: { backgroundColor: '#EEF2FF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  rankNum: { color: '#3730A3', fontWeight: '800', fontSize: 13 },
+  miniRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
+  mini: { width: '48%' as any, backgroundColor: Colors.background, borderRadius: 8, padding: 8, borderWidth: 1, borderColor: Colors.border },
+  miniLbl: { fontSize: 10, color: Colors.textSecondary, fontWeight: '600' },
+  miniVal: { fontSize: 14, fontWeight: '700', marginTop: 1 },
+  targetBlock: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border, gap: 8 },
+  targetBlockTitle: { fontSize: 10, fontWeight: '800', color: Colors.textSecondary, letterSpacing: 1, textTransform: 'uppercase' },
+  targetEmpty: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border },
+  targetEmptyText: { fontSize: 11, color: Colors.textSecondary, fontStyle: 'italic' },
+  incentiveBlock: {
+    marginTop: 12, paddingTop: 10, paddingHorizontal: 10, paddingBottom: 10,
+    borderRadius: 10, backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0',
+  },
+  incentiveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  incentiveTitle: { fontSize: 11, fontWeight: '800', color: '#166534', letterSpacing: 0.8, textTransform: 'uppercase' },
+  incentiveTotal: { fontSize: 18, fontWeight: '800', color: '#166534' },
+  incentiveSlabRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' },
+  incentiveSlabLabel: { fontSize: 9, fontWeight: '700', color: '#166534', letterSpacing: 0.5, textTransform: 'uppercase' },
+  incentiveSlabValue: { fontSize: 11, fontWeight: '700', color: '#166534', backgroundColor: '#DCFCE7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+  incentiveSlabHint: { fontSize: 10, color: '#166534', opacity: 0.75 },
+  incentiveBreak: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  incentiveBreakItem: { fontSize: 10, color: '#166534', fontWeight: '600' },
+  forecastBlock: {
+    marginTop: 10, paddingTop: 10, paddingHorizontal: 10, paddingBottom: 10,
+    borderRadius: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A',
+  },
+  forecastHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' },
+  forecastTitle: { fontSize: 11, fontWeight: '800', color: '#92400E', letterSpacing: 0.8, textTransform: 'uppercase' },
+  forecastSlabPill: { fontSize: 10, fontWeight: '700', color: '#92400E', backgroundColor: '#FDE68A', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginLeft: 'auto' },
+  forecastHeadline: { fontSize: 15, fontWeight: '800', color: '#92400E', marginTop: 2 },
+  forecastSubline: { fontSize: 11, color: '#92400E', fontWeight: '600', marginTop: 2, opacity: 0.9 },
+  forecastHint: { fontSize: 10, color: '#92400E', fontStyle: 'italic', marginTop: 4, opacity: 0.75 },
+});
+
 export default function IncentivesTab() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
@@ -30,24 +219,36 @@ export default function IncentivesTab() {
   const [refreshing, setRefreshing] = useState(false);
   const [summary, setSummary] = useState<IncentiveSummary | null>(null);
   const [schemes, setSchemes] = useState<any[]>([]);
+  const [myPerf, setMyPerf] = useState<any | null>(null);
+
+  // Current UAE month/year (frontend approximation — backend handles UAE TZ internally)
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
 
   const loadData = useCallback(async () => {
     if (!user?.employee_id) return;
     
     try {
-      const [summaryRes, schemesRes] = await Promise.all([
-        api.get(`/scheme-incentives/summary/${user.employee_id}`),
+      const [summaryRes, schemesRes, dashboardRes] = await Promise.all([
+        api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
+        // Personal sales/GP performance — same endpoint that powered the
+        // Sales tab's My Performance card. RBAC permits the call but the
+        // Sales tab itself is hidden for regular employees, so they only
+        // see their own numbers here, never company-wide turnover.
+        api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
+      setMyPerf(dashboardRes.data?.my_data || null);
     } catch (error) {
       console.error('Error loading incentives:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.employee_id]);
+  }, [user?.employee_id, year, month]);
 
   useEffect(() => {
     loadData();
@@ -95,6 +296,10 @@ export default function IncentivesTab() {
           <Text style={styles.headerTitle}>My Incentives</Text>
           <Text style={styles.headerSubtitle}>Track your earnings & rewards</Text>
         </View>
+
+        {/* Personal sales / GP performance — moved here from the (hidden) Sales
+            tab so regular employees only ever see their OWN numbers. */}
+        {myPerf && <MyPerformanceCard my={myPerf} month={month} />}
 
         {summary ? (
           <>
