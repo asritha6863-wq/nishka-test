@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v5): **📥 PDF/Excel exports now include Targets + better error reporting**
+  - **New section in both formats**: MTD + YTD Sales & GP achievement table with tier-coloured % cells (green ≥95% / amber 70-95% / red <70%), plus an optional per-branch breakdown table. Auto-fetched server-side from `/branch-targets/comprehensive` based on the report's year/month — frontend doesn't need to send anything extra.
+  - **PDF "Download failed" bug**: The endpoint previously raised raw `Exception`s that surfaced as opaque proxy 502s to the frontend. Now wrapped in `try/except` so PDF crashes return `500 {"detail": "PDF generation failed: ..."}` instead of hanging.
+  - **Frontend error toast** now decodes the 500 body and shows the actual server error (e.g. "PDF failed: TypeError: ..." or "PDF timed out (>90s) — please try again"). Added a 90s axios timeout so the request never hangs silently on slow production hosts.
+  - 3 new pytests in `test_export_report_targets_v177.py` (PDF & Excel content validation + 500-error path). All pass. 15/15 across the relevant suite.
+
 - 2026-05-12 (PM v4): **🛡 Incentive Audit page — retroactive top-up identifier**
   - **New endpoint** `GET /api/sales-dashboard/incentive-audit?year=Y&month=M&branch=...&min_topup_aed=...` runs `calc_incentive` for every salesperson with sales in the period, simulating both the corrected math (with pieces) and the buggy old math (pieces forced to 0). Returns per-salesperson rows + a summary roll-up (total top-up owed, salespeople affected, pieces uncredited).
   - **New admin page** `/director/incentive-audit` (visible to director / coo / chairman / md / hr / superadmin) with month navigator, branch filter, three summary cards, banner explaining the bug, and a sortable table of who is owed what. CSV export for HR/payroll.

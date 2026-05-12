@@ -3643,10 +3643,36 @@ async def export_sales_report(
         logger.warning(f"export-report: failed to build monthly trend: {_te}")
         monthly_trend = []
 
+    # Fetch comprehensive target data (MTD/YTD sales & GP achievement
+    # per branch). User explicitly asked for the target section to be
+    # included in both PDF and Excel exports.
+    targets_data: dict = {}
+    try:
+        from routes.reports import branch_targets_comprehensive as _btc
+        df = period_info.get("date_from") or ""
+        if len(df) >= 7:
+            ty, tm = int(df[:4]), int(df[5:7])
+        else:
+            from datetime import date as _date
+            today = _date.today()
+            ty, tm = today.year, today.month
+        targets_data = await _btc(year=ty, month=tm, employee_id=employee_id)
+    except Exception as _te:
+        logger.warning(f"export-report: failed to fetch target data: {_te}")
+        targets_data = {}
+
     if format == "excel":
-        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code)
+        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, targets_data)
     else:
-        return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, monthly_trend)
+        try:
+            return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, monthly_trend, targets_data)
+        except Exception as _pe:
+            # PDF generation errors are otherwise opaque to the frontend
+            # ("Download failed. Please try again.") — log the full
+            # traceback so production crashes are debuggable.
+            import traceback as _tb
+            logger.error(f"export-report PDF generation crashed: {_pe}\n{_tb.format_exc()}")
+            raise HTTPException(status_code=500, detail=f"PDF generation failed: {type(_pe).__name__}: {str(_pe)[:200]}")
 
 
 def _fmt(n):
@@ -3658,7 +3684,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -3757,6 +3783,132 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(Spacer(1, 6))
         elements.append(tiles_table)
         elements.append(Spacer(1, 14))
+
+        # ============ TARGETS — MTD & YTD ============
+        # User explicitly asked for the target/achievement section to be
+        # included in PDF/Excel. Pulled from /branch-targets/comprehensive
+        # via the export endpoint. Coloured tier (red/amber/green) so
+        # leadership can scan in one glance.
+        try:
+            t_totals = (targets_data or {}).get("totals") or {}
+            t_mtd = t_totals.get("mtd") or {}
+            t_ytd = t_totals.get("ytd") or {}
+            if t_mtd or t_ytd:
+                _tier_bg = {
+                    "green": colors.HexColor("#D1FAE5"),
+                    "amber": colors.HexColor("#FEF3C7"),
+                    "red": colors.HexColor("#FEE2E2"),
+                }
+                _tier_fg = {
+                    "green": colors.HexColor("#065F46"),
+                    "amber": colors.HexColor("#92400E"),
+                    "red": colors.HexColor("#991B1B"),
+                }
+                tgt_head_style = ParagraphStyle("TgtHead", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                tgt_label_style = ParagraphStyle("TgtLabel", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"), alignment=0)
+                tgt_value_style = ParagraphStyle("TgtVal", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=2)
+
+                def _tgt_pct_cell(metric: dict) -> str:
+                    pct = metric.get("achievement_pct") or 0
+                    return f"{pct:.1f}%"
+
+                rows_data = [
+                    [
+                        Paragraph("Period", tgt_head_style),
+                        Paragraph("Sales Actual", tgt_head_style),
+                        Paragraph("Sales Target", tgt_head_style),
+                        Paragraph("Sales %", tgt_head_style),
+                        Paragraph("GP Actual", tgt_head_style),
+                        Paragraph("GP Target", tgt_head_style),
+                        Paragraph("GP %", tgt_head_style),
+                    ],
+                ]
+                tier_meta: list = []  # (row_idx, sales_tier, gp_tier)
+                for label, m in (("MTD", t_mtd), ("YTD", t_ytd)):
+                    if not m:
+                        continue
+                    s = m.get("sales") or {}
+                    g = m.get("gp") or {}
+                    rows_data.append([
+                        Paragraph(f"<b>{label}</b>", tgt_label_style),
+                        Paragraph(_dh(_fmt(s.get('actual') or 0), 9), tgt_value_style),
+                        Paragraph(_dh(_fmt(s.get('target') or 0), 9), tgt_value_style),
+                        Paragraph(_tgt_pct_cell(s), tgt_value_style),
+                        Paragraph(_dh(_fmt(g.get('actual') or 0), 9), tgt_value_style),
+                        Paragraph(_dh(_fmt(g.get('target') or 0), 9), tgt_value_style),
+                        Paragraph(_tgt_pct_cell(g), tgt_value_style),
+                    ])
+                    tier_meta.append((len(rows_data) - 1, s.get("tier") or "red", g.get("tier") or "red"))
+
+                tgt_table = Table(rows_data, colWidths=[42, 80, 80, 50, 80, 80, 50])
+                tgt_style_cmds = [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+                    ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]
+                # Tint the % cells by tier so the user can scan in one
+                # second which line is healthy / borderline / behind.
+                for r_idx, s_tier, g_tier in tier_meta:
+                    tgt_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _tier_bg.get(s_tier, colors.white)))
+                    tgt_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _tier_fg.get(s_tier, colors.black)))
+                    tgt_style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg.get(g_tier, colors.white)))
+                    tgt_style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg.get(g_tier, colors.black)))
+                tgt_table.setStyle(TableStyle(tgt_style_cmds))
+                elements.append(Paragraph("Targets — Sales & GP Achievement", section_style))
+                elements.append(tgt_table)
+                elements.append(Spacer(1, 8))
+
+                # Per-branch target rows (if multiple branches selected).
+                br_targets = (targets_data or {}).get("branches") or []
+                if len(br_targets) > 1:
+                    br_rows = [[
+                        Paragraph("Branch", tgt_head_style),
+                        Paragraph("MTD Sales %", tgt_head_style),
+                        Paragraph("MTD GP %", tgt_head_style),
+                        Paragraph("YTD Sales %", tgt_head_style),
+                        Paragraph("YTD GP %", tgt_head_style),
+                    ]]
+                    br_tier_meta: list = []  # (row_idx, [tiers])
+                    for br in br_targets:
+                        bm = br.get("mtd") or {}
+                        by = br.get("ytd") or {}
+                        bms = bm.get("sales") or {}
+                        bmg = bm.get("gp") or {}
+                        bys = by.get("sales") or {}
+                        byg = by.get("gp") or {}
+                        br_rows.append([
+                            Paragraph(f"<b>{(br.get('branch') or '').title()}</b>", tgt_label_style),
+                            Paragraph(f"{(bms.get('achievement_pct') or 0):.1f}%", tgt_value_style),
+                            Paragraph(f"{(bmg.get('achievement_pct') or 0):.1f}%", tgt_value_style),
+                            Paragraph(f"{(bys.get('achievement_pct') or 0):.1f}%", tgt_value_style),
+                            Paragraph(f"{(byg.get('achievement_pct') or 0):.1f}%", tgt_value_style),
+                        ])
+                        br_tier_meta.append((len(br_rows) - 1, [
+                            bms.get("tier") or "red", bmg.get("tier") or "red",
+                            bys.get("tier") or "red", byg.get("tier") or "red",
+                        ]))
+                    br_table = Table(br_rows, colWidths=[90, 90, 90, 90, 90])
+                    br_style_cmds = [
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                        ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#1A1A2E")),
+                        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                    for r_idx, tiers in br_tier_meta:
+                        for col_off, tier in enumerate(tiers):
+                            c_idx = 1 + col_off
+                            br_style_cmds.append(("BACKGROUND", (c_idx, r_idx), (c_idx, r_idx), _tier_bg.get(tier, colors.white)))
+                            br_style_cmds.append(("TEXTCOLOR", (c_idx, r_idx), (c_idx, r_idx), _tier_fg.get(tier, colors.black)))
+                    br_table.setStyle(TableStyle(br_style_cmds))
+                    elements.append(br_table)
+                    elements.append(Spacer(1, 14))
+        except Exception as _tgte:
+            logger.warning(f"export-report: target section failed: {_tgte}")
 
         # 6-Month Turnover Trend sparkline
         trend = monthly_trend or []
@@ -4320,7 +4472,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     )
 
 
-def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None):
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -4394,6 +4546,96 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             c2.fill = alt_fill
         row += 1
     row += 1
+
+    # ============ TARGETS — MTD & YTD ============
+    # User explicitly asked for the target/achievement section to be in
+    # both PDF and Excel. Renders MTD + YTD rows for Sales & GP with
+    # tier-coloured % cells, then optional per-branch table.
+    try:
+        t_totals = (targets_data or {}).get("totals") or {}
+        t_mtd = t_totals.get("mtd") or {}
+        t_ytd = t_totals.get("ytd") or {}
+        if t_mtd or t_ytd:
+            tier_fills = {
+                "green": PatternFill(start_color="D1FAE5", end_color="D1FAE5", fill_type="solid"),
+                "amber": PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+                "red": PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+            }
+            tier_fonts = {
+                "green": Font(bold=True, color="065F46", size=10),
+                "amber": Font(bold=True, color="92400E", size=10),
+                "red": Font(bold=True, color="991B1B", size=10),
+            }
+            ws.cell(row=row, column=1, value="Targets - Sales & GP Achievement").font = Font(bold=True, size=12)
+            row += 1
+            t_headers = ["Period", "Sales Actual", "Sales Target", "Sales %", "GP Actual", "GP Target", "GP %"]
+            for c, h in enumerate(t_headers, 1):
+                cell = ws.cell(row=row, column=c, value=h)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.border = thin_border
+                cell.alignment = Alignment(horizontal="center")
+            row += 1
+            for label, m in (("MTD", t_mtd), ("YTD", t_ytd)):
+                if not m:
+                    continue
+                s = m.get("sales") or {}
+                g = m.get("gp") or {}
+                ws.cell(row=row, column=1, value=label).font = Font(bold=True, size=10)
+                ws.cell(row=row, column=2, value=f"AED {_fmt(s.get('actual') or 0)}").alignment = right_align
+                ws.cell(row=row, column=3, value=f"AED {_fmt(s.get('target') or 0)}").alignment = right_align
+                s_pct_cell = ws.cell(row=row, column=4, value=f"{(s.get('achievement_pct') or 0):.1f}%")
+                s_pct_cell.alignment = right_align
+                s_tier = s.get("tier") or "red"
+                s_pct_cell.fill = tier_fills.get(s_tier, tier_fills["red"])
+                s_pct_cell.font = tier_fonts.get(s_tier, tier_fonts["red"])
+                ws.cell(row=row, column=5, value=f"AED {_fmt(g.get('actual') or 0)}").alignment = right_align
+                ws.cell(row=row, column=6, value=f"AED {_fmt(g.get('target') or 0)}").alignment = right_align
+                g_pct_cell = ws.cell(row=row, column=7, value=f"{(g.get('achievement_pct') or 0):.1f}%")
+                g_pct_cell.alignment = right_align
+                g_tier = g.get("tier") or "red"
+                g_pct_cell.fill = tier_fills.get(g_tier, tier_fills["red"])
+                g_pct_cell.font = tier_fonts.get(g_tier, tier_fonts["red"])
+                for c in range(1, 8):
+                    ws.cell(row=row, column=c).border = thin_border
+                row += 1
+            row += 1
+
+            # Per-branch target rows
+            br_targets = (targets_data or {}).get("branches") or []
+            if len(br_targets) > 1:
+                ws.cell(row=row, column=1, value="Targets by Branch").font = Font(bold=True, size=11)
+                row += 1
+                b_headers = ["Branch", "MTD Sales %", "MTD GP %", "YTD Sales %", "YTD GP %"]
+                for c, h in enumerate(b_headers, 1):
+                    cell = ws.cell(row=row, column=c, value=h)
+                    cell.font = header_font
+                    cell.fill = PatternFill(start_color="1A1A2E", end_color="1A1A2E", fill_type="solid")
+                    cell.border = thin_border
+                    cell.alignment = Alignment(horizontal="center")
+                row += 1
+                for br in br_targets:
+                    bm = br.get("mtd") or {}
+                    by = br.get("ytd") or {}
+                    cells_meta = [
+                        (2, (bm.get("sales") or {})),
+                        (3, (bm.get("gp") or {})),
+                        (4, (by.get("sales") or {})),
+                        (5, (by.get("gp") or {})),
+                    ]
+                    ws.cell(row=row, column=1, value=(br.get("branch") or "").title()).font = Font(bold=True, size=10)
+                    for col, metric in cells_meta:
+                        cell = ws.cell(row=row, column=col, value=f"{(metric.get('achievement_pct') or 0):.1f}%")
+                        cell.alignment = right_align
+                        tier = metric.get("tier") or "red"
+                        cell.fill = tier_fills.get(tier, tier_fills["red"])
+                        cell.font = tier_fonts.get(tier, tier_fonts["red"])
+                    for c in range(1, 6):
+                        ws.cell(row=row, column=c).border = thin_border
+                    row += 1
+                row += 1
+    except Exception as _xte:
+        logger.warning(f"export-report: excel target section failed: {_xte}")
 
     # Gold Purity Sales Breakdown
     gpb_sales = kpi.get("gold_purity_breakdown", {})

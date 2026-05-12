@@ -822,7 +822,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       const res = await api.post(
         `/sales-dashboard/v2/export-report?employee_id=${filterParams.employee_id}&format=${format}`,
         { kpi: {...kpi, article_breakdown: dashboardData?.article_breakdown || []}, period_info: {...(periodInfo || {}), last_data_date: dashboardData?.last_data_date || '', branches_selected: dashboardData?.branch_breakdown?.map((b:any) => b.branch) || []}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [], branch_gold_purity: dashboardData?.branch_gold_purity || {}, branch_studded_articles: dashboardData?.branch_studded_articles || {} },
-        { responseType: 'blob' }
+        // 90s timeout: PDF generation can take 5-10s locally and ~30s
+        // on the free-tier production host. Defaulting to axios's no-
+        // timeout previously caused requests to hang silently and the
+        // user got the generic "Download failed" toast after the proxy
+        // killed the connection.
+        { responseType: 'blob', timeout: 90000 }
       );
       const blob = new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
@@ -834,11 +839,23 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (e: any) {
+      // Surface a useful error so the user can tell timeout vs server
+      // crash vs permission denied apart. The PDF route raises
+      // HTTPException(500, "PDF generation failed: ...") on the server.
+      let msg = 'Download failed. Please try again.';
       if (e?.response?.status === 403) {
-        if (typeof window !== 'undefined') window.alert('Permission denied: You do not have export access for Sales.');
-      } else {
-        if (typeof window !== 'undefined') window.alert('Download failed. Please try again.');
+        msg = 'Permission denied: You do not have export access for Sales.';
+      } else if (e?.code === 'ECONNABORTED') {
+        msg = `${format.toUpperCase()} timed out (>90s). The server is taking too long — please try again in a moment.`;
+      } else if (e?.response?.status === 500) {
+        // Server returned a blob (since we asked for one) — decode it.
+        try {
+          const txt = await e.response.data.text();
+          const j = JSON.parse(txt);
+          msg = `${format.toUpperCase()} failed: ${j.detail || 'Server error'}`;
+        } catch { msg = `${format.toUpperCase()} failed: Server error (500).`; }
       }
+      if (typeof window !== 'undefined') window.alert(msg);
     }
     setDownloading(null);
   };
