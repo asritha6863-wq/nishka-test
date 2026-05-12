@@ -94,7 +94,7 @@ function _renderIncList(c) {
           html += '<tr><td style="padding:6px 8px;border:1px solid #eee">'+range+'</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee">'+((sl.pieces_aed||0).toFixed ? (sl.pieces_aed||0).toFixed(2) : (sl.pieces_aed||0))+'</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#166534">'+((sl.gold_gp_rate||0)+'%')+'</td>';
-          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">'+formatGoldRate(sl.gold_fills_per_gm||0)+'</td>';
+          html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#C04365">AED '+Number(sl.gold_fills_per_gm||0).toFixed(2)+'</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-weight:600;color:#1E3A8A">'+((sl.other_gp_rate||0)+'%')+'</td>';
           html += '<td style="padding:6px 8px;text-align:center;border:1px solid #eee;font-style:italic;color:#6B7280">'+(sl.description||'-')+'</td></tr>';
         });
