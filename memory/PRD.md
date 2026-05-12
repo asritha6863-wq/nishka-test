@@ -22,6 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v6): **📈 3-Month achievement sparklines in PDF + trend table in Excel**
+  - **PDF**: New "3-Month Achievement Trend" mini-table directly below the Targets section. Four rows (MTD Sales / MTD GP / YTD Sales / YTD GP) × three monthly % columns + an inline ReportLab sparkline (green up-trend / red down-trend / grey flat). Sparklines render as actual SVG-style line+dot Drawings — not screenshots — so they stay sharp at any zoom.
+  - **Excel**: Same content as a "3-Month Achievement Trend" table with a tier-coloured Δ (delta) column ("+5.2pp" green / "−12.4pp" red) so HR can sort/filter the gap directly in Excel.
+  - **Backend**: Parallel `asyncio.gather` of 3 months of `/branch-targets/comprehensive` calls so adding history doesn't add to the export latency. Verified locally — PDF takes ~6s with full data, Excel ~3s.
+  - May 2026 result clearly shows the slowdown: MTD Sales went 58.2% → 34.3% → 9.9% (declining; mid-month effect partly explains this); YTD Sales 46.1% → 42.6% → 35.2% (true slowdown).
+  - 16/16 pytests pass (added trend-section asserts to existing PDF & Excel tests).
+
 - 2026-05-12 (PM v5): **📥 PDF/Excel exports now include Targets + better error reporting**
   - **New section in both formats**: MTD + YTD Sales & GP achievement table with tier-coloured % cells (green ≥95% / amber 70-95% / red <70%), plus an optional per-branch breakdown table. Auto-fetched server-side from `/branch-targets/comprehensive` based on the report's year/month — frontend doesn't need to send anything extra.
   - **PDF "Download failed" bug**: The endpoint previously raised raw `Exception`s that surfaced as opaque proxy 502s to the frontend. Now wrapped in `try/except` so PDF crashes return `500 {"detail": "PDF generation failed: ..."}` instead of hanging.

@@ -3647,6 +3647,7 @@ async def export_sales_report(
     # per branch). User explicitly asked for the target section to be
     # included in both PDF and Excel exports.
     targets_data: dict = {}
+    target_history: list = []
     try:
         from routes.reports import branch_targets_comprehensive as _btc
         df = period_info.get("date_from") or ""
@@ -3656,16 +3657,39 @@ async def export_sales_report(
             from datetime import date as _date
             today = _date.today()
             ty, tm = today.year, today.month
-        targets_data = await _btc(year=ty, month=tm, employee_id=employee_id)
+
+        # Build current-month + previous 2 months. Parallel fetch so the
+        # extra history doesn't add to the request latency on slow hosts.
+        import asyncio as _aio
+        hist_months = []
+        _y, _m = ty, tm
+        for _ in range(3):
+            hist_months.append((_y, _m))
+            _m -= 1
+            if _m == 0:
+                _m, _y = 12, _y - 1
+        coros = [_btc(year=hy, month=hm, employee_id=employee_id) for (hy, hm) in hist_months]
+        results = await _aio.gather(*coros, return_exceptions=True)
+        # results[0] = current; results[1] = prev; results[2] = prev-prev
+        for (hy, hm), res in zip(hist_months, results):
+            if isinstance(res, Exception):
+                continue
+            target_history.append({
+                "year": hy,
+                "month": hm,
+                "data": res,
+            })
+        targets_data = target_history[0]["data"] if target_history else {}
     except Exception as _te:
         logger.warning(f"export-report: failed to fetch target data: {_te}")
         targets_data = {}
+        target_history = []
 
     if format == "excel":
-        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, targets_data)
+        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, targets_data, target_history)
     else:
         try:
-            return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, monthly_trend, targets_data)
+            return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, monthly_trend, targets_data, target_history)
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
             # ("Download failed. Please try again.") — log the full
@@ -3684,7 +3708,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -3860,6 +3884,107 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 elements.append(Paragraph("Targets — Sales & GP Achievement", section_style))
                 elements.append(tgt_table)
                 elements.append(Spacer(1, 8))
+
+                # 3-Month Achievement % sparklines — user explicitly asked
+                # for these to show "trending up or down" at a glance.
+                # Each row is one metric (MTD Sales, MTD GP, YTD Sales,
+                # YTD GP); each row has 3 % cells + an inline sparkline.
+                hist = target_history or []
+                if len(hist) >= 2:
+                    from reportlab.graphics.shapes import Drawing, Line, Circle, String, Rect
+                    # hist[0] = current, hist[1] = prev, hist[2] = prev-prev.
+                    # Reverse so left→right is oldest→newest.
+                    hist_ordered = list(reversed(hist))
+                    month_labels_short = [
+                        _date(h["year"], h["month"], 1).strftime("%b %y")
+                        if False else f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][h['month']-1]} {str(h['year'])[-2:]}"
+                        for h in hist_ordered
+                    ]
+
+                    def _pct_of(h_entry, period_key, metric_key):
+                        totals = ((h_entry.get("data") or {}).get("totals") or {})
+                        m = (totals.get(period_key) or {})
+                        v = (m.get(metric_key) or {})
+                        return float(v.get("achievement_pct") or 0)
+
+                    def _spark(values: list[float]) -> Drawing:
+                        """3-point sparkline. Width 70px, height 18px. Last
+                        point sized larger so the current value is visually
+                        emphasised; trend colour reflects direction."""
+                        w, h = 70.0, 18.0
+                        d = Drawing(w, h)
+                        n = len(values)
+                        if n < 2:
+                            return d
+                        max_v = max(values) or 1
+                        # Plot points
+                        pts = []
+                        for i, v in enumerate(values):
+                            px = (i / (n - 1)) * (w - 4) + 2
+                            py = (v / max_v) * (h - 4) + 2 if max_v > 0 else 2
+                            pts.append((px, py))
+                        # Trend colour: green if last > first, red if reversed.
+                        delta = values[-1] - values[0]
+                        if delta > 0.5:
+                            line_color = colors.HexColor("#16A34A")
+                        elif delta < -0.5:
+                            line_color = colors.HexColor("#DC2626")
+                        else:
+                            line_color = colors.HexColor("#6B7280")
+                        # Draw connecting lines
+                        for i in range(n - 1):
+                            x1, y1 = pts[i]
+                            x2, y2 = pts[i + 1]
+                            d.add(Line(x1, y1, x2, y2, strokeColor=line_color, strokeWidth=1.5))
+                        # Draw dots; emphasise last
+                        for i, (px, py) in enumerate(pts):
+                            r = 2.6 if i == n - 1 else 1.5
+                            d.add(Circle(px, py, r, fillColor=line_color, strokeColor=colors.white, strokeWidth=0.6))
+                        return d
+
+                    spark_head = ParagraphStyle("SparkHead", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                    spark_label = ParagraphStyle("SparkLabel", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=0)
+                    spark_value = ParagraphStyle("SparkValue", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#1A1A2E"), alignment=2)
+
+                    spark_rows = [[
+                        Paragraph("Metric", spark_head),
+                        Paragraph(month_labels_short[0], spark_head),
+                        Paragraph(month_labels_short[1], spark_head),
+                        Paragraph(month_labels_short[2] if len(month_labels_short) > 2 else "", spark_head),
+                        Paragraph("Trend", spark_head),
+                    ]]
+                    spark_combos = [
+                        ("MTD Sales", "mtd", "sales"),
+                        ("MTD GP", "mtd", "gp"),
+                        ("YTD Sales", "ytd", "sales"),
+                        ("YTD GP", "ytd", "gp"),
+                    ]
+                    for label, pk, mk in spark_combos:
+                        vals = [_pct_of(h, pk, mk) for h in hist_ordered]
+                        if not any(v > 0 for v in vals):
+                            continue
+                        row = [Paragraph(label, spark_label)]
+                        for v in vals:
+                            row.append(Paragraph(f"{v:.1f}%", spark_value))
+                        # Pad with blank if only 2 months of history
+                        while len(row) < 4:
+                            row.insert(-0, Paragraph("—", spark_value))
+                        row.append(_spark(vals))
+                        spark_rows.append(row)
+
+                    if len(spark_rows) > 1:
+                        spark_table = Table(spark_rows, colWidths=[68, 48, 48, 48, 84])
+                        spark_table.setStyle(TableStyle([
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
+                            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#374151")),
+                            ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#E5E7EB")),
+                            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ]))
+                        elements.append(Paragraph("3-Month Achievement Trend", ParagraphStyle("Sub", parent=styles["Normal"], fontSize=10, fontName="Helvetica-Bold", spaceBefore=4, spaceAfter=4, textColor=colors.HexColor("#374151"))))
+                        elements.append(spark_table)
+                        elements.append(Spacer(1, 8))
 
                 # Per-branch target rows (if multiple branches selected).
                 br_targets = (targets_data or {}).get("branches") or []
@@ -4472,7 +4597,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     )
 
 
-def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None):
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -4631,6 +4756,58 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                         cell.fill = tier_fills.get(tier, tier_fills["red"])
                         cell.font = tier_fonts.get(tier, tier_fonts["red"])
                     for c in range(1, 6):
+                        ws.cell(row=row, column=c).border = thin_border
+                    row += 1
+                row += 1
+
+            # 3-Month Achievement Trend table — companion to the PDF
+            # sparkline. Plain text columns since Excel sparklines require
+            # an OOXML extension that openpyxl doesn't render reliably.
+            hist = target_history or []
+            if len(hist) >= 2:
+                hist_ordered = list(reversed(hist))
+                month_lbls = [
+                    f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][h['month']-1]} {h['year']}"
+                    for h in hist_ordered
+                ]
+                ws.cell(row=row, column=1, value="3-Month Achievement Trend").font = Font(bold=True, size=11)
+                row += 1
+                trend_headers = ["Metric"] + month_lbls + ["Δ (last vs first)"]
+                for c, h in enumerate(trend_headers, 1):
+                    cell = ws.cell(row=row, column=c, value=h)
+                    cell.font = header_font
+                    cell.fill = PatternFill(start_color="374151", end_color="374151", fill_type="solid")
+                    cell.border = thin_border
+                    cell.alignment = Alignment(horizontal="center")
+                row += 1
+                combos = [
+                    ("MTD Sales %", "mtd", "sales"),
+                    ("MTD GP %", "mtd", "gp"),
+                    ("YTD Sales %", "ytd", "sales"),
+                    ("YTD GP %", "ytd", "gp"),
+                ]
+                for label, pk, mk in combos:
+                    vals = []
+                    for h in hist_ordered:
+                        m = ((h.get("data") or {}).get("totals") or {}).get(pk) or {}
+                        v = (m.get(mk) or {})
+                        vals.append(float(v.get("achievement_pct") or 0))
+                    if not any(v > 0 for v in vals):
+                        continue
+                    ws.cell(row=row, column=1, value=label).font = Font(bold=True, size=10)
+                    for i, v in enumerate(vals):
+                        ws.cell(row=row, column=2 + i, value=f"{v:.1f}%").alignment = right_align
+                    delta = vals[-1] - vals[0]
+                    delta_col = 2 + len(vals)
+                    cell = ws.cell(row=row, column=delta_col, value=f"{'+' if delta > 0 else ''}{delta:.1f}pp")
+                    cell.alignment = right_align
+                    if delta > 0.5:
+                        cell.fill = tier_fills["green"]
+                        cell.font = tier_fonts["green"]
+                    elif delta < -0.5:
+                        cell.fill = tier_fills["red"]
+                        cell.font = tier_fonts["red"]
+                    for c in range(1, delta_col + 1):
                         ws.cell(row=row, column=c).border = thin_border
                     row += 1
                 row += 1
