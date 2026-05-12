@@ -138,7 +138,7 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             <DirhamSymbol size={13} color={Colors.primary} />
             <Text style={[personalStyles.miniVal,{color:Colors.primary, marginLeft:3}]}> {formatNum(my.total_sales)}</Text>
           </View>
-          {((my.gold_sales || 0) > 0 || (my.diamond_sales || 0) > 0) && (
+          {((my.gold_sales || 0) > 0 || (my.diamond_sales || 0) > 0 || (my.uncut_sales || 0) > 0) && (
             <View style={{marginTop:4, gap:1}}>
               {(my.gold_sales || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
@@ -150,6 +150,11 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
                   <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {formatNum(my.diamond_sales)}
                 </Text>
               )}
+              {(my.uncut_sales || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#0EA5E9'}]}>Uncut</Text> {formatNum(my.uncut_sales)}
+                </Text>
+              )}
             </View>
           )}
         </View>
@@ -159,7 +164,7 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             <DirhamSymbol size={13} color={'#2d6a4f'} />
             <Text style={[personalStyles.miniVal,{color:'#2d6a4f', marginLeft:3}]}> {formatNum(my.total_profit)}</Text>
           </View>
-          {((my.gold_profit || 0) > 0 || (my.diamond_profit || 0) > 0) && (
+          {((my.gold_profit || 0) > 0 || (my.diamond_profit || 0) > 0 || (my.uncut_profit || 0) > 0) && (
             <View style={{marginTop:4, gap:1}}>
               {(my.gold_profit || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
@@ -171,13 +176,18 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
                   <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {formatNum(my.diamond_profit)}
                 </Text>
               )}
+              {(my.uncut_profit || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#0EA5E9'}]}>Uncut</Text> {formatNum(my.uncut_profit)}
+                </Text>
+              )}
             </View>
           )}
         </View>
         <View style={personalStyles.mini}>
           <Text style={personalStyles.miniLbl}>Weight</Text>
           <Text style={[personalStyles.miniVal,{color:'#D4A017'}]}>{(my.total_gross_wt||0).toFixed(1)} gm</Text>
-          {((my.gold_gross_wt || 0) > 0 || (my.diamond_gross_wt || 0) > 0) && (
+          {((my.gold_gross_wt || 0) > 0 || (my.diamond_gross_wt || 0) > 0 || (my.uncut_gross_wt || 0) > 0) && (
             <View style={{marginTop:4, gap:1}}>
               {(my.gold_gross_wt || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
@@ -187,6 +197,11 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
               {(my.diamond_gross_wt || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
                   <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {(my.diamond_gross_wt || 0).toFixed(3)} g
+                </Text>
+              )}
+              {(my.uncut_gross_wt || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#0EA5E9'}]}>Uncut</Text> {(my.uncut_gross_wt || 0).toFixed(3)} g
                 </Text>
               )}
             </View>
@@ -437,7 +452,7 @@ function TrendMiniChart({months, peerMonths, showPeers, onTogglePeers}:{months:a
   );
 }
 
-function MyBillsTimeline({data}:{data:any}) {
+function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
   const router = useRouter();
   const bills = (data?.bills || []) as any[];
   if (!data || bills.length === 0) return null;
@@ -452,6 +467,20 @@ function MyBillsTimeline({data}:{data:any}) {
     ? nonReturns.reduce((a, b) => (b.gp_pct < a.gp_pct ? b : a))
     : null;
   const showHighlights = best && worst && best.invoice_no !== worst.invoice_no;
+
+  // GP-bucket counts — anonymous coaching summary that replaces the
+  // per-bill list for regular employees (privacy: no invoice / customer
+  // reference leaks to the screen). Thresholds: < 10% = Loss-making,
+  // 10%–20% = Borderline, ≥ 20% = Healthy. Returns are bucketed
+  // separately so a refund spree doesn't masquerade as "good GP".
+  const healthy = nonReturns.filter(b => Number(b.gp_pct || 0) >= 20);
+  const borderline = nonReturns.filter(b => {
+    const g = Number(b.gp_pct || 0);
+    return g >= 10 && g < 20;
+  });
+  const losing = nonReturns.filter(b => Number(b.gp_pct || 0) < 10);
+  const returnsBills = bills.filter(b => b.is_return);
+  const sumSales = (arr: any[]) => arr.reduce((t, b) => t + Number(b.total_sales || 0), 0);
 
   // Format date as DD/MM (matches the global DD/MM/YYYY convention).
   const fmtDate = (iso: string) => {
@@ -470,14 +499,79 @@ function MyBillsTimeline({data}:{data:any}) {
             {data.bill_count} {data.bill_count === 1 ? 'invoice' : 'invoices'} · avg GP {Number(data.avg_gp_pct || 0).toFixed(1)}%
           </Text>
         </View>
-        <View style={personalStyles.legendRow}>
-          <View style={[personalStyles.legendDot, {backgroundColor:'#16A34A'}]} />
-          <Text style={personalStyles.legendText}>≥ avg</Text>
-          <View style={[personalStyles.legendDot, {backgroundColor:'#DC2626', marginLeft:8}]} />
-          <Text style={personalStyles.legendText}>{'<'} avg</Text>
-        </View>
+        {!compactMode && (
+          <View style={personalStyles.legendRow}>
+            <View style={[personalStyles.legendDot, {backgroundColor:'#16A34A'}]} />
+            <Text style={personalStyles.legendText}>≥ avg</Text>
+            <View style={[personalStyles.legendDot, {backgroundColor:'#DC2626', marginLeft:8}]} />
+            <Text style={personalStyles.legendText}>{'<'} avg</Text>
+          </View>
+        )}
       </View>
       <View style={{marginTop:10, gap:6}}>
+        {/* Compact (employee) view — anonymised GP buckets + Best/Worst
+            highlight cards. Hides the per-invoice rows so individual
+            customer references stay private. */}
+        {compactMode && (
+          <View style={personalStyles.gpBuckets} data-testid="gp-buckets">
+            <View style={[personalStyles.gpBucket, personalStyles.gpBucketHealthy]}>
+              <View style={personalStyles.gpBucketHeader}>
+                <View style={[personalStyles.gpDot, {backgroundColor:'#16A34A'}]} />
+                <Text style={personalStyles.gpBucketLabel}>Healthy</Text>
+                <Text style={personalStyles.gpBucketRange}>GP ≥ 20%</Text>
+              </View>
+              <View style={{flexDirection:'row', alignItems:'flex-end', gap:6, flexWrap:'wrap'}}>
+                <Text style={personalStyles.gpBucketCount}>{healthy.length}</Text>
+                <Text style={personalStyles.gpBucketCountLbl}>{healthy.length === 1 ? 'bill' : 'bills'}</Text>
+                {healthy.length > 0 && (
+                  <View style={{flexDirection:'row', alignItems:'center', marginLeft:'auto'}}>
+                    <Text style={personalStyles.gpBucketSum}>· </Text>
+                    <Aed amount={sumSales(healthy)} size={10} color="#166534" />
+                  </View>
+                )}
+              </View>
+            </View>
+            <View style={[personalStyles.gpBucket, personalStyles.gpBucketBorderline]}>
+              <View style={personalStyles.gpBucketHeader}>
+                <View style={[personalStyles.gpDot, {backgroundColor:'#F59E0B'}]} />
+                <Text style={personalStyles.gpBucketLabel}>Borderline</Text>
+                <Text style={personalStyles.gpBucketRange}>10%–20%</Text>
+              </View>
+              <View style={{flexDirection:'row', alignItems:'flex-end', gap:6, flexWrap:'wrap'}}>
+                <Text style={personalStyles.gpBucketCount}>{borderline.length}</Text>
+                <Text style={personalStyles.gpBucketCountLbl}>{borderline.length === 1 ? 'bill' : 'bills'}</Text>
+                {borderline.length > 0 && (
+                  <View style={{flexDirection:'row', alignItems:'center', marginLeft:'auto'}}>
+                    <Text style={personalStyles.gpBucketSum}>· </Text>
+                    <Aed amount={sumSales(borderline)} size={10} color="#92400E" />
+                  </View>
+                )}
+              </View>
+            </View>
+            <View style={[personalStyles.gpBucket, personalStyles.gpBucketLosing]}>
+              <View style={personalStyles.gpBucketHeader}>
+                <View style={[personalStyles.gpDot, {backgroundColor:'#DC2626'}]} />
+                <Text style={personalStyles.gpBucketLabel}>Needs attention</Text>
+                <Text style={personalStyles.gpBucketRange}>GP &lt; 10%</Text>
+              </View>
+              <View style={{flexDirection:'row', alignItems:'flex-end', gap:6, flexWrap:'wrap'}}>
+                <Text style={personalStyles.gpBucketCount}>{losing.length}</Text>
+                <Text style={personalStyles.gpBucketCountLbl}>{losing.length === 1 ? 'bill' : 'bills'}</Text>
+                {losing.length > 0 && (
+                  <View style={{flexDirection:'row', alignItems:'center', marginLeft:'auto'}}>
+                    <Text style={personalStyles.gpBucketSum}>· </Text>
+                    <Aed amount={sumSales(losing)} size={10} color="#991B1B" />
+                  </View>
+                )}
+              </View>
+            </View>
+            {returnsBills.length > 0 && (
+              <Text style={personalStyles.gpBucketReturns}>
+                + {returnsBills.length} return {returnsBills.length === 1 ? 'bill' : 'bills'} (excluded from GP buckets)
+              </Text>
+            )}
+          </View>
+        )}
         {showHighlights && (
           <View style={personalStyles.highlightRow} data-testid="my-bills-highlights">
             <View style={[personalStyles.highlightCard, personalStyles.highlightBest]}>
@@ -485,7 +579,9 @@ function MyBillsTimeline({data}:{data:any}) {
                 <Ionicons name="trophy" size={13} color="#166534" />
                 <Text style={personalStyles.highlightBestLabel}>Best bill</Text>
               </View>
-              <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{best!.invoice_no}</Text>
+              {!compactMode && (
+                <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{best!.invoice_no}</Text>
+              )}
               <View style={{flexDirection:'row', alignItems:'center', flexWrap:'wrap'}}>
                 <Text style={[personalStyles.highlightStats, personalStyles.highlightStrong]}>GP {Number(best!.gp_pct || 0).toFixed(1)}%</Text>
                 <Text style={personalStyles.highlightStats}>  · </Text>
@@ -498,7 +594,9 @@ function MyBillsTimeline({data}:{data:any}) {
                 <Ionicons name="search" size={13} color="#991B1B" />
                 <Text style={personalStyles.highlightWorstLabel}>Lowest bill</Text>
               </View>
-              <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{worst!.invoice_no}</Text>
+              {!compactMode && (
+                <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{worst!.invoice_no}</Text>
+              )}
               <View style={{flexDirection:'row', alignItems:'center', flexWrap:'wrap'}}>
                 <Text style={[personalStyles.highlightStats, personalStyles.highlightStrong]}>GP {Number(worst!.gp_pct || 0).toFixed(1)}%</Text>
                 <Text style={personalStyles.highlightStats}>  · </Text>
@@ -508,7 +606,10 @@ function MyBillsTimeline({data}:{data:any}) {
             </View>
           </View>
         )}
-        {bills.map((b: any, idx: number) => {
+        {/* Detailed per-bill rows — hidden for regular employees to keep
+            customer-level data private. Directors/management keep this
+            for coaching their team. */}
+        {!compactMode && bills.map((b: any, idx: number) => {
           const dotColor = b.is_return ? '#6B7280' : (b.above_avg_gp ? '#16A34A' : '#DC2626');
           return (
             <View key={`${b.invoice_no}-${idx}`} style={personalStyles.billRow} data-testid={`my-bill-row-${idx}`}>
@@ -655,6 +756,24 @@ const personalStyles = StyleSheet.create({
   // Per-stream incentive breakdown — small inline rows so the dirham
   // symbol can render alongside the AED amount.
   incentiveBreakRow: { flexDirection: 'row', alignItems: 'center' },
+  // GP buckets (compact employee view) — anonymised coaching summary
+  // that replaces the per-bill list. Three colour-coded tiles, optional
+  // returns suffix line.
+  gpBuckets: { gap: 6 },
+  gpBucket: {
+    borderRadius: 10, padding: 10, borderWidth: 1, gap: 6,
+  },
+  gpBucketHealthy: { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' },
+  gpBucketBorderline: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  gpBucketLosing: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
+  gpBucketHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  gpDot: { width: 8, height: 8, borderRadius: 4 },
+  gpBucketLabel: { fontSize: 12, fontWeight: '800', color: Colors.textPrimary, letterSpacing: 0.2 },
+  gpBucketRange: { fontSize: 10, fontWeight: '600', color: Colors.textSecondary, marginLeft: 'auto' },
+  gpBucketCount: { fontSize: 22, fontWeight: '800', color: Colors.textPrimary, lineHeight: 24 },
+  gpBucketCountLbl: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary, marginBottom: 3 },
+  gpBucketSum: { fontSize: 10, fontWeight: '600', color: Colors.textSecondary },
+  gpBucketReturns: { fontSize: 10, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 2 },
 });
 
 export default function IncentivesTab() {
@@ -810,7 +929,7 @@ export default function IncentivesTab() {
         )}
 
         {/* This month's bills — strictly personal timeline. */}
-        {myBills && <MyBillsTimeline data={myBills} />}
+        {myBills && <MyBillsTimeline data={myBills} compactMode={(user?.role || 'employee') === 'employee'} />}
 
         {(summary || ytdSummary) ? (
           <>

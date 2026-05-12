@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v2): **🔢 Uncut tally fix + Privacy-focused GP-bucket bill summary**
+  - **Backend**: `/v2/dashboard` now exposes `uncut_sales`, `uncut_gross_wt`, `uncut_profit` so the breakdown rows reconcile exactly: Gold + Diamond + Uncut = headline Total (verified ±0 against Excel raw data for 022 May 2026 → 122,141 / 202.318 g / 10,140 GP).
+  - **Frontend (My Sales / My GP / Weight cards)**: Three sub-lines (Gold + Dia + Uncut) so all three totals tally to the cent / gram.
+  - **My Bills card — role-aware compact mode**: For users with `role === 'employee'`, the per-invoice list is hidden entirely. Instead, three colour-coded GP buckets are shown:
+    - 🟢 **Healthy** (GP ≥ 20%)
+    - 🟡 **Borderline** (10%–20%)
+    - 🔴 **Needs attention** (< 10%)
+    Each bucket shows count + summed AED. Return bills are bucketed separately with a "(excluded from GP buckets)" footnote so a refund spree can't masquerade as healthy GP. Best/Lowest highlight cards stay but **without invoice numbers** — keeping the coaching value while removing customer-level PII. Directors/Management keep the full per-bill view.
+  - 7 new pytest assertions in `test_incentive_breakdown_v175.py` (added a reconciliation test); 13/13 pytests pass.
+
 - 2026-05-12 (PM): **🤝 Compare-to-Peers + Gold/Diamond/Total breakdown + Dirham symbol rollout (Incentives tab)**
   - Resolved user's reported discrepancy between Excel (189.495g Gold-only) vs app's headline (202.318g Total). Both numbers are mathematically correct; the app was conflating them under a single "Gross Weight" label.
   - **Backend**: `/v2/dashboard` now returns `gold_sales`, `gold_gross_wt`, `gold_profit`, `diamond_sales`, `diamond_gross_wt`, `diamond_profit` alongside the existing totals so the mobile UI can render both rows at once. Gold bucket = `GJW + GCGB`. Diamond bucket = `DJW + PTJW`.

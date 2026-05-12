@@ -2849,15 +2849,20 @@ async def get_dashboard_v2(
             "total_bills": my_data.get("total_bills", 0),
         }
         # Per-article presentation buckets so the mobile UI can show
-        # Total / Gold / Diamond breakdowns alongside the aggregate row.
-        # `gold_*` = GJW + GCGB; `diamond_*` = DJW + PTJW (platinum rolls
-        # into the Diamond bucket per the 08/05 product-mapping policy).
+        # Total / Gold / Diamond / Uncut breakdowns alongside the aggregate
+        # row. `gold_*` = GJW + GCGB; `diamond_*` = DJW + PTJW (platinum
+        # rolls into the Diamond bucket per the 08/05 product-mapping
+        # policy). `uncut_*` = UDJW. Surface all three so Gold+Dia+Uncut
+        # adds up to the totals (Precious is rare; left in totals only).
         gold_sales_val = 0.0
         gold_wt_val = 0.0
         gold_profit_val = 0.0
         diamond_sales_val = 0.0
         diamond_wt_val = 0.0
         diamond_profit_val = 0.0
+        uncut_sales_val = 0.0
+        uncut_wt_val = 0.0
+        uncut_profit_val = 0.0
         for r in art_rows:
             cat = r.get("_id")
             sd["total_pieces"] += int(r.get("pieces", 0) or 0)
@@ -2872,6 +2877,10 @@ async def get_dashboard_v2(
                 diamond_sales_val += r_sales
                 diamond_wt_val += r_wt
                 diamond_profit_val += r_gp
+            elif cat == "UDJW":
+                uncut_sales_val += r_sales
+                uncut_wt_val += r_wt
+                uncut_profit_val += r_gp
             if cat == "GJW":
                 sd["gold_gjw_wt"] += r_wt
                 sd["gold_gp"] += r_gp
@@ -2968,6 +2977,9 @@ async def get_dashboard_v2(
         my_data["diamond_sales"] = round(diamond_sales_val, 2)
         my_data["diamond_gross_wt"] = round(diamond_wt_val, 3)
         my_data["diamond_profit"] = round(diamond_profit_val, 2)
+        my_data["uncut_sales"] = round(uncut_sales_val, 2)
+        my_data["uncut_gross_wt"] = round(uncut_wt_val, 3)
+        my_data["uncut_profit"] = round(uncut_profit_val, 2)
 
     # Last data date
     last_date_doc = await db[SALES_COL].find_one(
