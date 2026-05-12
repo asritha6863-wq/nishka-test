@@ -169,7 +169,7 @@ function MyPerformanceCard({my, month, specialDuty}:{my:any;month:number;special
                 )}
               </View>
 
-              {/* Per-stream breakdown */}
+              {/* Per-stream breakdown — show only the streams that paid out */}
               <View style={personalStyles.incentiveBreak}>
                 {(my.incentive.gold_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Gold: AED {formatNum(my.incentive.gold_incentive)}</Text>}
                 {(my.incentive.diamond_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Diamond: AED {formatNum(my.incentive.diamond_incentive)}</Text>}
@@ -178,24 +178,10 @@ function MyPerformanceCard({my, month, specialDuty}:{my:any;month:number;special
                 {(my.incentive.pieces_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Pieces: AED {formatNum(my.incentive.pieces_incentive)}</Text>}
                 {(my.incentive.bills_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Bills: AED {formatNum(my.incentive.bills_incentive)}</Text>}
               </View>
-
-              {/* Gross / direct / pool split — only when pool is configured */}
-              {(my.incentive.common_pool_pct || 0) > 0 && (
-                <View style={personalStyles.splitRow}>
-                  <View style={personalStyles.splitCol}>
-                    <Text style={personalStyles.splitLabel}>Gross</Text>
-                    <Text style={personalStyles.splitValue}>AED {formatNum(my.incentive.gross_incentive)}</Text>
-                  </View>
-                  <View style={personalStyles.splitCol}>
-                    <Text style={personalStyles.splitLabel}>Direct ({100 - (my.incentive.common_pool_pct || 0)}%)</Text>
-                    <Text style={[personalStyles.splitValue,{color:'#166534'}]}>AED {formatNum(my.incentive.direct_to_staff)}</Text>
-                  </View>
-                  <View style={personalStyles.splitCol}>
-                    <Text style={personalStyles.splitLabel}>Pool ({my.incentive.common_pool_pct}%)</Text>
-                    <Text style={[personalStyles.splitValue,{color:'#6B7280'}]}>AED {formatNum(my.incentive.common_pool_contribution)}</Text>
-                  </View>
-                </View>
-              )}
+              {/* GROSS / POOL / DIRECT split is intentionally hidden from the
+                  employee view (12/05/2026). They see only their direct 75%
+                  take. The pool contribution is tracked internally for the
+                  Common Pool report and never surfaced here. */}
             </>
           )}
 
@@ -401,6 +387,13 @@ const personalStyles = StyleSheet.create({
   highlightStrong: { fontWeight: '800' },
   highlightHintBest: { fontSize: 9, color: '#166534', fontStyle: 'italic', marginTop: 4 },
   highlightHintWorst: { fontSize: 9, color: '#991B1B', fontStyle: 'italic', marginTop: 4 },
+  // Month navigator (3-month look-back)
+  monthNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginBottom: 12, paddingHorizontal: 6, paddingVertical: 6, backgroundColor: Colors.cardBackground, borderRadius: 999, borderWidth: 1, borderColor: Colors.border },
+  monthArrow: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background },
+  monthArrowDisabled: { opacity: 0.35 },
+  monthLabelWrap: { alignItems: 'center', flex: 1 },
+  monthLabel: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, letterSpacing: 0.3 },
+  monthHint: { fontSize: 9, color: Colors.textSecondary, marginTop: 1, fontWeight: '600' },
 });
 
 export default function IncentivesTab() {
@@ -413,35 +406,43 @@ export default function IncentivesTab() {
   const [myPerf, setMyPerf] = useState<any | null>(null);
   const [myBills, setMyBills] = useState<any | null>(null);
   const [specialDuty, setSpecialDuty] = useState<any | null>(null);
+  const [ytdSummary, setYtdSummary] = useState<any | null>(null);
 
-  // Current UAE month/year (frontend approximation — backend handles UAE TZ internally)
-  const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
+  // Month navigation — capped to 3 months back per policy. Employees
+  // shouldn't be browsing arbitrary historical data, just verifying the
+  // last quarter's payouts.
+  const today = React.useMemo(() => new Date(), []);
+  const MAX_MONTHS_BACK = 3;
+  const [monthOffset, setMonthOffset] = useState(0);  // 0 = current, -1 = last month, ...
+  const viewDate = React.useMemo(() => {
+    const d = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1);
+    return d;
+  }, [today, monthOffset]);
+  const month = viewDate.getMonth() + 1;
+  const year = viewDate.getFullYear();
+  const canGoPrev = monthOffset > -(MAX_MONTHS_BACK - 1);
+  const canGoNext = monthOffset < 0;
 
   const loadData = useCallback(async () => {
     if (!user?.employee_id) return;
     
     try {
-      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes] = await Promise.all([
+      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes, ytdRes] = await Promise.all([
         api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
-        // Personal sales/GP performance — same endpoint that powered the
-        // Sales tab's My Performance card. RBAC permits the call but the
-        // Sales tab itself is hidden for regular employees, so they only
-        // see their own numbers here, never company-wide turnover.
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
-        // Personal bill timeline for this month — strictly scoped to the
-        // caller's own sales_person on the backend.
         api.get(`/sales-dashboard/my-bills/${user.employee_id}?year=${year}&month=${month}&limit=30`).catch(() => ({ data: null })),
-        // Special duty days for this month + AED owed (08/05/2026 policy)
         api.get(`/special-duty/monthly-total/${user.employee_id}?year=${year}&month=${month}`).catch(() => ({ data: null })),
+        // Cumulative sales-incentive across the last 3 months — feeds the
+        // 'Total Earned' card so it stops showing AED 0.
+        api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=3`).catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
       setMyPerf(dashboardRes.data?.my_data || null);
       setMyBills(billsRes.data || null);
       setSpecialDuty(specialDutyRes.data || null);
+      setYtdSummary(ytdRes.data || null);
     } catch (error) {
       console.error('Error loading incentives:', error);
     } finally {
@@ -497,6 +498,32 @@ export default function IncentivesTab() {
           <Text style={styles.headerSubtitle}>Track your earnings & rewards</Text>
         </View>
 
+        {/* Month navigator — capped to 3 months back per policy */}
+        <View style={personalStyles.monthNav} data-testid="month-navigator">
+          <TouchableOpacity
+            style={[personalStyles.monthArrow, !canGoPrev && personalStyles.monthArrowDisabled]}
+            disabled={!canGoPrev}
+            onPress={() => setMonthOffset(o => Math.max(o - 1, -(MAX_MONTHS_BACK - 1)))}
+            testID="month-prev"
+          >
+            <Ionicons name="chevron-back" size={22} color={canGoPrev ? Colors.textPrimary : Colors.textSecondary} />
+          </TouchableOpacity>
+          <View style={personalStyles.monthLabelWrap}>
+            <Text style={personalStyles.monthLabel}>{MONTH_NAMES[month]} {year}</Text>
+            {monthOffset !== 0 && (
+              <Text style={personalStyles.monthHint}>Viewing past month</Text>
+            )}
+          </View>
+          <TouchableOpacity
+            style={[personalStyles.monthArrow, !canGoNext && personalStyles.monthArrowDisabled]}
+            disabled={!canGoNext}
+            onPress={() => setMonthOffset(o => Math.min(o + 1, 0))}
+            testID="month-next"
+          >
+            <Ionicons name="chevron-forward" size={22} color={canGoNext ? Colors.textPrimary : Colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
+
         {/* Personal sales / GP performance — moved here from the (hidden) Sales
             tab so regular employees only ever see their OWN numbers. */}
         {myPerf && <MyPerformanceCard my={myPerf} month={month} specialDuty={specialDuty} />}
@@ -504,25 +531,33 @@ export default function IncentivesTab() {
         {/* This month's bills — strictly personal timeline. */}
         {myBills && <MyBillsTimeline data={myBills} />}
 
-        {summary ? (
+        {(summary || ytdSummary) ? (
           <>
-            {/* Summary Cards */}
+            {/* Summary Cards — Total Earned combines the scheme incentive
+                (existing) with the cumulative sales-incentive payout over
+                the last 3 months. Without the latter, this card sat at
+                AED 0 for every salesperson with no scheme. */}
             <View style={styles.summaryGrid}>
               <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5' }]}>
                 <Text style={styles.summaryLabel}>Total Earned</Text>
                 <View style={styles.amountRow}>
                   <DirhamSymbol size={16} color="#10B981" />
                   <Text style={[styles.summaryValue, { color: '#10B981' }]}>
-                    {summary.gross_incentive_earned.toLocaleString()}
+                    {((summary?.gross_incentive_earned || 0) + (ytdSummary?.total_earned || 0)).toLocaleString()}
                   </Text>
                 </View>
+                {(ytdSummary?.total_earned || 0) > 0 && (
+                  <Text style={styles.summarySub}>
+                    incl. AED {Number(ytdSummary.total_earned).toLocaleString()} sales incentive
+                  </Text>
+                )}
               </View>
               <View style={[styles.summaryCard, { backgroundColor: '#DBEAFE' }]}>
                 <Text style={styles.summaryLabel}>Paid</Text>
                 <View style={styles.amountRow}>
                   <DirhamSymbol size={16} color="#3B82F6" />
                   <Text style={[styles.summaryValue, { color: '#3B82F6' }]}>
-                    {summary.total_paid.toLocaleString()}
+                    {(summary?.total_paid || 0).toLocaleString()}
                   </Text>
                 </View>
               </View>
@@ -531,7 +566,7 @@ export default function IncentivesTab() {
                 <View style={styles.amountRow}>
                   <DirhamSymbol size={16} color="#F59E0B" />
                   <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>
-                    {summary.pending_amount.toLocaleString()}
+                    {(summary?.pending_amount || 0).toLocaleString()}
                   </Text>
                 </View>
               </View>
@@ -540,24 +575,26 @@ export default function IncentivesTab() {
                 <View style={styles.amountRow}>
                   <DirhamSymbol size={16} color="#6366F1" />
                   <Text style={[styles.summaryValue, { color: '#6366F1' }]}>
-                    {summary.balance_to_pay.toLocaleString()}
+                    {(summary?.balance_to_pay || 0).toLocaleString()}
                   </Text>
                 </View>
               </View>
             </View>
 
             {/* Scheme Stats */}
-            <View style={styles.statsCard}>
-              <Text style={styles.statsTitle}>My Schemes ({summary.total_schemes_enrolled})</Text>
-              <View style={styles.statsGrid}>
-                {Object.entries(summary.schemes_by_status || {}).map(([status, count]) => (
-                  <View key={status} style={styles.statItem}>
-                    <View style={[styles.statDot, { backgroundColor: getStatusColor(status) }]} />
-                    <Text style={styles.statText}>{status}: {count}</Text>
-                  </View>
-                ))}
+            {summary && (
+              <View style={styles.statsCard}>
+                <Text style={styles.statsTitle}>My Schemes ({summary.total_schemes_enrolled})</Text>
+                <View style={styles.statsGrid}>
+                  {Object.entries(summary.schemes_by_status || {}).map(([status, count]) => (
+                    <View key={status} style={styles.statItem}>
+                      <View style={[styles.statDot, { backgroundColor: getStatusColor(status) }]} />
+                      <Text style={styles.statText}>{status}: {count}</Text>
+                    </View>
+                  ))}
+                </View>
               </View>
-            </View>
+            )}
 
             {/* Eligible Amount Highlight */}
             {summary.eligible_amount > 0 && (
@@ -691,6 +728,12 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
     marginLeft: 4,
+  },
+  summarySub: {
+    fontSize: 9,
+    color: Colors.textSecondary,
+    marginTop: 3,
+    fontWeight: '600',
   },
   amountRow: {
     flexDirection: 'row',

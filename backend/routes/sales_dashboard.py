@@ -6,7 +6,7 @@ Each role sees a personalized view based on configurable visibility permissions.
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from io import StringIO
 import csv
 import uuid
@@ -4831,4 +4831,97 @@ async def get_my_bills(
         "total_sales": round(total_sales_sum, 2),
         "total_gp": round(total_gp_sum, 2),
         "bills": bills,
+    }
+
+
+@router.get("/my-incentive-summary/{employee_id}")
+async def get_my_incentive_summary(
+    employee_id: str,
+    year: int = Query(...),
+    months_back: int = Query(3, ge=1, le=12),
+):
+    """Roll up an employee's sales incentive across the last N months so the
+    'Total Earned' card on the Incentives tab can show a real cumulative
+    figure instead of zero.
+
+    Returns per-month breakdown plus annual aggregates: total direct payout
+    (the 75% the employee actually pockets), total pool contribution (kept
+    for HR visibility), and total special-duty AED.
+    """
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Build the (year, month) tuples we want to query, including the current.
+    now = datetime.now(timezone.utc) + timedelta(hours=4)  # UAE
+    today_year = now.year
+    today_month = now.month
+    target_months: list[tuple[int, int]] = []
+    y, m = today_year, today_month
+    for _ in range(months_back):
+        target_months.append((y, m))
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    # Keep only months <= today and only the requested year (or one prior).
+    target_months = [(yy, mm) for (yy, mm) in target_months if (yy, mm) <= (today_year, today_month)]
+
+    months_payload: list[dict] = []
+    total_direct = 0.0
+    total_pool = 0.0
+    total_gross = 0.0
+    total_special_duty = 0.0
+    for (yy, mm) in target_months:
+        try:
+            board = await get_dashboard_v2(
+                employee_id=employee_id, period="month", year=yy, month=mm,
+                from_date=None, to_date=None, branch=None, article_type=None,
+            )
+        except HTTPException:
+            continue
+        md = (board or {}).get("my_data") or {}
+        inc = md.get("incentive") or {}
+        direct = float(inc.get("direct_to_staff", inc.get("total_incentive", 0)) or 0)
+        pool = float(inc.get("common_pool_contribution", 0) or 0)
+        gross = float(inc.get("gross_incentive", direct + pool) or 0)
+        # Special duty (additive on top of sales incentive)
+        sd_doc = await db["special_duty_log"].find_one(
+            {"employee_id": employee_id, "year": yy, "month": mm}, {"_id": 0, "days": 1},
+        )
+        days = (sd_doc or {}).get("days", 0) or 0
+        setting = await db["incentive_settings"].find_one(
+            {"is_active": True}, {"_id": 0, "special_duty_aed_per_day": 1},
+        )
+        rate = (setting or {}).get("special_duty_aed_per_day") or 0
+        sd_aed = round(days * rate, 2)
+
+        months_payload.append({
+            "year": yy, "month": mm,
+            "achievement_pct": md.get("gp_achievement_pct") or md.get("achievement_pct") or 0,
+            "eligible": inc.get("eligible", True),
+            "direct_to_staff": round(direct, 2),
+            "common_pool_contribution": round(pool, 2),
+            "gross_incentive": round(gross, 2),
+            "special_duty_aed": sd_aed,
+            "total_payout": round(direct + sd_aed, 2),
+        })
+        total_direct += direct
+        total_pool += pool
+        total_gross += gross
+        total_special_duty += sd_aed
+
+    return {
+        "employee_id": employee_id,
+        "user_name": user.get("name"),
+        "months_back": months_back,
+        "year": year,
+        "months": months_payload,
+        "total_direct": round(total_direct, 2),
+        "total_common_pool": round(total_pool, 2),
+        "total_gross": round(total_gross, 2),
+        "total_special_duty": round(total_special_duty, 2),
+        # Headline number for the 'Total Earned' card — what the employee
+        # actually takes home before scheme incentives.
+        "total_earned": round(total_direct + total_special_duty, 2),
     }

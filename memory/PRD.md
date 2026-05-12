@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **🔧 Incentives tab — 3 employee-facing fixes**
+  - **Hide Gross / Pool split**: the GROSS / DIRECT / POOL row was confusing employees ("why don't I get the gross?"). Per policy, employees see ONLY their 75% direct take. The pool 25% is tracked internally (still returned by `/v2/dashboard`) for the upcoming Common Pool report but never surfaced on the salesperson card. Per-stream breakdown (Gold/Diamond/etc) stays visible.
+  - **Month navigator (3-month look-back)**: new ← Prev | Month Year | → Next pill at the top of the Incentives tab. Capped to 3 months back per policy (`MAX_MONTHS_BACK=3`). Updating the offset re-fetches My Performance, My Bills, Special Duty AND the YTD summary for that month.
+  - **"Total Earned" no longer stuck at AED 0**: new backend endpoint `GET /api/sales-dashboard/my-incentive-summary/{eid}?months_back=3` rolls up the last 3 months of direct payouts + special-duty AED. Frontend Total Earned now shows `scheme_total + ytd_sales_total` with a small "incl. AED N sales incentive" sub-line. Summary grid also renders when scheme summary is null (was hidden before).
+  - **Verified** (iter 174): backend pytest **15/15 PASS** (3 new tests for the YTD endpoint contract, SURESH MELMURI's roll-up ≥ AED 100, and `months_back` clamp). Live backend logs confirm `/api/sales-dashboard/my-incentive-summary/022 200 OK` is being hit by the mobile app.
+
 - 2026-05-12: **🎨 Per-product mini progress bars on Branch Heatmap**
   - Added a 4px progress bar below each expanded product row (Gold / Diamond) on the Sales Dashboard branch heatmap. Tone matches the salesperson target palette: **green ≥95%**, **amber 70-94%**, **red <70%**. Bar background uses the tier's text colour at 13% opacity so it blends with the per-tier card look (Critical / Behind / On-track / Ahead).
   - Reuses `achievement_pct` already returned by `/branch-targets/achievement` — no extra backend calls. Visual change only; `incentives.tsx` / `sales.tsx` untouched.
