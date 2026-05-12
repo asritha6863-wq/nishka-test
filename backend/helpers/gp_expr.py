@@ -8,11 +8,15 @@ User's GP formula (gold):
 
 Diamond / studded fall back to the raw `profit` column.
 
-`$max:[…, 0]` floors `collected_making` and `stone_collected` at 0 so a small
-number of historical rows where the post-discount migration over-subtracted
-(because they were already net-discount at import time) don't drag totals
-negative. Genuinely negative line items (returns) hit through `making_cost`
-and `stone_cost`, which can still go below zero.
+Returns (rows with negative `collected_making` / `stone_collected`) MUST flow
+through the formula unchanged so they reduce GP — the Excel source-of-truth
+and the KPI breakdown popup both do this. An earlier version of this file
+floored those two inputs at 0 to defend against a small handful of
+historically-migrated rows, but that silently hid every real return and
+drifted Karama's Gold GP from 4,262 (Excel) to 5,315 (UI) on 11/05/2026.
+The data-quality concern for the legacy rows is addressed at import time
+(see `routes/reports.py::_normalize_legacy_row`) rather than by hiding
+returns here.
 """
 
 SAFE_GP_EXPR = {
@@ -20,11 +24,11 @@ SAFE_GP_EXPR = {
         {"$in": ["$article_type", ["GJW", "GCGB"]]},
         {"$add": [
             {"$subtract": [
-                {"$max": [{"$ifNull": ["$collected_making", 0]}, 0]},
+                {"$ifNull": ["$collected_making", 0]},
                 {"$ifNull": ["$making_cost", 0]},
             ]},
             {"$subtract": [
-                {"$max": [{"$ifNull": ["$stone_collected", 0]}, 0]},
+                {"$ifNull": ["$stone_collected", 0]},
                 {"$ifNull": ["$stone_cost", 0]},
             ]},
         ]},

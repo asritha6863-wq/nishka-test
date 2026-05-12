@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **🐛 Gold GP under-counted by AED ~1,054/day across branch cards (silent return-row hiding)**
+  - **Root cause**: `helpers/gp_expr.py::SAFE_GP_EXPR` floored `collected_making` and `stone_collected` at 0. That silently ignored every **return row** (negative collected_making), inflating Gold GP everywhere SAFE_GP_EXPR was used — branch sparkline cards, 6-month trends, my-bills timeline, employee my-dashboard, GP alerts.
+  - **User-visible symptom**: Karama Gold GP for 11/05/2026 showed **AED 5,315** on the sparkline branch card but **AED 4,262** in the KPI Gross Profit Breakdown popup (which uses a different code path). Excel source-of-truth = 4,262.
+  - **Fix**: removed the two `$max: [..., 0]` floors so returns flow through naturally and reduce GP correctly. Updated the explanatory comment so future readers understand returns MUST reduce GP. Result: Karama 11/05/2026 Gold GP now returns AED 4,261.55 from `/branch-targets/achievement` (matches Excel 4,262 within rounding).
+  - **Verified** (iter 171): backend pytest **24/24 PASS** (22 prior + new `test_gp_returns_regression_v171.py` with 2 pinning tests). The 2 new tests pin Karama Gold GP for 11/05/2026 at 4,200-4,320 and Diamond at 3,500-3,800 so this exact drift can never sneak back in.
+
 - 2026-05-12: **📐 08/05/2026 Incentive Policy — full rewrite (Phases 1-4)**
   - **Phase 1 (Schema + Calculator)**: Extended `TargetSlab` with `gold_gp_rate`, `other_gp_rate`, `pieces_aed`, `description`. Added top-level setting fields `min_eligibility_pct`, `common_pool_pct`, `pool_store_pct`, `pool_ho_pct`, `special_duty_aed_per_day`, `scheme_first_installment_pct`. Rewrote `calc_incentive` — accepts the full setting (not just slabs), enforces the **30% GP eligibility floor** (below = AED 0), combines gold GP rate + gold-per-gm + pieces math, applies a single `other_gp_rate` across diamond+precious+uncut GP, floors components at 0. Backwards compat preserved: legacy callers passing only a slab list still work via fallback math. Live DB updated to 4-slab Entry Level/Standard/High Performer/Top Performer structure with values from the PDF.
   - **Phase 2 (Common Pool 75/25)**: `calc_incentive` returns `gross_incentive`, `direct_to_staff`, `common_pool_contribution`, `common_pool_pct`. Mobile `MyPerformanceCard` shows the Gross / Direct / Pool split row when pool > 0.
