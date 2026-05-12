@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **🐛 Portal Salesperson Breakdown drifting from mobile Top Performers (every employee, all branches)**
+  - **Root cause**: `/api/excel-upload/sales-data` (the only endpoint feeding the portal's Salesperson Breakdown table) was summing Excel's raw `profit` column. Every other endpoint — the mobile My Performance card, Top Performers, branch sparklines, the KPI Gross Profit Breakdown popup — uses the user-stated formula `(collected_making − making_cost) + (stone_collected − stone_cost)` for GJW+GCGB and raw `profit` for the studded categories. Two paths, two answers.
+  - **User-visible symptoms**: DEEKSHITHA PRABHU showed AED 435.09 on the portal but AED 351.65 on the mobile. DEHIN HARIDAS showed AED 24.67 (raw `profit`) on the portal but AED 2,213.75 (formula) on the mobile. Karama 11/05/2026 total drifted by AED 2,189.
+  - **Fix**: `/excel-upload/sales-data` now `$addFields` an `_row_gp` computed with the same SAFE_GP_EXPR formula and aggregates THAT instead of raw `profit`. All 8 facets (by_sp_cat, by_branch, overall, diamond_profit_facet) updated to reference `_row_gp`.
+  - **Verified** (iter 172): backend pytest **27/27 PASS** (24 prior + 3 new `test_portal_mobile_gp_reconciliation_v172.py` pinning DEEKSHITHA at 351.65, DEHIN at 2,213, and the portal=branch total equality). Karama 11/05/2026 portal total now **AED 7,904.40** — identical to `/branch-targets/achievement` and to the mobile sum (AED 4,261.55 gold + AED 3,642.85 diamond = AED 7,904.40, matching Excel within rounding).
+
 - 2026-05-12: **🐛 Gold GP under-counted by AED ~1,054/day across branch cards (silent return-row hiding)**
   - **Root cause**: `helpers/gp_expr.py::SAFE_GP_EXPR` floored `collected_making` and `stone_collected` at 0. That silently ignored every **return row** (negative collected_making), inflating Gold GP everywhere SAFE_GP_EXPR was used — branch sparkline cards, 6-month trends, my-bills timeline, employee my-dashboard, GP alerts.
   - **User-visible symptom**: Karama Gold GP for 11/05/2026 showed **AED 5,315** on the sparkline branch card but **AED 4,262** in the KPI Gross Profit Breakdown popup (which uses a different code path). Excel source-of-truth = 4,262.

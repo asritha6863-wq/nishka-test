@@ -577,6 +577,29 @@ async def get_sales_data(
 
     pipeline = [
         {"$match": match_filter},
+        # Pre-compute the canonical per-row GP using the same formula as
+        # `helpers/gp_expr.py::SAFE_GP_EXPR`:
+        #   GJW + GCGB → (collected_making − making_cost) + (stone_collected − stone_cost)
+        #   else        → raw `profit` column
+        # Without this, the Salesperson Breakdown table drifted from the
+        # mobile Top Performers ranking because Excel's `Profit` cell embeds
+        # adjustments the user-stated formula does not.
+        {"$addFields": {"_row_gp": {
+            "$cond": [
+                {"$in": ["$article_type", ["GJW", "GCGB"]]},
+                {"$add": [
+                    {"$subtract": [
+                        {"$ifNull": ["$collected_making", 0]},
+                        {"$ifNull": ["$making_cost", 0]},
+                    ]},
+                    {"$subtract": [
+                        {"$ifNull": ["$stone_collected", 0]},
+                        {"$ifNull": ["$stone_cost", 0]},
+                    ]},
+                ]},
+                {"$ifNull": ["$profit", 0]},
+            ]
+        }}},
         {"$facet": {
             "by_sp_cat": [
                 {"$group": {
@@ -591,7 +614,7 @@ async def get_sales_data(
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": "$_row_gp"},
                     "pcs": {"$sum": "$pcs"},
                     "diamond_carat": {"$sum": "$diamond_carat"},
                     "gemstone_carat": {"$sum": "$gemstone_carat"}
@@ -607,7 +630,7 @@ async def get_sales_data(
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
-                    "profit": {"$sum": "$profit"}
+                    "profit": {"$sum": "$_row_gp"}
                 }},
                 {"$sort": {"sales_amount": -1}}
             ],
@@ -623,7 +646,7 @@ async def get_sales_data(
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
-                    "profit": {"$sum": "$profit"}
+                    "profit": {"$sum": "$_row_gp"}
                 }}
             ],
             "gold_weight": [
@@ -635,7 +658,7 @@ async def get_sales_data(
             ],
             "diamond_profit_facet": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
-                {"$group": {"_id": None, "profit": {"$sum": "$profit"}}}
+                {"$group": {"_id": None, "profit": {"$sum": "$_row_gp"}}}
             ],
             "value_sales": [
                 {"$match": {"article_type": {"$in": list(VALUE_SALES_TYPES)}}},
