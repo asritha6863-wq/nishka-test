@@ -232,15 +232,25 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
                 <View style={[styles.divider, { borderTopColor: ts.border }]}>
                   {b.products.map(p => {
                     const pt = TIER_STYLES[p.tier];
+                    // Tone the progress bar by achievement %: green/amber/red.
+                    const barTone = p.achievement_pct >= 95 ? '#16A34A'
+                                   : p.achievement_pct >= 70 ? '#F59E0B'
+                                   : '#DC2626';
+                    const fillPct = Math.min(Math.max(p.achievement_pct, 0), 100);
                     return (
-                      <View key={p.product} style={styles.productRow}>
-                        <Text style={[styles.productName, { color: pt.text }]}>{p.product}</Text>
-                        <Text style={[styles.productValue, { color: pt.text }]}>
-                          {p.achievement_pct}% · AED {fmt(p.actual)}
-                          {p.target ? (
-                            <Text style={[styles.productTarget, { color: pt.text }]}> / {fmt(p.target)}</Text>
-                          ) : null}
-                        </Text>
+                      <View key={p.product} style={styles.productBlock}>
+                        <View style={styles.productRow}>
+                          <Text style={[styles.productName, { color: pt.text }]}>{p.product}</Text>
+                          <Text style={[styles.productValue, { color: pt.text }]}>
+                            {p.achievement_pct}% · AED {fmt(p.actual)}
+                            {p.target ? (
+                              <Text style={[styles.productTarget, { color: pt.text }]}> / {fmt(p.target)}</Text>
+                            ) : null}
+                          </Text>
+                        </View>
+                        <View style={[styles.productBarBg, { backgroundColor: pt.text + '22' }]}>
+                          <View style={[styles.productBarFill, { width: `${fillPct}%`, backgroundColor: barTone }]} />
+                        </View>
                       </View>
                     );
                   })}
@@ -433,6 +443,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginVertical: 2,
+  },
+  productBlock: {
+    marginTop: 4,
+  },
+  productBarBg: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  productBarFill: {
+    height: 4,
+    borderRadius: 2,
   },
   productName: {
     fontSize: 10.5,
