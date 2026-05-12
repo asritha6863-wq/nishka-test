@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **📜 My Bills mini-timeline on Incentives tab**
+  - New backend endpoint `GET /api/sales-dashboard/my-bills/{employee_id}?year=Y&month=M&limit=N` aggregates a salesperson's `sales_invoices` rows for the given month, grouped by `invoice_no`, and returns `bills[]` with per-bill `date / branch / total_sales / total_gp / gp_pct / article_count / above_avg_gp` plus header stats `avg_gp_pct / bill_count / total_sales / total_gp`. Strictly personal — only returns the caller's own invoices.
+  - New frontend component `MyBillsTimeline` on `/app/frontend/app/(tabs)/incentives.tsx` renders directly below `MyPerformanceCard`. Each row shows a green dot (≥ avg GP), red dot (< avg GP) or grey dot (RETURN), with DD/MM date, branch initials, invoice number, item count, AED amount and GP%. Legend row in header explains the dots.
+  - **Verified** (iter 168): backend pytest **5/5 PASS** (`test_my_bills_v168.py`), cumulative **18/18 PASS**. UI: SURESH (014) sees `My Bills · May — 4 invoices · avg GP 4.0%` with 4 unique invoice rows date-desc, each green (≥ 4.0%). Director 043 regression — Sales tab still works, no leak from `/sales` URL guard.
+
 - 2026-05-12: **🔒 Personal Incentives Module relocation + Sales-tab access lockdown for employees**
   - **Moved** the My Performance / Target Progress / This Month's Incentive / Next Slab Unlock cards from the Sales tab INTO the Incentives tab (`/app/frontend/app/(tabs)/incentives.tsx`). Every salesperson now sees their OWN sales achievement, GP achievement, current slab and the personalised forecast nudge — all inside Incentives. Three new in-file components: `MyPerformanceCard`, `MyTargetProgressRow`, `MyIncentiveForecast`.
   - **Hidden** the company-wide Sales tab from regular employees: `_layout.tsx` employee role config now lists `[home, assessments, sops, incentives, profile]` (no `sales`). Backend role defaults updated — `DEFAULT_MODULE_PERMISSIONS["employee"]["sales"] = False` and `DEFAULT_RBAC_PERMISSIONS["employee"]["sales_dashboard"] = []` — and the same was pushed to the live DB.

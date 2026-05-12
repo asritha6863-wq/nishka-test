@@ -195,7 +195,7 @@ function MyBillsTimeline({data}:{data:any}) {
         <View style={{flex:1}}>
           <Text style={personalStyles.cardTitle}>My Bills · {MONTH_NAMES[data.month]}</Text>
           <Text style={personalStyles.cardSubtitle}>
-            {data.bill_count} {data.bill_count === 1 ? 'invoice' : 'invoices'} · avg GP {data.avg_gp_pct}%
+            {data.bill_count} {data.bill_count === 1 ? 'invoice' : 'invoices'} · avg GP {Number(data.avg_gp_pct || 0).toFixed(1)}%
           </Text>
         </View>
         <View style={personalStyles.legendRow}>
