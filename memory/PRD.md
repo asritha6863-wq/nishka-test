@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **🏆 Best & Worst Bill of the Month highlights**
+  - Pure UI addition inside `MyBillsTimeline` on the Incentives tab. Two side-by-side cards above the bills list — green "Best bill" (🏆 trophy + "Replicate this") and red "Lowest bill" (🔍 search + "What went different here?") — each surfacing the invoice number, GP% and AED amount of the user's extreme bill for the month.
+  - Logic excludes RETURN rows and auto-hides when only one non-return bill exists. Uses data already returned by `/api/sales-dashboard/my-bills/{eid}` — no new backend, no new pytest.
+  - **Verified** (iter 169 — 100% frontend PASS): 014 sees BEST `KARSLIN-2603310 — GP 8.8% · AED 181 — "Replicate this"` and LOWEST `KARSLIN-2603152 — GP -0.1% · AED 8,000 — "What went different here?"`, cross-validated against the bills list (4 invoices, GP 7.8 / 8.8 / 6.2 / -0.1). No regression on Sales-tab lockdown.
+
 - 2026-05-12: **📜 My Bills mini-timeline on Incentives tab**
   - New backend endpoint `GET /api/sales-dashboard/my-bills/{employee_id}?year=Y&month=M&limit=N` aggregates a salesperson's `sales_invoices` rows for the given month, grouped by `invoice_no`, and returns `bills[]` with per-bill `date / branch / total_sales / total_gp / gp_pct / article_count / above_avg_gp` plus header stats `avg_gp_pct / bill_count / total_sales / total_gp`. Strictly personal — only returns the caller's own invoices.
   - New frontend component `MyBillsTimeline` on `/app/frontend/app/(tabs)/incentives.tsx` renders directly below `MyPerformanceCard`. Each row shows a green dot (≥ avg GP), red dot (< avg GP) or grey dot (RETURN), with DD/MM date, branch initials, invoice number, item count, AED amount and GP%. Legend row in header explains the dots.
