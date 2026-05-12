@@ -1424,6 +1424,11 @@ _ARTICLE_TO_PRODUCT = {
     "DJW": "diamond",   # Diamond Jewellery
     "PRJW": "diamond",  # Precious stone Jewellery
     "UDJW": "diamond",  # Uncut Diamond Jewellery
+    "PTJW": "diamond",  # Platinum Jewellery — bucketed under "diamond"
+                        # per user request (12/05/2026). Otherwise the 34
+                        # PTJW rows worth ~AED 57K of profit across Karama /
+                        # Barsha / Hamdan would be silently skipped from
+                        # every branch heatmap and product breakdown.
 }
 
 

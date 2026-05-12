@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **🐛 Two findings on the Branch Heatmap card (Sales Dashboard)**
+  - **Bug A — Platinum (PTJW) silently skipped**: `routes/reports.py::_ARTICLE_TO_PRODUCT` did not map `PTJW`, so 34 platinum rows worth ~**AED 57K of profit** across Karama (AED 13K) + Barsha (AED 22K) + Hamdan (AED 22K) were invisible in every branch heatmap and product breakdown. **Fix**: added `"PTJW": "diamond"` per user request — Platinum now rolls into the Diamond bucket. Karama diamond GP for May went from AED 76,422 → AED 78,030 (+the PTJW contribution).
+  - **Enhancement — show Target per product**: `/branch-targets/achievement` already returns `target` + `actual` + `achievement_pct` per product but the heatmap card only rendered the actual. Updated `NishkaHeatmap.tsx` so the expanded product row now displays `12.6% · AED 70,845 / 564,336` — matching the branch-level `actual / target` formatting the user asked for.
+  - **Verified** (iter 173): backend pytest **30/30 PASS** (27 prior + 3 new `test_branch_heatmap_v173.py` pinning PTJW in the mapping, target-per-product API contract, and the Karama diamond floor).
+
 - 2026-05-12: **🐛 Portal Salesperson Breakdown drifting from mobile Top Performers (every employee, all branches)**
   - **Root cause**: `/api/excel-upload/sales-data` (the only endpoint feeding the portal's Salesperson Breakdown table) was summing Excel's raw `profit` column. Every other endpoint — the mobile My Performance card, Top Performers, branch sparklines, the KPI Gross Profit Breakdown popup — uses the user-stated formula `(collected_making − making_cost) + (stone_collected − stone_cost)` for GJW+GCGB and raw `profit` for the studded categories. Two paths, two answers.
   - **User-visible symptoms**: DEEKSHITHA PRABHU showed AED 435.09 on the portal but AED 351.65 on the mobile. DEHIN HARIDAS showed AED 24.67 (raw `profit`) on the portal but AED 2,213.75 (formula) on the mobile. Karama 11/05/2026 total drifted by AED 2,189.

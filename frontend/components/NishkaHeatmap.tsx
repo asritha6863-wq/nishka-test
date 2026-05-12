@@ -237,6 +237,9 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
                         <Text style={[styles.productName, { color: pt.text }]}>{p.product}</Text>
                         <Text style={[styles.productValue, { color: pt.text }]}>
                           {p.achievement_pct}% · AED {fmt(p.actual)}
+                          {p.target ? (
+                            <Text style={[styles.productTarget, { color: pt.text }]}> / {fmt(p.target)}</Text>
+                          ) : null}
                         </Text>
                       </View>
                     );
@@ -439,6 +442,11 @@ const styles = StyleSheet.create({
   productValue: {
     fontSize: 10.5,
     fontWeight: '700',
+  },
+  productTarget: {
+    fontSize: 10.5,
+    fontWeight: '500',
+    opacity: 0.7,
   },
   loadingBox: {
     flexDirection: 'row',
