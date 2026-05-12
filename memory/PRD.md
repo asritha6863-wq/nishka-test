@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **🔔 Incentive Nudge — twice-monthly push + in-app notification (1st & 15th)**
+  - New background scheduler at `/app/backend/routes/incentive_nudge_scheduler.py` polls every 30 min, fires only on UAE day 1 or 15 between 09:00 and 21:00 local. For every salesperson (role=employee, designation ~SALES) with a meaningful `next_slab` in their `/v2/dashboard.my_data` payload, it sends a personalised push **and** an in-app notification — e.g. *"Suresh, you're AED 4,471 away from the 0.25 AED/gm gold slab — push for ~22 more bills this week!"*.
+  - Idempotent — logs every `(employee_id, fire_date)` tuple in `incentive_nudge_log` so a polling restart never double-sends. In-app notification always fires (via `helpers.notifications.create_notification`); native push fires when an Expo token is registered (graceful fallback otherwise).
+  - New endpoints: `GET /api/incentive-nudge/status`, `POST /api/incentive-nudge/run-now?force=true`, `POST /api/incentive-nudge/toggle`.
+  - **Verified** (iteration_165): `run-now` fired 32 personalised nudges (out of 89 sales employees — others had no eligible next-slab uplift). 014's inbox received `"Next incentive slab is in reach — Suresh, you're AED 4,471 away from the 0.25 AED/gm gold slab — push for ~22 more bills this week!"`. Pytest 3/3 PASS (`test_incentive_nudge_v165.py`) — total backend suite now 16/16.
+
 - 2026-05-11: **"Next Slab Unlock" incentive forecast widget (Sales tab)**
   - Amber-accented nudge directly below the green INCENTIVE EARNED block. Shows the salesperson exactly how much more GP / sales they need to push to unlock the next slab — headline "AED 4,470 more in GP", subline "to unlock 0.25 AED/gm gold (+0.10 from your current 0.15)", hint "~22 more bills at your average AED 5,300/bill".
   - Backend: `/v2/dashboard` now returns `next_slab`, `gp_needed_for_next_slab`, `sales_needed_for_next_slab`, `forecast_basis`. Forecast adapts to whichever target is set (GP-only vs sales) — uses GP achievement to pick the slab when only `gp_target_amount` is set. Guards against degenerate suggestions: `next_slab` is `None` whenever the upcoming slab's gold rate does not exceed the user's current rate (no "unlock 0.15 → 0.15" nudges).

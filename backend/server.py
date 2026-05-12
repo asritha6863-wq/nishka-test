@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler
 
 # API documentation metadata
 tags_metadata = [
@@ -112,6 +112,7 @@ app.include_router(walk_ins.router)
 app.include_router(scheduled_reports.router)
 app.include_router(scheduled_audits.router)
 app.include_router(customers.router)
+app.include_router(incentive_nudge_scheduler.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -340,6 +341,12 @@ async def startup_db_client():
         # Start Scheduled Permission Audits scheduler (polls every minute)
         from routes.scheduled_audits import start_scheduler as start_scheduled_audits
         start_scheduled_audits()
+
+        # Start Incentive Nudge scheduler (fires on the 1st & 15th of every
+        # month, sends a personalised push + in-app notification to every
+        # salesperson with a meaningful next-slab target to chase).
+        from routes.incentive_nudge_scheduler import start_incentive_nudge_scheduler
+        start_incentive_nudge_scheduler()
 
         # Initialize Emergent Object Storage for audit archives
         try:
