@@ -84,7 +84,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
   );
 }
 
-function MyPerformanceCard({my, month, specialDuty}:{my:any;month:number;specialDuty?:any}) {
+function MyPerformanceCard({my, month, specialDuty, history}:{my:any;month:number;specialDuty?:any;history?:any[]}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
@@ -104,6 +104,13 @@ function MyPerformanceCard({my, month, specialDuty}:{my:any;month:number;special
           </View>
         )}
       </View>
+
+      {/* 3-month incentive trend — only render when we have ≥ 2 months of
+          history with non-zero payouts. Each bar stacks green (direct take)
+          on top of amber (special duty AED). */}
+      {history && history.length >= 2 && history.some(m => (m.total_payout || 0) > 0) && (
+        <TrendMiniChart months={history} />
+      )}
 
       {/* Mini metrics — sales/profit/weight/bills */}
       <View style={personalStyles.miniRow}>
@@ -203,13 +210,73 @@ function MyPerformanceCard({my, month, specialDuty}:{my:any;month:number;special
   );
 }
 
+function TargetProgressRow({label, actual, target, pct}:{label:string; actual:number; target:number; pct:number}) {
+  // Achievement tone — same thresholds used elsewhere on the dashboard.
+  const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
+  const fillPct = Math.min(Math.max(pct, 0), 100);
+  return (
+    <View style={{gap:3}}>
+      <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+        <Text style={{fontSize:11,fontWeight:'700',color:Colors.textPrimary,textTransform:'uppercase',letterSpacing:0.3}}>{label}</Text>
+        <Text style={{fontSize:13,fontWeight:'800',color:tone}}>{Math.round(pct)}%</Text>
+      </View>
+      <View style={{height:6,backgroundColor:'#F3F4F6',borderRadius:3,overflow:'hidden'}}>
+        <View style={{height:6,borderRadius:3,width:`${fillPct}%`,backgroundColor:tone}} />
+      </View>
+      <Text style={{fontSize:11,color:Colors.textPrimary,fontWeight:'600'}}>
+        AED {formatNum(actual)} <Text style={{color:Colors.textSecondary,fontWeight:'500'}}>of AED {formatNum(target)}</Text>
+      </Text>
+    </View>
+  );
+}
+
 /**
- * MyBillsTimeline — compact list of this month's invoices belonging to the
- * logged-in salesperson. Each row shows date, branch, AED amount, GP% and a
- * green/red dot based on whether the bill cleared the user's own average
- * GP%. Strictly personal — backend endpoint never returns another
- * salesperson's invoices.
+ * TrendMiniChart — 3-month stacked-bar view of the salesperson's monthly
+ * payout. Green stack = Direct take (75%), amber stack = Special Duty AED.
+ * Bars share a common y-scale so the trajectory is honest. Empty/zero
+ * months still render an outlined empty bar so the timeline stays
+ * complete.
  */
+function TrendMiniChart({months}:{months:any[]}) {
+  // Reverse so left-to-right is oldest → newest (months[] comes newest first).
+  const ordered = [...months].reverse();
+  const max = ordered.reduce((m, x) => Math.max(m, (x.total_payout || 0)), 0) || 1;
+  return (
+    <View style={personalStyles.trendBlock} data-testid="my-trend-chart">
+      <View style={personalStyles.trendHeader}>
+        <Text style={personalStyles.trendTitle}>3-month payout trend</Text>
+        <View style={personalStyles.trendLegend}>
+          <View style={[personalStyles.trendDot, {backgroundColor:'#16A34A'}]} />
+          <Text style={personalStyles.trendLegendText}>Direct</Text>
+          <View style={[personalStyles.trendDot, {backgroundColor:'#F59E0B', marginLeft:8}]} />
+          <Text style={personalStyles.trendLegendText}>Special</Text>
+        </View>
+      </View>
+      <View style={personalStyles.trendBars}>
+        {ordered.map((m, i) => {
+          const direct = m.direct_to_staff || 0;
+          const sd = m.special_duty_aed || 0;
+          const total = direct + sd;
+          const heightPct = (total / max) * 100;
+          const directShare = total > 0 ? (direct / total) * 100 : 0;
+          return (
+            <View key={`${m.year}-${m.month}-${i}`} style={personalStyles.trendBarCol}>
+              <View style={personalStyles.trendBarTrack}>
+                <View style={[personalStyles.trendBarOuter, {height: `${Math.max(heightPct, total > 0 ? 6 : 0)}%`}]}>
+                  <View style={[personalStyles.trendBarFillSD, {height: `${100 - directShare}%`}]} />
+                  <View style={[personalStyles.trendBarFillDirect, {height: `${directShare}%`}]} />
+                </View>
+              </View>
+              <Text style={personalStyles.trendBarLabel}>{MONTH_NAMES[m.month].slice(0,3)}</Text>
+              <Text style={personalStyles.trendBarValue}>{total > 0 ? `AED ${formatNum(total)}` : '—'}</Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 function MyBillsTimeline({data}:{data:any}) {
   const router = useRouter();
   const bills = (data?.bills || []) as any[];
@@ -394,6 +461,21 @@ const personalStyles = StyleSheet.create({
   monthLabelWrap: { alignItems: 'center', flex: 1 },
   monthLabel: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, letterSpacing: 0.3 },
   monthHint: { fontSize: 9, color: Colors.textSecondary, marginTop: 1, fontWeight: '600' },
+  // Trend mini-chart (3-month bar chart on My Performance card)
+  trendBlock: { marginBottom: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  trendHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  trendTitle: { fontSize: 10, fontWeight: '800', color: Colors.textSecondary, letterSpacing: 1, textTransform: 'uppercase' },
+  trendLegend: { flexDirection: 'row', alignItems: 'center' },
+  trendDot: { width: 7, height: 7, borderRadius: 4 },
+  trendLegendText: { fontSize: 9, color: Colors.textSecondary, fontWeight: '600', marginLeft: 3 },
+  trendBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 4 },
+  trendBarCol: { flex: 1, alignItems: 'center' },
+  trendBarTrack: { height: 60, width: '100%', justifyContent: 'flex-end', alignItems: 'stretch' },
+  trendBarOuter: { width: '100%', borderRadius: 4, overflow: 'hidden', flexDirection: 'column-reverse' },
+  trendBarFillDirect: { backgroundColor: '#16A34A' },
+  trendBarFillSD: { backgroundColor: '#F59E0B' },
+  trendBarLabel: { fontSize: 10, fontWeight: '700', color: Colors.textPrimary, marginTop: 4 },
+  trendBarValue: { fontSize: 9, color: Colors.textSecondary, fontWeight: '600', marginTop: 1 },
 });
 
 export default function IncentivesTab() {
@@ -526,7 +608,14 @@ export default function IncentivesTab() {
 
         {/* Personal sales / GP performance — moved here from the (hidden) Sales
             tab so regular employees only ever see their OWN numbers. */}
-        {myPerf && <MyPerformanceCard my={myPerf} month={month} specialDuty={specialDuty} />}
+        {myPerf && (
+          <MyPerformanceCard
+            my={myPerf}
+            month={month}
+            specialDuty={specialDuty}
+            history={ytdSummary?.months}
+          />
+        )}
 
         {/* This month's bills — strictly personal timeline. */}
         {myBills && <MyBillsTimeline data={myBills} />}

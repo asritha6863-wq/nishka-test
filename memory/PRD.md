@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12: **📊 3-month payout trend mini-chart on My Performance card**
+  - New `TrendMiniChart` component on the Incentives tab. Three vertical stacked bars (oldest → newest) at the top of the My Performance card. Each bar stacks **green = Direct payout (75%)** above **amber = Special Duty AED**, sharing a common y-scale so the trajectory is honest. Empty months render a `—` label so the timeline stays complete.
+  - Reuses `ytdSummary.months[]` already returned by `/api/sales-dashboard/my-incentive-summary` — zero new backend calls. Renders only when there are ≥2 months with non-zero payout (so brand-new joiners don't see a single isolated bar).
+  - Restored the `TargetProgressRow` JSDoc that an earlier search-replace had collapsed; both components now coexist with clear header comments.
+  - Zero new backend logic; pytest 15/15 still PASS.
+
 - 2026-05-12: **🔧 Incentives tab — 3 employee-facing fixes**
   - **Hide Gross / Pool split**: the GROSS / DIRECT / POOL row was confusing employees ("why don't I get the gross?"). Per policy, employees see ONLY their 75% direct take. The pool 25% is tracked internally (still returned by `/v2/dashboard`) for the upcoming Common Pool report but never surfaced on the salesperson card. Per-stream breakdown (Gold/Diamond/etc) stays visible.
   - **Month navigator (3-month look-back)**: new ← Prev | Month Year | → Next pill at the top of the Incentives tab. Capped to 3 months back per policy (`MAX_MONTHS_BACK=3`). Updating the offset re-fetches My Performance, My Bills, Special Duty AND the YTD summary for that month.
