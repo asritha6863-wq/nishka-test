@@ -22,6 +22,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM): **🤝 Compare-to-Peers + Gold/Diamond/Total breakdown + Dirham symbol rollout (Incentives tab)**
+  - Resolved user's reported discrepancy between Excel (189.495g Gold-only) vs app's headline (202.318g Total). Both numbers are mathematically correct; the app was conflating them under a single "Gross Weight" label.
+  - **Backend**: `/v2/dashboard` now returns `gold_sales`, `gold_gross_wt`, `gold_profit`, `diamond_sales`, `diamond_gross_wt`, `diamond_profit` alongside the existing totals so the mobile UI can render both rows at once. Gold bucket = `GJW + GCGB`. Diamond bucket = `DJW + PTJW`.
+  - **New endpoint** `GET /api/sales-dashboard/branch-incentive-trend/{employee_id}?months_back=N` returns anonymous monthly peer-average direct payouts for the salesperson's branch. Aggregates per-salesperson incentives via the same `calc_incentive` math; excludes the caller; suppresses months with fewer than 3 peers to protect anonymity.
+  - **Frontend (Incentives tab)**: Every "AED" literal now rendered through the inline `DirhamSymbol` SVG via a new `<Aed amount={n}/>` helper component (`/app/frontend/components/Aed.tsx`). Symbol now accepts a `color` prop and tints to match surrounding text. My Sales / My GP / Weight cards show 3-line stacks (Total + Gold + Diamond) so the user can reconcile against Excel without confusion.
+  - **Compare to peers toggle**: pill button above the 3-month trend chart. When ON, overlays a faint grey horizontal marker on each bar at the anonymous branch-average payout for that month, with a legend dot ("Peer avg") and a "not enough peers" caption when n<3.
+  - 6 new pytest assertions in `test_incentive_breakdown_v175.py`; all 20 prior math-regression tests still PASS.
+
 - 2026-05-12: **📊 3-month payout trend mini-chart on My Performance card**
   - New `TrendMiniChart` component on the Incentives tab. Three vertical stacked bars (oldest → newest) at the top of the My Performance card. Each bar stacks **green = Direct payout (75%)** above **amber = Special Duty AED**, sharing a common y-scale so the trajectory is honest. Empty months render a `—` label so the timeline stays complete.
   - Reuses `ytdSummary.months[]` already returned by `/api/sales-dashboard/my-incentive-summary` — zero new backend calls. Renders only when there are ≥2 months with non-zero payout (so brand-new joiners don't see a single isolated bar).

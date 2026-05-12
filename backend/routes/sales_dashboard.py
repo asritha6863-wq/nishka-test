@@ -2829,6 +2829,7 @@ async def get_dashboard_v2(
             {"$group": {
                 "_id": "$article_type",
                 "gross_wt": {"$sum": "$gross_wt"},
+                "sales_amount": {"$sum": "$sales_amount"},
                 "collected_making": {"$sum": "$collected_making"},
                 "gp": {"$sum": "$_row_gp"},
                 "pieces": {"$sum": {"$ifNull": ["$pieces", 0]}},
@@ -2847,21 +2848,42 @@ async def get_dashboard_v2(
             "total_pieces": 0,
             "total_bills": my_data.get("total_bills", 0),
         }
+        # Per-article presentation buckets so the mobile UI can show
+        # Total / Gold / Diamond breakdowns alongside the aggregate row.
+        # `gold_*` = GJW + GCGB; `diamond_*` = DJW + PTJW (platinum rolls
+        # into the Diamond bucket per the 08/05 product-mapping policy).
+        gold_sales_val = 0.0
+        gold_wt_val = 0.0
+        gold_profit_val = 0.0
+        diamond_sales_val = 0.0
+        diamond_wt_val = 0.0
+        diamond_profit_val = 0.0
         for r in art_rows:
             cat = r.get("_id")
             sd["total_pieces"] += int(r.get("pieces", 0) or 0)
+            r_wt = r.get("gross_wt", 0) or 0
+            r_sales = r.get("sales_amount", 0) or 0
+            r_gp = r.get("gp", 0) or 0
+            if cat in ("GJW", "GCGB"):
+                gold_sales_val += r_sales
+                gold_wt_val += r_wt
+                gold_profit_val += r_gp
+            elif cat in ("DJW", "PTJW"):
+                diamond_sales_val += r_sales
+                diamond_wt_val += r_wt
+                diamond_profit_val += r_gp
             if cat == "GJW":
-                sd["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
-                sd["gold_gp"] += r.get("gp", 0) or 0
+                sd["gold_gjw_wt"] += r_wt
+                sd["gold_gp"] += r_gp
             elif cat == "DJW":
                 sd["diamond_making"] += r.get("collected_making", 0) or 0
-                sd["diamond_gp"] += r.get("gp", 0) or 0
+                sd["diamond_gp"] += r_gp
             elif cat == "PRJW":
                 sd["precious_making"] += r.get("collected_making", 0) or 0
-                sd["precious_gp"] += r.get("gp", 0) or 0
+                sd["precious_gp"] += r_gp
             elif cat == "UDJW":
                 sd["uncut_making"] += r.get("collected_making", 0) or 0
-                sd["uncut_gp"] += r.get("gp", 0) or 0
+                sd["uncut_gp"] += r_gp
 
         achievement_pct = (my_data["total_sales"] / sales_target * 100) if sales_target > 0 else 0
         gp_achievement_pct = (my_data["total_profit"] / gp_target * 100) if gp_target > 0 else 0
@@ -2937,6 +2959,15 @@ async def get_dashboard_v2(
         my_data["sales_needed_for_next_slab"] = sales_needed_for_next
         my_data["gp_needed_for_next_slab"] = gp_needed_for_next
         my_data["forecast_basis"] = forecast_basis
+        # Product-mix breakdown (Gold = GJW+GCGB, Diamond = DJW+PTJW). Surfaces
+        # on the Incentives tab so the user can reconcile against Excel
+        # without confusing total-vs-gold weight numbers.
+        my_data["gold_sales"] = round(gold_sales_val, 2)
+        my_data["gold_gross_wt"] = round(gold_wt_val, 3)
+        my_data["gold_profit"] = round(gold_profit_val, 2)
+        my_data["diamond_sales"] = round(diamond_sales_val, 2)
+        my_data["diamond_gross_wt"] = round(diamond_wt_val, 3)
+        my_data["diamond_profit"] = round(diamond_profit_val, 2)
 
     # Last data date
     last_date_doc = await db[SALES_COL].find_one(
@@ -4924,4 +4955,193 @@ async def get_my_incentive_summary(
         # Headline number for the 'Total Earned' card — what the employee
         # actually takes home before scheme incentives.
         "total_earned": round(total_direct + total_special_duty, 2),
+    }
+
+
+# ============ COMPARE TO PEERS — anonymous branch trend ============
+
+@router.get("/branch-incentive-trend/{employee_id}")
+async def get_branch_incentive_trend(
+    employee_id: str,
+    months_back: int = Query(3, ge=1, le=6),
+):
+    """Anonymous branch peer-average payouts for the same N months returned
+    by `/my-incentive-summary`. Powers the "Compare to peers" toggle on
+    the Incentives tab — overlays a faint line on the salesperson's
+    3-month trend bars so they can see where they stand vs the branch
+    median, with zero name leakage.
+
+    Privacy guarantees:
+    - Returns only an anonymous average per month
+    - Suppresses the average if fewer than 3 active salespeople in the
+      branch that month (n<3 → returns null for that month).
+    - Excludes the caller's own data from the average so the comparison
+      is a true peer benchmark.
+    """
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "name": 1, "branch_id": 1, "role": 1},
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    self_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    if not branch_id:
+        return {
+            "employee_id": employee_id, "branch": None, "months": [],
+            "reason": "no_branch",
+        }
+
+    # Build target (year, month) list — same logic as my-incentive-summary
+    # so the bars line up perfectly with the salesperson's own trend.
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today_y, today_m = now.year, now.month
+    months: list[tuple[int, int]] = []
+    y, m = today_y, today_m
+    for _ in range(months_back):
+        months.append((y, m))
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+
+    # Resolve branch variants — the user's stored branch_id may be
+    # "AL Karama" but the sales collection uses "KARAMA". Normalize the
+    # user's branch and expand to every DB variant via the same logic
+    # used by /v2/dashboard.
+    user_branch_raw = (user.get("branch_id") or "").upper()
+    sales_branches = await db[SALES_COL].distinct("branch")
+    sales_set = {b.upper() for b in sales_branches if b}
+
+    def _norm(s: str) -> str:
+        s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+        out = []
+        for c in s:
+            if not out or c != out[-1]:
+                out.append(c)
+        return "".join(out)
+
+    user_norm = _norm(user_branch_raw)
+    branch_variants = set()
+    for sb in sales_set:
+        if sb in user_branch_raw or user_branch_raw in sb or _norm(sb) == user_norm:
+            branch_variants.add(sb)
+    branch_variants.update(get_all_variants(user_branch_raw))
+    if not branch_variants:
+        branch_variants = {user_branch_raw}
+    branch_variants = list(branch_variants)
+
+    setting = await get_incentive_setting()
+
+    import calendar
+    out_months: list[dict] = []
+    for (yy, mm) in months:
+        last_day = calendar.monthrange(yy, mm)[1]
+        date_from = f"{yy}-{mm:02d}-01"
+        date_to = f"{yy}-{mm:02d}-{last_day}"
+        match = {
+            "date": {"$gte": date_from, "$lte": date_to},
+            "branch": {"$in": branch_variants},
+        }
+        # Aggregate per salesperson × article — enough data to run
+        # calc_incentive for every peer.
+        pipe = [
+            {"$match": match},
+            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$group": {
+                "_id": {"sp": "$sales_person", "art": "$article_type"},
+                "gross_wt": {"$sum": "$gross_wt"},
+                "sales": {"$sum": "$sales_amount"},
+                "collected_making": {"$sum": "$collected_making"},
+                "gp": {"$sum": "$_row_gp"},
+                "pieces": {"$sum": {"$ifNull": ["$pieces", 0]}},
+                "invoices": {"$addToSet": "$invoice_no"},
+            }},
+        ]
+        rows = await db[SALES_COL].aggregate(pipe).to_list(None)
+        # Roll up per salesperson
+        per_sp: dict[str, dict] = {}
+        for r in rows:
+            sp = r["_id"]["sp"]
+            cat = r["_id"]["art"]
+            if sp not in per_sp:
+                per_sp[sp] = {
+                    "gold_gjw_wt": 0.0, "gold_gp": 0.0,
+                    "diamond_making": 0.0, "diamond_gp": 0.0,
+                    "precious_making": 0.0, "precious_gp": 0.0,
+                    "uncut_making": 0.0, "uncut_gp": 0.0,
+                    "total_pieces": 0, "total_bills": set(),
+                    "total_sales": 0.0, "total_gp": 0.0,
+                }
+            b = per_sp[sp]
+            b["total_pieces"] += int(r.get("pieces", 0) or 0)
+            b["total_bills"].update(r.get("invoices") or [])
+            b["total_sales"] += r.get("sales", 0) or 0
+            b["total_gp"] += r.get("gp", 0) or 0
+            if cat == "GJW":
+                b["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
+                b["gold_gp"] += r.get("gp", 0) or 0
+            elif cat == "GCGB":
+                b["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
+                b["gold_gp"] += r.get("gp", 0) or 0
+            elif cat == "DJW":
+                b["diamond_making"] += r.get("collected_making", 0) or 0
+                b["diamond_gp"] += r.get("gp", 0) or 0
+            elif cat == "PTJW":
+                b["diamond_gp"] += r.get("gp", 0) or 0
+            elif cat == "PRJW":
+                b["precious_making"] += r.get("collected_making", 0) or 0
+                b["precious_gp"] += r.get("gp", 0) or 0
+            elif cat == "UDJW":
+                b["uncut_making"] += r.get("collected_making", 0) or 0
+                b["uncut_gp"] += r.get("gp", 0) or 0
+        # Per-peer payouts (exclude self for true peer view)
+        peer_payouts: list[float] = []
+        for sp_name, b in per_sp.items():
+            if sp_name and self_name and (sp_name.upper() == self_name or
+                                          self_name in sp_name.upper() or
+                                          sp_name.upper() in self_name):
+                continue
+            # Need GP target to compute achievement %. Fall back gracefully
+            # if no target set — skip that peer rather than miscount.
+            tdoc = await db[EMP_TARGETS_COL].find_one(
+                {"year": yy, "month": mm, "employee_name": sp_name},
+                {"_id": 0, "target_amount": 1, "gp_target_amount": 1},
+            )
+            sales_t = float((tdoc or {}).get("target_amount") or 0)
+            gp_t = float((tdoc or {}).get("gp_target_amount") or 0)
+            if sales_t <= 0 and gp_t <= 0:
+                # No target — skip rather than feed 0% to calc_incentive
+                continue
+            ach_pct = (b["total_sales"] / sales_t * 100) if sales_t > 0 else (
+                b["total_gp"] / gp_t * 100 if gp_t > 0 else 0
+            )
+            sd_input = {
+                **b,
+                "total_bills": len(b["total_bills"]),
+            }
+            sd_input.pop("total_sales", None); sd_input.pop("total_gp", None)
+            inc = calc_incentive(ach_pct, sd_input, setting)
+            direct = float(inc.get("direct_to_staff", inc.get("total_incentive", 0)) or 0)
+            peer_payouts.append(direct)
+        n = len(peer_payouts)
+        avg = (sum(peer_payouts) / n) if n > 0 else 0.0
+        median = 0.0
+        if n > 0:
+            srt = sorted(peer_payouts)
+            mid = n // 2
+            median = srt[mid] if n % 2 else (srt[mid - 1] + srt[mid]) / 2
+        out_months.append({
+            "year": yy, "month": mm,
+            "peer_count": n,
+            # Suppress when fewer than 3 peers — protects anonymity & gives
+            # the user a clearer "not enough data" signal.
+            "avg_direct_to_staff": round(avg, 2) if n >= 3 else None,
+            "median_direct_to_staff": round(median, 2) if n >= 3 else None,
+        })
+
+    return {
+        "employee_id": employee_id,
+        "branch": branch_id,
+        "months_back": months_back,
+        "months": out_months,
     }

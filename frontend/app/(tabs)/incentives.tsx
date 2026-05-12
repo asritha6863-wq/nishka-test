@@ -6,6 +6,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { Aed } from '../../components/Aed';
 import { useRouter } from 'expo-router';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -40,9 +41,11 @@ function MyTargetProgressRow({label, actual, target, pct}:{label:string;actual:n
       <View style={{height:6,backgroundColor:'#F3F4F6',borderRadius:3,overflow:'hidden'}}>
         <View style={{height:6,borderRadius:3,width:`${fillPct}%`,backgroundColor:tone}} />
       </View>
-      <Text style={{fontSize:11,color:Colors.textPrimary,fontWeight:'600'}}>
-        AED {formatNum(actual)} <Text style={{color:Colors.textSecondary,fontWeight:'500'}}>of AED {formatNum(target)}</Text>
-      </Text>
+      <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap'}}>
+        <Aed amount={actual} size={11} bold color={Colors.textPrimary} />
+        <Text style={{fontSize:11,color:Colors.textSecondary,fontWeight:'500',marginLeft:4}}> of </Text>
+        <Aed amount={target} size={11} color={Colors.textSecondary} />
+      </View>
     </View>
   );
 }
@@ -68,23 +71,29 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
           {nextHi == null ? `${nextLo}%+` : `${nextLo}%–${nextHi}%`}
         </Text>
       </View>
-      <Text style={personalStyles.forecastHeadline}>
-        AED {formatNum(needAmt)} more in {basis}
-      </Text>
-      <Text style={personalStyles.forecastSubline}>
-        to unlock {nextRate} AED/gm gold
-        {uplift > 0 ? ` (+${uplift.toFixed(2)} from your current ${currRate})` : ''}
-      </Text>
-      {billsEst > 0 && (
-        <Text style={personalStyles.forecastHint}>
-          ~{billsEst} more {billsEst === 1 ? 'bill' : 'bills'} at your average AED {formatNum(avgBill)}/bill.
+      <View style={{flexDirection:'row',alignItems:'center',marginTop:2,flexWrap:'wrap'}}>
+        <Aed amount={needAmt} size={15} bold color="#92400E" />
+        <Text style={[personalStyles.forecastHeadline, {marginLeft:4}]}>more in {basis}</Text>
+      </View>
+      <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',marginTop:1}}>
+        <Text style={personalStyles.forecastSubline}>to unlock {nextRate} </Text>
+        <DirhamSymbol size={10} color="#92400E" />
+        <Text style={personalStyles.forecastSubline}>/gm gold
+          {uplift > 0 ? ` (+${uplift.toFixed(2)} from your current ${currRate})` : ''}
         </Text>
+      </View>
+      {billsEst > 0 && (
+        <View style={{flexDirection:'row',alignItems:'center',marginTop:4,flexWrap:'wrap'}}>
+          <Text style={personalStyles.forecastHint}>~{billsEst} more {billsEst === 1 ? 'bill' : 'bills'} at your average </Text>
+          <Aed amount={avgBill} size={10} color="#92400E" />
+          <Text style={personalStyles.forecastHint}>/bill.</Text>
+        </View>
       )}
     </View>
   );
 }
 
-function MyPerformanceCard({my, month, specialDuty, history}:{my:any;month:number;specialDuty?:any;history?:any[]}) {
+function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
@@ -107,16 +116,82 @@ function MyPerformanceCard({my, month, specialDuty, history}:{my:any;month:numbe
 
       {/* 3-month incentive trend — only render when we have ≥ 2 months of
           history with non-zero payouts. Each bar stacks green (direct take)
-          on top of amber (special duty AED). */}
+          on top of amber (special duty AED). Optional grey peer-avg marker
+          overlays when "Compare to peers" is toggled on. */}
       {history && history.length >= 2 && history.some(m => (m.total_payout || 0) > 0) && (
-        <TrendMiniChart months={history} />
+        <TrendMiniChart
+          months={history}
+          peerMonths={peerHistory}
+          showPeers={showPeers}
+          onTogglePeers={onTogglePeers}
+        />
       )}
 
-      {/* Mini metrics — sales/profit/weight/bills */}
+      {/* Mini metrics — Total / Gold-only split for Sales & Weight so the
+          user can reconcile against Excel without confusion. Excel's
+          "Net Amount/Weight" columns are GOLD-ONLY; the app's headline
+          shows TOTAL (Gold + Diamond + Uncut + Precious). */}
       <View style={personalStyles.miniRow}>
-        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>My Sales</Text><Text style={[personalStyles.miniVal,{color:Colors.primary}]}>AED {formatNum(my.total_sales)}</Text></View>
-        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>My GP</Text><Text style={[personalStyles.miniVal,{color:'#2d6a4f'}]}>AED {formatNum(my.total_profit)}</Text></View>
-        <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>Weight</Text><Text style={[personalStyles.miniVal,{color:'#D4A017'}]}>{(my.total_gross_wt||0).toFixed(1)} gm</Text></View>
+        <View style={personalStyles.mini}>
+          <Text style={personalStyles.miniLbl}>My Sales</Text>
+          <View style={{flexDirection:'row', alignItems:'center', marginTop:1}}>
+            <DirhamSymbol size={13} color={Colors.primary} />
+            <Text style={[personalStyles.miniVal,{color:Colors.primary, marginLeft:3}]}> {formatNum(my.total_sales)}</Text>
+          </View>
+          {((my.gold_sales || 0) > 0 || (my.diamond_sales || 0) > 0) && (
+            <View style={{marginTop:4, gap:1}}>
+              {(my.gold_sales || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#D4A017'}]}>Gold</Text> {formatNum(my.gold_sales)}
+                </Text>
+              )}
+              {(my.diamond_sales || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {formatNum(my.diamond_sales)}
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
+        <View style={personalStyles.mini}>
+          <Text style={personalStyles.miniLbl}>My GP</Text>
+          <View style={{flexDirection:'row', alignItems:'center', marginTop:1}}>
+            <DirhamSymbol size={13} color={'#2d6a4f'} />
+            <Text style={[personalStyles.miniVal,{color:'#2d6a4f', marginLeft:3}]}> {formatNum(my.total_profit)}</Text>
+          </View>
+          {((my.gold_profit || 0) > 0 || (my.diamond_profit || 0) > 0) && (
+            <View style={{marginTop:4, gap:1}}>
+              {(my.gold_profit || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#D4A017'}]}>Gold</Text> {formatNum(my.gold_profit)}
+                </Text>
+              )}
+              {(my.diamond_profit || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {formatNum(my.diamond_profit)}
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
+        <View style={personalStyles.mini}>
+          <Text style={personalStyles.miniLbl}>Weight</Text>
+          <Text style={[personalStyles.miniVal,{color:'#D4A017'}]}>{(my.total_gross_wt||0).toFixed(1)} gm</Text>
+          {((my.gold_gross_wt || 0) > 0 || (my.diamond_gross_wt || 0) > 0) && (
+            <View style={{marginTop:4, gap:1}}>
+              {(my.gold_gross_wt || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#D4A017'}]}>Gold</Text> {(my.gold_gross_wt || 0).toFixed(3)} g
+                </Text>
+              )}
+              {(my.diamond_gross_wt || 0) > 0 && (
+                <Text style={personalStyles.miniSub}>
+                  <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {(my.diamond_gross_wt || 0).toFixed(3)} g
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
         <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>Bills</Text><Text style={[personalStyles.miniVal,{color:'#374151'}]}>{my.total_bills||0}</Text></View>
       </View>
 
@@ -148,9 +223,12 @@ function MyPerformanceCard({my, month, specialDuty, history}:{my:any;month:numbe
             <Text style={personalStyles.incentiveTitle}>
               {my.incentive.eligible === false ? 'Incentive (Not eligible)' : "This Month's Incentive"}
             </Text>
-            <Text style={[personalStyles.incentiveTotal, my.incentive.eligible === false && {color:'#92400E'}]}>
-              AED {formatNum(my.incentive.total_incentive || 0)}
-            </Text>
+            <Aed
+              amount={my.incentive.total_incentive || 0}
+              size={18}
+              bold
+              color={my.incentive.eligible === false ? '#92400E' : '#166534'}
+            />
           </View>
 
           {my.incentive.eligible === false ? (
@@ -178,12 +256,42 @@ function MyPerformanceCard({my, month, specialDuty, history}:{my:any;month:numbe
 
               {/* Per-stream breakdown — show only the streams that paid out */}
               <View style={personalStyles.incentiveBreak}>
-                {(my.incentive.gold_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Gold: AED {formatNum(my.incentive.gold_incentive)}</Text>}
-                {(my.incentive.diamond_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Diamond: AED {formatNum(my.incentive.diamond_incentive)}</Text>}
-                {(my.incentive.precious_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Precious: AED {formatNum(my.incentive.precious_incentive)}</Text>}
-                {(my.incentive.uncut_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Uncut: AED {formatNum(my.incentive.uncut_incentive)}</Text>}
-                {(my.incentive.pieces_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Pieces: AED {formatNum(my.incentive.pieces_incentive)}</Text>}
-                {(my.incentive.bills_incentive || 0) > 0 && <Text style={personalStyles.incentiveBreakItem}>Bills: AED {formatNum(my.incentive.bills_incentive)}</Text>}
+                {(my.incentive.gold_incentive || 0) > 0 && (
+                  <View style={personalStyles.incentiveBreakRow}>
+                    <Text style={personalStyles.incentiveBreakItem}>Gold: </Text>
+                    <Aed amount={my.incentive.gold_incentive} size={10} color="#166534" />
+                  </View>
+                )}
+                {(my.incentive.diamond_incentive || 0) > 0 && (
+                  <View style={personalStyles.incentiveBreakRow}>
+                    <Text style={personalStyles.incentiveBreakItem}>Diamond: </Text>
+                    <Aed amount={my.incentive.diamond_incentive} size={10} color="#166534" />
+                  </View>
+                )}
+                {(my.incentive.precious_incentive || 0) > 0 && (
+                  <View style={personalStyles.incentiveBreakRow}>
+                    <Text style={personalStyles.incentiveBreakItem}>Precious: </Text>
+                    <Aed amount={my.incentive.precious_incentive} size={10} color="#166534" />
+                  </View>
+                )}
+                {(my.incentive.uncut_incentive || 0) > 0 && (
+                  <View style={personalStyles.incentiveBreakRow}>
+                    <Text style={personalStyles.incentiveBreakItem}>Uncut: </Text>
+                    <Aed amount={my.incentive.uncut_incentive} size={10} color="#166534" />
+                  </View>
+                )}
+                {(my.incentive.pieces_incentive || 0) > 0 && (
+                  <View style={personalStyles.incentiveBreakRow}>
+                    <Text style={personalStyles.incentiveBreakItem}>Pieces: </Text>
+                    <Aed amount={my.incentive.pieces_incentive} size={10} color="#166534" />
+                  </View>
+                )}
+                {(my.incentive.bills_incentive || 0) > 0 && (
+                  <View style={personalStyles.incentiveBreakRow}>
+                    <Text style={personalStyles.incentiveBreakItem}>Bills: </Text>
+                    <Aed amount={my.incentive.bills_incentive} size={10} color="#166534" />
+                  </View>
+                )}
               </View>
               {/* GROSS / POOL / DIRECT split is intentionally hidden from the
                   employee view (12/05/2026). They see only their direct 75%
@@ -196,9 +304,13 @@ function MyPerformanceCard({my, month, specialDuty, history}:{my:any;month:numbe
           {specialDuty && (specialDuty.days || 0) > 0 && (
             <View style={personalStyles.specialDutyRow} data-testid="my-special-duty">
               <Ionicons name="briefcase-outline" size={13} color="#1E3A8A" />
-              <Text style={personalStyles.specialDutyText}>
-                Special Duty · {specialDuty.days} {specialDuty.days === 1 ? 'day' : 'days'} × AED {specialDuty.aed_per_day} = <Text style={personalStyles.specialDutyAmount}>AED {formatNum(specialDuty.total_aed)}</Text>
-              </Text>
+              <View style={{flexDirection:'row', alignItems:'center', flex:1, flexWrap:'wrap'}}>
+                <Text style={personalStyles.specialDutyText}>
+                  Special Duty · {specialDuty.days} {specialDuty.days === 1 ? 'day' : 'days'} × </Text>
+                <Aed amount={specialDuty.aed_per_day} size={11} color="#1E3A8A" />
+                <Text style={personalStyles.specialDutyText}> = </Text>
+                <Aed amount={specialDuty.total_aed} size={11} bold color="#1E3A8A" />
+              </View>
             </View>
           )}
         </View>
@@ -237,10 +349,23 @@ function TargetProgressRow({label, actual, target, pct}:{label:string; actual:nu
  * months still render an outlined empty bar so the timeline stays
  * complete.
  */
-function TrendMiniChart({months}:{months:any[]}) {
+function TrendMiniChart({months, peerMonths, showPeers, onTogglePeers}:{months:any[];peerMonths?:any[];showPeers?:boolean;onTogglePeers?:()=>void}) {
   // Reverse so left-to-right is oldest → newest (months[] comes newest first).
   const ordered = [...months].reverse();
-  const max = ordered.reduce((m, x) => Math.max(m, (x.total_payout || 0)), 0) || 1;
+  // Build a quick lookup of peer payouts keyed by year-month.
+  const peerLookup: Record<string, number | null> = {};
+  (peerMonths || []).forEach((p: any) => {
+    peerLookup[`${p.year}-${p.month}`] = p.avg_direct_to_staff;
+  });
+  // Common y-scale: include peer values so peers can never overshoot the
+  // chart and look like an artificial baseline.
+  const peerVals = (peerMonths || []).map((p: any) => p.avg_direct_to_staff || 0);
+  const max = Math.max(
+    ordered.reduce((m, x) => Math.max(m, (x.total_payout || 0)), 0),
+    ...peerVals,
+    1,
+  );
+  const hasPeerData = (peerMonths || []).some(p => p.avg_direct_to_staff != null);
   return (
     <View style={personalStyles.trendBlock} data-testid="my-trend-chart">
       <View style={personalStyles.trendHeader}>
@@ -250,8 +375,26 @@ function TrendMiniChart({months}:{months:any[]}) {
           <Text style={personalStyles.trendLegendText}>Direct</Text>
           <View style={[personalStyles.trendDot, {backgroundColor:'#F59E0B', marginLeft:8}]} />
           <Text style={personalStyles.trendLegendText}>Special</Text>
+          {showPeers && hasPeerData && (
+            <>
+              <View style={[personalStyles.trendDot, {backgroundColor:'#9CA3AF', marginLeft:8}]} />
+              <Text style={personalStyles.trendLegendText}>Peer avg</Text>
+            </>
+          )}
         </View>
       </View>
+      {/* Compare to peers toggle — anonymous branch median overlay. */}
+      {onTogglePeers && (
+        <TouchableOpacity onPress={onTogglePeers} style={personalStyles.peerToggle} testID="peer-toggle">
+          <Ionicons name={showPeers ? 'people' : 'people-outline'} size={13} color={showPeers ? '#1E3A8A' : Colors.textSecondary} />
+          <Text style={[personalStyles.peerToggleText, showPeers && {color:'#1E3A8A', fontWeight:'800'}]}>
+            {showPeers ? 'Comparing to branch peers' : 'Compare to peers'}
+          </Text>
+          {showPeers && !hasPeerData && (
+            <Text style={personalStyles.peerToggleHint}> · not enough peers</Text>
+          )}
+        </TouchableOpacity>
+      )}
       <View style={personalStyles.trendBars}>
         {ordered.map((m, i) => {
           const direct = m.direct_to_staff || 0;
@@ -259,6 +402,8 @@ function TrendMiniChart({months}:{months:any[]}) {
           const total = direct + sd;
           const heightPct = (total / max) * 100;
           const directShare = total > 0 ? (direct / total) * 100 : 0;
+          const peerVal = peerLookup[`${m.year}-${m.month}`];
+          const peerHeightPct = (peerVal != null) ? (peerVal / max) * 100 : null;
           return (
             <View key={`${m.year}-${m.month}-${i}`} style={personalStyles.trendBarCol}>
               <View style={personalStyles.trendBarTrack}>
@@ -266,9 +411,24 @@ function TrendMiniChart({months}:{months:any[]}) {
                   <View style={[personalStyles.trendBarFillSD, {height: `${100 - directShare}%`}]} />
                   <View style={[personalStyles.trendBarFillDirect, {height: `${directShare}%`}]} />
                 </View>
+                {/* Peer-avg horizontal marker — sits at the same y-scale as
+                    the user's bar so the comparison is immediate. */}
+                {showPeers && peerHeightPct != null && (
+                  <View
+                    pointerEvents="none"
+                    style={[personalStyles.peerMarker, {bottom: `${peerHeightPct}%`}]}
+                  />
+                )}
               </View>
               <Text style={personalStyles.trendBarLabel}>{MONTH_NAMES[m.month].slice(0,3)}</Text>
-              <Text style={personalStyles.trendBarValue}>{total > 0 ? `AED ${formatNum(total)}` : '—'}</Text>
+              {total > 0 ? (
+                <View style={{flexDirection:'row', alignItems:'center', marginTop:1}}>
+                  <DirhamSymbol size={9} color={Colors.textSecondary} />
+                  <Text style={personalStyles.trendBarValue}> {formatNum(total)}</Text>
+                </View>
+              ) : (
+                <Text style={personalStyles.trendBarValue}>—</Text>
+              )}
             </View>
           );
         })}
@@ -326,10 +486,11 @@ function MyBillsTimeline({data}:{data:any}) {
                 <Text style={personalStyles.highlightBestLabel}>Best bill</Text>
               </View>
               <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{best!.invoice_no}</Text>
-              <Text style={personalStyles.highlightStats}>
-                <Text style={personalStyles.highlightStrong}>GP {Number(best!.gp_pct || 0).toFixed(1)}%</Text>
-                {'  · AED '}{formatNum(best!.total_sales)}
-              </Text>
+              <View style={{flexDirection:'row', alignItems:'center', flexWrap:'wrap'}}>
+                <Text style={[personalStyles.highlightStats, personalStyles.highlightStrong]}>GP {Number(best!.gp_pct || 0).toFixed(1)}%</Text>
+                <Text style={personalStyles.highlightStats}>  · </Text>
+                <Aed amount={best!.total_sales} size={10} color={Colors.textPrimary} bold />
+              </View>
               <Text style={personalStyles.highlightHintBest}>Replicate this</Text>
             </View>
             <View style={[personalStyles.highlightCard, personalStyles.highlightWorst]}>
@@ -338,10 +499,11 @@ function MyBillsTimeline({data}:{data:any}) {
                 <Text style={personalStyles.highlightWorstLabel}>Lowest bill</Text>
               </View>
               <Text style={personalStyles.highlightInvoice} numberOfLines={1}>{worst!.invoice_no}</Text>
-              <Text style={personalStyles.highlightStats}>
-                <Text style={personalStyles.highlightStrong}>GP {Number(worst!.gp_pct || 0).toFixed(1)}%</Text>
-                {'  · AED '}{formatNum(worst!.total_sales)}
-              </Text>
+              <View style={{flexDirection:'row', alignItems:'center', flexWrap:'wrap'}}>
+                <Text style={[personalStyles.highlightStats, personalStyles.highlightStrong]}>GP {Number(worst!.gp_pct || 0).toFixed(1)}%</Text>
+                <Text style={personalStyles.highlightStats}>  · </Text>
+                <Aed amount={worst!.total_sales} size={10} color={Colors.textPrimary} bold />
+              </View>
               <Text style={personalStyles.highlightHintWorst}>What went different here?</Text>
             </View>
           </View>
@@ -362,7 +524,7 @@ function MyBillsTimeline({data}:{data:any}) {
                 </Text>
               </View>
               <View style={{alignItems:'flex-end'}}>
-                <Text style={personalStyles.billAmount}>AED {formatNum(b.total_sales)}</Text>
+                <Aed amount={b.total_sales} size={13} bold color={Colors.textPrimary} />
                 <Text style={[personalStyles.billGp, {color: dotColor}]}>GP {b.gp_pct}%</Text>
               </View>
             </View>
@@ -387,6 +549,8 @@ const personalStyles = StyleSheet.create({
   mini: { width: '48%' as any, backgroundColor: Colors.background, borderRadius: 8, padding: 8, borderWidth: 1, borderColor: Colors.border },
   miniLbl: { fontSize: 10, color: Colors.textSecondary, fontWeight: '600' },
   miniVal: { fontSize: 14, fontWeight: '700', marginTop: 1 },
+  miniSub: { fontSize: 9, color: Colors.textPrimary, fontWeight: '600' },
+  miniSubTag: { fontWeight: '800', fontSize: 8, letterSpacing: 0.3 },
   targetBlock: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border, gap: 8 },
   targetBlockTitle: { fontSize: 10, fontWeight: '800', color: Colors.textSecondary, letterSpacing: 1, textTransform: 'uppercase' },
   targetEmpty: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border },
@@ -476,6 +640,21 @@ const personalStyles = StyleSheet.create({
   trendBarFillSD: { backgroundColor: '#F59E0B' },
   trendBarLabel: { fontSize: 10, fontWeight: '700', color: Colors.textPrimary, marginTop: 4 },
   trendBarValue: { fontSize: 9, color: Colors.textSecondary, fontWeight: '600', marginTop: 1 },
+  // Compare-to-Peers — anonymous branch median marker on each trend bar.
+  peerMarker: {
+    position: 'absolute', left: -2, right: -2, height: 2,
+    backgroundColor: '#6B7280', opacity: 0.7, borderRadius: 1,
+  },
+  peerToggle: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8,
+    paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#F3F4F6',
+    borderRadius: 999, alignSelf: 'flex-start',
+  },
+  peerToggleText: { fontSize: 10, fontWeight: '600', color: Colors.textSecondary },
+  peerToggleHint: { fontSize: 9, color: Colors.textSecondary, fontStyle: 'italic' },
+  // Per-stream incentive breakdown — small inline rows so the dirham
+  // symbol can render alongside the AED amount.
+  incentiveBreakRow: { flexDirection: 'row', alignItems: 'center' },
 });
 
 export default function IncentivesTab() {
@@ -489,6 +668,11 @@ export default function IncentivesTab() {
   const [myBills, setMyBills] = useState<any | null>(null);
   const [specialDuty, setSpecialDuty] = useState<any | null>(null);
   const [ytdSummary, setYtdSummary] = useState<any | null>(null);
+  // Compare-to-Peers — anonymous branch trend overlay on the 3-month chart.
+  // Persists across month-offset changes; the user explicitly toggles it
+  // on/off via the chart header. Default: off (privacy-by-default).
+  const [showPeers, setShowPeers] = useState(false);
+  const [peerTrend, setPeerTrend] = useState<any | null>(null);
 
   // Month navigation — capped to 3 months back per policy. Employees
   // shouldn't be browsing arbitrary historical data, just verifying the
@@ -509,7 +693,7 @@ export default function IncentivesTab() {
     if (!user?.employee_id) return;
     
     try {
-      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes, ytdRes] = await Promise.all([
+      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes, ytdRes, peerRes] = await Promise.all([
         api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
@@ -518,6 +702,10 @@ export default function IncentivesTab() {
         // Cumulative sales-incentive across the last 3 months — feeds the
         // 'Total Earned' card so it stops showing AED 0.
         api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=3`).catch(() => ({ data: null })),
+        // Anonymous branch peer trend — for "Compare to peers" overlay.
+        // Loaded eagerly so the toggle is instant; backend is cheap (one
+        // aggregate per month).
+        api.get(`/sales-dashboard/branch-incentive-trend/${user.employee_id}?months_back=3`).catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
@@ -525,6 +713,7 @@ export default function IncentivesTab() {
       setMyBills(billsRes.data || null);
       setSpecialDuty(specialDutyRes.data || null);
       setYtdSummary(ytdRes.data || null);
+      setPeerTrend(peerRes.data || null);
     } catch (error) {
       console.error('Error loading incentives:', error);
     } finally {
@@ -614,6 +803,9 @@ export default function IncentivesTab() {
             month={month}
             specialDuty={specialDuty}
             history={ytdSummary?.months}
+            peerHistory={peerTrend?.months}
+            showPeers={showPeers}
+            onTogglePeers={() => setShowPeers(s => !s)}
           />
         )}
 
@@ -629,44 +821,31 @@ export default function IncentivesTab() {
             <View style={styles.summaryGrid}>
               <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5' }]}>
                 <Text style={styles.summaryLabel}>Total Earned</Text>
-                <View style={styles.amountRow}>
-                  <DirhamSymbol size={16} color="#10B981" />
-                  <Text style={[styles.summaryValue, { color: '#10B981' }]}>
-                    {((summary?.gross_incentive_earned || 0) + (ytdSummary?.total_earned || 0)).toLocaleString()}
-                  </Text>
-                </View>
+                <Aed
+                  amount={(summary?.gross_incentive_earned || 0) + (ytdSummary?.total_earned || 0)}
+                  size={20}
+                  bold
+                  color="#10B981"
+                />
                 {(ytdSummary?.total_earned || 0) > 0 && (
-                  <Text style={styles.summarySub}>
-                    incl. AED {Number(ytdSummary.total_earned).toLocaleString()} sales incentive
-                  </Text>
+                  <View style={{flexDirection:'row', alignItems:'center', marginTop:3, flexWrap:'wrap'}}>
+                    <Text style={styles.summarySub}>incl. </Text>
+                    <DirhamSymbol size={9} color={Colors.textSecondary} />
+                    <Text style={styles.summarySub}> {Number(ytdSummary.total_earned).toLocaleString()} sales incentive</Text>
+                  </View>
                 )}
               </View>
               <View style={[styles.summaryCard, { backgroundColor: '#DBEAFE' }]}>
                 <Text style={styles.summaryLabel}>Paid</Text>
-                <View style={styles.amountRow}>
-                  <DirhamSymbol size={16} color="#3B82F6" />
-                  <Text style={[styles.summaryValue, { color: '#3B82F6' }]}>
-                    {(summary?.total_paid || 0).toLocaleString()}
-                  </Text>
-                </View>
+                <Aed amount={summary?.total_paid || 0} size={20} bold color="#3B82F6" />
               </View>
               <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
                 <Text style={styles.summaryLabel}>Pending</Text>
-                <View style={styles.amountRow}>
-                  <DirhamSymbol size={16} color="#F59E0B" />
-                  <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>
-                    {(summary?.pending_amount || 0).toLocaleString()}
-                  </Text>
-                </View>
+                <Aed amount={summary?.pending_amount || 0} size={20} bold color="#F59E0B" />
               </View>
               <View style={[styles.summaryCard, { backgroundColor: '#E0E7FF' }]}>
                 <Text style={styles.summaryLabel}>Balance</Text>
-                <View style={styles.amountRow}>
-                  <DirhamSymbol size={16} color="#6366F1" />
-                  <Text style={[styles.summaryValue, { color: '#6366F1' }]}>
-                    {(summary?.balance_to_pay || 0).toLocaleString()}
-                  </Text>
-                </View>
+                <Aed amount={summary?.balance_to_pay || 0} size={20} bold color="#6366F1" />
               </View>
             </View>
 
@@ -686,30 +865,25 @@ export default function IncentivesTab() {
             )}
 
             {/* Eligible Amount Highlight */}
-            {summary.eligible_amount > 0 && (
+            {summary && summary.eligible_amount > 0 && (
               <View style={styles.eligibleCard}>
                 <Ionicons name="checkmark-circle" size={24} color="#10B981" />
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.eligibleLabel}>Eligible to Receive</Text>
-                  <View style={styles.amountRow}>
-                    <DirhamSymbol size={20} color="#10B981" />
-                    <Text style={styles.eligibleValue}>{summary.eligible_amount.toLocaleString()}</Text>
-                  </View>
+                  <Aed amount={summary.eligible_amount} size={22} bold color="#10B981" />
                 </View>
               </View>
             )}
 
             {/* Negative Deductions Warning */}
-            {summary.negative_deductions > 0 && (
+            {summary && summary.negative_deductions > 0 && (
               <View style={[styles.eligibleCard, { backgroundColor: '#FEE2E2', borderColor: '#FECACA' }]}>
                 <Ionicons name="warning" size={24} color="#EF4444" />
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={[styles.eligibleLabel, { color: '#B91C1C' }]}>Deductions</Text>
-                  <View style={styles.amountRow}>
-                    <DirhamSymbol size={20} color="#EF4444" />
-                    <Text style={[styles.eligibleValue, { color: '#EF4444' }]}>
-                      -{summary.negative_deductions.toLocaleString()}
-                    </Text>
+                  <View style={{flexDirection:'row', alignItems:'center'}}>
+                    <Text style={{fontSize:22, fontWeight:'800', color:'#EF4444'}}>-</Text>
+                    <Aed amount={summary.negative_deductions} size={22} bold color="#EF4444" />
                   </View>
                 </View>
               </View>
