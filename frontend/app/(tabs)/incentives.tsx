@@ -138,7 +138,9 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             <DirhamSymbol size={13} color={Colors.primary} />
             <Text style={[personalStyles.miniVal,{color:Colors.primary, marginLeft:3}]}> {formatNum(my.total_sales)}</Text>
           </View>
-          {((my.gold_sales || 0) > 0 || (my.diamond_sales || 0) > 0 || (my.uncut_sales || 0) > 0) && (
+          {/* Two-line breakdown: Gold (GJW + GCGB) vs Diamond (DJW + PTJW
+              + UDJW + PRJW). Adds to the headline total exactly. */}
+          {((my.gold_sales || 0) > 0 || (my.diamond_sales || 0) > 0) && (
             <View style={{marginTop:4, gap:1}}>
               {(my.gold_sales || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
@@ -150,11 +152,6 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
                   <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {formatNum(my.diamond_sales)}
                 </Text>
               )}
-              {(my.uncut_sales || 0) > 0 && (
-                <Text style={personalStyles.miniSub}>
-                  <Text style={[personalStyles.miniSubTag, {color:'#0EA5E9'}]}>Uncut</Text> {formatNum(my.uncut_sales)}
-                </Text>
-              )}
             </View>
           )}
         </View>
@@ -164,7 +161,7 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             <DirhamSymbol size={13} color={'#2d6a4f'} />
             <Text style={[personalStyles.miniVal,{color:'#2d6a4f', marginLeft:3}]}> {formatNum(my.total_profit)}</Text>
           </View>
-          {((my.gold_profit || 0) > 0 || (my.diamond_profit || 0) > 0 || (my.uncut_profit || 0) > 0) && (
+          {((my.gold_profit || 0) > 0 || (my.diamond_profit || 0) > 0) && (
             <View style={{marginTop:4, gap:1}}>
               {(my.gold_profit || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
@@ -176,18 +173,13 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
                   <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {formatNum(my.diamond_profit)}
                 </Text>
               )}
-              {(my.uncut_profit || 0) > 0 && (
-                <Text style={personalStyles.miniSub}>
-                  <Text style={[personalStyles.miniSubTag, {color:'#0EA5E9'}]}>Uncut</Text> {formatNum(my.uncut_profit)}
-                </Text>
-              )}
             </View>
           )}
         </View>
         <View style={personalStyles.mini}>
           <Text style={personalStyles.miniLbl}>Weight</Text>
           <Text style={[personalStyles.miniVal,{color:'#D4A017'}]}>{(my.total_gross_wt||0).toFixed(1)} gm</Text>
-          {((my.gold_gross_wt || 0) > 0 || (my.diamond_gross_wt || 0) > 0 || (my.uncut_gross_wt || 0) > 0) && (
+          {((my.gold_gross_wt || 0) > 0 || (my.diamond_gross_wt || 0) > 0) && (
             <View style={{marginTop:4, gap:1}}>
               {(my.gold_gross_wt || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
@@ -197,11 +189,6 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
               {(my.diamond_gross_wt || 0) > 0 && (
                 <Text style={personalStyles.miniSub}>
                   <Text style={[personalStyles.miniSubTag, {color:'#7C3AED'}]}>Dia</Text> {(my.diamond_gross_wt || 0).toFixed(3)} g
-                </Text>
-              )}
-              {(my.uncut_gross_wt || 0) > 0 && (
-                <Text style={personalStyles.miniSub}>
-                  <Text style={[personalStyles.miniSubTag, {color:'#0EA5E9'}]}>Uncut</Text> {(my.uncut_gross_wt || 0).toFixed(3)} g
                 </Text>
               )}
             </View>

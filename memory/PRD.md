@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v3): **🧮 Pieces-incentive bug fix + simplified Gold/Diamond breakdown**
+  - **Critical bug fix**: The MongoDB sales-invoices field is `pcs`, not `pieces` — the aggregation pipeline was always reading 0 so `pieces_incentive` quietly returned AED 0 for every salesperson since the policy launch. Fixed both pipelines in `sales_dashboard.py`. SURESH MELMURI May 2026: pieces_incentive now AED 27 (27 pcs × AED 1/pc), Gross AED 190, Direct take **AED 142.74** (was AED 122.49 → +AED 20.25).
+  - **Simplified breakdown rows**: The user found 4-line stacks too noisy. Diamond bucket now rolls up DJW + PTJW + **UDJW (Uncut)** + **PRJW (Precious)** into one display row alongside Gold. Gold + Diamond reconciles to the headline total at zero diff for Sales / Weight / GP. calc_incentive math remains untouched — Diamond/Uncut/Precious are still distinct streams with their own slab rates.
+  - 9 pytests in `test_incentive_breakdown_v175.py` (2 new) all pass; 28/28 across the full math regression suite.
+
 - 2026-05-12 (PM v2): **🔢 Uncut tally fix + Privacy-focused GP-bucket bill summary**
   - **Backend**: `/v2/dashboard` now exposes `uncut_sales`, `uncut_gross_wt`, `uncut_profit` so the breakdown rows reconcile exactly: Gold + Diamond + Uncut = headline Total (verified ±0 against Excel raw data for 022 May 2026 → 122,141 / 202.318 g / 10,140 GP).
   - **Frontend (My Sales / My GP / Weight cards)**: Three sub-lines (Gold + Dia + Uncut) so all three totals tally to the cent / gram.
