@@ -866,15 +866,19 @@ async function toggleAdminAccess(eid, makeAdmin) {
 // fast.
 async function showPortalAccessModal(eid, name) {
   let bundles = {}, allModules = [];
-  let current = [];
+  let current = [], currentBranches = [];
+  let allBranches = [];
   try {
-    const [bundlesRes, currentRes] = await Promise.all([
+    const [bundlesRes, currentRes, branchesRes] = await Promise.all([
       fetch(API+'/portal-access/bundles').then(r => r.json()),
       fetch(API+'/users/'+eid+'/portal-access').then(r => r.json()),
+      fetch(API+'/portal-access/branches').then(r => r.json()),
     ]);
     bundles = bundlesRes.bundles || {};
     allModules = bundlesRes.all_modules || [];
     current = currentRes.portal_access || [];
+    currentBranches = (currentRes.portal_branches || []).map(b => b.toUpperCase());
+    allBranches = (branchesRes.branches || []).map(b => b.toUpperCase());
   } catch(e) {
     alert('Failed to load portal access info: '+e.message);
     return;
@@ -951,13 +955,13 @@ async function showPortalAccessModal(eid, name) {
   ];
 
   const currentSet = new Set(current);
+  const currentBranchSet = new Set(currentBranches);
   let modalHtml = '<div id="portal-access-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)closePortalAccessModal()">';
   modalHtml += '<div style="background:#fff;border-radius:12px;width:min(720px,92vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden">';
   modalHtml += '<div style="padding:16px 20px;border-bottom:1px solid #E5E7EB;display:flex;align-items:center;gap:10px">';
   modalHtml += '<div style="flex:1"><h3 style="margin:0;font-size:16px">Portal Access — '+name+' ('+eid+')</h3><div style="font-size:11px;color:#6B7280;margin-top:2px">Pick which portal modules this user can see. Empty list = no portal access.</div></div>';
   modalHtml += '<button class="btn" onclick="closePortalAccessModal()" style="background:#E5E7EB;color:#000">Close</button></div>';
 
-  // Bundles row — fast presets so superadmin doesn't tick boxes repeatedly.
   modalHtml += '<div style="padding:10px 20px;background:#F9FAFB;border-bottom:1px solid #E5E7EB;display:flex;flex-wrap:wrap;gap:8px;align-items:center">';
   modalHtml += '<span style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:0.4px">Quick presets</span>';
   Object.keys(bundles).forEach(b => {
@@ -967,6 +971,21 @@ async function showPortalAccessModal(eid, name) {
   modalHtml += '</div>';
 
   modalHtml += '<div style="overflow-y:auto;padding:14px 20px;flex:1">';
+
+  // Branch scope picker — limits the user's data view to the selected
+  // branches (Sales Dashboard, branch targets, etc.). Empty = unrestricted.
+  modalHtml += '<div style="margin-bottom:16px;padding:10px 12px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px">';
+  modalHtml += '<div style="font-size:11px;font-weight:800;color:#0C4A6E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Branch Scope <span style="font-weight:500;color:#075985;text-transform:none;letter-spacing:0">— leave empty to allow ALL branches</span></div>';
+  modalHtml += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
+  allBranches.forEach(b => {
+    const checked = currentBranchSet.has(b) ? 'checked' : '';
+    modalHtml += '<label style="display:flex;align-items:center;gap:5px;padding:5px 10px;background:#fff;border:1px solid #BAE6FD;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer"><input type="checkbox" class="pa-br" data-branch="'+b+'" '+checked+'>'+b+'</label>';
+  });
+  if (allBranches.length === 0) {
+    modalHtml += '<span style="font-size:11px;color:#6B7280;font-style:italic">No branches discovered yet — upload sales data first.</span>';
+  }
+  modalHtml += '</div></div>';
+
   GROUPS.forEach(g => {
     modalHtml += '<div style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
     modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
@@ -1010,17 +1029,22 @@ async function savePortalAccess(eid) {
   document.querySelectorAll('.pa-cb').forEach(cb => {
     if (cb.checked) keys.push(cb.dataset.key);
   });
+  const branches = [];
+  document.querySelectorAll('.pa-br').forEach(cb => {
+    if (cb.checked) branches.push(cb.dataset.branch);
+  });
   try {
     const res = await fetch(API+'/users/'+eid+'/portal-access', {
       method: 'PUT',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({modules: keys, performed_by: currentUser.employee_id}),
+      body: JSON.stringify({modules: keys, branches: branches, performed_by: currentUser.employee_id}),
     });
     if (res.ok) {
       const d = await res.json();
-      alert('Portal access saved: '+(d.portal_access.length||0)+' modules');
+      const brTxt = (d.portal_branches && d.portal_branches.length) ? (' · branches: ' + d.portal_branches.join(', ')) : ' · branches: ALL';
+      alert('Portal access saved: '+(d.portal_access.length||0)+' modules' + brTxt);
       closePortalAccessModal();
-      navigate(currentPage);  // Refresh employee list
+      navigate(currentPage);
     } else {
       const d = await res.json();
       alert('Error: '+(d.detail||'Failed'));

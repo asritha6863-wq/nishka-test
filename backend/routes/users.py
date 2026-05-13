@@ -314,6 +314,11 @@ class User(BaseModel):
     # portal modules — used by the Accounts team to access Sales Analysis
     # + Sales Dashboard without granting full admin.
     portal_access: Optional[list[str]] = None
+    # Optional branch-scope for portal users. Empty/null = unrestricted
+    # (see all branches). Non-empty = the user can only view data for
+    # the listed branches via the Sales Dashboard / Reports. Designed for
+    # per-branch accountants who upload + audit only their own branch.
+    portal_branches: Optional[list[str]] = None
     is_active: Optional[bool] = True
     status: Optional[str] = "active"
     created_at: datetime = Field(default_factory=datetime.utcnow)
@@ -1469,10 +1474,15 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     Pass `bundle: "accounts"` instead of `modules` to auto-apply the
     pre-defined Accounts bundle.
 
-    Empty list / null = revert to is_admin gating (existing behaviour).
+    Optionally pass `branches: ["KARAMA","HAMDAN"]` to also restrict the
+    user's data view to those branches in the Sales Dashboard. Empty
+    list / null = unrestricted (see all branches).
+
+    Empty modules list / null = revert to is_admin gating.
     """
     bundle = (body.get("bundle") or "").strip().lower() or None
     modules = body.get("modules")
+    branches = body.get("branches")
     performed_by = body.get("performed_by", "superadmin")
 
     if bundle:
@@ -1481,18 +1491,29 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         modules = PORTAL_ACCESS_BUNDLES[bundle]
     if not isinstance(modules, list):
         modules = []
-    # Silently drop unknown keys; preserves user input order otherwise.
-    clean = [m for m in modules if m in VALID_PORTAL_MODULES]
+    if not isinstance(branches, list):
+        branches = []
+    # Silently drop unknown module keys; preserves input order otherwise.
+    clean_modules = [m for m in modules if m in VALID_PORTAL_MODULES]
+    # Normalise branch names — uppercase, trimmed. We validate against
+    # the actual sales_invoices `branch` distinct list so a typo never
+    # silently grants no access.
+    clean_branches: list[str] = []
+    if branches:
+        from database import db as _db
+        valid_branches = {(b or "").upper() for b in await _db["sales_invoices"].distinct("branch") if b}
+        for b in branches:
+            bn = (b or "").upper().strip()
+            if bn and bn in valid_branches and bn not in clean_branches:
+                clean_branches.append(bn)
 
     result = await db.users.update_one(
         {"employee_id": employee_id},
-        {"$set": {"portal_access": clean}},
+        {"$set": {"portal_access": clean_modules, "portal_branches": clean_branches}},
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Audit trail — important since portal_access expands what a user can
-    # see/do in the system.
     from helpers.audit import log_audit
     ip = request.client.host if request and request.client else ""
     target_user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
@@ -1502,14 +1523,16 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         action="portal_access_set",
         details=(
             f"Set portal_access for {employee_id} ({target_name}) to "
-            f"{'(none)' if not clean else ', '.join(clean)}"
+            f"{'(none)' if not clean_modules else ', '.join(clean_modules)}"
             + (f" via bundle={bundle}" if bundle else "")
+            + (f" | branches: {', '.join(clean_branches)}" if clean_branches else " | branches: ALL")
         ),
         ip_address=ip,
     )
     return {
         "message": f"Portal access updated for {employee_id}",
-        "portal_access": clean,
+        "portal_access": clean_modules,
+        "portal_branches": clean_branches,
         "bundle": bundle,
     }
 
@@ -1527,18 +1550,31 @@ async def list_portal_access_bundles():
 
 @router.get("/users/{employee_id}/portal-access")
 async def get_portal_access(employee_id: str):
-    """Read a user's current portal_access list. Empty = no portal
-    access at all (unless is_admin / role is in the existing portal
-    allow-list, in which case they fall back to seeing everything)."""
-    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "portal_access": 1, "is_admin": 1, "role": 1})
+    """Read a user's current portal_access list + branch scope. Empty
+    portal_access = no portal access at all (unless is_admin / role is in
+    the existing portal allow-list, in which case they fall back to
+    seeing everything). Empty portal_branches = unrestricted view."""
+    u = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1},
+    )
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     return {
         "employee_id": employee_id,
         "portal_access": u.get("portal_access") or [],
+        "portal_branches": u.get("portal_branches") or [],
         "is_admin": bool(u.get("is_admin")),
         "role": u.get("role"),
     }
+
+
+@router.get("/portal-access/branches")
+async def list_branches_for_portal_access():
+    """Return the distinct list of branches available on the platform —
+    used to populate the branch-multiselect on the Portal Access modal."""
+    branches = await db["sales_invoices"].distinct("branch")
+    return {"branches": sorted([b for b in branches if b])}
 
 
 

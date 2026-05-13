@@ -2226,6 +2226,15 @@ async def get_dashboard_v2(
     user_name = (user.get("name") or "").upper()
     branch_id = (user.get("branch_id") or "").upper()
     assigned_branches = user.get("assigned_branches") or []
+    # Portal-access branch scope — if the user has a non-empty
+    # `portal_branches` list (set via the Portal Access modal), tighten
+    # the visible branches to that list. Designed for per-branch
+    # accountants: they see only their assigned branch(es) in the Sales
+    # Dashboard. Loaded lazily here to keep the main projection clean.
+    pb_doc = await db["users"].find_one(
+        {"employee_id": employee_id}, {"_id": 0, "portal_branches": 1}
+    )
+    portal_branches = [(b or "").upper() for b in ((pb_doc or {}).get("portal_branches") or []) if b]
 
     # Determine date range
     now = datetime.now(timezone.utc)
@@ -2254,6 +2263,13 @@ async def get_dashboard_v2(
         allowed_branches = [branch_id] if branch_id else None
     else:
         allowed_branches = [branch_id] if branch_id else None
+
+    # Portal-access branch override — when set, REPLACES whatever role-
+    # based scope said. Lets us give a non-director user (e.g. Accounts)
+    # a specific branch view that's narrower than their role would
+    # otherwise permit.
+    if portal_branches:
+        allowed_branches = portal_branches
 
     # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
     if allowed_branches is not None:

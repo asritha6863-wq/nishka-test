@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v10): **🏢 Branch-scope filter for Portal Access**
+  - Added `portal_branches: list[str]` field to User. Empty/null = unrestricted (see all branches). Non-empty = the user's Sales Dashboard `branch_breakdown` is filtered to the listed branches, regardless of role.
+  - `PUT /api/users/{eid}/portal-access` now accepts an optional `branches` array alongside `modules`/`bundle`. Validated against the live `sales_invoices.branch` distinct list — typos silently dropped (same defensive pattern as module keys).
+  - `GET /portal-access/branches` — new endpoint that powers the branch multi-select in the modal.
+  - **Dashboard enforcement**: `/v2/dashboard` now overrides role-based `allowed_branches` with `portal_branches` when set. Verified: setting `portal_branches=["HAMDAN"]` on user 022 returns `branch_breakdown=["HAMDAN"]` only.
+  - **Frontend modal**: New "Branch Scope" section with pill-style checkboxes at the top of the Portal Access modal. Empty = leave unrestricted. Audit log records the selected branches.
+  - 4 new pytests added in `test_portal_access_v178.py`. All 10/10 pass.
+
+  **🚀 Per-branch accountant workflow:**
+  1. Open Portal Access modal for an Accounts hire
+  2. Click "Apply Accounts bundle" (gets the 5 Sales/Payroll modules)
+  3. Tick the branch(es) they cover under "Branch Scope" → Save
+  4. They see only that branch's Sales Dashboard data when they log in.
+
 - 2026-05-12 (PM v9): **🔐 Per-user Portal Access (Accounts team workflow)**
   - **Problem**: Portal sidebar was all-or-nothing via `is_admin=true`. No way to give Accounts team access to *just* Sales + Payroll without granting full admin.
   - **Solution**: New `portal_access: list[str]` field on the User model. Empty/null = unchanged existing behaviour. Non-empty = the user can log into the portal and see ONLY the listed modules.
