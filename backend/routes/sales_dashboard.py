@@ -3658,12 +3658,15 @@ async def export_sales_report(
             today = _date.today()
             ty, tm = today.year, today.month
 
-        # Build current-month + previous 2 months. Parallel fetch so the
-        # extra history doesn't add to the request latency on slow hosts.
+        # Build current-month + previous 5 months (6 months total). Six
+        # months exposes the full seasonal cycle (Ramadan / Eid / DSF /
+        # DSS) so leadership can spot off-season vs in-season drift.
+        # Parallel fetch keeps the extra history off the request latency
+        # budget.
         import asyncio as _aio
         hist_months = []
         _y, _m = ty, tm
-        for _ in range(3):
+        for _ in range(6):
             hist_months.append((_y, _m))
             _m -= 1
             if _m == 0:
@@ -3885,19 +3888,20 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 elements.append(tgt_table)
                 elements.append(Spacer(1, 8))
 
-                # 3-Month Achievement % sparklines — user explicitly asked
+                # 6-Month Achievement % sparklines — user explicitly asked
                 # for these to show "trending up or down" at a glance.
+                # Six months exposes seasonality (Ramadan / DSF / DSS).
                 # Each row is one metric (MTD Sales, MTD GP, YTD Sales,
-                # YTD GP); each row has 3 % cells + an inline sparkline.
+                # YTD GP); each row has N % cells + an inline sparkline.
                 hist = target_history or []
                 if len(hist) >= 2:
                     from reportlab.graphics.shapes import Drawing, Line, Circle, String, Rect
-                    # hist[0] = current, hist[1] = prev, hist[2] = prev-prev.
-                    # Reverse so left→right is oldest→newest.
+                    # hist[0] = current, hist[-1] = oldest. Reverse so
+                    # left→right is oldest→newest.
                     hist_ordered = list(reversed(hist))
+                    n_months = len(hist_ordered)
                     month_labels_short = [
-                        _date(h["year"], h["month"], 1).strftime("%b %y")
-                        if False else f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][h['month']-1]} {str(h['year'])[-2:]}"
+                        f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][h['month']-1]} {str(h['year'])[-2:]}"
                         for h in hist_ordered
                     ]
 
@@ -3908,22 +3912,21 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         return float(v.get("achievement_pct") or 0)
 
                     def _spark(values: list[float]) -> Drawing:
-                        """3-point sparkline. Width 70px, height 18px. Last
-                        point sized larger so the current value is visually
-                        emphasised; trend colour reflects direction."""
-                        w, h = 70.0, 18.0
+                        """Variable-length sparkline. Wider (120px) to
+                        keep 6 monthly data points readable. Last point
+                        drawn larger so current value visually pops; line
+                        colour reflects overall direction (first→last)."""
+                        w, h = 120.0, 22.0
                         d = Drawing(w, h)
                         n = len(values)
                         if n < 2:
                             return d
                         max_v = max(values) or 1
-                        # Plot points
                         pts = []
                         for i, v in enumerate(values):
                             px = (i / (n - 1)) * (w - 4) + 2
                             py = (v / max_v) * (h - 4) + 2 if max_v > 0 else 2
                             pts.append((px, py))
-                        # Trend colour: green if last > first, red if reversed.
                         delta = values[-1] - values[0]
                         if delta > 0.5:
                             line_color = colors.HexColor("#16A34A")
@@ -3931,28 +3934,24 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             line_color = colors.HexColor("#DC2626")
                         else:
                             line_color = colors.HexColor("#6B7280")
-                        # Draw connecting lines
                         for i in range(n - 1):
                             x1, y1 = pts[i]
                             x2, y2 = pts[i + 1]
                             d.add(Line(x1, y1, x2, y2, strokeColor=line_color, strokeWidth=1.5))
-                        # Draw dots; emphasise last
                         for i, (px, py) in enumerate(pts):
-                            r = 2.6 if i == n - 1 else 1.5
-                            d.add(Circle(px, py, r, fillColor=line_color, strokeColor=colors.white, strokeWidth=0.6))
+                            r = 2.6 if i == n - 1 else 1.4
+                            d.add(Circle(px, py, r, fillColor=line_color, strokeColor=colors.white, strokeWidth=0.5))
                         return d
 
-                    spark_head = ParagraphStyle("SparkHead", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                    spark_head = ParagraphStyle("SparkHead", parent=styles["Normal"], fontSize=7, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
                     spark_label = ParagraphStyle("SparkLabel", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=0)
-                    spark_value = ParagraphStyle("SparkValue", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#1A1A2E"), alignment=2)
+                    spark_value = ParagraphStyle("SparkValue", parent=styles["Normal"], fontSize=7, textColor=colors.HexColor("#1A1A2E"), alignment=2)
 
-                    spark_rows = [[
-                        Paragraph("Metric", spark_head),
-                        Paragraph(month_labels_short[0], spark_head),
-                        Paragraph(month_labels_short[1], spark_head),
-                        Paragraph(month_labels_short[2] if len(month_labels_short) > 2 else "", spark_head),
-                        Paragraph("Trend", spark_head),
-                    ]]
+                    spark_rows = [
+                        [Paragraph("Metric", spark_head)] +
+                        [Paragraph(lbl, spark_head) for lbl in month_labels_short] +
+                        [Paragraph("Trend", spark_head)]
+                    ]
                     spark_combos = [
                         ("MTD Sales", "mtd", "sales"),
                         ("MTD GP", "mtd", "gp"),
@@ -3966,14 +3965,17 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         row = [Paragraph(label, spark_label)]
                         for v in vals:
                             row.append(Paragraph(f"{v:.1f}%", spark_value))
-                        # Pad with blank if only 2 months of history
-                        while len(row) < 4:
-                            row.insert(-0, Paragraph("—", spark_value))
                         row.append(_spark(vals))
                         spark_rows.append(row)
 
                     if len(spark_rows) > 1:
-                        spark_table = Table(spark_rows, colWidths=[68, 48, 48, 48, 84])
+                        # Dynamic column widths — split the available width
+                        # across N month cells + 1 label + 1 sparkline.
+                        label_w = 60.0
+                        spark_w = 120.0
+                        per_month = max(28.0, (430.0 - label_w - spark_w) / n_months)
+                        col_widths = [label_w] + [per_month] * n_months + [spark_w]
+                        spark_table = Table(spark_rows, colWidths=col_widths)
                         spark_table.setStyle(TableStyle([
                             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
                             ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#374151")),
@@ -3982,7 +3984,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             ("TOPPADDING", (0, 0), (-1, -1), 4),
                             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                         ]))
-                        elements.append(Paragraph("3-Month Achievement Trend", ParagraphStyle("Sub", parent=styles["Normal"], fontSize=10, fontName="Helvetica-Bold", spaceBefore=4, spaceAfter=4, textColor=colors.HexColor("#374151"))))
+                        elements.append(Paragraph(f"{n_months}-Month Achievement Trend", ParagraphStyle("Sub", parent=styles["Normal"], fontSize=10, fontName="Helvetica-Bold", spaceBefore=4, spaceAfter=4, textColor=colors.HexColor("#374151"))))
                         elements.append(spark_table)
                         elements.append(Spacer(1, 8))
 
@@ -4760,17 +4762,18 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                     row += 1
                 row += 1
 
-            # 3-Month Achievement Trend table — companion to the PDF
+            # N-Month Achievement Trend table — companion to the PDF
             # sparkline. Plain text columns since Excel sparklines require
             # an OOXML extension that openpyxl doesn't render reliably.
             hist = target_history or []
             if len(hist) >= 2:
                 hist_ordered = list(reversed(hist))
+                n_months = len(hist_ordered)
                 month_lbls = [
                     f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][h['month']-1]} {h['year']}"
                     for h in hist_ordered
                 ]
-                ws.cell(row=row, column=1, value="3-Month Achievement Trend").font = Font(bold=True, size=11)
+                ws.cell(row=row, column=1, value=f"{n_months}-Month Achievement Trend").font = Font(bold=True, size=11)
                 row += 1
                 trend_headers = ["Metric"] + month_lbls + ["Δ (last vs first)"]
                 for c, h in enumerate(trend_headers, 1):

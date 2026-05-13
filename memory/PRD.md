@@ -22,6 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v7): **📅 Sparkline expanded to 6 months — full seasonality visible**
+  - Backend now fetches 6 months of target history (was 3) in parallel via `asyncio.gather` — request latency unchanged (~4s for PDF, ~3s for Excel).
+  - PDF section renamed to "6-Month Achievement Trend" with dynamic column widths (label + N month % cells + sparkline). Sparkline drawing also widened to 120×22 px with 6 plotted points so seasonality (Ramadan / Eid / DSF / DSS) reads at a glance.
+  - Excel table now shows 6 monthly % columns + Δ (delta) column comparing oldest vs newest.
+  - May 2026 result for 043 (Karama branch): YTD Sales `Dec 25: 0.0% → Jan: 43.1% → Feb: 42.1% → Mar: 46.1% → Apr: 42.6% → May: 35.2%` — peak was March (DSF tail-end), clear decline through April/May.
+  - 16/16 pytests pass (existing trend asserts updated to accept either "3-Month" or "6-Month" heading).
+
 - 2026-05-12 (PM v6): **📈 3-Month achievement sparklines in PDF + trend table in Excel**
   - **PDF**: New "3-Month Achievement Trend" mini-table directly below the Targets section. Four rows (MTD Sales / MTD GP / YTD Sales / YTD GP) × three monthly % columns + an inline ReportLab sparkline (green up-trend / red down-trend / grey flat). Sparklines render as actual SVG-style line+dot Drawings — not screenshots — so they stay sharp at any zoom.
   - **Excel**: Same content as a "3-Month Achievement Trend" table with a tier-coloured Δ (delta) column ("+5.2pp" green / "−12.4pp" red) so HR can sort/filter the gap directly in Excel.
