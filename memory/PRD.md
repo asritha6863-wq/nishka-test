@@ -22,6 +22,19 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (v191 — PDF Download root-cause fix: date-filter wiring + memory release): **💥 Production 502 Bad Gateway on every PDF click — FIXED**
+  - **User report** (video, 13/05/2026): "Why this problem persists every time, I literally can't download." Production backend returned 502 Bad Gateway after ~7.7s on every `Download PDF` click. Health endpoint flipped 200 → 502 right after each PDF call — **process was being killed**.
+  - **Root cause**: The direct PDF endpoint `/v2/export-report-direct` accepted `year + month + branches` but **NOT** `from_date / to_date`. So even when the user filtered the dashboard to a single day (e.g., 12/05/2026), the PDF endpoint internally loaded the **FULL MAY** (1.4M+ invoices) → spike RAM to ~600MB → **OOM-kill on the 512MB Render free-tier instance** → 502 + auto-restart.
+  - **Fix (backend)** — `/api/sales-dashboard/v2/export-report-direct` in `sales_dashboard.py` L6573:
+    1. Accept new optional `from_date` + `to_date` params.
+    2. When provided, switch the internal call to `period=custom` so `get_dashboard_v2` only loads the user's filtered slice (≤30x less RAM for single-day picks).
+    3. Explicit `gc.collect()` after `dashboard_resp` is consumed and again in a `finally` block — releases the large payload before/after PDF generation peaks RAM.
+  - **Fix (frontend)** — `sales.tsx::handleDownload` now appends `&from_date=...&to_date=...` to the URL when the user is in Custom mode.
+  - **Verified locally**: 22/22 backend tests pass (4 new v191 + 5 v190 + 6 v189 + 5 v188 + 2 carried forward). Single-day PDF: 200 OK, 57KB. Full-month PDF: 200 OK, 62KB. Excel also accepts the date range.
+  - **Production deploy required**: This fix lives in the repo but not yet on Render. User must push to GitHub via the "Save to GitHub" button. After redeploy, single-day PDFs will sail through without touching the OOM ceiling. Full-month PDFs on production may STILL OOM until Render plan is upgraded — recommend either (a) keeping the date filter narrow when downloading, or (b) upgrading Render to the $7/mo Starter tier (1 GB RAM) which has plenty of headroom.
+
+
+## Recent Changes
 - 2026-05-13 (v190 — Target vs Actual date-range pro-ration): **📅 Custom date range now compares against pro-rated targets**
   - **User report**: "I selected only one date 12/05/2026, why showing millions in targets? Major breach!" The Target vs Actual list showed SAMBASIVA PAILA with `Target: 100K, Actual: 2.05M → 200%` (and similar 200% rows for everyone). Real meaning: when the UI's Custom date picker was used, the frontend sent `month=0` to `/v2/targets`, which the backend interpreted as full-year → returned 100K monthly target but YTD sales actuals → 20x mismatch surfaced as "200% over".
   - **Root cause**: `/v2/targets` only accepted `year + month`. Custom date ranges (`period=custom&from_date&to_date`) were silently ignored. Targets stayed at full-month (or full-year), but the rest of the dashboard correctly filtered actuals to the picked date → noise.

@@ -878,12 +878,22 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
     const yr = filterParams.year || new Date().getFullYear();
     const mo = filterParams.month || 0;
+    // CRITICAL FIX (13/05/2026): pass the user's date range / branch filter
+    // through so the backend only loads invoices for that slice. Without
+    // this, the backend pulled the FULL month (1.4M+ invoices) and the
+    // PDF generator OOM-killed the 512MB Render free-tier instance → 502
+    // Bad Gateway on every download. Filtered slice = ≤30x less RAM.
+    const dateQs =
+      (filterParams.period === 'custom' && filterParams.from_date && filterParams.to_date)
+        ? `&from_date=${filterParams.from_date}&to_date=${filterParams.to_date}`
+        : '';
     const url =
       `${baseUrl}/sales-dashboard/v2/export-report-direct` +
       `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
       `&format=${format}` +
       `&year=${yr}` +
       `&month=${mo}` +
+      dateQs +
       (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '');
 
     try {

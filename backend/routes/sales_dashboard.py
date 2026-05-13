@@ -6578,13 +6578,24 @@ async def export_sales_report_direct(
     month: int = Query(0, ge=0, le=12, description="0 = full year"),
     branches: Optional[str] = Query(None, description="Comma-separated branch ids; omit for all"),
     lite: bool = Query(False),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD — when set, period=custom and only that range is loaded (memory-friendly on Render free tier)"),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD — paired with from_date"),
 ):
     from helpers.permissions import verify_permission
     if not await verify_permission(employee_id, "sales_dashboard", "export"):
         raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
 
     # 1. Resolve the period — same chain the mobile uses.
-    period = "month" if month and month > 0 else "year"
+    #    When the caller passes from_date+to_date we use period=custom so the
+    #    underlying aggregation only loads invoices for that range. This
+    #    massively cuts the RAM peak (previously we loaded the FULL month
+    #    even when the user had filtered the dashboard to a single day,
+    #    which is what was OOM-killing the Render free-tier instance →
+    #    502 Bad Gateway on every "Download PDF" click).
+    if from_date and to_date:
+        period = "custom"
+    else:
+        period = "month" if month and month > 0 else "year"
     branch_list = [b.strip() for b in (branches or "").split(",") if b.strip()] or None
 
     # 2. Fetch fresh dashboard data using the canonical endpoint logic.
@@ -6596,8 +6607,8 @@ async def export_sales_report_direct(
         period=period,
         year=year,
         month=month if month and month > 0 else None,
-        from_date=None,
-        to_date=None,
+        from_date=from_date,
+        to_date=to_date,
         branch=branch_list[0] if branch_list and len(branch_list) == 1 else None,
         article_type=None,
     )
@@ -6618,12 +6629,22 @@ async def export_sales_report_direct(
         "branch_gold_purity": dashboard_resp.get("branch_gold_purity") or {},
         "branch_studded_articles": dashboard_resp.get("branch_studded_articles") or {},
     }
+    # Free the dashboard_resp reference before PDF gen — every byte counts
+    # on the 512 MB Render instance.
+    dashboard_resp = None
+    import gc as _gc
+    _gc.collect()
 
     # 4. Delegate to the existing sync export. It runs CPU-bound work in a
     #    thread pool (`asyncio.to_thread`) so the event loop stays unblocked.
-    return await export_sales_report(
-        employee_id=employee_id, format=format, lite=lite, body=body,
-    )
+    try:
+        return await export_sales_report(
+            employee_id=employee_id, format=format, lite=lite, body=body,
+        )
+    finally:
+        # Drop large local refs ASAP so the next request doesn't OOM.
+        body = None
+        _gc.collect()
 
 
 
