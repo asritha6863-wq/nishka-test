@@ -186,7 +186,7 @@ export default function DirectorSchemePerformancePage() {
         <BackButton />
         <Text style={styles.headerTitle}>Branch Performance</Text>
         <PdfDownloadButton
-          endpoint="/scheme-incentives/branch-performance-pdf/{branch_id}".replace('{branch_id}', selectedBranch)
+          endpoint={`/scheme-incentives/branch-performance-pdf/${selectedBranch}`}
           params={{
             ...(selectedMonth > 0
               ? { start_date: `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`,

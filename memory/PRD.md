@@ -22,7 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-13 (URL prefix hotfix): **🔧 Missing `/api/` prefix in PdfDownloadButton + Sales download handler** — caused the "Unmatched Route" black page the user reported
+- 2026-05-13 (build-failure hotfix): **🔥 Frontend Render build was failing on 2 syntax errors** — that's why nothing was reaching production
+  - **Smoking gun** (right in your Render dashboard screenshot): `nishka-frontend` had **2 failed deploys in a row** today. Status: "Exited with status 1 while building your code." That's why every "Save to GitHub" I asked for didn't change a thing on prod — Render rejected every build, kept serving the last successful (broken) bundle.
+  - **Two errors found and fixed**:
+    1. `app/director/scheme-performance.tsx:189` — `endpoint="/scheme-incentives/branch-performance-pdf/{branch_id}".replace(...)` was invalid JSX. JSX attributes can't have method-chain syntax on a string literal. Fixed: `endpoint={`/scheme-incentives/branch-performance-pdf/${selectedBranch}`}` (proper expression form).
+    2. `app/(tabs)/sales.tsx:875` — `Platform` was used but not imported. Added to the `react-native` import line.
+  - **Verified locally with the EXACT Render build command** (`npx expo export --platform web`):
+    - ✅ HTTP 0 errors → fresh bundle hash `entry-66aab8f9...` (3.61 MB)
+    - ✅ Bundle has `nishka-backend.onrender.com/api` baked in (the URL prefix fix is included)
+    - ✅ All 4 new endpoint paths (`export-report-direct`, `incentive-audit-pdf`, `top-salespeople-pdf`, `branch-performance-pdf`) reachable from the bundle
+    - ✅ 12/12 pytests still PASS
+
+- 2026-05-13 (URL prefix hotfix): **🔧 Missing `/api/` prefix in PdfDownloadButton + Sales download handler**
   - **Smoking gun** (visible right in the user's screenshot URL): `nishka-backend.onrender.com/sales-dashboard/v2/...` — missing `/api/` segment. Every backend route is mounted under `/api`, so without that prefix Render's edge router returns its default "Unmatched Route" page.
   - **Bug location**: both `components/PdfDownloadButton.tsx` and `app/(tabs)/sales.tsx::handleDownload` had this inconsistency — production-hostname branch returned `https://nishka-backend.onrender.com` (no `/api`) while dev branch returned `${baseURL}/api`. URL ended up as `host + /sales-dashboard/...` on production.
   - **Fix**: production branch now returns `https://nishka-backend.onrender.com/api`. Verified locally: same URL the bundle builds now returns valid PDF (`%PDF-1.4`, 66KB for director 107, full year scope).

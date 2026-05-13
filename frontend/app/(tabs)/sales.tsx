@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 const DIRHAM_ICON = require('../../assets/images/dirham.png');
 // Render "AED 1,234.56" style strings with the Dirham glyph instead of the "AED" text.
