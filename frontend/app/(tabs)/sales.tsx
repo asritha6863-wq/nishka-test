@@ -127,12 +127,22 @@ export default function SalesTab() {
       setData(res.data);
       // Load targets — pass branch filter so the salesperson list narrows to
       // the user-selected branch (highest achievement first; directors / HO
-      // employees stripped server-side).
+      // employees stripped server-side). Pass period+from/to so a custom
+      // date range pro-rates monthly targets instead of comparing full-month
+      // targets against partial-range actuals (the "200% over" bug).
       try {
         const tBranchQs = selectedBranches.length
           ? `&branch=${encodeURIComponent(selectedBranches.join(','))}`
           : '';
-        const tRes = await api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id}&year=${year}&month=${period==='month'?month:0}${tBranchQs}`);
+        let tDateQs = '';
+        if (period === 'custom' && fromDate && toDate) {
+          tDateQs = `&period=custom&from_date=${fromDate}&to_date=${toDate}`;
+        } else if (period === 'month') {
+          tDateQs = `&period=month`;
+        } else {
+          tDateQs = `&period=year`;
+        }
+        const tRes = await api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id}&year=${year}&month=${period==='month'?month:0}${tDateQs}${tBranchQs}`);
         setTargets(tRes.data);
       } catch {}
       // Load trend

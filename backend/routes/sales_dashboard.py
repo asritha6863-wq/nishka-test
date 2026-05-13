@@ -3161,6 +3161,9 @@ async def get_targets_vs_actuals(
     year: int = Query(...),
     month: Optional[int] = Query(0),
     branch: Optional[str] = Query(None, description="Optional CSV of branch names to scope on top of role-based visibility"),
+    period: Optional[str] = Query(None, description="'month' | 'year' | 'custom' — when 'custom' supply from_date+to_date"),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD — used when period=custom"),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD — used when period=custom"),
 ):
     """
     Returns branch and salesperson targets vs actuals for comparison.
@@ -3170,8 +3173,17 @@ async def get_targets_vs_actuals(
     leaderboard only shows actual revenue-generating salespeople. Items are
     sorted highest achievement first (branches first, then salespeople), so
     directors can scan the ranking at a glance.
+
+    Date scope resolution (matches `/v2/dashboard`):
+      • period='custom' + from_date + to_date → that exact range.
+        Targets are PRO-RATED by days-in-range / days-in-month so a
+        single-day pick doesn't compare full-month targets against
+        one-day actuals (the headline "200% over" bug).
+      • month > 0 → that single month (full month range, no pro-rating).
+      • month = 0 → full year.
     """
     import calendar
+    from datetime import date as _date
 
     user = await db["users"].find_one(
         {"employee_id": employee_id},
@@ -3184,14 +3196,49 @@ async def get_targets_vs_actuals(
     branch_id = (user.get("branch_id") or "").upper()
     assigned_branches = user.get("assigned_branches") or []
 
-    # Determine date range
-    if month and month > 0:
+    # --- Date range + pro-ration factor ---------------------------------
+    # `target_proration` scales each monthly target so a partial range
+    # (e.g., one day) compares against an equivalent slice of the target.
+    # 1.0 = full month/year, 0.032 = 1 of 31 days, etc.
+    is_custom = (period or "").lower() == "custom" and from_date and to_date
+    target_proration: float = 1.0
+    target_month_for_lookup: Optional[int] = None  # which month's target row to load
+
+    if is_custom:
+        date_from = str(from_date)[:10]
+        date_to = str(to_date)[:10]
+        # Parse range
+        try:
+            d1 = _date.fromisoformat(date_from)
+            d2 = _date.fromisoformat(date_to)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid from_date / to_date format. Expected YYYY-MM-DD.")
+        if d2 < d1:
+            d1, d2 = d2, d1
+            date_from, date_to = date_to, date_from
+        days_in_range = (d2 - d1).days + 1
+        # Only pro-rate when the range fits inside a single month — otherwise
+        # we don't have a clean denominator. Cross-month ranges fall back to
+        # full-month targets (the legacy behavior; rare in practice since
+        # the UI's date picker is normally same-month).
+        if d1.year == d2.year and d1.month == d2.month:
+            target_month_for_lookup = d1.month
+            year = d1.year  # ensure target lookup uses the actual month-year
+            days_in_month = calendar.monthrange(d1.year, d1.month)[1]
+            target_proration = days_in_range / days_in_month
+        else:
+            target_month_for_lookup = None  # use full-year target sum
+    elif month and month > 0:
         last_day = calendar.monthrange(year, month)[1]
         date_from = f"{year}-{month:02d}-01"
         date_to = f"{year}-{month:02d}-{last_day}"
+        target_month_for_lookup = month
+        target_proration = 1.0
     else:
         date_from = f"{year}-01-01"
         date_to = f"{year}-12-31"
+        target_month_for_lookup = None  # full year
+        target_proration = 1.0
 
     # Role-based branch visibility — produce list of normalized variants
     # (e.g., user has "AL BARSHA" assigned but DB stores "BARSHA"; we expand
@@ -3255,8 +3302,8 @@ async def get_targets_vs_actuals(
     # Fall back to legacy `branch_sales_targets` if no targets are found.
     branch_targets = {}
     target_query_new = {"year": year, "metric": "sales", "category": {"$ne": "__rollup__"}}
-    if month and month > 0:
-        target_query_new["month"] = month
+    if target_month_for_lookup and target_month_for_lookup > 0:
+        target_query_new["month"] = target_month_for_lookup
     async for t in db["branch_monthly_targets"].find(target_query_new, {"_id": 0}):
         # branch is lowercase in the new collection
         br = (t.get("branch") or "").upper()
@@ -3267,13 +3314,18 @@ async def get_targets_vs_actuals(
     # Legacy fallback (manual UI-set targets)
     if not branch_targets:
         legacy_query = {"year": year}
-        if month and month > 0:
-            legacy_query["month"] = month
+        if target_month_for_lookup and target_month_for_lookup > 0:
+            legacy_query["month"] = target_month_for_lookup
         if allowed_branches is not None:
             legacy_query["branch"] = {"$in": allowed_branches}
         async for t in db[TARGETS_COL].find(legacy_query, {"_id": 0}):
             br = (t.get("branch") or "").upper()
             branch_targets[br] = branch_targets.get(br, 0) + t.get("target_amount", 0)
+
+    # Apply target pro-ration so partial-range comparisons are honest
+    # (single-day pick vs monthly target = 200% over otherwise).
+    if target_proration != 1.0:
+        branch_targets = {k: v * target_proration for k, v in branch_targets.items()}
 
     # Get actuals per branch
     match_filter = {
@@ -3352,8 +3404,8 @@ async def get_targets_vs_actuals(
 
     # --- Salesperson Targets ---
     emp_target_query = {"year": year}
-    if month and month > 0:
-        emp_target_query["month"] = month
+    if target_month_for_lookup and target_month_for_lookup > 0:
+        emp_target_query["month"] = target_month_for_lookup
     if allowed_branches is not None:
         emp_target_query["branch"] = {"$in": allowed_branches}
 
@@ -3364,6 +3416,11 @@ async def get_targets_vs_actuals(
         emp_targets[sp] = emp_targets.get(sp, 0) + (t.get("target_amount") or 0)
         if t.get("gp_target_amount") is not None:
             emp_gp_targets[sp] = emp_gp_targets.get(sp, 0) + (t.get("gp_target_amount") or 0)
+
+    # Pro-rate salesperson targets for partial ranges.
+    if target_proration != 1.0:
+        emp_targets = {k: v * target_proration for k, v in emp_targets.items()}
+        emp_gp_targets = {k: v * target_proration for k, v in emp_gp_targets.items()}
 
     sp_actuals_pipeline = [
         {"$match": match_filter},
@@ -3416,7 +3473,12 @@ async def get_targets_vs_actuals(
         r.pop("_pct", None)
         items.append(r)
 
-    return {"items": items}
+    return {
+        "items": items,
+        "date_from": date_from,
+        "date_to": date_to,
+        "target_proration": round(target_proration, 4),
+    }
 
 
 

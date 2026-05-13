@@ -22,6 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (v190 — Target vs Actual date-range pro-ration): **📅 Custom date range now compares against pro-rated targets**
+  - **User report**: "I selected only one date 12/05/2026, why showing millions in targets? Major breach!" The Target vs Actual list showed SAMBASIVA PAILA with `Target: 100K, Actual: 2.05M → 200%` (and similar 200% rows for everyone). Real meaning: when the UI's Custom date picker was used, the frontend sent `month=0` to `/v2/targets`, which the backend interpreted as full-year → returned 100K monthly target but YTD sales actuals → 20x mismatch surfaced as "200% over".
+  - **Root cause**: `/v2/targets` only accepted `year + month`. Custom date ranges (`period=custom&from_date&to_date`) were silently ignored. Targets stayed at full-month (or full-year), but the rest of the dashboard correctly filtered actuals to the picked date → noise.
+  - **Fix (backend)**: `/api/sales-dashboard/v2/targets` (`sales_dashboard.py` L3158) now accepts `period`, `from_date`, `to_date`. When `period=custom` and the range fits inside a single month, the monthly target is pro-rated by `(days_in_range / days_in_month)`. Cross-month ranges fall back to the full target (legacy). Response now also returns `date_from / date_to / target_proration` so the UI can show the user what's being compared.
+  - **Fix (frontend)**: `sales.tsx::loadData` (~L130) now passes `period / from_date / to_date` to `/v2/targets`. The endpoint URL becomes `&period=custom&from_date=2026-05-12&to_date=2026-05-12` for single-day picks.
+  - **Verified**: 17/17 tests pass (6 new v190 pro-ration + 6 v189 ranking/filter + 5 v188 GP-actual). For 12/05/2026 single-day pick: SAMBASIVA's daily target now shows ≈ AED 3,225 (100K × 1/31) instead of AED 100K, with actual AED 12,160 (just that day's sales) → 377% — a meaningful daily ranking. Full month still shows 100K target = 202K actual = 200%+ for the whole month (the same number user saw before, just at full-month scope now). 7-day range pro-rates to ≈AED 22.5K (100K × 7/31).
+
+
+## Recent Changes
 - 2026-05-13 (v189 — Target vs Actual ranking + branch filter + director exclusion): **📊 Salesperson list now ranked by GP achievement %, narrowed by branch, no directors**
   - **User feedback** (post-v188): "Not showing ranking-wise highest achievement first. When I select a single branch, every employee from every branch still shows. Don't show directors / HO employees in the list."
   - **Fix (backend)** — `/api/sales-dashboard/v2/targets` in `sales_dashboard.py` L3158:
