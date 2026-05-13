@@ -44,7 +44,7 @@ export default function DirectorSchemePerformancePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [branchData, setBranchData] = useState<any>(null);
   const [employees, setEmployees] = useState<any[]>([]);
-  const [sortBy, setSortBy] = useState<'incentive' | 'schemes' | 'name'>('incentive');
+  const [sortBy, setSortBy] = useState<'sales' | 'gp' | 'incentive' | 'schemes' | 'name'>('sales');
   
   // Filter states
   const [branches, setBranches] = useState<any[]>([]);
@@ -118,6 +118,8 @@ export default function DirectorSchemePerformancePage() {
       // Sort employees
       if (response.data?.employees) {
         const sorted = [...response.data.employees].sort((a, b) => {
+          if (sortBy === 'sales') return (b.total_sales || 0) - (a.total_sales || 0);
+          if (sortBy === 'gp') return (b.total_gp || 0) - (a.total_gp || 0);
           if (sortBy === 'incentive') return (b.gross_incentive || 0) - (a.gross_incentive || 0);
           if (sortBy === 'schemes') return (b.total_schemes || 0) - (a.total_schemes || 0);
           return (a.employee_name || '').localeCompare(b.employee_name || '');
@@ -293,11 +295,39 @@ export default function DirectorSchemePerformancePage() {
           </Text>
         </View>
 
-        {/* Branch Summary */}
+        {/* Branch Summary — Sales + GP FIRST, then Scheme */}
         {branchData?.totals && (
           <View style={styles.summaryGrid}>
+            {/* Row 1 — Sales + GP */}
+            <View style={[styles.summaryCard, { backgroundColor: '#CCFBF1' }]} testID="bp-tile-sales">
+              <Text style={styles.summaryLabel}>Total Sales</Text>
+              <View style={styles.amountRow}>
+                <DirhamSymbol size={14} color="#0F766E" />
+                <Text style={[styles.summaryValue, { color: '#0F766E' }]}>
+                  {(branchData.totals.total_sales || 0).toLocaleString()}
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.summaryCard, { backgroundColor: '#FCE7F3' }]} testID="bp-tile-gp">
+              <Text style={styles.summaryLabel}>
+                Total GP
+                {branchData.totals.gp_pct ? (
+                  <Text style={{ fontSize: 10, color: '#9D174D', fontWeight: '600' }}>
+                    {`  · ${branchData.totals.gp_pct}%`}
+                  </Text>
+                ) : null}
+              </Text>
+              <View style={styles.amountRow}>
+                <DirhamSymbol size={14} color="#9D174D" />
+                <Text style={[styles.summaryValue, { color: '#9D174D' }]}>
+                  {(branchData.totals.total_gp || 0).toLocaleString()}
+                </Text>
+              </View>
+            </View>
+
+            {/* Row 2 — Scheme block */}
             <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5' }]}>
-              <Text style={styles.summaryLabel}>Gross Incentives</Text>
+              <Text style={styles.summaryLabel}>Scheme Incentives</Text>
               <View style={styles.amountRow}>
                 <DirhamSymbol size={14} color="#10B981" />
                 <Text style={[styles.summaryValue, { color: '#10B981' }]}>
@@ -312,7 +342,7 @@ export default function DirectorSchemePerformancePage() {
               </Text>
             </View>
             <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
-              <Text style={styles.summaryLabel}>Eligible</Text>
+              <Text style={styles.summaryLabel}>Scheme Eligible</Text>
               <View style={styles.amountRow}>
                 <DirhamSymbol size={14} color="#F59E0B" />
                 <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>
@@ -321,7 +351,7 @@ export default function DirectorSchemePerformancePage() {
               </View>
             </View>
             <View style={[styles.summaryCard, { backgroundColor: '#E0E7FF' }]}>
-              <Text style={styles.summaryLabel}>Net Earned</Text>
+              <Text style={styles.summaryLabel}>Scheme Net Earned</Text>
               <View style={styles.amountRow}>
                 <DirhamSymbol size={14} color="#6366F1" />
                 <Text style={[styles.summaryValue, { color: '#6366F1' }]}>
@@ -335,26 +365,42 @@ export default function DirectorSchemePerformancePage() {
         {/* Sort Options */}
         <View style={styles.sortSection}>
           <Text style={styles.sectionTitle}>Employee Rankings</Text>
-          <View style={styles.sortButtons}>
-            <TouchableOpacity 
-              style={[styles.sortBtn, sortBy === 'incentive' && styles.sortBtnActive]}
-              onPress={() => setSortBy('incentive')}
-            >
-              <Text style={[styles.sortBtnText, sortBy === 'incentive' && styles.sortBtnTextActive]}>By Incentive</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={[styles.sortBtn, sortBy === 'schemes' && styles.sortBtnActive]}
-              onPress={() => setSortBy('schemes')}
-            >
-              <Text style={[styles.sortBtnText, sortBy === 'schemes' && styles.sortBtnTextActive]}>By Schemes</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={[styles.sortBtn, sortBy === 'name' && styles.sortBtnActive]}
-              onPress={() => setSortBy('name')}
-            >
-              <Text style={[styles.sortBtnText, sortBy === 'name' && styles.sortBtnTextActive]}>By Name</Text>
-            </TouchableOpacity>
-          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.sortButtons}>
+              <TouchableOpacity 
+                style={[styles.sortBtn, sortBy === 'sales' && styles.sortBtnActive]}
+                onPress={() => setSortBy('sales')}
+                testID="bp-sort-sales"
+              >
+                <Text style={[styles.sortBtnText, sortBy === 'sales' && styles.sortBtnTextActive]}>By Sales</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.sortBtn, sortBy === 'gp' && styles.sortBtnActive]}
+                onPress={() => setSortBy('gp')}
+                testID="bp-sort-gp"
+              >
+                <Text style={[styles.sortBtnText, sortBy === 'gp' && styles.sortBtnTextActive]}>By GP</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.sortBtn, sortBy === 'incentive' && styles.sortBtnActive]}
+                onPress={() => setSortBy('incentive')}
+              >
+                <Text style={[styles.sortBtnText, sortBy === 'incentive' && styles.sortBtnTextActive]}>By Incentive</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.sortBtn, sortBy === 'schemes' && styles.sortBtnActive]}
+                onPress={() => setSortBy('schemes')}
+              >
+                <Text style={[styles.sortBtnText, sortBy === 'schemes' && styles.sortBtnTextActive]}>By Schemes</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.sortBtn, sortBy === 'name' && styles.sortBtnActive]}
+                onPress={() => setSortBy('name')}
+              >
+                <Text style={[styles.sortBtnText, sortBy === 'name' && styles.sortBtnTextActive]}>By Name</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
 
         {/* Employee List */}
@@ -365,62 +411,89 @@ export default function DirectorSchemePerformancePage() {
           </View>
         ) : (
           employees.map((emp, index) => (
-            <View key={emp.employee_id} style={styles.employeeCard}>
+            <View key={emp.employee_id || emp.employee_name} style={styles.employeeCard} testID={`bp-emp-${index}`}>
               <View style={styles.rankBadge}>
                 <Text style={styles.rankText}>#{index + 1}</Text>
               </View>
               <View style={styles.employeeInfo}>
                 <Text style={styles.employeeName}>{emp.employee_name}</Text>
-                <Text style={styles.employeeId}>{emp.employee_id}</Text>
+                <Text style={styles.employeeId}>{emp.employee_id || '—'}</Text>
               </View>
               <View style={styles.employeeStats}>
+                <View style={styles.statItem}>
+                  <View style={styles.amountRow}>
+                    <DirhamSymbol size={12} color="#0F766E" />
+                    <Text style={[styles.statValue, { color: '#0F766E' }]}>
+                      {(emp.total_sales || 0).toLocaleString()}
+                    </Text>
+                  </View>
+                  <Text style={styles.statLabel}>Sales</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <View style={styles.amountRow}>
+                    <DirhamSymbol size={12} color="#9D174D" />
+                    <Text style={[styles.statValue, { color: '#9D174D' }]}>
+                      {(emp.total_gp || 0).toLocaleString()}
+                    </Text>
+                  </View>
+                  <Text style={styles.statLabel}>
+                    GP{emp.gp_pct ? ` · ${emp.gp_pct}%` : ''}
+                  </Text>
+                </View>
                 <View style={styles.statItem}>
                   <Text style={styles.statValue}>{emp.total_schemes || 0}</Text>
                   <Text style={styles.statLabel}>Schemes</Text>
                 </View>
-                <View style={styles.statItem}>
-                  <View style={styles.amountRow}>
-                    <DirhamSymbol size={12} color="#10B981" />
-                    <Text style={[styles.statValue, { color: '#10B981' }]}>
-                      {(emp.gross_incentive || 0).toLocaleString()}
-                    </Text>
-                  </View>
-                  <Text style={styles.statLabel}>Gross</Text>
-                </View>
-                <View style={styles.statItem}>
-                  <View style={styles.amountRow}>
-                    <DirhamSymbol size={12} color="#3B82F6" />
-                    <Text style={[styles.statValue, { color: '#3B82F6' }]}>
-                      {(emp.net_earned || 0).toLocaleString()}
-                    </Text>
-                  </View>
-                  <Text style={styles.statLabel}>Net</Text>
-                </View>
               </View>
-              {/* Status breakdown */}
-              <View style={styles.statusBreakdown}>
-                {emp.eligible > 0 && (
-                  <View style={[styles.statusPill, { backgroundColor: getStatusColor('eligible') + '20' }]}>
-                    <Text style={[styles.statusPillText, { color: getStatusColor('eligible') }]}>
-                      Eligible: {emp.eligible.toLocaleString()} AED
-                    </Text>
+              {/* Scheme detail row — incentive + status pills, only when this
+                  employee actually has scheme activity. */}
+              {emp.total_schemes > 0 ? (
+                <>
+                  <View style={[styles.employeeStats, { borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 8, marginTop: 8 }]}>
+                    <View style={styles.statItem}>
+                      <View style={styles.amountRow}>
+                        <DirhamSymbol size={12} color="#10B981" />
+                        <Text style={[styles.statValue, { color: '#10B981' }]}>
+                          {(emp.gross_incentive || 0).toLocaleString()}
+                        </Text>
+                      </View>
+                      <Text style={styles.statLabel}>Scheme Gross</Text>
+                    </View>
+                    <View style={styles.statItem}>
+                      <View style={styles.amountRow}>
+                        <DirhamSymbol size={12} color="#6366F1" />
+                        <Text style={[styles.statValue, { color: '#6366F1' }]}>
+                          {(emp.net_earned || 0).toLocaleString()}
+                        </Text>
+                      </View>
+                      <Text style={styles.statLabel}>Scheme Net</Text>
+                    </View>
                   </View>
-                )}
-                {emp.pending > 0 && (
-                  <View style={[styles.statusPill, { backgroundColor: getStatusColor('pending') + '20' }]}>
-                    <Text style={[styles.statusPillText, { color: getStatusColor('pending') }]}>
-                      Pending: {emp.pending.toLocaleString()} AED
-                    </Text>
+                  <View style={styles.statusBreakdown}>
+                    {emp.eligible > 0 && (
+                      <View style={[styles.statusPill, { backgroundColor: getStatusColor('eligible') + '20' }]}>
+                        <Text style={[styles.statusPillText, { color: getStatusColor('eligible') }]}>
+                          Eligible: {emp.eligible.toLocaleString()} AED
+                        </Text>
+                      </View>
+                    )}
+                    {emp.pending > 0 && (
+                      <View style={[styles.statusPill, { backgroundColor: getStatusColor('pending') + '20' }]}>
+                        <Text style={[styles.statusPillText, { color: getStatusColor('pending') }]}>
+                          Pending: {emp.pending.toLocaleString()} AED
+                        </Text>
+                      </View>
+                    )}
+                    {emp.deducted > 0 && (
+                      <View style={[styles.statusPill, { backgroundColor: '#EF444420' }]}>
+                        <Text style={[styles.statusPillText, { color: '#EF4444' }]}>
+                          Deducted: {emp.deducted.toLocaleString()} AED
+                        </Text>
+                      </View>
+                    )}
                   </View>
-                )}
-                {emp.deducted > 0 && (
-                  <View style={[styles.statusPill, { backgroundColor: '#EF444420' }]}>
-                    <Text style={[styles.statusPillText, { color: '#EF4444' }]}>
-                      Deducted: {emp.deducted.toLocaleString()} AED
-                    </Text>
-                  </View>
-                )}
-              </View>
+                </>
+              ) : null}
             </View>
           ))
         )}

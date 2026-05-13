@@ -449,34 +449,47 @@ async def get_branch_scheme_performance(
     branch_id: str,
     period: str = "monthly",
     year: Optional[int] = None,
-    month: Optional[int] = None
+    month: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ):
-    """Get scheme performance summary for a branch"""
+    """Branch performance — scheme PLUS sales+GP per employee.
+
+    Date range resolution order:
+      1. explicit `start_date` + `end_date` (YYYY-MM-DD) — used by the
+         mobile date-range picker.
+      2. fallback to `year` + `month` when month > 0 (single month).
+      3. fallback to `year` only (full year).
+      4. final fallback to current month.
+
+    For every employee returned by the scheme aggregation we ALSO inject
+    `total_sales`, `total_gp`, `gp_pct` from `sales_invoices` over the
+    same window so the UI can show one unified row (Sales → GP → Scheme).
+    """
     now = datetime.utcnow()
-    if not year:
-        year = now.year
-    if not month:
-        month = now.month
-    
-    # Build date range
-    if period == "monthly":
-        date_query = {
-            "invoice_date": {
-                "$gte": f"{year}-{month:02d}-01",
-                "$lte": f"{year}-{month:02d}-31"
-            }
-        }
-    else:  # yearly
-        date_query = {
-            "invoice_date": {
-                "$gte": f"{year}-01-01",
-                "$lte": f"{year}-12-31"
-            }
-        }
-    
-    # Get all schemes for this branch
-    query = {"store_branch": branch_id, **date_query}
-    records = await db.scheme_incentives.find(query).to_list(2000)
+
+    # ---- 1. Resolve the date window the caller wants ---------------------
+    if start_date and end_date:
+        sd = start_date[:10]
+        ed = end_date[:10]
+    elif year and month and month > 0:
+        sd = f"{year}-{month:02d}-01"
+        # `-31` is fine — Mongo string comparison still works because dates
+        # are stored ISO-8601 ("YYYY-MM-DD…").
+        ed = f"{year}-{month:02d}-31"
+    elif year:
+        sd = f"{year}-01-01"
+        ed = f"{year}-12-31"
+    else:
+        y = now.year
+        m = now.month
+        sd = f"{y}-{m:02d}-01"
+        ed = f"{y}-{m:02d}-31"
+
+    # ---- 2. Pull scheme records for this branch in the window -----------
+    records = await db.scheme_incentives.find(
+        {"store_branch": branch_id, "invoice_date": {"$gte": sd, "$lte": ed}}
+    ).to_list(5000)
     
     # Group by employee
     employee_performance = {}
@@ -508,20 +521,125 @@ async def get_branch_scheme_performance(
         elif incentive_calc["status"] == "Negative":
             emp["deducted"] += abs(incentive_calc["net_amount"])
     
-    # Convert to list and sort by total schemes
+    # ---- 3. Sales + GP per salesperson over the same window -------------
+    # Resolve every branch alias variant so the sales_invoices.branch match
+    # works regardless of "AL X" vs "X" stored values. Reuses the canonical
+    # alias map already used in sales_dashboard.
+    try:
+        from routes.sales_dashboard import get_all_variants
+        from helpers.gp_expr import SAFE_GP_EXPR
+    except Exception:
+        get_all_variants = lambda x: {x}  # noqa: E731
+        SAFE_GP_EXPR = {"$ifNull": ["$profit", 0]}  # safe fallback
+
+    # branch_id in the scheme collection is the slug (e.g. "BARSHA");
+    # match all known variants against sales_invoices.branch.
+    sales_branches = await db["sales_invoices"].distinct("branch")
+    branch_variants = set(get_all_variants((branch_id or "").upper()))
+    branch_variants.update({
+        b for b in sales_branches
+        if b and b.upper() == (branch_id or "").upper()
+    })
+    # Also catch "AL " prefixed variants where the slug is short.
+    for b in sales_branches:
+        if not b:
+            continue
+        bu = b.upper()
+        if bu == branch_id.upper() or bu.replace("AL ", "") == branch_id.upper():
+            branch_variants.add(b)
+
+    sales_match = {
+        "date": {"$gte": sd, "$lte": ed},
+        "branch": {"$in": list(branch_variants)} if branch_variants else None,
+    }
+    if sales_match["branch"] is None:
+        sales_match.pop("branch")
+
+    sales_pipe = [
+        {"$match": sales_match},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": {
+                "name": {"$ifNull": ["$sales_person", ""]},
+                "emp_id": {"$ifNull": ["$sales_person_id", None]},
+            },
+            "total_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "total_gp": {"$sum": "$_row_gp"},
+            "total_pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+        }},
+    ]
+    sales_rows = await db["sales_invoices"].aggregate(sales_pipe).to_list(None)
+    # Build two index keys: by employee_id (most reliable when the invoice
+    # carries it) and by normalised salesperson name (the common case).
+    sales_by_id: dict[str, dict] = {}
+    sales_by_name: dict[str, dict] = {}
+    for row in sales_rows:
+        eid = (row["_id"].get("emp_id") or "").strip() if row["_id"].get("emp_id") else ""
+        name_raw = (row["_id"].get("name") or "").strip()
+        bucket = {
+            "total_sales": round(row.get("total_sales") or 0, 2),
+            "total_gp": round(row.get("total_gp") or 0, 2),
+        }
+        if eid:
+            sales_by_id[eid] = bucket
+        if name_raw:
+            sales_by_name[name_raw.upper()] = bucket
+
+    # ---- 4. Merge sales numbers into the scheme employee map -----------
     employees = list(employee_performance.values())
-    employees.sort(key=lambda x: x["total_schemes"], reverse=True)
-    
-    # Round values
+    # Resolve any salesperson rows that DON'T appear in scheme_incentives —
+    # the user wants sales+GP visible even if the employee has no scheme.
+    seen_emp_ids = {e["employee_id"] for e in employees}
+    # Look up names→user docs in bulk to resolve missing employee_ids.
+    user_docs = await db.users.find(
+        {"is_active": {"$ne": False}, "branch_id": {"$exists": True}},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
+    ).to_list(None)
+    name_to_eid = {(u.get("name") or "").upper(): u.get("employee_id") for u in user_docs}
+
+    for sp_name, bucket in sales_by_name.items():
+        eid = name_to_eid.get(sp_name)
+        if eid and eid in seen_emp_ids:
+            continue  # will be picked up by enrichment loop below
+        # Add a new row for sales-only employees
+        employees.append({
+            "employee_id": eid or "",
+            "employee_name": sp_name.title(),
+            "total_schemes": 0,
+            "total_value": 0,
+            "gross_incentive": 0,
+            "eligible": 0,
+            "pending": 0,
+            "deducted": 0,
+            "_synthetic_from_sales": True,
+        })
+
+    # Enrich every employee row with the sales+GP buckets.
     for emp in employees:
+        eid = emp.get("employee_id") or ""
+        sp_name = (emp.get("employee_name") or "").upper()
+        bucket = sales_by_id.get(eid) or sales_by_name.get(sp_name) or {}
+        emp["total_sales"] = round(bucket.get("total_sales") or 0, 2)
+        emp["total_gp"] = round(bucket.get("total_gp") or 0, 2)
+        emp["gp_pct"] = (
+            round((emp["total_gp"] / emp["total_sales"]) * 100, 2)
+            if emp["total_sales"] > 0 else 0.0
+        )
+        # Round the scheme fields too (kept from old behaviour)
         emp["total_value"] = round(emp["total_value"], 2)
         emp["gross_incentive"] = round(emp["gross_incentive"], 2)
         emp["eligible"] = round(emp["eligible"], 2)
         emp["pending"] = round(emp["pending"], 2)
         emp["deducted"] = round(emp["deducted"], 2)
         emp["net_earned"] = round(emp["eligible"] - emp["deducted"], 2)
-    
-    # Branch totals
+
+    # Sort by total_sales desc by default so the busiest reps are at the
+    # top — the frontend can re-sort client-side.
+    employees.sort(key=lambda x: x.get("total_sales", 0), reverse=True)
+
+    # ---- 5. Branch totals ------------------------------------------------
+    total_sales_all = round(sum(e["total_sales"] for e in employees), 2)
+    total_gp_all = round(sum(e["total_gp"] for e in employees), 2)
     totals = {
         "total_schemes": sum(e["total_schemes"] for e in employees),
         "total_value": round(sum(e["total_value"] for e in employees), 2),
@@ -529,16 +647,23 @@ async def get_branch_scheme_performance(
         "eligible": round(sum(e["eligible"] for e in employees), 2),
         "pending": round(sum(e["pending"] for e in employees), 2),
         "deducted": round(sum(e["deducted"] for e in employees), 2),
-        "net_earned": round(sum(e["net_earned"] for e in employees), 2)
+        "net_earned": round(sum(e["net_earned"] for e in employees), 2),
+        # New — sales + GP at branch level so the mobile KPI tiles can show
+        # them above the scheme tiles.
+        "total_sales": total_sales_all,
+        "total_gp": total_gp_all,
+        "gp_pct": round((total_gp_all / total_sales_all) * 100, 2) if total_sales_all > 0 else 0.0,
     }
-    
+
     return {
         "branch_id": branch_id,
         "period": period,
         "year": year,
         "month": month if period == "monthly" else None,
+        "date_from": sd,
+        "date_to": ed,
         "employees": employees,
-        "totals": totals
+        "totals": totals,
     }
 
 @router.post("/scheme-targets")

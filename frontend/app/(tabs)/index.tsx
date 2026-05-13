@@ -72,7 +72,7 @@ const PLATFORM_MODULES = [
   },
   { 
     key: 'branch-performance', icon: 'analytics-outline', title: 'Branch Performance', 
-    description: 'Your branch scheme performance',
+    description: 'Sales, GP & scheme breakdown',
     color: '#00897B', route: '/director/scheme-performance', 
     roles: ['director', 'cluster_director', 'zonal_director'], priority: 6.5
   },

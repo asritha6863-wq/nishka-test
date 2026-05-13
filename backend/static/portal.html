@@ -772,11 +772,36 @@ function getPageTitle(page) {
 
 async function renderPage(page) {
   const c = document.getElementById('content');
+  // Defensive guard — if a renderer is missing (e.g. external JS bundle
+  // failed to load), show a clear error instead of leaving the previous
+  // dashboard view stuck on-screen. Each switch arm is also wrapped so
+  // any exception in a renderer surfaces with the page key, not silently.
+  const _safeCall = async (label, fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error('[portal renderPage] ' + label + ' failed:', err);
+      c.innerHTML = '<div class="card"><p style="color:#DC3545"><strong>' +
+        label + '</strong> failed to render: ' + (err && err.message ? err.message : err) +
+        '</p><p style="color:#666;font-size:12px">Open the browser console for the full stack trace.</p></div>';
+    }
+  };
+  const _need = (name) => {
+    if (typeof window[name] !== 'function') {
+      console.error('[portal renderPage] ' + name + ' is not defined — external JS asset failed to load.');
+      c.innerHTML = '<div class="card"><p style="color:#DC3545"><strong>Module unavailable.</strong></p>' +
+        '<p style="color:#666;font-size:13px">The script that powers <code>' + page +
+        '</code> ("' + name + '") did not load. This usually means the portal-assets endpoint is unreachable, ' +
+        'a script returned a 4xx/5xx, or your browser blocked it. Hard-refresh (Ctrl+Shift+R) and check the Network tab.</p></div>';
+      return false;
+    }
+    return true;
+  };
   switch(page) {
     case 'dashboard': c.innerHTML = await dashboardPage(); break;
     case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); break;
     case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
-    case 'users': await renderUsers(c); break;
+    case 'users': if (_need('renderUsers')) await _safeCall('Employee Management', () => renderUsers(c)); break;
     case 'branches': _activeMasterTab='branch'; await renderMasterSettings(c); break;
     case 'departments': _activeMasterTab='department'; await renderMasterSettings(c); break;
     case 'categories': c.innerHTML = categoriesPage(); break;
