@@ -300,95 +300,138 @@ document.addEventListener('click', function(e) {
   }
 });
 
-// Allowed roles for portal access
+// Allowed roles for portal access. Anyone with `portal_access` configured
+// is also allowed in (powers the Accounts-team workflow — they get module
+// access without needing one of the executive roles).
 const ALLOWED_ROLES = ['hr', 'coo', 'chairman', 'superadmin', 'it', 'md', 'director'];
 
-// Check if user can access portal (role-based OR is_admin flag)
+// Check if user can access portal (role-based OR is_admin OR has any
+// portal_access entry granted).
 function canAccessPortal(user) {
   if (!user) return false;
-  return ALLOWED_ROLES.includes(user.role) || user.is_admin === true;
+  if (user.is_admin === true) return true;
+  if (ALLOWED_ROLES.includes(user.role)) return true;
+  if (Array.isArray(user.portal_access) && user.portal_access.length > 0) return true;
+  return false;
 }
 
-// Render sidebar based on user's is_admin flag
+// Returns true if the user can see the given portal module key.
+// `is_admin === true` or one of the executive roles sees everything;
+// otherwise the user only sees modules in their personal `portal_access`
+// whitelist. Used to gate every sidebar item dynamically.
+function canSeeModule(moduleKey) {
+  if (!currentUser) return false;
+  if (currentUser.is_admin === true) return true;
+  if (ALLOWED_ROLES.includes(currentUser.role) && currentUser.role !== 'director') return true;
+  const list = Array.isArray(currentUser.portal_access) ? currentUser.portal_access : [];
+  return list.includes(moduleKey);
+}
+
+// Render sidebar based on user's is_admin flag + per-user portal_access.
+// A user with `is_admin=true` or one of the executive ALLOWED_ROLES sees
+// every item below. Users with only a `portal_access` whitelist see
+// only the items whose key is in their list — used by the Accounts team
+// to access Sales + Payroll modules without full admin.
 function renderSidebar() {
   const isAdmin = currentUser && currentUser.is_admin;
+  const hasPortalList = currentUser && Array.isArray(currentUser.portal_access) && currentUser.portal_access.length > 0;
   let html = '<div class="nav-item active" onclick="navigate(\'dashboard\')">Dashboard</div>';
+  // These four items show for every portal user — they're the baseline
+  // navigation everyone needs.
   html += '<div class="nav-item" onclick="navigate(\'users\')">Employee Management</div>';
   html += '<div class="nav-item" onclick="navigate(\'scores\')">Score Dashboard</div>';
   html += '<div class="nav-item" onclick="navigate(\'store-ranking\')">Store Ranking</div>';
   html += '<div class="nav-item" onclick="navigate(\'employee-positions\')">Employee Positions</div>';
   html += '<div class="nav-item" onclick="navigate(\'hr-completed\')">Completed Reviews</div>';
-  if(isAdmin) {
-    html += '<div class="nav-item" onclick="navigate(\'upload\')">Data Upload</div>';
-    html += '<div class="nav-item" onclick="navigate(\'reports\')">Reports & Download</div>';
-    html += '<div class="nav-item" onclick="navigate(\'forms\')">Form Management</div>';
-    html += '<div class="nav-item" onclick="toggleMenu(\'masters\')">Masters <span class="arrow">&#8250;</span></div>';
-    html += '<div class="sub-menu" id="menu-masters">';
-    html += '<div class="sub-item" onclick="navigate(\'master-settings\')">Master Settings</div>';
-    html += '<div class="sub-item" onclick="navigate(\'categories\')">Categories</div>';
+
+  // Per-module helper — appends a sidebar item only if the user is
+  // allowed to see this module key. `is_admin=true` and executive roles
+  // bypass the whitelist entirely.
+  const _add = (key, label, opts) => {
+    if (!canSeeModule(key)) return;
+    const style = opts && opts.style ? ' style="' + opts.style + '"' : '';
+    html += '<div class="nav-item" onclick="navigate(\'' + key + '\')"' + style + '>' + label + '</div>';
+  };
+  // Sub-menu helper — renders the parent + sub-items only if at least
+  // one sub-item is visible.
+  const _addGroup = (groupId, parentLabel, items) => {
+    const visible = items.filter(it => canSeeModule(it.key));
+    if (visible.length === 0) return;
+    html += '<div class="nav-item" onclick="toggleMenu(\'' + groupId + '\')">' + parentLabel + ' <span class="arrow">&#8250;</span></div>';
+    html += '<div class="sub-menu" id="menu-' + groupId + '">';
+    visible.forEach(it => {
+      html += '<div class="sub-item" onclick="navigate(\'' + it.key + '\')">' + it.label + '</div>';
+    });
     html += '</div>';
-    html += '<div class="nav-item" onclick="toggleMenu(\'attendance-settings\')">Attendance Settings <span class="arrow">&#8250;</span></div>';
-    html += '<div class="sub-menu" id="menu-attendance-settings">';
-    html += '<div class="sub-item" onclick="navigate(\'shift-master\')">Shift Master</div>';
-    html += '<div class="sub-item" onclick="navigate(\'weekly-off-rules\')">Weekly Off Rules</div>';
-    html += '<div class="sub-item" onclick="navigate(\'leave-accrual-rules\')">Leave Accrual Rules</div>';
-    html += '<div class="sub-item" onclick="navigate(\'holiday-master\')">Holiday Master</div>';
-    html += '<div class="sub-item" onclick="navigate(\'roster-management\')">Roster Management</div>';
-    html += '<div class="sub-item" onclick="navigate(\'leave-accrual-run\')">Leave Accrual Run</div>';
-    html += '<div class="sub-item" onclick="navigate(\'branch-locations\')">Branch GPS Locations</div>';
-    html += '<div class="sub-item" onclick="navigate(\'face-approvals\')">Face Registration Approvals</div>';
-    html += '<div class="sub-item" onclick="navigate(\'biotime-dashboard\')">BioTime Integration</div>';
-    html += '<div class="sub-item" onclick="navigate(\'mobile-checkin-config\')">Mobile Check-in Config</div>';
-    html += '</div>';
-    html += '<div class="nav-item" onclick="toggleMenu(\'payroll\')">Payroll <span class="arrow">&#8250;</span></div>';
-    html += '<div class="sub-menu" id="menu-payroll">';
-    html += '<div class="sub-item" onclick="navigate(\'payroll-settings\')">Payroll Settings</div>';
-    html += '<div class="sub-item" onclick="navigate(\'salary-grades\')">Salary Grades</div>';
-    html += '<div class="sub-item" onclick="navigate(\'employee-salary\')">Employee Salary</div>';
-    html += '<div class="sub-item" onclick="navigate(\'advances\')">Advances / Loans</div>';
-    html += '<div class="sub-item" onclick="navigate(\'payroll-process\')">Payroll Processing</div>';
-    html += '<div class="sub-item" onclick="navigate(\'payslips\')">Payslips</div>';
-    html += '<div class="sub-item" onclick="navigate(\'payroll-analytics\')">Payroll Analytics</div>';
-    html += '</div>';
-    html += '<div class="nav-item" onclick="toggleMenu(\'integration\')">External Integration <span class="arrow">&#8250;</span></div>';
-    html += '<div class="sub-menu" id="menu-integration">';
-    html += '<div class="sub-item" onclick="navigate(\'api-config\')">API Configuration</div>';
-    html += '<div class="sub-item" onclick="navigate(\'api-docs\')">API Documentation</div>';
-    html += '<div class="sub-item" onclick="navigate(\'erp-integration\')">JewelStep ERP</div>';
-    html += '</div>';
-    html += '<div class="nav-item" onclick="navigate(\'settings\')">System Settings</div>';
-    html += '<div class="nav-item" onclick="navigate(\'incentive-settings\')">Incentive Settings</div>';
-    html += '<div class="nav-item" onclick="navigate(\'incentive-calculator\')" style="font-weight:600;color:#2d6a4f">Incentive Calculator</div>';
-    html += '<div class="nav-item" onclick="navigate(\'sales-analysis\')" style="font-weight:600;color:#D4A017">Sales Analysis</div>';
-    html += '<div class="nav-item" onclick="navigate(\'sales-dashboard\')" style="font-weight:600;color:#4361ee">Sales Dashboard</div>';
-    html += '<div class="nav-item" onclick="navigate(\'scheduled-reports\')" style="font-weight:600;color:#4361ee">Scheduled Reports</div>';
-    html += '<div class="nav-item" onclick="navigate(\'walkins-admin\')" style="font-weight:600;color:#4361ee">Walk-Ins Admin</div>';
-    html += '<div class="nav-item" onclick="navigate(\'crm-customers\')" style="font-weight:600;color:#4361ee">CRM Customers</div>';
-    html += '<div class="nav-item" onclick="navigate(\'admin-management\')">Admin Management</div>';
-    html += '<div class="nav-item" onclick="navigate(\'team-assignment\')">Team Assignment</div>';
-    html += '<div class="nav-item" onclick="navigate(\'login-audit\')">Login Audit</div>';
-    html += '<div class="nav-item" onclick="navigate(\'helpdesk-settings\')">Helpdesk / SLA</div>';
-    html += '<div class="nav-item" onclick="navigate(\'ticket-visibility\')">Ticket Visibility</div>';
-    html += '<div class="nav-item" onclick="navigate(\'ticket-categories-mgmt\')">Ticket Categories</div>';
-    html += '<div class="nav-item" onclick="navigate(\'ticket-dashboard\')">Ticketing Dashboard</div>';
-    html += '<div class="nav-item" onclick="navigate(\'ticket-routing\')">Ticket Routing Settings</div>';
-    html += '<div class="nav-item" onclick="navigate(\'notification-center\')" style="font-weight:600;color:#7c3aed">Notification Center</div>';
-    html += '<div class="nav-item" onclick="navigate(\'hr-scheduler\')" style="font-weight:600;color:#7c3aed">HR Scheduler</div>';
-    html += '<div class="nav-item" onclick="navigate(\'performance-reports\')" style="font-weight:600;color:#0ea5e9">Performance Reports</div>';
-    html += '<div class="nav-item" onclick="navigate(\'analytics-dashboard\')" style="font-weight:600;color:#6366F1">Analytics Dashboard</div>';
-    html += '<div class="nav-item" onclick="navigate(\'alert-config\')" style="font-weight:600;color:#EF4444">Alert Configuration</div>';
-    html += '<div class="nav-item" onclick="navigate(\'sop-management\')">SOP Management</div>';
-    html += '<div class="nav-item" onclick="navigate(\'task-compliance\')">Task Compliance</div>';
-    html += '<div class="nav-item" onclick="navigate(\'task-management\')">Task Management</div>';
-    html += '<div class="nav-item" onclick="navigate(\'crm-admin\')">CRM</div>';
-    html += '<div class="nav-item" onclick="navigate(\'permission-center\')" style="font-weight:600;color:#C04365">Permission Center</div>';
-    html += '<div class="nav-item" onclick="navigate(\'password-mgmt\')">Password Management</div>';
-    html += '<div class="nav-item" onclick="navigate(\'audit-log\')">Audit Log</div>';
-    html += '<div class="nav-item" onclick="navigate(\'employee-feedback\')">Employee Feedback</div>';
-    html += '<div class="nav-item" onclick="navigate(\'notification-report\')">Notification Report</div>';
-    html += '<div class="nav-item" onclick="navigate(\'profile-approvals\')">Profile Approvals</div>';
-    html += '<div class="nav-item" onclick="navigate(\'db-backup\')">Database Backup</div>';
-    html += '<div class="nav-item" onclick="navigate(\'data-migration\')" style="font-weight:600;color:#DC2626">Data Migration</div>';
+  };
+
+  if (isAdmin || hasPortalList) {
+    _add('upload', 'Data Upload');
+    _add('reports', 'Reports & Download');
+    _add('forms', 'Form Management');
+    _addGroup('masters', 'Masters', [
+      {key: 'master-settings', label: 'Master Settings'},
+      {key: 'categories', label: 'Categories'},
+    ]);
+    _addGroup('attendance-settings', 'Attendance Settings', [
+      {key: 'shift-master', label: 'Shift Master'},
+      {key: 'weekly-off-rules', label: 'Weekly Off Rules'},
+      {key: 'leave-accrual-rules', label: 'Leave Accrual Rules'},
+      {key: 'holiday-master', label: 'Holiday Master'},
+      {key: 'roster-management', label: 'Roster Management'},
+      {key: 'leave-accrual-run', label: 'Leave Accrual Run'},
+      {key: 'branch-locations', label: 'Branch GPS Locations'},
+      {key: 'face-approvals', label: 'Face Registration Approvals'},
+      {key: 'biotime-dashboard', label: 'BioTime Integration'},
+      {key: 'mobile-checkin-config', label: 'Mobile Check-in Config'},
+    ]);
+    _addGroup('payroll', 'Payroll', [
+      {key: 'payroll-settings', label: 'Payroll Settings'},
+      {key: 'salary-grades', label: 'Salary Grades'},
+      {key: 'employee-salary', label: 'Employee Salary'},
+      {key: 'advances', label: 'Advances / Loans'},
+      {key: 'payroll-process', label: 'Payroll Processing'},
+      {key: 'payslips', label: 'Payslips'},
+      {key: 'payroll-analytics', label: 'Payroll Analytics'},
+    ]);
+    _addGroup('integration', 'External Integration', [
+      {key: 'api-config', label: 'API Configuration'},
+      {key: 'api-docs', label: 'API Documentation'},
+      {key: 'erp-integration', label: 'JewelStep ERP'},
+    ]);
+    _add('settings', 'System Settings');
+    _add('incentive-settings', 'Incentive Settings');
+    _add('incentive-calculator', 'Incentive Calculator', {style: 'font-weight:600;color:#2d6a4f'});
+    _add('sales-analysis', 'Sales Analysis', {style: 'font-weight:600;color:#D4A017'});
+    _add('sales-dashboard', 'Sales Dashboard', {style: 'font-weight:600;color:#4361ee'});
+    _add('scheduled-reports', 'Scheduled Reports', {style: 'font-weight:600;color:#4361ee'});
+    _add('walkins-admin', 'Walk-Ins Admin', {style: 'font-weight:600;color:#4361ee'});
+    _add('crm-customers', 'CRM Customers', {style: 'font-weight:600;color:#4361ee'});
+    _add('admin-management', 'Admin Management');
+    _add('team-assignment', 'Team Assignment');
+    _add('login-audit', 'Login Audit');
+    _add('helpdesk-settings', 'Helpdesk / SLA');
+    _add('ticket-visibility', 'Ticket Visibility');
+    _add('ticket-categories-mgmt', 'Ticket Categories');
+    _add('ticket-dashboard', 'Ticketing Dashboard');
+    _add('ticket-routing', 'Ticket Routing Settings');
+    _add('notification-center', 'Notification Center', {style: 'font-weight:600;color:#7c3aed'});
+    _add('hr-scheduler', 'HR Scheduler', {style: 'font-weight:600;color:#7c3aed'});
+    _add('performance-reports', 'Performance Reports', {style: 'font-weight:600;color:#0ea5e9'});
+    _add('analytics-dashboard', 'Analytics Dashboard', {style: 'font-weight:600;color:#6366F1'});
+    _add('alert-config', 'Alert Configuration', {style: 'font-weight:600;color:#EF4444'});
+    _add('sop-management', 'SOP Management');
+    _add('task-compliance', 'Task Compliance');
+    _add('task-management', 'Task Management');
+    _add('crm-admin', 'CRM');
+    _add('permission-center', 'Permission Center', {style: 'font-weight:600;color:#C04365'});
+    _add('password-mgmt', 'Password Management');
+    _add('audit-log', 'Audit Log');
+    _add('employee-feedback', 'Employee Feedback');
+    _add('notification-report', 'Notification Report');
+    _add('profile-approvals', 'Profile Approvals');
+    _add('db-backup', 'Database Backup');
+    _add('data-migration', 'Data Migration', {style: 'font-weight:600;color:#DC2626'});
   }
   document.getElementById('sidebar-items').innerHTML = html;
 }

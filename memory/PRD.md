@@ -22,6 +22,27 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v9): **🔐 Per-user Portal Access (Accounts team workflow)**
+  - **Problem**: Portal sidebar was all-or-nothing via `is_admin=true`. No way to give Accounts team access to *just* Sales + Payroll without granting full admin.
+  - **Solution**: New `portal_access: list[str]` field on the User model. Empty/null = unchanged existing behaviour. Non-empty = the user can log into the portal and see ONLY the listed modules.
+  - **3 new backend endpoints**:
+    - `GET /api/portal-access/bundles` → returns pre-defined bundles + full module whitelist
+    - `GET /api/users/{eid}/portal-access` → read current access
+    - `PUT /api/users/{eid}/portal-access` → set access (by `modules` array OR `bundle: "accounts"` shorthand)
+  - **Pre-defined Accounts bundle**: `[sales-analysis, sales-dashboard, incentive-calculator, scheduled-reports, payroll-analytics]` — the 5 modules user approved.
+  - **Sidebar refactor**: `renderSidebar()` now uses a `canSeeModule()` helper that bypasses for `is_admin=true`/executive roles, otherwise gates per-key. Sub-menus (Payroll, Attendance, Masters, etc.) only render if at least one child is visible.
+  - **Login gate**: anyone with non-empty `portal_access` can now log into the portal (was: only `hr/coo/chairman/md/director/it/superadmin`).
+  - **Admin UI**: New "Portal Access" button on every employee row (superadmin only). Opens a modal with grouped checkbox list + "Apply Accounts bundle" preset button + "Clear all" + "Save". Pill shows current count ("Portal: 5") so admins can scan at a glance.
+  - **Audit trail**: Every portal_access change is logged via `log_audit("portal_access_set")` since it expands what a user can see/do.
+  - 6 new pytests in `test_portal_access_v178.py` (all pass). 19/19 across the recent-session suite.
+
+  **🚀 Accounts-team rollout workflow (for the user):**
+  1. Log into Portal as `superadmin`
+  2. Go to Employee Management → find each Accounts hire's row
+  3. Click the **"Portal Access"** button
+  4. Click **"Apply Accounts bundle (5 modules)"** → Save
+  5. Done. The user can now log into the portal with their existing employee_id and see only the 5 Sales/Payroll modules.
+
 - 2026-05-12 (PM v8): **📈 Personal 6-month GP achievement sparkline on Incentives tab**
   - Backend `/my-incentive-summary/{employee_id}?months_back=6` is now **parallelised** with `asyncio.gather` — was serial-looping each month at ~6s/call (36s for 6 months), now runs in ~3s. Also exposes `sales_achievement_pct` + `gp_achievement_pct` separately.
   - **New `AchievementSparkline` component** (react-native-svg `Polyline` + `Circle`) — 6-point line chart of personal GP achievement % across the last 6 months. Trend-coloured (green / red / grey) with an inline Δ-pill ("↗ +31.9pp"). Month labels + % below each dot.

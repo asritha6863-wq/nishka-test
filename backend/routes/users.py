@@ -309,6 +309,11 @@ class User(BaseModel):
     reviewer_2: Optional[str] = None
     reviewer_3: Optional[str] = None
     is_admin: Optional[bool] = False
+    # Per-user portal module whitelist. Empty list = use is_admin gating
+    # (existing behaviour). Non-empty = user can only see / use the listed
+    # portal modules — used by the Accounts team to access Sales Analysis
+    # + Sales Dashboard without granting full admin.
+    portal_access: Optional[list[str]] = None
     is_active: Optional[bool] = True
     status: Optional[str] = "active"
     created_at: datetime = Field(default_factory=datetime.utcnow)
@@ -1407,6 +1412,134 @@ async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     )
     
     return {"message": f"Admin access {'granted' if is_admin else 'revoked'} for {employee_id}", "is_admin": is_admin}
+
+
+# Pre-defined module bundles for common roles. Used by both the manual
+# "Set portal access" endpoint and the auto-assignment when role=accounts
+# is selected on user create / edit.
+PORTAL_ACCESS_BUNDLES: dict[str, list[str]] = {
+    "accounts": [
+        "sales-analysis",
+        "sales-dashboard",
+        "incentive-calculator",
+        "scheduled-reports",
+        "payroll-analytics",
+    ],
+}
+
+# Whitelist of module keys the portal recognises. Used to validate
+# incoming portal_access arrays — silently filters out unknown keys so a
+# typo can't break the user's sidebar.
+VALID_PORTAL_MODULES: set[str] = {
+    # Sales
+    "sales-analysis", "sales-dashboard", "scheduled-reports", "incentive-calculator", "incentive-settings",
+    # Payroll
+    "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips",
+    # HR
+    "users", "scores", "store-ranking", "employee-positions", "hr-completed",
+    # Attendance
+    "shift-master", "weekly-off-rules", "leave-accrual-rules", "holiday-master",
+    "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",
+    "biotime-dashboard", "mobile-checkin-config",
+    # Masters
+    "master-settings", "categories",
+    # CRM / Walk-in / Tickets
+    "crm-customers", "walkins-admin",
+    "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing",
+    # Settings / Admin
+    "settings", "admin-management", "team-assignment", "login-audit",
+    "notification-center", "hr-scheduler", "performance-reports",
+    "analytics-dashboard", "alert-config", "sop-management",
+    # ERP / API
+    "api-config", "api-docs", "erp-integration",
+    # Forms / Reports
+    "upload", "reports", "forms",
+}
+
+
+@router.put("/users/{employee_id}/portal-access")
+async def set_portal_access(employee_id: str, body: dict, request: Request = None):
+    """Set the list of portal modules a user can see/use in the sidebar.
+
+    Used by the Accounts team workflow: superadmin clicks "Portal Access"
+    on an employee row, ticks Sales Analysis + Sales Dashboard +
+    Incentive Calculator + Scheduled Reports + Payroll Analytics, and the
+    user can log into the portal and see only those five modules.
+
+    Pass `bundle: "accounts"` instead of `modules` to auto-apply the
+    pre-defined Accounts bundle.
+
+    Empty list / null = revert to is_admin gating (existing behaviour).
+    """
+    bundle = (body.get("bundle") or "").strip().lower() or None
+    modules = body.get("modules")
+    performed_by = body.get("performed_by", "superadmin")
+
+    if bundle:
+        if bundle not in PORTAL_ACCESS_BUNDLES:
+            raise HTTPException(status_code=400, detail=f"Unknown bundle '{bundle}'. Known: {list(PORTAL_ACCESS_BUNDLES.keys())}")
+        modules = PORTAL_ACCESS_BUNDLES[bundle]
+    if not isinstance(modules, list):
+        modules = []
+    # Silently drop unknown keys; preserves user input order otherwise.
+    clean = [m for m in modules if m in VALID_PORTAL_MODULES]
+
+    result = await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"portal_access": clean}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Audit trail — important since portal_access expands what a user can
+    # see/do in the system.
+    from helpers.audit import log_audit
+    ip = request.client.host if request and request.client else ""
+    target_user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    target_name = (target_user or {}).get("name", employee_id)
+    await log_audit(
+        employee_id=performed_by,
+        action="portal_access_set",
+        details=(
+            f"Set portal_access for {employee_id} ({target_name}) to "
+            f"{'(none)' if not clean else ', '.join(clean)}"
+            + (f" via bundle={bundle}" if bundle else "")
+        ),
+        ip_address=ip,
+    )
+    return {
+        "message": f"Portal access updated for {employee_id}",
+        "portal_access": clean,
+        "bundle": bundle,
+    }
+
+
+@router.get("/portal-access/bundles")
+async def list_portal_access_bundles():
+    """Returns the pre-defined module bundles + the full module
+    whitelist. Powers the Portal Access modal in the Employee Management
+    page."""
+    return {
+        "bundles": PORTAL_ACCESS_BUNDLES,
+        "all_modules": sorted(VALID_PORTAL_MODULES),
+    }
+
+
+@router.get("/users/{employee_id}/portal-access")
+async def get_portal_access(employee_id: str):
+    """Read a user's current portal_access list. Empty = no portal
+    access at all (unless is_admin / role is in the existing portal
+    allow-list, in which case they fall back to seeing everything)."""
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "portal_access": 1, "is_admin": 1, "role": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "employee_id": employee_id,
+        "portal_access": u.get("portal_access") or [],
+        "is_admin": bool(u.get("is_admin")),
+        "role": u.get("role"),
+    }
+
 
 
 @router.get("/users/my-team/{employee_id}")

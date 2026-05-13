@@ -66,6 +66,14 @@ async function renderUsers(c) {
       if(currentUser.employee_id === 'superadmin') {
         const adminBtnStyle = u.is_admin ? 'background:#C04365;color:#fff' : 'background:#E5E7EB;color:#666';
         html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+adminBtnStyle+'" onclick="toggleAdminAccess(\''+u.employee_id+'\','+(!u.is_admin)+')" title="'+(u.is_admin?'Revoke':'Grant')+' Admin Access">'+(u.is_admin?'Admin ON':'Admin OFF')+'</button>';
+        // Portal Access button — opens a modal to grant per-module
+        // portal access (used by Accounts team etc.). Pill colour shows
+        // count of granted modules at a glance so the admin doesn't
+        // have to open every row to see who has access.
+        const paCount = Array.isArray(u.portal_access) ? u.portal_access.length : 0;
+        const paStyle = paCount > 0 ? 'background:#0EA5E9;color:#fff' : 'background:#E5E7EB;color:#666';
+        const paLabel = paCount > 0 ? ('Portal: ' + paCount) : 'Portal Access';
+        html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+paStyle+'" onclick="showPortalAccessModal(\''+u.employee_id+'\',\''+(u.name||'').replace(/\'/g, '')+'\')" title="Set per-module portal access (e.g. Accounts team)">'+paLabel+'</button>';
       }
       html += '</td></tr>';
     });
@@ -850,7 +858,176 @@ async function toggleAdminAccess(eid, makeAdmin) {
   } catch(e) { alert('Error: '+e.message); }
 }
 
-async function unlockAccount(eid) {
+// =========== Portal Access modal ===========
+// Lets a superadmin grant per-module portal access to a non-admin user
+// (e.g. Accounts team). Loads the module whitelist + bundles from the
+// backend; pre-checks whatever the user already has. Includes a one-
+// click "Apply Accounts bundle" button so the Accounts hire workflow is
+// fast.
+async function showPortalAccessModal(eid, name) {
+  let bundles = {}, allModules = [];
+  let current = [];
+  try {
+    const [bundlesRes, currentRes] = await Promise.all([
+      fetch(API+'/portal-access/bundles').then(r => r.json()),
+      fetch(API+'/users/'+eid+'/portal-access').then(r => r.json()),
+    ]);
+    bundles = bundlesRes.bundles || {};
+    allModules = bundlesRes.all_modules || [];
+    current = currentRes.portal_access || [];
+  } catch(e) {
+    alert('Failed to load portal access info: '+e.message);
+    return;
+  }
+
+  // Friendly labels for each module key — falls back to title-cased key
+  // for any module the map doesn't cover yet.
+  const LABELS = {
+    'sales-analysis': 'Sales Analysis',
+    'sales-dashboard': 'Sales Dashboard',
+    'scheduled-reports': 'Scheduled Reports',
+    'incentive-calculator': 'Incentive Calculator',
+    'incentive-settings': 'Incentive Settings',
+    'payroll-analytics': 'Payroll Analytics',
+    'payroll-settings': 'Payroll Settings',
+    'salary-grades': 'Salary Grades',
+    'employee-salary': 'Employee Salary',
+    'advances': 'Advances / Loans',
+    'payroll-process': 'Payroll Processing',
+    'payslips': 'Payslips',
+    'users': 'Employee Management',
+    'scores': 'Score Dashboard',
+    'store-ranking': 'Store Ranking',
+    'employee-positions': 'Employee Positions',
+    'hr-completed': 'Completed Reviews',
+    'shift-master': 'Shift Master',
+    'weekly-off-rules': 'Weekly Off Rules',
+    'leave-accrual-rules': 'Leave Accrual Rules',
+    'holiday-master': 'Holiday Master',
+    'roster-management': 'Roster Management',
+    'leave-accrual-run': 'Leave Accrual Run',
+    'branch-locations': 'Branch GPS Locations',
+    'face-approvals': 'Face Approvals',
+    'biotime-dashboard': 'BioTime Integration',
+    'mobile-checkin-config': 'Mobile Check-in Config',
+    'master-settings': 'Master Settings',
+    'categories': 'Categories',
+    'crm-customers': 'CRM Customers',
+    'walkins-admin': 'Walk-Ins Admin',
+    'helpdesk-settings': 'Helpdesk / SLA',
+    'ticket-visibility': 'Ticket Visibility',
+    'ticket-categories-mgmt': 'Ticket Categories',
+    'ticket-dashboard': 'Ticketing Dashboard',
+    'ticket-routing': 'Ticket Routing',
+    'settings': 'System Settings',
+    'admin-management': 'Admin Management',
+    'team-assignment': 'Team Assignment',
+    'login-audit': 'Login Audit',
+    'notification-center': 'Notification Center',
+    'hr-scheduler': 'HR Scheduler',
+    'performance-reports': 'Performance Reports',
+    'analytics-dashboard': 'Analytics Dashboard',
+    'alert-config': 'Alert Configuration',
+    'sop-management': 'SOP Management',
+    'api-config': 'API Configuration',
+    'api-docs': 'API Documentation',
+    'erp-integration': 'JewelStep ERP',
+    'upload': 'Data Upload',
+    'reports': 'Reports & Download',
+    'forms': 'Form Management',
+  };
+  const labelOf = (k) => LABELS[k] || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+  // Group modules by section for a cleaner UI.
+  const GROUPS = [
+    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'scheduled-reports', 'incentive-calculator', 'incentive-settings']},
+    {title: 'Payroll', keys: ['payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
+    {title: 'HR & People', keys: ['users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed']},
+    {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
+    {title: 'Masters', keys: ['master-settings', 'categories']},
+    {title: 'CRM / Tickets', keys: ['crm-customers', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing']},
+    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'login-audit', 'notification-center', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration']},
+    {title: 'Data', keys: ['upload', 'reports', 'forms']},
+  ];
+
+  const currentSet = new Set(current);
+  let modalHtml = '<div id="portal-access-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)closePortalAccessModal()">';
+  modalHtml += '<div style="background:#fff;border-radius:12px;width:min(720px,92vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden">';
+  modalHtml += '<div style="padding:16px 20px;border-bottom:1px solid #E5E7EB;display:flex;align-items:center;gap:10px">';
+  modalHtml += '<div style="flex:1"><h3 style="margin:0;font-size:16px">Portal Access — '+name+' ('+eid+')</h3><div style="font-size:11px;color:#6B7280;margin-top:2px">Pick which portal modules this user can see. Empty list = no portal access.</div></div>';
+  modalHtml += '<button class="btn" onclick="closePortalAccessModal()" style="background:#E5E7EB;color:#000">Close</button></div>';
+
+  // Bundles row — fast presets so superadmin doesn't tick boxes repeatedly.
+  modalHtml += '<div style="padding:10px 20px;background:#F9FAFB;border-bottom:1px solid #E5E7EB;display:flex;flex-wrap:wrap;gap:8px;align-items:center">';
+  modalHtml += '<span style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:0.4px">Quick presets</span>';
+  Object.keys(bundles).forEach(b => {
+    modalHtml += '<button class="btn" style="padding:5px 10px;font-size:11px;background:#0EA5E9;color:#fff" onclick="applyPortalBundle(\''+b+'\')">Apply '+b.charAt(0).toUpperCase()+b.slice(1)+' bundle ('+bundles[b].length+' modules)</button>';
+  });
+  modalHtml += '<button class="btn" style="padding:5px 10px;font-size:11px;background:#DC2626;color:#fff;margin-left:auto" onclick="clearPortalAccess()">Clear all</button>';
+  modalHtml += '</div>';
+
+  modalHtml += '<div style="overflow-y:auto;padding:14px 20px;flex:1">';
+  GROUPS.forEach(g => {
+    modalHtml += '<div style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
+    modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
+    g.keys.forEach(k => {
+      const checked = currentSet.has(k) ? 'checked' : '';
+      modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+'><span>'+labelOf(k)+'</span></label>';
+    });
+    modalHtml += '</div></div>';
+  });
+  modalHtml += '</div>';
+
+  modalHtml += '<div style="padding:12px 20px;border-top:1px solid #E5E7EB;display:flex;gap:8px;justify-content:flex-end;background:#F9FAFB">';
+  modalHtml += '<button class="btn" style="background:#E5E7EB;color:#000" onclick="closePortalAccessModal()">Cancel</button>';
+  modalHtml += '<button class="btn" style="background:#0EA5E9;color:#fff" onclick="savePortalAccess(\''+eid+'\')">Save changes</button>';
+  modalHtml += '</div></div></div>';
+
+  document.body.insertAdjacentHTML('beforeend', modalHtml);
+}
+
+function closePortalAccessModal() {
+  const el = document.getElementById('portal-access-modal');
+  if (el) el.remove();
+}
+
+function applyPortalBundle(bundleName) {
+  // Re-fetch the bundle and tick exactly its keys.
+  fetch(API+'/portal-access/bundles').then(r => r.json()).then(data => {
+    const keys = new Set((data.bundles || {})[bundleName] || []);
+    document.querySelectorAll('.pa-cb').forEach(cb => {
+      cb.checked = keys.has(cb.dataset.key);
+    });
+  });
+}
+
+function clearPortalAccess() {
+  document.querySelectorAll('.pa-cb').forEach(cb => { cb.checked = false; });
+}
+
+async function savePortalAccess(eid) {
+  const keys = [];
+  document.querySelectorAll('.pa-cb').forEach(cb => {
+    if (cb.checked) keys.push(cb.dataset.key);
+  });
+  try {
+    const res = await fetch(API+'/users/'+eid+'/portal-access', {
+      method: 'PUT',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({modules: keys, performed_by: currentUser.employee_id}),
+    });
+    if (res.ok) {
+      const d = await res.json();
+      alert('Portal access saved: '+(d.portal_access.length||0)+' modules');
+      closePortalAccessModal();
+      navigate(currentPage);  // Refresh employee list
+    } else {
+      const d = await res.json();
+      alert('Error: '+(d.detail||'Failed'));
+    }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
   if(!confirm('Unlock account for employee '+eid+'? This will reset their failed login counter and allow them to login again.')) return;
   try {
     const res = await fetch(API+'/unlock-account/'+eid, {method:'POST'});
