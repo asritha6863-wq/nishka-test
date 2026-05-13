@@ -22,6 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13: **🔧 GCGB inclusion fix + 🔔 Notify Underpaid Salespeople feature**
+  - **Root cause (Asmita 050 May 2026 — ḑ 162 vs ḑ 175.73)**: `get_dashboard_v2` was rolling GCGB (Gold Coin / Bullion) into the *display* gold buckets (`gold_sales_val / gold_wt_val / gold_profit_val`) but was EXCLUDING GCGB from the calculator inputs (`sd["gold_gjw_wt"]` and `sd["gold_gp"]`) — only `cat == "GJW"` was being matched. Same bug in 2 legacy aggregators (`/performance`, `/my-dashboard`). The newer audit + peer-trend endpoints already handled GCGB correctly.
+  - **Fix**: Extended `cat == "GJW"` to `cat in ("GJW", "GCGB")` at 3 sites in `/app/backend/routes/sales_dashboard.py` (lines ~1756, ~2016, ~2895). Asmita's `direct_to_staff` now returns ḑ 175.73 (matches her manual math exactly: gross ḑ 234.31 × 75% direct share). `gold_gross_wt` went from ~190g → ~388g (correctly includes coin weight). All 22 prior incentive math regressions stay green; added 4 new pinning tests in `test_incentive_gcgb_inclusion_v180.py`.
+  - **P1 — Notify Underpaid Salespeople**: New `POST /api/sales-dashboard/incentive-audit/notify` endpoint fans out a personalised in-app + Expo push notification to every salesperson owed retroactive top-up for the given month. Idempotent (logs to `incentive_topup_notifications`), authorised to director/coo/md/chairman/hr/superadmin only, supports `dry_run=true` preview. Companion `GET /incentive-audit/notification-status` exposes the already-sent count so the UI can disable the button when no one is left to notify.
+  - **Mobile UI** (`/director/incentive-audit`): Maroon "Notify N" button next to the existing CSV button. Confirmation modal previews counts + total AED before sending. Green status card surfaces "X salespeople already notified by Y" after a send. Each recipient sees a notification like *"Hi Asmita, you're owed an extra AED 36.00 for May 2026 — 36 piece(s) were left out of your incentive due to a calculation bug. Payroll will top this up."*
+  - **Verified** (iteration_171): testing agent ran all 47 listed pytests — **47/47 PASS**, zero critical/minor issues, zero regressions on the existing math suites.
+
 - 2026-05-12 (PM v14): **🔒 Download buttons disabled until dashboard data is ready**
   - Prevents the root cause of v13's PDF crash: user clicking Download while `kpi` is still loading sent `kpi=null/[]` to the backend.
   - Buttons now greyed-out with "Loading data…" label when `!kpi || !dashboardData`.
