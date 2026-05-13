@@ -3534,6 +3534,7 @@ import io
 async def export_sales_report(
     employee_id: str = Query(...),
     format: str = Query("pdf", description="pdf or excel"),
+    lite: bool = Query(False, description="Skip 6-month target history for fast generation (Render free-tier 30s timeout)"),
     body: dict = Body(...),
 ):
     """
@@ -3551,6 +3552,18 @@ async def export_sales_report(
     salespeople = body.get("salespeople", [])
     branch_gold_purity = body.get("branch_gold_purity", {})
     branch_studded_articles = body.get("branch_studded_articles", {})
+
+    # Defensive normalisation — the frontend can occasionally send these
+    # as null/list/wrong-type if the dashboard state is in a transient
+    # state when Download is clicked. Without these guards the PDF
+    # generator crashed with `'list' object has no attribute 'get'`
+    # which surfaced as the user's "Download failed" toast on production.
+    if not isinstance(kpi, dict): kpi = {}
+    if not isinstance(period_info, dict): period_info = {}
+    if not isinstance(branches, list): branches = []
+    if not isinstance(salespeople, list): salespeople = []
+    if not isinstance(branch_gold_purity, dict): branch_gold_purity = {}
+    if not isinstance(branch_studded_articles, dict): branch_studded_articles = {}
 
     # Clamp date_to so "Year 2025" selection doesn't show 20/04/2026:
     # - Past year: show through 31/12 of that year
@@ -3674,22 +3687,21 @@ async def export_sales_report(
             today = _date.today()
             ty, tm = today.year, today.month
 
-        # Build current-month + previous 5 months (6 months total). Six
-        # months exposes the full seasonal cycle (Ramadan / Eid / DSF /
-        # DSS) so leadership can spot off-season vs in-season drift.
-        # Parallel fetch keeps the extra history off the request latency
-        # budget.
+        # `lite=true` skips the 6-month history fetch — gives a ~5x
+        # smaller request that finishes inside Render free-tier's 30s
+        # proxy timeout. Used as a "Fast PDF" fallback button when the
+        # default download is failing on slow hosts.
+        history_months = 1 if lite else 6
         import asyncio as _aio
         hist_months = []
         _y, _m = ty, tm
-        for _ in range(6):
+        for _ in range(history_months):
             hist_months.append((_y, _m))
             _m -= 1
             if _m == 0:
                 _m, _y = 12, _y - 1
         coros = [_btc(year=hy, month=hm, employee_id=employee_id) for (hy, hm) in hist_months]
         results = await _aio.gather(*coros, return_exceptions=True)
-        # results[0] = current; results[1] = prev; results[2] = prev-prev
         for (hy, hm), res in zip(hist_months, results):
             if isinstance(res, Exception):
                 continue

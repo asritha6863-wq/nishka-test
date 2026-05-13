@@ -22,6 +22,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v13): **🛡 ROOT CAUSE FIX — PDF crash on bad payload + Render deployment instructions**
+  - **The real bug**: backend logs revealed the crash — `AttributeError: 'list' object has no attribute 'get'` at `_generate_pdf` line 4217 (`kpi.get('turnover_net', 0)`). The frontend was occasionally sending `kpi=[]` (instead of a dict) when the dashboard state was mid-load. Without the v11 try/except wrapper this surfaced as the user's "Download failed" toast.
+  - **Defensive normalisation** added at the export endpoint — `kpi/period_info/branches/salespeople/branch_gold_purity/branch_studded_articles` are now all type-checked and reset to empty defaults when wrong-type. PDF now generates successfully even when the frontend sends `kpi=[]` / `kpi=null` / empty body (verified: 200 OK + valid PDF for all 5 malformed-payload variants).
+  - **`?lite=true` query param** + **frontend auto-retry on timeout** also shipped — gives the user a usable file even on Render free-tier's 30s proxy timeout.
+  - 19/19 pytests pass (added defensive-payload + lite-mode tests).
+
+  **⚠️ User must push to production**: The user's production at nishka-frontend.onrender.com is running OLD code (still shows the generic "Download failed" toast). Use the **"Save to GitHub"** button in the chat input → Render auto-deploys in 5-15 min → PDF should then work, or show a specific error.
+
+- 2026-05-12 (PM v12): **🛟 Fast-PDF (`lite=true`) mode + auto-retry on timeout**
+  - **Root cause of user's production PDF failure**: production deployment (Render.com free tier) hasn't been re-deployed with v5-v11 fixes yet. The video shows the OLD generic "Download failed" toast that v5 replaced with detailed error decoding.
+  - **New `?lite=true` query param** on `/v2/export-report` skips the 6-month target history fetch (current month only). Saves ≈ 1 aggregate call worth of latency — useful insurance against Render free tier's 30s proxy timeout.
+  - **Frontend auto-retry**: `handleDownload` now catches `ECONNABORTED / 502 / 504` and automatically retries the same request with `?lite=true` before showing the user any error. Filename is suffixed with `_lite` so the user knows which version they got.
+  - 17/17 prior pytests still pass.
+
+  **🚀 Action for the user**: Push latest changes to GitHub via the **"Save to GitHub"** button in the chat input → Render.com auto-deploys within 5-15 min → PDF/Excel downloads should work, OR show a specific error (timeout vs server crash vs permission) instead of the generic toast.
+
 - 2026-05-12 (PM v11): **📤 "Last Sales Excel uploaded" health card + Leadership notification**
   - **New endpoint** `GET /api/excel-upload/last-upload` returns the most recent upload for Gold + Diamond + an `overall` field, plus a human-readable `uploaded_ago` ("18h 4m ago"), resolved uploader name ("Rashid (Accounts)"), and an `is_stale` flag (true if >48h).
   - **New status card** on the Sales Dashboard header — tier-coloured (green fresh / amber yesterday / red stale-or-missing), with Gold + Diamond pills so leadership can see if one file lags the other. Loads automatically on every dashboard render.

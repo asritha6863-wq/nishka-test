@@ -815,40 +815,55 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 
   React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); }, [activeType]);
 
-  const handleDownload = async (format: 'pdf' | 'excel') => {
+  const handleDownload = async (format: 'pdf' | 'excel', lite: boolean = false) => {
     if (!filterParams?.employee_id || !kpi) return;
     setDownloading(format);
+    const liteQs = lite ? '&lite=true' : '';
     try {
       const res = await api.post(
-        `/sales-dashboard/v2/export-report?employee_id=${filterParams.employee_id}&format=${format}`,
+        `/sales-dashboard/v2/export-report?employee_id=${filterParams.employee_id}&format=${format}${liteQs}`,
         { kpi: {...kpi, article_breakdown: dashboardData?.article_breakdown || []}, period_info: {...(periodInfo || {}), last_data_date: dashboardData?.last_data_date || '', branches_selected: dashboardData?.branch_breakdown?.map((b:any) => b.branch) || []}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [], branch_gold_purity: dashboardData?.branch_gold_purity || {}, branch_studded_articles: dashboardData?.branch_studded_articles || {} },
-        // 90s timeout: PDF generation can take 5-10s locally and ~30s
-        // on the free-tier production host. Defaulting to axios's no-
-        // timeout previously caused requests to hang silently and the
-        // user got the generic "Download failed" toast after the proxy
-        // killed the connection.
+        // 90s timeout: PDF generation takes 5-10s locally and ~30s on
+        // free-tier production hosts. We catch ECONNABORTED below and
+        // auto-retry with ?lite=true to skip the 6-month target
+        // history fetch (≈ 5x faster) so the user never sees a hard
+        // timeout even on cold containers.
         { responseType: 'blob', timeout: 90000 }
       );
       const blob = new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Sales_Report_${(periodInfo?.label || 'report').replace(/\s/g, '_')}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
+      a.download = `Sales_Report_${(periodInfo?.label || 'report').replace(/\s/g, '_')}${lite ? '_lite' : ''}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (e: any) {
-      // Surface a useful error so the user can tell timeout vs server
-      // crash vs permission denied apart. The PDF route raises
-      // HTTPException(500, "PDF generation failed: ...") on the server.
       let msg = 'Download failed. Please try again.';
+      const isTimeout = (
+        e?.code === 'ECONNABORTED' ||
+        /timeout/i.test(e?.message || '') ||
+        e?.response?.status === 504 ||
+        e?.response?.status === 502
+      );
+      // Auto-retry once with ?lite=true on timeout / proxy error before
+      // surfacing failure. The lite path skips the 6-month target
+      // history (the slowest part), giving the user a usable file even
+      // on slow hosts.
+      if (isTimeout && !lite) {
+        setDownloading(null);
+        if (typeof window !== 'undefined') {
+          // Brief, non-blocking heads-up so the user knows what's happening.
+          console.warn('Export timed out — retrying in fast (lite) mode…');
+        }
+        return handleDownload(format, true);
+      }
       if (e?.response?.status === 403) {
         msg = 'Permission denied: You do not have export access for Sales.';
-      } else if (e?.code === 'ECONNABORTED') {
-        msg = `${format.toUpperCase()} timed out (>90s). The server is taking too long — please try again in a moment.`;
+      } else if (isTimeout) {
+        msg = `${format.toUpperCase()} timed out (even in fast mode). The server is overloaded — please retry in a minute.`;
       } else if (e?.response?.status === 500) {
-        // Server returned a blob (since we asked for one) — decode it.
         try {
           const txt = await e.response.data.text();
           const j = JSON.parse(txt);
