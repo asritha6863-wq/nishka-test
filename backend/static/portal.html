@@ -772,6 +772,18 @@ function getPageTitle(page) {
 
 async function renderPage(page) {
   const c = document.getElementById('content');
+  if (!c) { console.error('[portal renderPage] #content element missing'); return; }
+  // ROOT-CAUSE FIX (13/05/2026): Always clear stale content + show a
+  // loading placeholder BEFORE calling the renderer. Previously, if a
+  // renderer threw synchronously (e.g. function undefined because its JS
+  // bundle failed to load) the prior page's HTML would stay visible — so
+  // clicking "Employee Management" while on "Score Dashboard" would still
+  // show Score Dashboard content even though the title updated. Now the
+  // user always sees either (a) the new page, (b) "Loading…", or (c) a
+  // clear red error card naming the failing module.
+  const _label = (typeof getPageTitle === 'function' ? getPageTitle(page) : page);
+  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading ' + _label + '…</p>';
+
   // Defensive guard — if a renderer is missing (e.g. external JS bundle
   // failed to load), show a clear error instead of leaving the previous
   // dashboard view stuck on-screen. Each switch arm is also wrapped so
@@ -797,11 +809,17 @@ async function renderPage(page) {
     }
     return true;
   };
-  switch(page) {
-    case 'dashboard': c.innerHTML = await dashboardPage(); break;
-    case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); break;
-    case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
-    case 'users': if (_need('renderUsers')) await _safeCall('Employee Management', () => renderUsers(c)); break;
+  // Wrap the top-level switch in a try/catch so ANY thrown error (sync or
+  // async) surfaces as an error card instead of silently leaving the
+  // loading placeholder on screen forever.
+  try {
+    switch(page) {
+      case 'dashboard': c.innerHTML = await dashboardPage(); break;
+      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); break;
+      case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
+      case 'users':
+        if (_need('renderUsers')) await _safeCall('Employee Management', () => renderUsers(c));
+        break;
     case 'branches': _activeMasterTab='branch'; await renderMasterSettings(c); break;
     case 'departments': _activeMasterTab='department'; await renderMasterSettings(c); break;
     case 'categories': c.innerHTML = categoriesPage(); break;
@@ -869,6 +887,14 @@ async function renderPage(page) {
     case 'alert-config': await renderAlertConfig(c); break;
     case 'data-migration': renderDataMigration(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
+    }
+  } catch (err) {
+    console.error('[portal renderPage] uncaught error for page="' + page + '":', err);
+    c.innerHTML = '<div class="card"><p style="color:#DC3545"><strong>' +
+      _label + '</strong> failed to render: ' + (err && err.message ? err.message : err) +
+      '</p><p style="color:#666;font-size:12px">This usually means an external JS bundle ' +
+      '(e.g. <code>employees.js</code>) failed to load. Hard-refresh (Ctrl+Shift+R), then check the ' +
+      'browser console + Network tab.</p></div>';
   }
 }
 
