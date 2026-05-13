@@ -8,6 +8,7 @@ import { api } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { Aed } from '../../components/Aed';
 import { useRouter } from 'expo-router';
+import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 const formatNum = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -114,6 +115,10 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
         )}
       </View>
 
+      {/* 6-month achievement % trend — personal slope per rep so the
+          user can see if they're improving / declining without doing
+          mental math. Renders only when ≥ 2 months of history. */}
+      {history && history.length >= 2 && <AchievementSparkline months={history} />}
       {/* 3-month incentive trend — only render when we have ≥ 2 months of
           history with non-zero payouts. Each bar stacks green (direct take)
           on top of amber (special duty AED). Optional grey peer-avg marker
@@ -351,8 +356,78 @@ function TargetProgressRow({label, actual, target, pct}:{label:string; actual:nu
  * months still render an outlined empty bar so the timeline stays
  * complete.
  */
-function TrendMiniChart({months, peerMonths, showPeers, onTogglePeers}:{months:any[];peerMonths?:any[];showPeers?:boolean;onTogglePeers?:()=>void}) {
-  // Reverse so left-to-right is oldest → newest (months[] comes newest first).
+function AchievementSparkline({months}:{months:any[]}) {
+  // Render the user's last 6 months of GP achievement % as a tiny SVG
+  // line chart. Reveals trend direction (improving / declining) at a
+  // glance — a personal slope per-rep.
+  if (!months || months.length < 2) return null;
+  // months[] comes newest-first; reverse so left→right is oldest→newest.
+  const ordered = [...months].reverse();
+  const vals = ordered.map(m => Number(m.gp_achievement_pct || m.achievement_pct || 0));
+  if (!vals.some(v => v > 0)) return null;
+  const first = vals[0];
+  const last = vals[vals.length - 1];
+  const delta = last - first;
+  // Direction colour: green up / red down / grey flat.
+  const trendColor = delta > 1 ? '#16A34A' : delta < -1 ? '#DC2626' : '#6B7280';
+  const trendIcon = delta > 1 ? 'trending-up' : delta < -1 ? 'trending-down' : 'remove';
+  // SVG layout. Use percentage-based positioning inside fixed pixel
+  // viewBox so it scales cleanly when the parent card grows.
+  const W = 260; const H = 50;
+  const maxV = Math.max(...vals, 100) || 1;
+  const pts = vals.map((v, i) => {
+    const x = (i / (vals.length - 1)) * (W - 16) + 8;
+    const y = H - 6 - (v / maxV) * (H - 16);
+    return [x, y] as [number, number];
+  });
+  const polyline = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const monthLbl = (m: any) => MONTH_NAMES[m.month].slice(0, 3);
+  return (
+    <View style={personalStyles.achBlock} data-testid="my-achievement-sparkline">
+      <View style={personalStyles.achHeader}>
+        <Text style={personalStyles.achTitle}>6-month GP achievement</Text>
+        <View style={[personalStyles.achDeltaPill, {backgroundColor: trendColor + '22'}]}>
+          <Ionicons name={trendIcon as any} size={11} color={trendColor} />
+          <Text style={[personalStyles.achDeltaText, {color: trendColor}]}>
+            {delta > 0 ? '+' : ''}{delta.toFixed(1)} pp
+          </Text>
+        </View>
+      </View>
+      {/* react-native-svg renders cleanly on Web + native — drawing
+          ourselves is much lighter than chart-kit for a one-purpose
+          sparkline. */}
+      <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+        <Polyline
+          points={polyline}
+          fill="none"
+          stroke={trendColor}
+          strokeWidth={2}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        {pts.map(([x, y], i) => (
+          <SvgCircle
+            key={i}
+            cx={x} cy={y}
+            r={i === pts.length - 1 ? 3.5 : 2.2}
+            fill={trendColor}
+            stroke="#FFFFFF"
+            strokeWidth={1}
+          />
+        ))}
+      </Svg>
+      <View style={personalStyles.achLabels}>
+        {ordered.map((m, i) => (
+          <Text key={`${m.year}-${m.month}-${i}`} style={personalStyles.achLabel}>
+            {monthLbl(m)}{'\n'}{Math.round(Number(m.gp_achievement_pct || 0))}%
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function TrendMiniChart({months, peerMonths, showPeers, onTogglePeers}:{months:any[];peerMonths?:any[];showPeers?:boolean;onTogglePeers?:()=>void}) {  // Reverse so left-to-right is oldest → newest (months[] comes newest first).
   const ordered = [...months].reverse();
   // Build a quick lookup of peer payouts keyed by year-month.
   const peerLookup: Record<string, number | null> = {};
@@ -761,6 +836,33 @@ const personalStyles = StyleSheet.create({
   gpBucketCountLbl: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary, marginBottom: 3 },
   gpBucketSum: { fontSize: 10, fontWeight: '600', color: Colors.textSecondary },
   gpBucketReturns: { fontSize: 10, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 2 },
+  // 6-month achievement sparkline — personal-slope visualisation that
+  // sits above the 3-month payout chart on the My Performance card.
+  achBlock: {
+    marginTop: 10, marginBottom: 8, padding: 10, borderRadius: 10,
+    backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0',
+  },
+  achHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  achTitle: {
+    fontSize: 11, fontWeight: '700', color: Colors.textPrimary,
+    textTransform: 'uppercase', letterSpacing: 0.4,
+  },
+  achDeltaPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999,
+  },
+  achDeltaText: { fontSize: 10, fontWeight: '800' },
+  achLabels: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    paddingHorizontal: 4, marginTop: 2,
+  },
+  achLabel: {
+    fontSize: 8, color: Colors.textSecondary, fontWeight: '600',
+    textAlign: 'center', flex: 1,
+  },
 });
 
 export default function IncentivesTab() {
@@ -805,9 +907,11 @@ export default function IncentivesTab() {
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
         api.get(`/sales-dashboard/my-bills/${user.employee_id}?year=${year}&month=${month}&limit=30`).catch(() => ({ data: null })),
         api.get(`/special-duty/monthly-total/${user.employee_id}?year=${year}&month=${month}`).catch(() => ({ data: null })),
-        // Cumulative sales-incentive across the last 3 months — feeds the
-        // 'Total Earned' card so it stops showing AED 0.
-        api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=3`).catch(() => ({ data: null })),
+        // Cumulative sales-incentive across the last 6 months — feeds
+        // the 'Total Earned' card AND the new 6-month achievement %
+        // sparkline. The backend parallelises the per-month dashboard
+        // calls so 6 months loads in ~3s.
+        api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=6`).catch(() => ({ data: null })),
         // Anonymous branch peer trend — for "Compare to peers" overlay.
         // Loaded eagerly so the toggle is instant; backend is cheap (one
         // aggregate per month).

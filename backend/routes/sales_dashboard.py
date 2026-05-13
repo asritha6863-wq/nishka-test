@@ -5324,37 +5324,53 @@ async def get_my_incentive_summary(
     # Keep only months <= today and only the requested year (or one prior).
     target_months = [(yy, mm) for (yy, mm) in target_months if (yy, mm) <= (today_year, today_month)]
 
+    # Fan-out the per-month dashboard calls in parallel so increasing
+    # months_back from 3 → 6 doesn't multiply the tab's load time. Each
+    # board call is a multi-aggregation pipeline so this matters a lot.
+    import asyncio as _aio
+
+    async def _safe_board(yy: int, mm: int):
+        try:
+            return (yy, mm, await get_dashboard_v2(
+                employee_id=employee_id, period="month", year=yy, month=mm,
+                from_date=None, to_date=None, branch=None, article_type=None,
+            ))
+        except HTTPException:
+            return (yy, mm, None)
+
+    boards = await _aio.gather(*[_safe_board(yy, mm) for (yy, mm) in target_months])
+    # Also fan-out special-duty lookups.
+    sd_setting = await db["incentive_settings"].find_one(
+        {"is_active": True}, {"_id": 0, "special_duty_aed_per_day": 1},
+    )
+    sd_rate = (sd_setting or {}).get("special_duty_aed_per_day") or 0
+
     months_payload: list[dict] = []
     total_direct = 0.0
     total_pool = 0.0
     total_gross = 0.0
     total_special_duty = 0.0
-    for (yy, mm) in target_months:
-        try:
-            board = await get_dashboard_v2(
-                employee_id=employee_id, period="month", year=yy, month=mm,
-                from_date=None, to_date=None, branch=None, article_type=None,
-            )
-        except HTTPException:
+    for (yy, mm, board) in boards:
+        if not board:
             continue
         md = (board or {}).get("my_data") or {}
         inc = md.get("incentive") or {}
         direct = float(inc.get("direct_to_staff", inc.get("total_incentive", 0)) or 0)
         pool = float(inc.get("common_pool_contribution", 0) or 0)
         gross = float(inc.get("gross_incentive", direct + pool) or 0)
-        # Special duty (additive on top of sales incentive)
         sd_doc = await db["special_duty_log"].find_one(
             {"employee_id": employee_id, "year": yy, "month": mm}, {"_id": 0, "days": 1},
         )
         days = (sd_doc or {}).get("days", 0) or 0
-        setting = await db["incentive_settings"].find_one(
-            {"is_active": True}, {"_id": 0, "special_duty_aed_per_day": 1},
-        )
-        rate = (setting or {}).get("special_duty_aed_per_day") or 0
-        sd_aed = round(days * rate, 2)
+        sd_aed = round(days * sd_rate, 2)
 
         months_payload.append({
             "year": yy, "month": mm,
+            # Expose Sales% and GP% separately so the frontend can render
+            # two distinct sparklines — historically only `achievement_pct`
+            # was exposed (= gp_achievement_pct preferred).
+            "sales_achievement_pct": md.get("achievement_pct") or 0,
+            "gp_achievement_pct": md.get("gp_achievement_pct") or 0,
             "achievement_pct": md.get("gp_achievement_pct") or md.get("achievement_pct") or 0,
             "eligible": inc.get("eligible", True),
             "direct_to_staff": round(direct, 2),

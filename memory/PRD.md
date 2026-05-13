@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v8): **📈 Personal 6-month GP achievement sparkline on Incentives tab**
+  - Backend `/my-incentive-summary/{employee_id}?months_back=6` is now **parallelised** with `asyncio.gather` — was serial-looping each month at ~6s/call (36s for 6 months), now runs in ~3s. Also exposes `sales_achievement_pct` + `gp_achievement_pct` separately.
+  - **New `AchievementSparkline` component** (react-native-svg `Polyline` + `Circle`) — 6-point line chart of personal GP achievement % across the last 6 months. Trend-coloured (green / red / grey) with an inline Δ-pill ("↗ +31.9pp"). Month labels + % below each dot.
+  - Lives at the top of the My Performance card on the Incentives tab — directly above the 3-month payout bar chart so reps see both their slope (achievement trend) and earnings (payout trend).
+  - SURESH MELMURI verified: Dec 25 / Jan / Feb at 0% → **Mar 151% peak → Apr 127% → May 32%** — clear narrative of his recent slowdown.
+
 - 2026-05-12 (PM v7): **📅 Sparkline expanded to 6 months — full seasonality visible**
   - Backend now fetches 6 months of target history (was 3) in parallel via `asyncio.gather` — request latency unchanged (~4s for PDF, ~3s for Excel).
   - PDF section renamed to "6-Month Achievement Trend" with dynamic column widths (label + N month % cells + sparkline). Sparkline drawing also widened to 120×22 px with 6 plotted points so seasonality (Ramadan / Eid / DSF / DSS) reads at a glance.
