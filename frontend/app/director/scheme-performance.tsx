@@ -44,7 +44,7 @@ export default function DirectorSchemePerformancePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [branchData, setBranchData] = useState<any>(null);
   const [employees, setEmployees] = useState<any[]>([]);
-  const [sortBy, setSortBy] = useState<'sales' | 'gp' | 'incentive' | 'schemes' | 'name'>('sales');
+  const [sortBy, setSortBy] = useState<'sales' | 'gp' | 'incentive' | 'schemes' | 'name'>('gp');
   
   // Filter states
   const [branches, setBranches] = useState<any[]>([]);

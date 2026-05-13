@@ -22,7 +22,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-13 (late evening): **🏆 Ranking switched to GP (profit) instead of Sales (volume)** — across all 3 sales-dashboard endpoints
+- 2026-05-13 (late evening / final): **🏆 GP ranking is now the DEFAULT everywhere** — backend, frontend, mobile, portal
+  - **What the user asked for**: "i want order of saleperson in terms of gp ranking everywhere in backend frontend and mobile everywhere"
+  - **6 surfaces patched to default to GP**:
+    1. `GET /sales-dashboard/performance` (portal Sales Dashboard table) — `sort` by `total_profit` desc, sales as tiebreaker
+    2. `GET /sales-dashboard/my-dashboard` (legacy mobile) — same
+    3. `GET /sales-dashboard/v2/dashboard` (mobile Sales tab → drives "Top Performers" rank pills) — same
+    4. `GET /sales-dashboard/top-salespeople` — default query param `sort_by` flipped from `"sales"` → `"gp"`
+    5. Mobile `/director/top-salespeople.tsx` — `useState<SortKey>('gp')` (was `'sales'`)
+    6. Mobile `/director/scheme-performance.tsx` — `useState<...>('gp')` (was `'sales'`)
+    7. Mobile `/director/employee-sales-targets.tsx` — `filtered` memo sorts by GP desc with sales tiebreaker (was sales-only)
+  - **Verified live on dev**: same exact GP-ranked order returned by `/performance`, `/v2/dashboard`, and `/top-salespeople` — Robin Davis #1 (51k GP / 144k sales = 35% margin), Bilal at #5 (17k GP / 442k sales = 4% margin). 
+  - **Branch sorting kept as-is** (sales volume desc) — branches are budgeted by revenue, not margin; user's request was specifically "salesperson" ordering.
+  - **Tests**: 52/52 PASS (no regression; the v180 floor test was already updated to ≥ AED 170 in the prior iteration).
+
+- 2026-05-13 (afternoon): **🏆 Initial GP ranking switch + 📧 Email-me-when-ready async export + 🐛 employees.js syntax fix + 🔗 prod backend URL pinned**
   - **The fix the user asked for**: previously the leaderboard sorted by `total_sales` desc, so MUHAMMED BILAL was #1 with AED 442k sales / AED 17k GP (4% margin). The actual #1 by profitability — ROBIN DAVIS at AED 144k sales / AED 51k GP (35% margin) — was buried at rank ~16. Now all rankings use `total_profit` (GP) desc, with `total_sales` as tiebreaker.
   - **3 endpoints patched** in `/app/backend/routes/sales_dashboard.py`:
     • `GET /sales-dashboard/performance` (used by backend portal Sales Dashboard table) — line 1829

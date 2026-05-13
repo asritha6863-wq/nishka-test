@@ -298,7 +298,10 @@ export default function EmployeeSalesTargets() {
     const q = search.trim().toLowerCase();
     return salespeople
       .filter(s => !q || s.sales_person.toLowerCase().includes(q) || s.branch.toLowerCase().includes(q))
-      .sort((a, b) => (b.total_sales || 0) - (a.total_sales || 0));
+      // Order by GP (total_profit) desc — Director wants to see the most
+      // profitable salespeople at the top when assigning targets. Falls back
+      // to sales as tiebreaker.
+      .sort((a, b) => ((b.total_profit || 0) - (a.total_profit || 0)) || ((b.total_sales || 0) - (a.total_sales || 0)));
   }, [salespeople, search]);
 
   // Normalize a branch label so 'Al Barsha', 'AL BARSHA', 'al-barsha' all match.

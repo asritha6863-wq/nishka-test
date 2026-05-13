@@ -6062,7 +6062,7 @@ async def top_salespeople_leaderboard(
     month: Optional[int] = Query(None, ge=0, le=12),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    sort_by: str = Query("sales", description="sales | gp | pieces | bills"),
+    sort_by: str = Query("gp", description="gp | sales | pieces | bills — default GP because the company optimises for profitability"),
     limit: int = Query(10, ge=1, le=200),
     branch: Optional[str] = Query(None, description="Optional single-branch filter"),
 ):

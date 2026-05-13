@@ -46,7 +46,7 @@ export default function TopSalespeoplePage() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [sortBy, setSortBy] = useState<SortKey>('sales');
+  const [sortBy, setSortBy] = useState<SortKey>('gp');
   const [limit, setLimit] = useState(10);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
