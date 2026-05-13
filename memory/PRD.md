@@ -22,6 +22,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (v189 — Target vs Actual ranking + branch filter + director exclusion): **📊 Salesperson list now ranked by GP achievement %, narrowed by branch, no directors**
+  - **User feedback** (post-v188): "Not showing ranking-wise highest achievement first. When I select a single branch, every employee from every branch still shows. Don't show directors / HO employees in the list."
+  - **Fix (backend)** — `/api/sales-dashboard/v2/targets` in `sales_dashboard.py` L3158:
+    1. Accepts new optional `?branch=KARAMA,BARSHA` CSV query param. Intersects with the caller's role-based scope (security: a director can NEVER widen scope by passing extra branches).
+    2. Sorts both branch rows and salesperson rows by achievement % descending. Effective % uses GP-vs-GP comparison when only `gp_target>0 && target=0` (matches v188 frontend logic). No-target rows pushed to the bottom.
+    3. Excludes non-salesperson users from the salesperson list: any user with role in `{director, cluster_director, zonal_director, hod, coo, hr, manager, chairman, md, superadmin, accountant, accounts, it}` OR `branch_id ∈ {HO, HEAD OFFICE}` OR designation containing `DIRECTOR/ACCOUNT/HR/CHAIRMAN/COO` is hidden from the leaderboard. Matched by canonical UPPER name against `sales_invoices.sales_person`.
+  - **Fix (frontend)** — `sales.tsx` `loadData` (~L130) now passes `selectedBranches` to the `/v2/targets` call as `&branch=...` CSV so the visible list narrows in lockstep with the user's branch picker.
+  - **Verified** (iter 175): 17/17 tests pass (11 new v189 + 5 v188 + 1 explicit). Top-5 in May 2026 for director 043: SAMBASIVA PAILA (202.5%), SHIBIN MOYIN NELLIKUNNUMMAL (141.5%), ARJUN DAS (125.9%), MOHAMMED ASLAM (93.2%), SANNA HUSSAIN (86.6%). KARAMA-only filter narrows 40 salespeople → 23. Sameer (director) never appears in any salesperson list. branch=MUSAFFAH on Sameer is correctly intersected away to his real scope {BARSHA, KARAMA}.
+
+
+## Recent Changes
 - 2026-05-13 (v188 — GP-driven Target vs Actual fix): **🎯 Target=0 bug fixed in Sales Dashboard**
   - **User report**: "Target showing 0" on the Sales tab's "Target vs Actual" salesperson rows, even though salespeople had real achievement against their 30K AED GP target.
   - **Root cause**: The business has moved to **GP-driven targets** — directors set only `gp_target_amount`, leaving the legacy Sales `target_amount` at 0. The `/v2/targets` endpoint returned only `target` (Sales) + `actual` (Sales) + `gp_target`, so the `TargetCard` component had no GP actual to compare against. It rendered `Target: 0` and `0%` for 25+ salespeople.
