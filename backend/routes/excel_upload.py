@@ -480,6 +480,53 @@ async def upload_and_save(
         }
         await db[UPLOAD_HISTORY].insert_one(history_doc)
 
+        # Notify leadership that fresh data is available. Pings every
+        # user with one of the executive roles via the in-app
+        # Notification Center; quiet on failure so a notification glitch
+        # never blocks the upload itself.
+        try:
+            uploader_doc = await db.users.find_one(
+                {"employee_id": created_by},
+                {"_id": 0, "name": 1, "role": 1},
+            ) if created_by and created_by.upper() != "SUPERADMIN" else None
+            uploader_name = (uploader_doc or {}).get("name") or created_by or "SuperAdmin"
+            target_roles = {"chairman", "md", "coo", "director", "hr", "superadmin"}
+            recipient_ids = [
+                u["employee_id"] async for u in db.users.find(
+                    {"role": {"$in": list(target_roles)}, "is_active": {"$ne": False}},
+                    {"_id": 0, "employee_id": 1},
+                ) if u.get("employee_id")
+            ]
+            notif_payload = []
+            now_iso = datetime.now(timezone.utc).isoformat()
+            file_label = "Gold" if file_type == "gold" else ("Diamond" if file_type == "diamond" else (file_type or "").title())
+            for rid in recipient_ids:
+                notif_payload.append({
+                    "user_id": rid,
+                    "type": "sales_excel_uploaded",
+                    "title": f"{file_label} Sales Excel uploaded",
+                    "message": (
+                        f"{uploader_name} uploaded {file.filename} — "
+                        f"{inserted_count:,} new rows, "
+                        f"{(date_min or '?')} → {(date_max or '?')}."
+                    ),
+                    "read": False,
+                    "created_at": now_iso,
+                    "source": "excel_upload",
+                    "metadata": {
+                        "upload_id": batch_id,
+                        "file_type": file_type,
+                        "new_rows": inserted_count,
+                    },
+                })
+            if notif_payload:
+                await db["notifications"].insert_many(notif_payload)
+                logger.info(
+                    f"Sales-upload notification fanned out to {len(notif_payload)} leadership users (batch {batch_id})"
+                )
+        except Exception as _ne:
+            logger.warning(f"Failed to send sales-upload notification: {_ne}")
+
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
 
@@ -939,6 +986,88 @@ async def get_upload_history(limit: int = 10):
         doc["id"] = str(doc.pop("_id"))
         uploads.append(doc)
     return {"uploads": uploads}
+
+
+@router.get("/last-upload")
+async def get_last_upload():
+    """Compact "when was the last Sales Excel uploaded?" widget data —
+    powers the small status card on the Sales Dashboard header so
+    leadership knows whether the daily upload cadence is actually
+    happening (without opening the full Sales Analysis page).
+
+    Returns the most-recent upload for BOTH file types (gold + diamond)
+    plus an `overall` field that picks the very latest of the two. Each
+    entry includes a human-readable "uploaded X minutes ago" string so
+    the frontend doesn't have to do timezone math.
+    """
+    from datetime import datetime, timezone
+
+    def _ago(iso_str: str) -> str:
+        try:
+            dt = datetime.fromisoformat((iso_str or "").replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = datetime.now(timezone.utc) - dt
+            secs = int(delta.total_seconds())
+            if secs < 60: return f"{secs}s ago"
+            mins = secs // 60
+            if mins < 60: return f"{mins} min ago"
+            hrs = mins // 60
+            if hrs < 24: return f"{hrs}h {mins % 60}m ago"
+            days = hrs // 24
+            return f"{days}d ago"
+        except Exception:
+            return ""
+
+    async def _latest(file_type):
+        q = {"file_type": file_type} if file_type else {}
+        doc = await db[UPLOAD_HISTORY].find_one(
+            q,
+            {
+                "_id": 0, "upload_id": 1, "file_name": 1, "file_type": 1,
+                "total_rows": 1, "new_rows_inserted": 1, "duplicates_skipped": 1,
+                "date_range": 1, "branches": 1, "created_by": 1, "created_at": 1,
+            },
+            sort=[("created_at", -1)],
+        )
+        if not doc:
+            return None
+        # Resolve uploader name from users collection so the UI can show
+        # "by Rashid (Accounts)" instead of the raw employee_id.
+        created_by = doc.get("created_by") or ""
+        uploader_name = created_by
+        if created_by and created_by.upper() != "SUPERADMIN":
+            try:
+                u = await db.users.find_one(
+                    {"employee_id": created_by},
+                    {"_id": 0, "name": 1, "role": 1},
+                )
+                if u:
+                    uploader_name = u.get("name") or created_by
+                    if u.get("role"):
+                        uploader_name = f"{uploader_name} ({(u.get('role') or '').title()})"
+            except Exception:
+                pass
+        doc["uploaded_by_display"] = uploader_name
+        doc["uploaded_ago"] = _ago(doc.get("created_at") or "")
+        return doc
+
+    gold = await _latest("gold")
+    diamond = await _latest("diamond")
+    overall = None
+    candidates = [d for d in (gold, diamond) if d]
+    if candidates:
+        overall = max(candidates, key=lambda d: d.get("created_at") or "")
+
+    return {
+        "gold": gold,
+        "diamond": diamond,
+        "overall": overall,
+        # Stale-data warning: true if no upload in the last 48h (gives
+        # leadership a clear red signal when the daily cadence breaks).
+        "is_stale": overall is None or (overall.get("uploaded_ago", "").endswith("d ago") and overall.get("uploaded_ago", "").split("d")[0].strip().isdigit() and int(overall.get("uploaded_ago", "0d").split("d")[0].strip()) >= 2),
+    }
+
 
 
 @router.delete("/clear-data")

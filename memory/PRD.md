@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v11): **📤 "Last Sales Excel uploaded" health card + Leadership notification**
+  - **New endpoint** `GET /api/excel-upload/last-upload` returns the most recent upload for Gold + Diamond + an `overall` field, plus a human-readable `uploaded_ago` ("18h 4m ago"), resolved uploader name ("Rashid (Accounts)"), and an `is_stale` flag (true if >48h).
+  - **New status card** on the Sales Dashboard header — tier-coloured (green fresh / amber yesterday / red stale-or-missing), with Gold + Diamond pills so leadership can see if one file lags the other. Loads automatically on every dashboard render.
+  - **Leadership ping**: every upload now fans out an in-app Notification Center alert ("`<File> Sales Excel uploaded` — by `<Uploader>` — `<rows>` new rows, `<date_range>`") to every user with role in `[chairman, md, coo, director, hr, superadmin]`. Failure is logged but never blocks the upload itself.
+  - 4 new pytests in `test_last_upload_card_v179.py`. All pass; 14/14 across the recent suite.
+
 - 2026-05-12 (PM v10): **🏢 Branch-scope filter for Portal Access**
   - Added `portal_branches: list[str]` field to User. Empty/null = unrestricted (see all branches). Non-empty = the user's Sales Dashboard `branch_breakdown` is filtered to the listed branches, regardless of role.
   - `PUT /api/users/{eid}/portal-access` now accepts an optional `branches` array alongside `modules`/`bundle`. Validated against the live `sales_invoices.branch` distinct list — typos silently dropped (same defensive pattern as module keys).

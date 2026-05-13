@@ -34,6 +34,13 @@ async function renderSalesDashboard(c) {
   html += '<button onclick="openVisibilitySettings()" data-testid="visibility-settings-btn" style="padding:6px 14px;background:#f0f2f5;color:#555;border:1px solid #ddd;border-radius:6px;cursor:pointer;font-size:12px"><i class="fa fa-cog" style="margin-right:4px"></i>Visibility Settings</button>';
   html += '</div>';
 
+  // Last-Upload status card — surfaces "is the daily Excel actually
+  // arriving?" without leadership having to open Sales Analysis. Renders
+  // green if fresh (< 24h), amber if 24-48h, red ('stale') if 48h+ or
+  // no upload yet. Placed before filters so it's the first thing the
+  // user sees on this page.
+  html += '<div id="dash-last-upload" style="margin-bottom:14px"></div>';
+
   // Filters
   html += '<div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:16px;padding:14px;background:#f8f9fa;border-radius:8px;border:1px solid #e9ecef">';
 
@@ -82,6 +89,11 @@ async function loadDashboard() {
   const year = parseInt(document.getElementById('dash-year').value);
   const branch = document.getElementById('dash-branch').value;
   const content = document.getElementById('dash-content');
+
+  // Load the "Last Sales Excel uploaded" card in parallel so the user
+  // sees the upload health badge immediately on each Load Dashboard
+  // click.
+  loadLastUploadCard();
 
   content.innerHTML = '<div style="text-align:center;padding:20px;color:#888"><i class="fa fa-spinner fa-spin"></i> Loading performance data...</div>';
 
@@ -1112,4 +1124,79 @@ async function saveVisibilitySettings() {
     document.getElementById('visibility-modal').style.display = 'none';
     alert('Visibility settings saved');
   } catch(e) { alert('Error: ' + e.message); }
+}
+
+
+
+// =============================================================
+// Last-Upload status card on Sales Dashboard
+// =============================================================
+async function loadLastUploadCard() {
+  const el = document.getElementById('dash-last-upload');
+  if (!el) return;
+  try {
+    const res = await fetch(API + '/excel-upload/last-upload');
+    if (!res.ok) { el.innerHTML = ''; return; }
+    const data = await res.json();
+    el.innerHTML = renderLastUploadCard(data);
+  } catch(e) { el.innerHTML = ''; }
+}
+
+function renderLastUploadCard(data) {
+  const o = data.overall;
+  // Empty state — never uploaded.
+  if (!o) {
+    return '<div style="padding:12px 16px;background:#FEE2E2;border:1px solid #FECACA;border-radius:8px;display:flex;align-items:center;gap:10px">' +
+      '<i class="fa fa-exclamation-triangle" style="color:#B91C1C;font-size:18px"></i>' +
+      '<div><div style="font-size:13px;font-weight:700;color:#7F1D1D">No Sales Excel uploaded yet</div>' +
+      '<div style="font-size:11px;color:#991B1B">Open Sales Analysis to upload the daily Gold + Diamond files.</div></div></div>';
+  }
+
+  // Freshness tier — derived from `uploaded_ago` text:
+  //   green : "Xs / X min / Xh" ago      → fresh (< 24h)
+  //   amber : "1d ago"                     → 24-48h
+  //   red   : "Nd ago" with N ≥ 2          → stale
+  const ago = (o.uploaded_ago || '').toLowerCase();
+  let tier = 'green';
+  if (ago.endsWith('d ago')) {
+    const days = parseInt(ago) || 0;
+    tier = days >= 2 ? 'red' : 'amber';
+  }
+  const tierStyle = {
+    green: {bg:'#D1FAE5', border:'#A7F3D0', fg:'#065F46', icon:'#16A34A'},
+    amber: {bg:'#FEF3C7', border:'#FDE68A', fg:'#92400E', icon:'#F59E0B'},
+    red:   {bg:'#FEE2E2', border:'#FECACA', fg:'#991B1B', icon:'#DC2626'},
+  }[tier];
+  const tierIcon = tier === 'green' ? 'fa-check-circle' : (tier === 'amber' ? 'fa-clock-o' : 'fa-exclamation-triangle');
+  const tierLabel = tier === 'green' ? 'Fresh' : (tier === 'amber' ? 'Yesterday' : 'Stale — please re-upload');
+
+  // Per-file-type pills so leadership can see Gold vs Diamond status at
+  // a glance (one file can lag the other).
+  const pill = (label, doc) => {
+    if (!doc) {
+      return '<span style="padding:3px 9px;border-radius:999px;background:#F3F4F6;color:#6B7280;font-size:10px;font-weight:600">'+label+' — never</span>';
+    }
+    const a = (doc.uploaded_ago || '').toLowerCase();
+    const isStale = a.endsWith('d ago') && (parseInt(a) || 0) >= 2;
+    const bg = isStale ? '#FEE2E2' : '#D1FAE5';
+    const fg = isStale ? '#991B1B' : '#065F46';
+    return '<span style="padding:3px 9px;border-radius:999px;background:'+bg+';color:'+fg+';font-size:10px;font-weight:700">'+label+' · '+(doc.uploaded_ago || '?')+'</span>';
+  };
+
+  let html = '<div style="padding:12px 16px;background:'+tierStyle.bg+';border:1px solid '+tierStyle.border+';border-radius:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap" data-testid="last-upload-card">';
+  html += '<i class="fa '+tierIcon+'" style="color:'+tierStyle.icon+';font-size:20px"></i>';
+  html += '<div style="flex:1;min-width:200px">';
+  html += '<div style="font-size:13px;font-weight:700;color:'+tierStyle.fg+'">Last Sales Excel · '+(o.uploaded_ago||'?')+' <span style="font-weight:500;color:'+tierStyle.fg+';opacity:0.8">— '+tierLabel+'</span></div>';
+  html += '<div style="font-size:11px;color:'+tierStyle.fg+';opacity:0.85;margin-top:2px">';
+  html += 'by <b>'+(o.uploaded_by_display || o.created_by || 'Unknown')+'</b> · '+(o.file_name || '').replace(/</g,'&lt;')+' · '+((o.new_rows_inserted || o.total_rows || 0).toLocaleString())+' rows';
+  if (o.date_range && o.date_range.from && o.date_range.to) {
+    html += ' · data: '+o.date_range.from+' → '+o.date_range.to;
+  }
+  html += '</div></div>';
+  html += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
+  html += pill('Gold', data.gold);
+  html += pill('Diamond', data.diamond);
+  html += '</div>';
+  html += '</div>';
+  return html;
 }
