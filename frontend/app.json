@@ -47,7 +47,7 @@
       "expo-web-browser"
     ],
     "extra": {
-      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-7.preview.emergentagent.com",
+      "EXPO_PUBLIC_BACKEND_URL": "https://nishka-backend.onrender.com",
       "eas": {
         "projectId": "your-project-id"
       }
