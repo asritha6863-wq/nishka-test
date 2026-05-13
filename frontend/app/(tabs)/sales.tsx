@@ -859,7 +859,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     // web), bypassing axios / CORS / fetch entirely. Same way every other
     // link-based download on the web works.
     const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
-      ? 'https://nishka-backend.onrender.com'
+      ? 'https://nishka-backend.onrender.com/api'
       : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
     const yr = filterParams.year || new Date().getFullYear();
     const mo = filterParams.month || 0;

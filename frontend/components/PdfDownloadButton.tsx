@@ -36,7 +36,7 @@ export const PdfDownloadButton: React.FC<Props> = ({
     setBusy(true);
     try {
       const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
-        ? 'https://nishka-backend.onrender.com'
+        ? 'https://nishka-backend.onrender.com/api'
         : (((api.defaults as any).baseURL) || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
 
       const qs = Object.entries(params)

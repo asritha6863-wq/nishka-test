@@ -22,6 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (URL prefix hotfix): **🔧 Missing `/api/` prefix in PdfDownloadButton + Sales download handler** — caused the "Unmatched Route" black page the user reported
+  - **Smoking gun** (visible right in the user's screenshot URL): `nishka-backend.onrender.com/sales-dashboard/v2/...` — missing `/api/` segment. Every backend route is mounted under `/api`, so without that prefix Render's edge router returns its default "Unmatched Route" page.
+  - **Bug location**: both `components/PdfDownloadButton.tsx` and `app/(tabs)/sales.tsx::handleDownload` had this inconsistency — production-hostname branch returned `https://nishka-backend.onrender.com` (no `/api`) while dev branch returned `${baseURL}/api`. URL ended up as `host + /sales-dashboard/...` on production.
+  - **Fix**: production branch now returns `https://nishka-backend.onrender.com/api`. Verified locally: same URL the bundle builds now returns valid PDF (`%PDF-1.4`, 66KB for director 107, full year scope).
+  - **Production status check** (just now via curl): all 4 new GET endpoints return HTTP 502 from prod — they're not deployed yet. User has the BUTTON in their bundle but the BACKEND ENDPOINTS aren't on prod. Next push must include both backend and frontend.
+  - **Tests**: 12/12 PASS (7 v187 + 5 v186).
+
 - 2026-05-13 (FINAL final final): **📄 "Download PDF" button on every report page** — 3 new GET endpoints + shared PDF helper
   - **New shared helper** `helpers/pdf_table.py::generate_table_pdf(...)` — pure-Python ReportLab function that renders a Nishka-branded landscape A4 PDF with optional KPI strip + paginated table + page footer. Used by every "Download PDF" button outside the Sales Dashboard (which has its own custom layout).
   - **3 new GET endpoints** (all bypass POST/CORS/body-upload like the v186 export-direct):
