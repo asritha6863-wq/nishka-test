@@ -932,8 +932,36 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         msg = `${fmtName} failed (HTTP ${status})${serverDetail ? `: ${serverDetail}` : ''}.`;
       } else {
         // No response object — network-layer failure (CORS, DNS, offline,
-        // mixed-content block, etc).
-        msg = `${fmtName} failed: ${e?.message || 'Network error'}. Check your connection / VPN and retry.`;
+        // mixed-content block, Render proxy connection drop after 30s, etc).
+        // AUTO-FALLBACK: silently fan out to the async "Email me" flow so
+        // the user gets the file in their inbox even when the sync stream
+        // fails. This kills the entire "Download failed. Please try again."
+        // class of bugs on free-tier Render.
+        console.error('[Sales export] sync failed at network layer, falling back to async-email flow', { format, message: e?.message });
+        try {
+          const fallback = await api.post(
+            `/sales-dashboard/v2/export-report-async?employee_id=${filterParams.employee_id}&format=${format}`,
+            { kpi: {...kpi, article_breakdown: dashboardData?.article_breakdown || []}, period_info: {...(periodInfo || {}), last_data_date: dashboardData?.last_data_date || '', branches_selected: dashboardData?.branch_breakdown?.map((b:any) => b.branch) || []}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [], branch_gold_purity: dashboardData?.branch_gold_purity || {}, branch_studded_articles: dashboardData?.branch_studded_articles || {} },
+            { timeout: 25000 }
+          );
+          const { job_id, recipient_email } = fallback.data || {};
+          msg = (
+            `Direct download dropped (Render's 30s proxy closed the connection).\n\n` +
+            `We've automatically queued the ${fmtName} server-side — it'll arrive at ${recipient_email} within ~2 min.\n\n` +
+            `Job ID: ${job_id}\n\n` +
+            `Tip: from now on, just click "✉ Email ${fmtName}" first — it's faster and works every time.`
+          );
+        } catch (fe: any) {
+          // Even the fallback failed — surface the original message AND
+          // the fallback failure so we can debug.
+          const fStatus = fe?.response?.status;
+          const fDetail = fe?.response?.data?.detail || fe?.message;
+          msg = (
+            `${fmtName} failed: ${e?.message || 'Network error'}.\n\n` +
+            `Auto-fallback to "Email me" also failed${fStatus ? ` (HTTP ${fStatus})` : ''}: ${fDetail}.\n\n` +
+            `Check your connection / VPN, or contact support.`
+          );
+        }
       }
       // Always log the full error to the console so an engineer can grab
       // it from F12 when the user reports a bug.
