@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (late evening / final-final): **🐛 MUSAFFAH disappearing from Tharique's heatmap** — branch-alias bug fixed
+  - **Root cause**: Director Tharique (employee 107) has `assigned_branches: ['AL BARSHA', 'HAMDAN', 'AL KARAMA', 'MUSSAFAH']` — note the **typo "MUSSAFAH"** (double-S). Sales invoices are tagged `"MUSAFFAH"` (double-F). The branch-scope filter in `helpers/branch_scope.normalize_branch` only stripped "AL " and uppercased — it didn't know the two spellings were the same branch, so MUSAFFAH got silently filtered out of every heatmap, dashboard, and report Tharique opened.
+  - **Fix**: extended `normalize_branch` with the SAME canonical alias map already used in `sales_dashboard.py` — `MUSSAFAH / MUSSAFFAH / MUSAFAH / AL MUSAFFAH / AL MUSSAFAH / AL MUSSAFFAH` all fold to `MUSAFFAH`. Same treatment for `AL BARSHA / AL KARAMA / AL HAMDAN`. The two halves of the codebase now agree on what "the same branch" means.
+  - **Verified live**: `/api/branch-targets/achievement?employee_id=107` now returns all 4 branches including MUSAFFAH (target ḑ 12M / actual ḑ 2.6M YTD). 23 new tests + 46 prior regressions = **69/69 PASS in 15s**.
+  - This bug also affected director 057 (AFNAS), who has the same `MUSSAFAH` typo in his assignments. Both directors should now see their full branch set after deploy.
+
 - 2026-05-13 (late evening / final): **🏆 GP ranking is now the DEFAULT everywhere** — backend, frontend, mobile, portal
   - **What the user asked for**: "i want order of saleperson in terms of gp ranking everywhere in backend frontend and mobile everywhere"
   - **6 surfaces patched to default to GP**:

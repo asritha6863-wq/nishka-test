@@ -18,12 +18,52 @@ import re
 GLOBAL_VIEW_ROLES = {"superadmin", "coo", "chairman", "md", "ceo"}
 
 
+# Alias map — fold every known spelling variant into a single canonical
+# branch name. Mirrors `BRANCH_CANONICAL_MAP` in routes/sales_dashboard.py
+# so that director-scope filtering and dashboard aggregation use the same
+# rules. Without this, a director whose `assigned_branches` was typed as
+# "MUSSAFAH" (double-S) gets filtered against invoices tagged "MUSAFFAH"
+# (double-F) — the heatmap would silently hide their busiest branch.
+_BRANCH_ALIAS_MAP = {
+    "BARSHA": "BARSHA",
+    "AL BARSHA": "BARSHA",
+    "KARAMA": "KARAMA",
+    "AL KARAMA": "KARAMA",
+    "MUSAFFAH": "MUSAFFAH",
+    "MUSSAFAH": "MUSAFFAH",
+    "MUSSAFFAH": "MUSAFFAH",
+    "MUSAFAH": "MUSAFFAH",
+    "AL MUSAFFAH": "MUSAFFAH",
+    "AL MUSSAFAH": "MUSAFFAH",
+    "AL MUSSAFFAH": "MUSAFFAH",
+    "HAMDAN": "HAMDAN",
+    "AL HAMDAN": "HAMDAN",
+    "HEAD OFFICE": "HO",
+    "HO": "HO",
+}
+
+
 def normalize_branch(name: Optional[str]) -> str:
-    """Strip 'AL ' prefix and uppercase. KARAMA == 'AL KARAMA' == 'al-karama'."""
+    """Fold any branch name variant to its canonical UPPER-CASE form.
+
+    Examples:
+      "AL Karama"   -> "KARAMA"
+      "mussafah"    -> "MUSAFFAH"
+      "MUSAFFAH"    -> "MUSAFFAH"
+      "Al Barsha"   -> "BARSHA"
+    """
     if not name:
         return ""
+    # First strip any leading "AL " / "AL-" and uppercase, then look up in alias.
     s = re.sub(r"^al[\s-]+", "", str(name).strip(), flags=re.IGNORECASE)
-    return s.upper().strip()
+    upper = s.upper().strip()
+    # Try direct match first, then with "AL " re-added (some keys have AL prefix).
+    if upper in _BRANCH_ALIAS_MAP:
+        return _BRANCH_ALIAS_MAP[upper]
+    full_upper = str(name).strip().upper()
+    if full_upper in _BRANCH_ALIAS_MAP:
+        return _BRANCH_ALIAS_MAP[full_upper]
+    return upper
 
 
 async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[List[str]]:
