@@ -125,9 +125,14 @@ export default function SalesTab() {
       if (selectedArticles.length) url += `&article_type=${encodeURIComponent(selectedArticles.join(','))}`;
       const res = await api.get(url);
       setData(res.data);
-      // Load targets
+      // Load targets — pass branch filter so the salesperson list narrows to
+      // the user-selected branch (highest achievement first; directors / HO
+      // employees stripped server-side).
       try {
-        const tRes = await api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id}&year=${year}&month=${period==='month'?month:0}`);
+        const tBranchQs = selectedBranches.length
+          ? `&branch=${encodeURIComponent(selectedBranches.join(','))}`
+          : '';
+        const tRes = await api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id}&year=${year}&month=${period==='month'?month:0}${tBranchQs}`);
         setTargets(tRes.data);
       } catch {}
       // Load trend

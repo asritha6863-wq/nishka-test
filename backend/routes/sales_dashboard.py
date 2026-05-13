@@ -3160,10 +3160,16 @@ async def get_targets_vs_actuals(
     employee_id: str = Query(...),
     year: int = Query(...),
     month: Optional[int] = Query(0),
+    branch: Optional[str] = Query(None, description="Optional CSV of branch names to scope on top of role-based visibility"),
 ):
     """
     Returns branch and salesperson targets vs actuals for comparison.
-    Response: { items: [{type, name, target, actual}, ...] }
+    Response: { items: [{type, name, target, actual, gp_target?, gp_actual}, ...] }
+
+    Salesperson list excludes directors / managers / HO desk staff so the
+    leaderboard only shows actual revenue-generating salespeople. Items are
+    sorted highest achievement first (branches first, then salespeople), so
+    directors can scan the ranking at a glance.
     """
     import calendar
 
@@ -3221,6 +3227,27 @@ async def get_targets_vs_actuals(
         else:
             allowed_branches = None
 
+    # UI branch filter — narrows the role-based set further. Skip when the
+    # caller picks "all" / empty / no filter.
+    ui_branches = None
+    if branch and branch.strip().lower() not in ("", "all"):
+        wanted: set = set()
+        for raw in str(branch).split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            u = raw.upper()
+            wanted.add(u)
+            wanted.add(_nb(raw))
+            wanted.add(f"AL {_nb(raw)}")
+        ui_branches = sorted(wanted)
+        if allowed_branches is not None:
+            # Intersect with the role-allowed set so a user can never widen
+            # their scope by passing extra branches in the query.
+            allowed_lower = {b.upper() for b in allowed_branches}
+            ui_branches = [b for b in ui_branches if b.upper() in allowed_lower]
+        allowed_branches = ui_branches if ui_branches else allowed_branches
+
     items = []
 
     # --- Branch Targets ---
@@ -3272,15 +3299,56 @@ async def get_targets_vs_actuals(
     branch_actuals = {r["_id"]: round(r["actual"], 2) for r in branch_actual_rows if r["_id"]}
     branch_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in branch_actual_rows if r["_id"]}
 
+    # Build a name-based exclusion set: any user whose role is
+    # director/manager/management OR whose branch_id is HO is NOT a
+    # salesperson and should be hidden from the salesperson rows. We match by
+    # canonical UPPER name (the same key sales_invoices.sales_person uses).
+    non_sales_roles = MANAGEMENT_ROLES | DIRECTOR_ROLES | {"manager", "it", "accountant", "accounts"}
+    exclude_names: set = set()
+    async for u in db["users"].find(
+        {},
+        {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "designation": 1, "is_active": 1},
+    ):
+        nm = (u.get("name") or "").strip().upper()
+        if not nm:
+            continue
+        r = (u.get("role") or "").lower()
+        b = (u.get("branch_id") or "").strip().upper()
+        dsg = (u.get("designation") or "").upper()
+        # Directors / managers / management / HO / explicit non-sales designations
+        if (
+            r in non_sales_roles
+            or b in ("HO", "HEAD OFFICE", "HEADOFFICE")
+            or "DIRECTOR" in dsg
+            or "ACCOUNT" in dsg
+            or "HR" in dsg
+            or "CHAIRMAN" in dsg
+            or "COO" in dsg
+        ):
+            exclude_names.add(nm)
+
+    branch_rows = []
     all_branches = set(list(branch_targets.keys()) + list(branch_actuals.keys()))
-    for br in sorted(all_branches):
-        items.append({
+    for br in all_branches:
+        target = round(branch_targets.get(br, 0), 2)
+        actual = branch_actuals.get(br, 0)
+        gp_actual = branch_gp_actuals.get(br, 0)
+        # Branch achievement: sales-based when target > 0; GP-based otherwise
+        # (matches the frontend TargetCard logic).
+        pct = (actual / target * 100) if target > 0 else 0
+        branch_rows.append({
             "type": "branch",
             "name": br,
-            "target": round(branch_targets.get(br, 0), 2),
-            "actual": branch_actuals.get(br, 0),
-            "gp_actual": branch_gp_actuals.get(br, 0),
+            "target": target,
+            "actual": actual,
+            "gp_actual": gp_actual,
+            "_pct": round(pct, 2),
         })
+    # Branch rows ranked by achievement % desc.
+    branch_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
+    for r in branch_rows:
+        r.pop("_pct", None)
+        items.append(r)
 
     # --- Salesperson Targets ---
     emp_target_query = {"year": year}
@@ -3311,15 +3379,42 @@ async def get_targets_vs_actuals(
     sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
 
     all_sps = set(list(emp_targets.keys()) + list(sp_actuals.keys()))
-    for sp in sorted(all_sps):
-        items.append({
+    sp_rows = []
+    for sp in all_sps:
+        if not sp:
+            continue
+        # Hide directors / managers / management / HO / accounts from the
+        # leaderboard — the user asked specifically: "I don't want to show
+        # directors or HO employees in the list."
+        if sp.strip().upper() in exclude_names:
+            continue
+        target = round(emp_targets.get(sp, 0), 2)
+        gp_target = round(emp_gp_targets.get(sp, 0), 2)
+        actual = sp_actuals.get(sp, 0)
+        gp_actual = sp_gp_actuals.get(sp, 0)
+        # Effective achievement %: GP-vs-GP when only gp_target is set
+        # (matches frontend TargetCard logic). Sales-vs-sales otherwise.
+        if gp_target > 0 and target == 0:
+            pct = (gp_actual / gp_target * 100) if gp_target > 0 else 0
+        elif target > 0:
+            pct = (actual / target * 100) if target > 0 else 0
+        else:
+            pct = -1  # no target set → push to bottom of the ranking
+        sp_rows.append({
             "type": "salesperson",
             "name": sp,
-            "target": round(emp_targets.get(sp, 0), 2),
-            "gp_target": round(emp_gp_targets.get(sp, 0), 2),
-            "actual": sp_actuals.get(sp, 0),
-            "gp_actual": sp_gp_actuals.get(sp, 0),
+            "target": target,
+            "gp_target": gp_target,
+            "actual": actual,
+            "gp_actual": gp_actual,
+            "_pct": round(pct, 2),
         })
+    # Salesperson rows ranked by achievement % desc — highest first, no-target
+    # rows last.
+    sp_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
+    for r in sp_rows:
+        r.pop("_pct", None)
+        items.append(r)
 
     return {"items": items}
 
