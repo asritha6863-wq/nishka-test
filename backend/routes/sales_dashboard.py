@@ -1752,8 +1752,11 @@ async def get_performance_dashboard(
             "profit": round(r["profit"], 2)
         }
 
-        # Accumulate incentive-eligible amounts
-        if cat == "GJW":
+        # Accumulate incentive-eligible amounts. GCGB (Gold Coin / Bullion)
+        # rolls into the same gold weight bucket as GJW so the calculator
+        # credits coin sales the same as jewellery sales — the policy
+        # treats both as "yellow metal" for the gold incentive component.
+        if cat in ("GJW", "GCGB"):
             s["gold_gjw_wt"] += r["gross_wt"]
         elif cat == "DJW":
             s["diamond_making"] += r["collected_making"]
@@ -2013,7 +2016,7 @@ async def get_my_dashboard(
             "collected_making": round(r["collected_making"], 2),
             "profit": round(r["profit"], 2)
         }
-        if cat == "GJW":
+        if cat in ("GJW", "GCGB"):
             s["gold_gjw_wt"] += r["gross_wt"]
         elif cat == "DJW":
             s["diamond_making"] += r["collected_making"]
@@ -2892,7 +2895,7 @@ async def get_dashboard_v2(
                 diamond_sales_val += r_sales
                 diamond_wt_val += r_wt
                 diamond_profit_val += r_gp
-            if cat == "GJW":
+            if cat in ("GJW", "GCGB"):
                 sd["gold_gjw_wt"] += r_wt
                 sd["gold_gp"] += r_gp
             elif cat == "DJW":
@@ -5801,4 +5804,218 @@ async def incentive_audit(
             "total_topup_owed": round(total_topup, 2),
             "total_pieces_credited": sum(s["total_pieces"] for s in salespeople),
         },
+    }
+
+
+# ============================================================================
+# /incentive-audit/notify — fan-out retroactive top-up notifications
+# ============================================================================
+# Companion to /incentive-audit. Re-runs the same audit to find salespeople
+# owed retroactive top-up for the given (year, month), then for each affected
+# employee:
+#   1. Drops an in-app notification into the Notification Center
+#   2. Sends an Expo push (best-effort — silently skipped if no token)
+#   3. Logs to `incentive_topup_notifications` so repeated calls are idempotent
+#
+# Authorisation: only director / coo / md / chairman / hr / superadmin can
+# trigger this. The same roles that already see the Audit page.
+@router.post("/incentive-audit/notify")
+async def notify_underpaid_employees(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: str | None = Query(None),
+    min_topup_aed: float = Query(1.0, ge=0),
+    notified_by: str = Query(..., description="Caller's employee_id"),
+    dry_run: bool = Query(False, description="Preview without sending"),
+):
+    """Notify each salesperson with an outstanding incentive top-up.
+
+    Idempotent — calling twice for the same (employee_id, year, month)
+    only sends the notification once. Returns counts so HR can sanity-check
+    the rollout before/after a real send.
+    """
+    # ---- 1. AuthZ ---------------------------------------------------------
+    actor = await db.users.find_one(
+        {"employee_id": notified_by},
+        {"_id": 0, "role": 1, "name": 1},
+    )
+    if not actor:
+        raise HTTPException(status_code=404, detail=f"Caller {notified_by} not found")
+    actor_role = (actor.get("role") or "").lower()
+    allowed_roles = {"director", "coo", "md", "chairman", "hr", "superadmin"}
+    if actor_role not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Role '{actor_role}' not permitted to notify underpaid employees. "
+                   f"Required: {sorted(allowed_roles)}"
+        )
+
+    # ---- 2. Reuse the audit endpoint to get the list ----------------------
+    audit = await incentive_audit(
+        year=year, month=month, branch=branch, min_topup_aed=min_topup_aed,
+    )
+    candidates = audit.get("salespeople") or []
+
+    if not candidates:
+        return {
+            "year": year, "month": month, "branch": branch,
+            "dry_run": dry_run,
+            "matched_count": 0,
+            "notified_count": 0,
+            "push_sent_count": 0,
+            "skipped_already_notified": 0,
+            "skipped_no_employee_id": 0,
+            "total_topup_aed": 0.0,
+            "details": [],
+        }
+
+    # ---- 3. Fan-out -------------------------------------------------------
+    from helpers.notifications import create_notification
+    from routes.push_service import send_push_to_employees
+
+    NOTIF_LOG_COL = "incentive_topup_notifications"
+    matched_count = len(candidates)
+    notified_count = 0
+    push_sent_count = 0
+    skipped_already = 0
+    skipped_no_id = 0
+    total_topup_paid_out = 0.0
+    details: list[dict] = []
+
+    month_label = datetime(year, month, 1).strftime("%B %Y")
+
+    for sp in candidates:
+        emp_id = sp.get("employee_id")
+        topup = float(sp.get("topup_owed") or 0)
+        pieces = int(sp.get("total_pieces") or 0)
+        name = sp.get("name") or "(unknown)"
+
+        if not emp_id:
+            skipped_no_id += 1
+            details.append({
+                "name": name, "employee_id": None, "topup_owed": topup,
+                "status": "skipped_no_employee_id",
+            })
+            continue
+
+        # Idempotency — bail if we've already notified this person for the
+        # same period.
+        existing = await db[NOTIF_LOG_COL].find_one(
+            {"employee_id": emp_id, "year": year, "month": month},
+            {"_id": 0, "sent_at": 1},
+        )
+        if existing:
+            skipped_already += 1
+            details.append({
+                "name": name, "employee_id": emp_id, "topup_owed": topup,
+                "status": "skipped_already_notified",
+                "previously_sent_at": existing.get("sent_at"),
+            })
+            continue
+
+        title = f"Incentive top-up: AED {topup:.2f} owed"
+        # Friendly first name (drops surnames so notification reads naturally).
+        first_name = name.split()[0].title() if name else ""
+        body = (
+            f"Hi {first_name}, you're owed an extra AED {topup:.2f} for "
+            f"{month_label} — {pieces} piece(s) were left out of your "
+            f"incentive due to a calculation bug. Payroll will top this up."
+        )
+
+        if dry_run:
+            details.append({
+                "name": name, "employee_id": emp_id, "topup_owed": topup,
+                "status": "would_notify",
+                "title": title, "body": body,
+            })
+            continue
+
+        # In-app notification (always fires — even if Expo token absent).
+        try:
+            await create_notification(
+                title=title,
+                message=body,
+                notification_type="incentive_topup",
+                recipient_employee_id=emp_id,
+                reference_type="incentive_audit",
+                reference_id=f"{year}-{month:02d}",
+            )
+            notified_count += 1
+        except Exception as e:
+            logger.warning(f"In-app notification failed for {emp_id}: {e}")
+
+        # Expo push (best-effort — many employees may not have a token).
+        try:
+            push_result = await send_push_to_employees(
+                employee_ids=[emp_id],
+                title=title,
+                body=body,
+                data={
+                    "type": "incentive_topup",
+                    "year": year,
+                    "month": month,
+                    "topup_owed": topup,
+                },
+            )
+            if push_result.get("success") and push_result.get("sent", 0) > 0:
+                push_sent_count += push_result["sent"]
+        except Exception as e:
+            logger.warning(f"Push notification failed for {emp_id}: {e}")
+
+        # Audit log entry (one per recipient, one per period).
+        await db[NOTIF_LOG_COL].insert_one({
+            "employee_id": emp_id,
+            "name": name,
+            "year": year,
+            "month": month,
+            "branch": sp.get("branch"),
+            "topup_owed": topup,
+            "pieces": pieces,
+            "achievement_pct": sp.get("achievement_pct"),
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+            "sent_by": notified_by,
+            "sent_by_name": actor.get("name"),
+            "sent_by_role": actor_role,
+        })
+        total_topup_paid_out += topup
+        details.append({
+            "name": name, "employee_id": emp_id, "topup_owed": topup,
+            "status": "notified",
+        })
+
+    return {
+        "year": year, "month": month, "branch": branch,
+        "dry_run": dry_run,
+        "matched_count": matched_count,
+        "notified_count": notified_count,
+        "push_sent_count": push_sent_count,
+        "skipped_already_notified": skipped_already,
+        "skipped_no_employee_id": skipped_no_id,
+        "total_topup_aed": round(total_topup_paid_out, 2),
+        "details": details,
+    }
+
+
+# ----------------------------------------------------------------------------
+# /incentive-audit/notification-status — quick health check for the UI
+@router.get("/incentive-audit/notification-status")
+async def notification_status(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+):
+    """Return the count of salespeople already notified for the given period
+    so the UI can disable the button (or show a 'Resend' link) appropriately."""
+    cnt = await db["incentive_topup_notifications"].count_documents(
+        {"year": year, "month": month}
+    )
+    last = await db["incentive_topup_notifications"].find_one(
+        {"year": year, "month": month},
+        {"_id": 0, "sent_at": 1, "sent_by_name": 1},
+        sort=[("sent_at", -1)],
+    )
+    return {
+        "year": year, "month": month,
+        "already_notified_count": cnt,
+        "last_sent_at": (last or {}).get("sent_at"),
+        "last_sent_by": (last or {}).get("sent_by_name"),
     }

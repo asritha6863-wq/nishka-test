@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Platform,
+  ActivityIndicator, RefreshControl, Platform, Alert, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -58,6 +58,17 @@ export default function IncentiveAuditPage() {
     direct_share_pct: number;
   } | null>(null);
 
+  // Notification state — companion feature to the audit table. Lets the
+  // director / HR ping every underpaid salesperson via Expo Push + the
+  // in-app Notification Center so payroll top-ups don't feel silent.
+  const [notifStatus, setNotifStatus] = useState<{
+    already_notified_count: number;
+    last_sent_at: string | null;
+    last_sent_by: string | null;
+  } | null>(null);
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [notifying, setNotifying] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -74,7 +85,19 @@ export default function IncentiveAuditPage() {
     }
   }, [year, month, branch]);
 
+  const loadNotifStatus = useCallback(async () => {
+    try {
+      const r = await api.get('/sales-dashboard/incentive-audit/notification-status', {
+        params: { year, month },
+      });
+      setNotifStatus(r.data);
+    } catch (e) {
+      setNotifStatus(null);
+    }
+  }, [year, month]);
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadNotifStatus(); }, [loadNotifStatus]);
 
   const adjustMonth = (delta: number) => {
     let m = month + delta;
@@ -111,6 +134,50 @@ export default function IncentiveAuditPage() {
     }
   };
 
+  // Subset of salespeople we can actually notify — must have an
+  // employee_id and not already have been notified for this period.
+  const notifiableCount = (() => {
+    if (!data?.salespeople) return 0;
+    const alreadyDone = notifStatus?.already_notified_count || 0;
+    const withId = data.salespeople.filter(p => p.employee_id).length;
+    return Math.max(0, withId - alreadyDone);
+  })();
+  const notifiableTopup = (() => {
+    if (!data?.salespeople) return 0;
+    return data.salespeople
+      .filter(p => p.employee_id)
+      .reduce((sum, p) => sum + (p.topup_owed || 0), 0);
+  })();
+
+  const runNotify = async () => {
+    if (notifying) return;
+    setNotifying(true);
+    try {
+      const params: any = {
+        year, month, min_topup_aed: 0.5,
+        notified_by: user?.employee_id,
+      };
+      if (branch) params.branch = branch;
+      const r = await api.post('/sales-dashboard/incentive-audit/notify', null, { params });
+      const body = r.data || {};
+      const msg = [
+        `${body.notified_count} salesperson(s) notified in-app`,
+        body.push_sent_count > 0 ? `${body.push_sent_count} push delivered` : null,
+        body.skipped_already_notified > 0 ? `${body.skipped_already_notified} already notified` : null,
+        body.skipped_no_employee_id > 0 ? `${body.skipped_no_employee_id} skipped (no employee_id)` : null,
+        `AED ${(body.total_topup_aed || 0).toFixed(2)} of top-up communicated`,
+      ].filter(Boolean).join(' · ');
+      Alert.alert('Notifications sent', msg);
+      setNotifyOpen(false);
+      await loadNotifStatus();
+    } catch (e: any) {
+      const detail = e?.response?.data?.detail || e?.message || 'Unknown error';
+      Alert.alert('Notify failed', String(detail));
+    } finally {
+      setNotifying(false);
+    }
+  };
+
   const branches = ['', 'AL Karama', 'Hamdan', 'Barsha', 'Musaffah'];
   const isSuperAdmin = user?.role === 'superadmin';
 
@@ -122,6 +189,20 @@ export default function IncentiveAuditPage() {
           <Text style={styles.title} testID="audit-title">Incentive Audit</Text>
           <Text style={styles.subtitle}>Retroactive top-up identifier (pieces incentive fix)</Text>
         </View>
+        <TouchableOpacity
+          style={[
+            styles.notifyBtn,
+            (!notifiableCount || !data?.salespeople?.length) && { opacity: 0.4 },
+          ]}
+          onPress={() => setNotifyOpen(true)}
+          disabled={!notifiableCount || !data?.salespeople?.length}
+          testID="audit-notify-btn"
+        >
+          <Ionicons name="notifications" size={14} color="#FFF" />
+          <Text style={styles.exportBtnText}>
+            Notify {notifiableCount > 0 ? notifiableCount : ''}
+          </Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={[styles.exportBtn, !data?.salespeople?.length && { opacity: 0.4 }]}
           onPress={exportCSV}
@@ -204,6 +285,18 @@ export default function IncentiveAuditPage() {
               </Text>
             </View>
 
+            {notifStatus && notifStatus.already_notified_count > 0 ? (
+              <View style={styles.notifStatusCard} testID="audit-notif-status">
+                <Ionicons name="checkmark-done" size={18} color="#065F46" />
+                <Text style={styles.notifStatusText}>
+                  {notifStatus.already_notified_count} salesperson(s) already notified for
+                  {' '}{MONTHS[month - 1]} {year}
+                  {notifStatus.last_sent_by ? ` (by ${notifStatus.last_sent_by})` : ''}.
+                  Re-running Notify will skip them.
+                </Text>
+              </View>
+            ) : null}
+
             <View style={styles.tableHeader}>
               <Text style={[styles.th, { flex: 1.6 }]}>Salesperson</Text>
               <Text style={[styles.th, { width: 50, textAlign: 'right' }]}>Pcs</Text>
@@ -242,6 +335,57 @@ export default function IncentiveAuditPage() {
           </>
         )}
       </ScrollView>
+
+      {/* Notify confirmation modal */}
+      <Modal
+        visible={notifyOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !notifying && setNotifyOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="audit-notify-modal">
+            <View style={styles.modalHeader}>
+              <Ionicons name="notifications" size={20} color="#92400E" />
+              <Text style={styles.modalTitle}>Notify underpaid salespeople?</Text>
+            </View>
+            <Text style={styles.modalBody}>
+              About to push an in-app + Expo push notification to{' '}
+              <Text style={{ fontWeight: '800', color: '#1E40AF' }}>{notifiableCount}</Text>
+              {' '}salesperson(s) with a total of{' '}
+              <Text style={{ fontWeight: '800', color: '#92400E' }}>
+                AED {notifiableTopup.toFixed(2)}
+              </Text>{' '}top-up owed for {MONTHS[month - 1]} {year}.
+              {'\n\n'}
+              Each person receives a private notification with their own
+              AED amount and a hint that payroll will top it up. People
+              already notified for this period will be skipped automatically.
+            </Text>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnGhost]}
+                onPress={() => !notifying && setNotifyOpen(false)}
+                disabled={notifying}
+                testID="audit-notify-cancel"
+              >
+                <Text style={styles.modalBtnGhostText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnPrimary, notifying && { opacity: 0.6 }]}
+                onPress={runNotify}
+                disabled={notifying}
+                testID="audit-notify-confirm"
+              >
+                {notifying ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.modalBtnPrimaryText}>Send notifications</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -261,6 +405,34 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   exportBtnText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
+  notifyBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#92400E', paddingHorizontal: 12, paddingVertical: 7,
+    borderRadius: 8,
+  },
+  notifStatusCard: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', borderWidth: 1,
+    marginHorizontal: 12, marginBottom: 8, padding: 10, borderRadius: 10,
+  },
+  notifStatusText: { flex: 1, fontSize: 11, color: '#065F46', lineHeight: 16 },
+  modalBackdrop: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center', justifyContent: 'center', padding: 20,
+  },
+  modalCard: {
+    width: '100%', maxWidth: 440, backgroundColor: '#FFF',
+    borderRadius: 14, padding: 20, gap: 12,
+  },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  modalTitle: { fontSize: 16, fontWeight: '800', color: Colors.textPrimary },
+  modalBody: { fontSize: 13, color: Colors.textPrimary, lineHeight: 19 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 4 },
+  modalBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, minWidth: 100, alignItems: 'center' },
+  modalBtnGhost: { backgroundColor: '#F3F4F6' },
+  modalBtnGhostText: { color: Colors.textPrimary, fontWeight: '600', fontSize: 13 },
+  modalBtnPrimary: { backgroundColor: '#92400E' },
+  modalBtnPrimaryText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
   filterRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     gap: 16, paddingVertical: 12, backgroundColor: '#FFF',
