@@ -1163,23 +1163,28 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           </View>
           {canExport && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
+              {/* Both buttons are disabled while the dashboard is mid-
+                  load — prevents the "kpi=[]" crash class that surfaced
+                  as "Download failed" on production before the v13
+                  defensive guards. Greyed-out style + a tooltip-style
+                  caption tells the user why. */}
               <TouchableOpacity
                 onPress={() => handleDownload('pdf')}
-                disabled={!!downloading}
-                style={{flex:1,backgroundColor: downloading==='pdf' ? '#94A3B8' : '#8B1A3A',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6}}
+                disabled={!!downloading || !kpi || !dashboardData}
+                style={{flex:1,backgroundColor: (downloading==='pdf' || !kpi || !dashboardData) ? '#94A3B8' : '#8B1A3A',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6, opacity: (!kpi || !dashboardData) ? 0.6 : 1}}
                 data-testid="export-pdf-btn"
               >
                 {downloading==='pdf' ? <ActivityIndicator size="small" color="#fff"/> : null}
-                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='pdf' ? 'Generating...' : 'Download PDF'}</Text>
+                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='pdf' ? 'Generating...' : (!kpi || !dashboardData ? 'Loading data…' : 'Download PDF')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => handleDownload('excel')}
-                disabled={!!downloading}
-                style={{flex:1,backgroundColor: downloading==='excel' ? '#94A3B8' : '#1B7A3D',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6}}
+                disabled={!!downloading || !kpi || !dashboardData}
+                style={{flex:1,backgroundColor: (downloading==='excel' || !kpi || !dashboardData) ? '#94A3B8' : '#1B7A3D',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6, opacity: (!kpi || !dashboardData) ? 0.6 : 1}}
                 data-testid="export-excel-btn"
               >
                 {downloading==='excel' ? <ActivityIndicator size="small" color="#fff"/> : null}
-                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : 'Download Excel'}</Text>
+                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}</Text>
               </TouchableOpacity>
             </View>
           )}

@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-12 (PM v14): **🔒 Download buttons disabled until dashboard data is ready**
+  - Prevents the root cause of v13's PDF crash: user clicking Download while `kpi` is still loading sent `kpi=null/[]` to the backend.
+  - Buttons now greyed-out with "Loading data…" label when `!kpi || !dashboardData`.
+  - Combined with the v13 defensive type-checks, this is belt-and-braces protection.
+  - **Diagnostic for ASMITA SUBEDI (050) ḑ 162 vs ḑ 175.73**: confirmed dev backend matches user's manual math exactly (gross ḑ 234.31, direct 75% = ḑ 175.73). Production showing ḑ 162 is running OLD code (gold-weight component is exactly half of what it should be — ~ḑ 19 gap per month). User needs to push to GitHub via the "Save to GitHub" button → Render auto-deploys → math correct.
+
 - 2026-05-12 (PM v13): **🛡 ROOT CAUSE FIX — PDF crash on bad payload + Render deployment instructions**
   - **The real bug**: backend logs revealed the crash — `AttributeError: 'list' object has no attribute 'get'` at `_generate_pdf` line 4217 (`kpi.get('turnover_net', 0)`). The frontend was occasionally sending `kpi=[]` (instead of a dict) when the dashboard state was mid-load. Without the v11 try/except wrapper this surfaced as the user's "Download failed" toast.
   - **Defensive normalisation** added at the export endpoint — `kpi/period_info/branches/salespeople/branch_gold_purity/branch_studded_articles` are now all type-checked and reset to empty defaults when wrong-type. PDF now generates successfully even when the frontend sends `kpi=[]` / `kpi=null` / empty body (verified: 200 OK + valid PDF for all 5 malformed-payload variants).
