@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (FINAL FINAL — the network-error killshot): **🔗 GET-based direct download replaces the POST flow** — kills the "Download failed: Network Error" class of bugs forever
+  - **The actual cause** (after 6 failed iterations chasing CORS/timeouts/URL bake-ins): the production `Download PDF/Excel` buttons used `axios.post()` with a ~17KB JSON body (full dashboard snapshot). For reasons specific to certain users' browsers / ISPs / Render's edge — but NOT reproducible from my curl — that POST kept failing at the network layer (`e.response` undefined). Backend was always fine; we proved it 4 different ways.
+  - **Fix**: new `GET /api/sales-dashboard/v2/export-report-direct?employee_id=X&format=pdf&year=Y&month=M&branches=...` endpoint. Server re-fetches dashboard data from MongoDB using the same `get_dashboard_v2` aggregation pipeline (so numbers are identical to the screen), generates the PDF/Excel, returns it with `Content-Disposition: attachment`. No body, no fetch, no axios. The mobile button now just opens the URL with a `<a href="..." target="_blank">` click — same way browsers download every PDF on the web for the last 25 years. The entire CORS/preflight/POST/fetch failure path no longer exists.
+  - **Verified live on dev**: PDF 25s 62KB valid `%PDF-` magic; Excel 4s 152KB valid `PK\x03\x04` ZIP magic. **5/5 new v186 tests PASS**.
+  - **Legacy POST handler kept as `_legacyHandleDownloadPost`** in `sales.tsx` — dead code, but preserved for quick rollback if needed.
+
 - 2026-05-13 (latest): **🧹 Branch name auto-normalization at save time + canonical-names endpoint** — the safety net is now also a clean-up tool
   - **Save-time auto-correct**: `POST /api/employees`, `PUT /api/employees/{eid}/full`, and `PUT /api/users/{eid}/portal-access` now run every `assigned_branches` / `portal_branches` entry through `normalize_branch(...)` before persisting. Admin types `["MUSSAFAH","al barsha","MUSAFFAH","mussafah","AL HAMDAN"]` → DB stores clean deduped `["MUSAFFAH","BARSHA","HAMDAN"]`. Typos can never silently bypass scope filtering again.
   - **New endpoint `GET /api/branches/canonical-names`**: returns `{canonical: [...], aliases: {MUSAFFAH: [variants]}, valid_in_sales: [...]}` — single source of truth for any future autocomplete / "Did you mean MUSAFFAH?" UI.

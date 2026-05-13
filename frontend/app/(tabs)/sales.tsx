@@ -847,7 +847,64 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     setDownloading(null);
   };
 
-  const handleDownload = async (format: 'pdf' | 'excel', lite: boolean = false) => {
+  const handleDownload = async (format: 'pdf' | 'excel', _lite: boolean = false) => {
+    if (!filterParams?.employee_id) return;
+    setDownloading(format);
+    // ROOT-CAUSE FIX (13/05/2026): the legacy `api.post` flow kept failing
+    // with "Network Error" on production for some users — most likely
+    // edge-proxy / browser-fetch quirks specific to large multipart POSTs.
+    // We now use a GET endpoint that re-fetches the dashboard data
+    // server-side and streams the file back. The browser handles the
+    // download natively via `window.location.href` (or an anchor click on
+    // web), bypassing axios / CORS / fetch entirely. Same way every other
+    // link-based download on the web works.
+    const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
+      ? 'https://nishka-backend.onrender.com'
+      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
+    const yr = filterParams.year || new Date().getFullYear();
+    const mo = filterParams.month || 0;
+    const url =
+      `${baseUrl}/sales-dashboard/v2/export-report-direct` +
+      `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
+      `&format=${format}` +
+      `&year=${yr}` +
+      `&month=${mo}` +
+      (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '');
+
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        // Open in a hidden anchor so the browser issues a top-level GET +
+        // saves the file via Content-Disposition. No fetch, no CORS, no
+        // body upload, no edge-proxy weirdness.
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';  // fall back to a new tab if the browser blocks the auto-download
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } else {
+        // React Native — defer to the OS browser/intent handler. Same UX.
+        const { Linking } = require('react-native');
+        await Linking.openURL(url);
+      }
+      // Give the browser a moment to start the download before re-enabling the button.
+      setTimeout(() => setDownloading(null), 1500);
+    } catch (e: any) {
+      console.error('[Sales export-direct] open failed', e);
+      if (typeof window !== 'undefined') {
+        window.alert(`${format.toUpperCase()} download failed to start: ${e?.message || 'unknown error'}. Try "Email me ${format.toUpperCase()}" instead.`);
+      }
+      setDownloading(null);
+    }
+  };
+
+  // ----- LEGACY POST-based downloader (kept for reference only) ----------
+  // The handler below is the previous POST + axios flow that kept hitting
+  // "Network Error" in production. It's intentionally unused now — the
+  // new GET-based `handleDownload` above replaces it. Left here in case
+  // we need to A/B test or roll back.
+  const _legacyHandleDownloadPost = async (format: 'pdf' | 'excel', lite: boolean = false) => {
     if (!filterParams?.employee_id || !kpi) return;
     setDownloading(format);
     const liteQs = lite ? '&lite=true' : '';

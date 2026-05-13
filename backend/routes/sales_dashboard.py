@@ -6384,3 +6384,74 @@ async def list_export_jobs(
         sort=[("queued_at", -1)],
     ).to_list(limit)
     return {"employee_id": employee_id, "count": len(rows), "jobs": rows}
+
+
+
+# ============================================================================
+# /v2/export-report-direct — GET-based download, bypasses POST body entirely
+# ============================================================================
+# Built 13/05/2026 after the user repeatedly hit "Network Error" trying to
+# download PDFs on production. The POST flow uploads ~17KB of dashboard
+# state which can fail at the edge proxy (CORS preflight, browser-specific
+# fetch quirks, residential ISP blocks, etc).
+#
+# This endpoint accepts ONLY query params, re-fetches dashboard data
+# server-side using the SAME aggregation as /v2/dashboard, and returns the
+# PDF/Excel directly with Content-Disposition. The frontend just navigates
+# `window.location.href = url` — no axios, no fetch, no CORS preflight,
+# nothing the browser can choke on. Same machinery the browser uses to
+# download every image on every website ever.
+@router.get("/v2/export-report-direct")
+async def export_sales_report_direct(
+    employee_id: str = Query(...),
+    format: str = Query("pdf", description="pdf or excel"),
+    year: int = Query(...),
+    month: int = Query(0, ge=0, le=12, description="0 = full year"),
+    branches: Optional[str] = Query(None, description="Comma-separated branch ids; omit for all"),
+    lite: bool = Query(False),
+):
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+        raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
+
+    # 1. Resolve the period — same chain the mobile uses.
+    period = "month" if month and month > 0 else "year"
+    branch_list = [b.strip() for b in (branches or "").split(",") if b.strip()] or None
+
+    # 2. Fetch fresh dashboard data using the canonical endpoint logic.
+    #    `get_dashboard_v2` returns the same shape the POST export consumes.
+    #    Pass ALL kwargs explicitly — when omitted, FastAPI Query defaults
+    #    leak through and code like `from_date.split()` crashes.
+    dashboard_resp = await get_dashboard_v2(
+        employee_id=employee_id,
+        period=period,
+        year=year,
+        month=month if month and month > 0 else None,
+        from_date=None,
+        to_date=None,
+        branch=branch_list[0] if branch_list and len(branch_list) == 1 else None,
+        article_type=None,
+    )
+
+    # 3. Build the same body shape `export_sales_report` expects.
+    body = {
+        "kpi": {
+            **(dashboard_resp.get("kpi") or {}),
+            "article_breakdown": dashboard_resp.get("article_breakdown") or [],
+        },
+        "period_info": {
+            **(dashboard_resp.get("period_info") or {}),
+            "last_data_date": dashboard_resp.get("last_data_date") or "",
+            "branches_selected": [b.get("branch") for b in (dashboard_resp.get("branch_breakdown") or [])],
+        },
+        "branch_breakdown": dashboard_resp.get("branch_breakdown") or [],
+        "salespeople": dashboard_resp.get("salespeople") or [],
+        "branch_gold_purity": dashboard_resp.get("branch_gold_purity") or {},
+        "branch_studded_articles": dashboard_resp.get("branch_studded_articles") or {},
+    }
+
+    # 4. Delegate to the existing sync export. It runs CPU-bound work in a
+    #    thread pool (`asyncio.to_thread`) so the event loop stays unblocked.
+    return await export_sales_report(
+        employee_id=employee_id, format=format, lite=lite, body=body,
+    )
