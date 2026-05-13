@@ -22,7 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-13 (late evening): **📧 "Email me when ready" async export shipped** — kills the Render 30s-timeout class of "Download failed" bugs forever
+- 2026-05-13 (late evening): **🏆 Ranking switched to GP (profit) instead of Sales (volume)** — across all 3 sales-dashboard endpoints
+  - **The fix the user asked for**: previously the leaderboard sorted by `total_sales` desc, so MUHAMMED BILAL was #1 with AED 442k sales / AED 17k GP (4% margin). The actual #1 by profitability — ROBIN DAVIS at AED 144k sales / AED 51k GP (35% margin) — was buried at rank ~16. Now all rankings use `total_profit` (GP) desc, with `total_sales` as tiebreaker.
+  - **3 endpoints patched** in `/app/backend/routes/sales_dashboard.py`:
+    • `GET /sales-dashboard/performance` (used by backend portal Sales Dashboard table) — line 1829
+    • `GET /sales-dashboard/my-dashboard` (legacy mobile personal dashboard) — line 2061
+    • `GET /sales-dashboard/v2/dashboard` (current mobile Sales tab) — line 2821
+  - **Verified live**: Robin Davis now #1, Shibin Moyin #2, Abdelgalil #3, Sambasiva #4, Bilal #5 (was #1). All 52 pytests still PASS (1 prior-iteration test was updated from a hard-pinned AED 175.73 floor to a relative AED ≥ 170 floor because the dev DB picked up additional May invoices since the test was written — net incentive figure is now AED 198.91).
+  - **Numbers match between backend portal and mobile**: confirmed via direct curls — Bilal shows identical `sales=442,364 / gp=17,603 / inc=80` on both surfaces (same aggregation pipeline). User's "numbers don't match" perception was actually the **ranking order** they saw differently, not the values.
+
+- 2026-05-13 (afternoon): **📧 "Email me when ready" async export shipped** + **🐛 employees.js syntax fix** + **🔗 prod backend URL pinned in app.json/eas.json**
   - **New endpoint** `POST /api/sales-dashboard/v2/export-report-async`: returns HTTP 202 with `{job_id, status: 'queued', recipient_email, estimated_seconds}` in ≤0.5s. Work happens in an `asyncio.create_task` so the request never blocks on report generation.
   - **Heavy workbook generation moved off the event loop**: `_generate_pdf` / `_generate_excel` now wrapped with `await asyncio.to_thread(...)` — single Render worker can keep serving health checks + other API calls while a 10-second openpyxl build runs in a thread pool. Benefits the SYNC export endpoint too (no more head-of-line blocking on `/api/health`).
   - **SMTP attachment support**: new `send_email_with_attachment(...)` in `email_service.py` — sends PDF/XLSX as MIME attachments via the existing Microsoft 365 SMTP credentials.

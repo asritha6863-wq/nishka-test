@@ -1822,7 +1822,11 @@ async def get_performance_dashboard(
         })
 
     # Sort by total_sales descending (ranking)
-    results.sort(key=lambda x: x["total_sales"], reverse=True)
+    # Rank by GP (total_profit) descending — the company optimises for
+    # profitability, not raw turnover. A salesperson doing AED 144k at
+    # 35% margin (~51k GP) outranks one doing AED 442k at 4% margin
+    # (~17k GP). Ties broken by raw sales so the leaderboard is stable.
+    results.sort(key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)), reverse=True)
 
     # Add rank
     for i, r in enumerate(results):
@@ -2052,7 +2056,9 @@ async def get_my_dashboard(
             "achievement_pct": round(achievement_pct, 1),
             "incentive": incentive, "categories": s["categories"]
         })
-    results.sort(key=lambda x: x["total_sales"], reverse=True)
+    # Rank by GP (total_profit) descending — profitability over volume.
+    # Ties broken by sales so the order is deterministic.
+    results.sort(key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)), reverse=True)
     for i, r in enumerate(results):
         r["rank"] = i + 1
 
@@ -2810,7 +2816,13 @@ async def get_dashboard_v2(
         sp_map[sp]["total_gross_wt"] += s["gross_wt"]
         sp_map[sp]["total_bills"] += len(s.get("invoices", []))
 
-    salespeople = sorted(sp_map.values(), key=lambda x: x["total_sales"], reverse=True)
+    # Rank by GP (total_profit) descending — see /performance for rationale.
+    # Ties broken by sales so the order is deterministic.
+    salespeople = sorted(
+        sp_map.values(),
+        key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)),
+        reverse=True,
+    )
     for i, sp in enumerate(salespeople):
         sp["rank"] = i + 1
         sp["total_sales"] = round(sp["total_sales"], 2)
