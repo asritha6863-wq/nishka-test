@@ -6019,3 +6019,120 @@ async def notification_status(
         "last_sent_at": (last or {}).get("sent_at"),
         "last_sent_by": (last or {}).get("sent_by_name"),
     }
+
+
+# ============================================================================
+# /sales-dashboard/top-salespeople — cross-branch leaderboard
+# ============================================================================
+# Powers the "Top Salespeople (Company-wide)" mobile page. Returns the top N
+# salespeople ranked by sales / GP / pieces / bills over a date window, with
+# branch tagging so leadership can see the company-wide leaderboard at a
+# glance. Reuses the same SAFE_GP_EXPR + sales_invoices schema as every
+# other dashboard so the numbers stay consistent.
+@router.get("/top-salespeople")
+async def top_salespeople_leaderboard(
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None, ge=0, le=12),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    sort_by: str = Query("sales", description="sales | gp | pieces | bills"),
+    limit: int = Query(10, ge=1, le=200),
+    branch: Optional[str] = Query(None, description="Optional single-branch filter"),
+):
+    """Top N salespeople across all branches over a date window.
+
+    Date resolution mirrors the branch-performance endpoint:
+      • explicit start_date + end_date wins
+      • else year + (month>0) → single month
+      • else year alone → full year
+      • else current month
+    """
+    now = datetime.utcnow()
+    if start_date and end_date:
+        sd = start_date[:10]
+        ed = end_date[:10]
+    elif year and month and month > 0:
+        sd = f"{year}-{month:02d}-01"
+        ed = f"{year}-{month:02d}-31"
+    elif year:
+        sd = f"{year}-01-01"
+        ed = f"{year}-12-31"
+    else:
+        y = now.year
+        m = now.month
+        sd = f"{y}-{m:02d}-01"
+        ed = f"{y}-{m:02d}-31"
+
+    try:
+        from helpers.gp_expr import SAFE_GP_EXPR
+    except Exception:
+        SAFE_GP_EXPR = {"$ifNull": ["$profit", 0]}
+
+    sort_field_map = {
+        "sales":  "total_sales",
+        "gp":     "total_gp",
+        "pieces": "total_pieces",
+        "bills":  "total_bills",
+    }
+    sort_field = sort_field_map.get(sort_by, "total_sales")
+
+    match: dict = {"date": {"$gte": sd, "$lte": ed}}
+    if branch:
+        match["branch"] = branch.upper()
+
+    pipe = [
+        {"$match": match},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": {
+                "name": {"$ifNull": ["$sales_person", "Unknown"]},
+                "emp_id": {"$ifNull": ["$sales_person_id", None]},
+            },
+            "total_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "total_gp": {"$sum": "$_row_gp"},
+            "total_pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+            "total_bills": {"$sum": 1},  # one row ≈ one line item; close enough for ranking
+            "branches": {"$addToSet": "$branch"},
+        }},
+        {"$match": {sort_field: {"$gt": 0}}},
+        {"$sort": {sort_field: -1}},
+        {"$limit": limit},
+    ]
+    rows = await db["sales_invoices"].aggregate(pipe).to_list(None)
+
+    # Enrich with primary branch (most-frequent), employee_id lookup.
+    user_docs = await db.users.find(
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "designation": 1},
+    ).to_list(None)
+    name_to_user = {(u.get("name") or "").upper(): u for u in user_docs}
+
+    leaderboard = []
+    for rank, row in enumerate(rows, start=1):
+        sp_name = (row["_id"].get("name") or "").strip()
+        emp_id_from_invoice = row["_id"].get("emp_id")
+        user_match = name_to_user.get(sp_name.upper(), {})
+        total_sales = round(row.get("total_sales") or 0, 2)
+        total_gp = round(row.get("total_gp") or 0, 2)
+        leaderboard.append({
+            "rank": rank,
+            "employee_id": emp_id_from_invoice or user_match.get("employee_id") or "",
+            "name": sp_name or user_match.get("name") or "Unknown",
+            "designation": user_match.get("designation") or "",
+            "primary_branch": (row.get("branches") or [None])[0],
+            "branches": [b for b in (row.get("branches") or []) if b],
+            "total_sales": total_sales,
+            "total_gp": total_gp,
+            "gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales > 0 else 0.0,
+            "total_pieces": int(row.get("total_pieces") or 0),
+            "total_bills": int(row.get("total_bills") or 0),
+        })
+
+    return {
+        "date_from": sd,
+        "date_to": ed,
+        "sort_by": sort_by,
+        "branch_filter": branch,
+        "count": len(leaderboard),
+        "results": leaderboard,
+    }

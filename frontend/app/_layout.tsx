@@ -183,6 +183,8 @@ export default function RootLayout() {
         <Stack.Screen name="coo/form-approvals" />
         <Stack.Screen name="director/distribute-targets" />
         <Stack.Screen name="director/scheme-performance" />
+        <Stack.Screen name="director/branch-compare" />
+        <Stack.Screen name="director/top-salespeople" />
         <Stack.Screen name="director/employee-sales-targets" />
         <Stack.Screen name="director/performance-review" />
         <Stack.Screen name="director/incentive-audit" />

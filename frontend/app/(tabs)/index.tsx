@@ -76,6 +76,18 @@ const PLATFORM_MODULES = [
     color: '#00897B', route: '/director/scheme-performance', 
     roles: ['director', 'cluster_director', 'zonal_director'], priority: 6.5
   },
+  {
+    key: 'branch-compare', icon: 'git-compare-outline', title: 'Compare Branches',
+    description: 'Head-to-head Sales / GP / Schemes',
+    color: '#6366F1', route: '/director/branch-compare',
+    roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.51
+  },
+  {
+    key: 'top-salespeople', icon: 'trophy-outline', title: 'Top Salespeople',
+    description: 'Company-wide leaderboard',
+    color: '#F59E0B', route: '/director/top-salespeople',
+    roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.52
+  },
   { 
     key: 'sales-targets', icon: 'flag-outline', title: 'Set Sales Targets', 
     description: 'Salesperson Sales & GP targets',
