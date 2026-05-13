@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 
 const MONTHS = [
   { label: 'All Year', value: 0 }, { label: 'Jan', value: 1 }, { label: 'Feb', value: 2 },
@@ -88,7 +89,18 @@ export default function TopSalespeoplePage() {
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.title}>Top Salespeople</Text>
-        <View style={{ width: 36 }} />
+        <PdfDownloadButton
+          endpoint="/sales-dashboard/top-salespeople-pdf"
+          params={{
+            ...(month > 0
+              ? { start_date: `${year}-${String(month).padStart(2,'0')}-01`,
+                  end_date:   `${year}-${String(month).padStart(2,'0')}-31` }
+              : { start_date: `${year}-01-01`, end_date: `${year}-12-31` }),
+            sort_by: sortBy, limit: limit,
+          }}
+          label="PDF"
+          testID="top-pdf-btn"
+        />
       </View>
 
       <ScrollView

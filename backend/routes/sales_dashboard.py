@@ -6455,3 +6455,137 @@ async def export_sales_report_direct(
     return await export_sales_report(
         employee_id=employee_id, format=format, lite=lite, body=body,
     )
+
+
+
+# ============================================================================
+# /sales-dashboard/incentive-audit-pdf — GET-based PDF for the audit page
+# ============================================================================
+@router.get("/incentive-audit-pdf")
+async def incentive_audit_pdf(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: Optional[str] = Query(None),
+    min_topup_aed: float = Query(0.5, ge=0),
+):
+    """Renders the Incentive Audit page as a downloadable PDF. Same data,
+    same threshold, just paginated rows + a summary KPI strip up top."""
+    from helpers.pdf_table import generate_table_pdf
+    from starlette.responses import Response
+
+    data = await incentive_audit(
+        year=year, month=month, branch=branch, min_topup_aed=min_topup_aed,
+    )
+    summary = data.get("summary") or {}
+    salespeople = data.get("salespeople") or []
+    label = datetime(year, month, 1).strftime("%B %Y")
+
+    kpis = [
+        ("Underpaid Salespeople", f"{summary.get('count', 0)}"),
+        ("Total Top-up Owed (AED)", f"{(summary.get('total_topup_aed') or 0):,.2f}"),
+        ("Total Pieces", f"{summary.get('total_pieces', 0)}"),
+        ("Pool Share %", f"{data.get('pool_pct', 25)}%"),
+    ]
+    columns = ["#", "Employee", "ID", "Branch", "Sales", "GP",
+               "Ach %", "Pieces", "Direct (buggy)", "Direct (correct)", "Top-up"]
+    rows = []
+    for i, p in enumerate(salespeople, start=1):
+        rows.append([
+            i,
+            (p.get("name") or "")[:28],
+            p.get("employee_id") or "—",
+            (p.get("branch") or "")[:8],
+            float(p.get("total_sales") or 0),
+            float(p.get("total_gp") or 0),
+            f"{p.get('achievement_pct') or 0:.0f}%",
+            int(p.get("total_pieces") or 0),
+            float(p.get("direct_before_fix") or 0),
+            float(p.get("direct_now") or 0),
+            float(p.get("topup_owed") or 0),
+        ])
+    pdf_bytes = await asyncio.to_thread(
+        generate_table_pdf,
+        title="Incentive Audit — Retroactive Top-up Owed",
+        columns=columns,
+        rows=rows,
+        period_label=f"{label}" + (f" · {branch}" if branch else ""),
+        summary_kpis=kpis,
+        col_widths=[8, 45, 15, 16, 22, 20, 13, 14, 22, 22, 20],
+        landscape_mode=True,
+        note=(
+            "Sorted by top-up desc. Pass this CSV/PDF to HR for payroll. "
+            "Top-up = difference between pre-fix and post-fix direct take after "
+            "the pcs/pieces aggregation bug was patched on 08/05/2026."
+        ),
+    )
+    fname = f"incentive_audit_{year}-{month:02d}.pdf"
+    return Response(
+        content=pdf_bytes, media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+# ============================================================================
+# /sales-dashboard/top-salespeople-pdf — GET-based PDF for the leaderboard
+# ============================================================================
+@router.get("/top-salespeople-pdf")
+async def top_salespeople_pdf(
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None, ge=0, le=12),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    sort_by: str = Query("gp"),
+    limit: int = Query(25, ge=1, le=200),
+    branch: Optional[str] = Query(None),
+):
+    """Renders the cross-branch Top Salespeople leaderboard as a PDF."""
+    from helpers.pdf_table import generate_table_pdf
+    from starlette.responses import Response
+
+    data = await top_salespeople_leaderboard(
+        year=year, month=month, start_date=start_date, end_date=end_date,
+        sort_by=sort_by, limit=limit, branch=branch,
+    )
+    rows_in = data.get("results") or []
+    total_sales = sum(r.get("total_sales") or 0 for r in rows_in)
+    total_gp = sum(r.get("total_gp") or 0 for r in rows_in)
+    kpis = [
+        ("# Salespeople", f"{len(rows_in)}"),
+        ("Total Sales (AED)", f"{total_sales:,.0f}"),
+        ("Total GP (AED)", f"{total_gp:,.0f}"),
+        ("Window", f"{data.get('date_from','')} → {data.get('date_to','')}"),
+        ("Ranked by", sort_by.upper()),
+    ]
+    columns = ["Rank", "Name", "ID", "Branch", "Sales", "GP", "GP %",
+               "Pieces", "Bills"]
+    rows = []
+    for r in rows_in:
+        rows.append([
+            r.get("rank"),
+            (r.get("name") or "")[:30],
+            r.get("employee_id") or "—",
+            (r.get("primary_branch") or "")[:10],
+            float(r.get("total_sales") or 0),
+            float(r.get("total_gp") or 0),
+            f"{r.get('gp_pct') or 0:.2f}%",
+            int(r.get("total_pieces") or 0),
+            int(r.get("total_bills") or 0),
+        ])
+    label = f"{data.get('date_from','')} → {data.get('date_to','')}"
+    pdf_bytes = await asyncio.to_thread(
+        generate_table_pdf,
+        title=f"Top Salespeople — Company-wide ({sort_by.upper()} ranking)",
+        columns=columns,
+        rows=rows,
+        period_label=label,
+        summary_kpis=kpis,
+        col_widths=[15, 55, 18, 22, 25, 22, 15, 15, 15],
+        landscape_mode=True,
+        note=f"Top {len(rows)} salespeople ranked by {sort_by}. "
+             f"GP % = total_gp / total_sales × 100.",
+    )
+    fname = f"top_salespeople_{(data.get('date_from') or '').replace('-','')}_{sort_by}.pdf"
+    return Response(
+        content=pdf_bytes, media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )

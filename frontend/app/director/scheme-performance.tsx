@@ -17,6 +17,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api, branchAPI } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -184,7 +185,18 @@ export default function DirectorSchemePerformancePage() {
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.headerTitle}>Branch Performance</Text>
-        <View style={{ width: 40 }} />
+        <PdfDownloadButton
+          endpoint="/scheme-incentives/branch-performance-pdf/{branch_id}".replace('{branch_id}', selectedBranch)
+          params={{
+            ...(selectedMonth > 0
+              ? { start_date: `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`,
+                  end_date:   `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-31` }
+              : { start_date: `${selectedYear}-01-01`, end_date: `${selectedYear}-12-31` }),
+          }}
+          label="PDF"
+          disabled={!selectedBranch || !branchData}
+          testID="bp-pdf-btn"
+        />
       </View>
 
       <ScrollView

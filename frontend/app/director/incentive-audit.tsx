@@ -12,6 +12,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Aed } from '../../components/Aed';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 
 const MONTHS = [
   'January','February','March','April','May','June',
@@ -212,6 +213,13 @@ export default function IncentiveAuditPage() {
           <Ionicons name="download-outline" size={16} color="#FFF" />
           <Text style={styles.exportBtnText}>CSV</Text>
         </TouchableOpacity>
+        <PdfDownloadButton
+          endpoint="/sales-dashboard/incentive-audit-pdf"
+          params={{ year, month, ...(branch ? { branch } : {}), min_topup_aed: 0.5 }}
+          label="PDF"
+          disabled={!data?.salespeople?.length}
+          testID="audit-pdf-btn"
+        />
       </View>
 
       <View style={styles.filterRow}>

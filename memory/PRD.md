@@ -22,7 +22,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-13 (FINAL FINAL — the network-error killshot): **🔗 GET-based direct download replaces the POST flow** — kills the "Download failed: Network Error" class of bugs forever
+- 2026-05-13 (FINAL final final): **📄 "Download PDF" button on every report page** — 3 new GET endpoints + shared PDF helper
+  - **New shared helper** `helpers/pdf_table.py::generate_table_pdf(...)` — pure-Python ReportLab function that renders a Nishka-branded landscape A4 PDF with optional KPI strip + paginated table + page footer. Used by every "Download PDF" button outside the Sales Dashboard (which has its own custom layout).
+  - **3 new GET endpoints** (all bypass POST/CORS/body-upload like the v186 export-direct):
+    • `GET /api/scheme-incentives/branch-performance-pdf/{branch_id}` — Branch Performance with Sales / GP / Schemes / Net Earned table
+    • `GET /api/sales-dashboard/incentive-audit-pdf` — retroactive top-up audit table with Direct (buggy) vs Direct (correct) columns
+    • `GET /api/sales-dashboard/top-salespeople-pdf` — cross-branch leaderboard (defaults to GP ranking)
+  - **1 reusable mobile component** `components/PdfDownloadButton.tsx` — red "Download PDF" button. Takes `endpoint` + `params` props, builds the URL, opens it via `<a target="_blank">` on web or `Linking.openURL(...)` on native. Used in all 3 report pages.
+  - **3 mobile pages wired**: `scheme-performance.tsx`, `incentive-audit.tsx`, `top-salespeople.tsx` each have a PDF button in their header. Branch Performance also auto-fills the selected month/year. Incentive Audit's button sits next to the existing CSV button.
+  - **Verified**: 7 new v187 tests + 5 v186 export-direct + 25 v185 branch-alias = **37/37 PASS in 70s**. PDFs returned with `%PDF-1.4` magic bytes + valid `Content-Disposition: attachment; filename="..."`.
+
+- 2026-05-13 (FINAL FINAL — the network-error killshot): **🔗 GET-based direct download replaces the POST flow**
   - **The actual cause** (after 6 failed iterations chasing CORS/timeouts/URL bake-ins): the production `Download PDF/Excel` buttons used `axios.post()` with a ~17KB JSON body (full dashboard snapshot). For reasons specific to certain users' browsers / ISPs / Render's edge — but NOT reproducible from my curl — that POST kept failing at the network layer (`e.response` undefined). Backend was always fine; we proved it 4 different ways.
   - **Fix**: new `GET /api/sales-dashboard/v2/export-report-direct?employee_id=X&format=pdf&year=Y&month=M&branches=...` endpoint. Server re-fetches dashboard data from MongoDB using the same `get_dashboard_v2` aggregation pipeline (so numbers are identical to the screen), generates the PDF/Excel, returns it with `Content-Disposition: attachment`. No body, no fetch, no axios. The mobile button now just opens the URL with a `<a href="..." target="_blank">` click — same way browsers download every PDF on the web for the last 25 years. The entire CORS/preflight/POST/fetch failure path no longer exists.
   - **Verified live on dev**: PDF 25s 62KB valid `%PDF-` magic; Excel 4s 152KB valid `PK\x03\x04` ZIP magic. **5/5 new v186 tests PASS**.

@@ -666,6 +666,82 @@ async def get_branch_scheme_performance(
         "totals": totals,
     }
 
+
+
+@router.get("/scheme-incentives/branch-performance-pdf/{branch_id}")
+async def export_branch_performance_pdf(
+    branch_id: str,
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+):
+    """GET-based PDF download for the Branch Performance page.
+
+    Same data as `/branch-performance/{branch_id}` but rendered as a PDF
+    using the shared `helpers.pdf_table.generate_table_pdf` helper. The
+    mobile button just opens this URL via `window.location.href` so the
+    browser handles the file save natively — no POST, no axios, no CORS
+    preflight headaches.
+    """
+    from helpers.pdf_table import generate_table_pdf
+    from starlette.responses import Response
+    import asyncio as _asyncio
+
+    data = await get_branch_scheme_performance(
+        branch_id=branch_id,
+        period="monthly" if (month and month > 0) else "yearly",
+        year=year,
+        month=month,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    totals = data.get("totals") or {}
+    employees = data.get("employees") or []
+    period_label = f"{data.get('date_from','')} → {data.get('date_to','')}"
+
+    summary = [
+        ("Total Sales (AED)",  f"{(totals.get('total_sales') or 0):,.0f}"),
+        ("Total GP (AED)",     f"{(totals.get('total_gp') or 0):,.0f}"),
+        ("GP %",               f"{(totals.get('gp_pct') or 0):.2f}%"),
+        ("Schemes",            f"{totals.get('total_schemes') or 0}"),
+        ("Scheme Net (AED)",   f"{(totals.get('net_earned') or 0):,.0f}"),
+    ]
+
+    columns = ["#", "Employee", "ID", "Sales (AED)", "GP (AED)", "GP %",
+               "Schemes", "Scheme Gross", "Scheme Net"]
+    rows = []
+    for i, e in enumerate(employees, start=1):
+        rows.append([
+            i,
+            (e.get("employee_name") or "")[:32],
+            e.get("employee_id") or "—",
+            float(e.get("total_sales") or 0),
+            float(e.get("total_gp") or 0),
+            f"{e.get('gp_pct') or 0:.2f}%",
+            int(e.get("total_schemes") or 0),
+            float(e.get("gross_incentive") or 0),
+            float(e.get("net_earned") or 0),
+        ])
+
+    pdf_bytes = await _asyncio.to_thread(
+        generate_table_pdf,
+        title=f"Branch Performance — {branch_id.upper()}",
+        columns=columns,
+        rows=rows,
+        period_label=period_label,
+        summary_kpis=summary,
+        col_widths=[10, 50, 18, 25, 25, 15, 18, 25, 25],
+        landscape_mode=True,
+        note=f"Sorted by Sales desc. {len(rows)} salespeople in period.",
+    )
+    fname = f"branch_performance_{branch_id.lower()}_{(data.get('date_from') or '').replace('-','')}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
 @router.post("/scheme-targets")
 async def create_scheme_target(target: SchemeTargetCreate):
     """Create scheme target for branch or employee"""
