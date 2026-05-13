@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (v188 — GP-driven Target vs Actual fix): **🎯 Target=0 bug fixed in Sales Dashboard**
+  - **User report**: "Target showing 0" on the Sales tab's "Target vs Actual" salesperson rows, even though salespeople had real achievement against their 30K AED GP target.
+  - **Root cause**: The business has moved to **GP-driven targets** — directors set only `gp_target_amount`, leaving the legacy Sales `target_amount` at 0. The `/v2/targets` endpoint returned only `target` (Sales) + `actual` (Sales) + `gp_target`, so the `TargetCard` component had no GP actual to compare against. It rendered `Target: 0` and `0%` for 25+ salespeople.
+  - **Fix (backend)**: `/api/sales-dashboard/v2/targets` (`get_targets_vs_actuals` in `sales_dashboard.py` line ~3158) now adds `gp_actual` via the canonical `SAFE_GP_EXPR` aggregation on both branch and salesperson group pipelines. Same formula as every other GP endpoint, so numbers reconcile.
+  - **Fix (frontend)**: `TargetCard` in `sales.tsx` line ~1619 now switches to **GP-vs-GP** comparison when `gp_target > 0 && target = 0`, appending ` (GP)` to the salesperson's name so directors can see which scale they're looking at. When both targets are set, sales-vs-sales takes precedence (legacy behavior).
+  - **Verified (iter 174)**: 10/10 backend pytests pass (5 new v188 + 5 regression). Frontend smoke test on dev preview confirmed 25 GP-only salespeople now render correctly (ABDELGALIL NEMR (GP) 81%, ARJUN DAS (GP) 126%, ASMITA SUBEDI (GP) 50%, etc.).
+  - **🚨 Production PDF download issue (user screenshot)**: `https://nishka-backend.onrender.com/sales-dashboard/v2/export-report-direct?...` was missing `/api/` prefix → "Unmatched Route" page. The local frontend code IS correct (both `sales.tsx:862` and `PdfDownloadButton.tsx:39` correctly add `/api`). The user's Render production bundle is STALE — they MUST push to GitHub via the "Save to GitHub" button for Render to redeploy with the URL-prefix hotfix that's already in the codebase.
+
+
+## Recent Changes
 - 2026-05-13 (build-failure hotfix): **🔥 Frontend Render build was failing on 2 syntax errors** — that's why nothing was reaching production
   - **Smoking gun** (right in your Render dashboard screenshot): `nishka-frontend` had **2 failed deploys in a row** today. Status: "Exited with status 1 while building your code." That's why every "Save to GitHub" I asked for didn't change a thing on prod — Render rejected every build, kept serving the last successful (broken) bundle.
   - **Two errors found and fixed**:
