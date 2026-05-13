@@ -1617,22 +1617,33 @@ function TrendChart({data}:{data:any[]}) {
 }
 
 function TargetCard({data}:{data:any}) {
-  const pct = data.target > 0 ? Math.min(Math.round((data.actual/data.target)*100), 200) : 0;
-  const barPct = Math.min(pct, 100);
+  // The team has moved to GP-driven targets. When a salesperson row has only
+  // gp_target set (sales target = 0), we show GP-vs-GP comparison instead of
+  // sales-vs-sales — otherwise the card would render "Target: AED 0" and a
+  // 0% bar even though the salesperson has hit 100%+ of their GP target.
+  // Priority: prefer GP comparison when gp_target > 0 and sales target = 0.
+  const hasGpTarget = (data.gp_target || 0) > 0;
+  const hasSalesTarget = (data.target || 0) > 0;
+  const useGp = hasGpTarget && !hasSalesTarget;
+  const target = useGp ? (data.gp_target || 0) : (data.target || 0);
+  const actual = useGp ? (data.gp_actual || 0) : (data.actual || 0);
+  const labelSuffix = useGp ? ' (GP)' : '';
+  const pct = target > 0 ? Math.min(Math.round((actual/target)*100), 200) : 0;
+  const barPct = Math.min(Math.max(pct, 0), 100);
   const barColor = pct >= 100 ? '#22c55e' : pct >= 70 ? '#f59e0b' : '#ef4444';
-  const gap = data.target - data.actual;
+  const gap = target - actual;
   return (
     <View style={s.targetCard}>
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-        <Text style={s.targetName}>{data.name}</Text>
+        <Text style={s.targetName}>{data.name}{labelSuffix}</Text>
         <Text style={[s.targetPct,{color:barColor}]}>{pct}%</Text>
       </View>
       <View style={s.targetBarBg}>
         <View style={[s.targetBarFill,{width:`${barPct}%`,backgroundColor:barColor}]}/>
       </View>
       <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:4}}>
-        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.targetLabel}>Target: </Text><DhValue value={`AED ${formatNum(data.target)}`} style={s.targetLabel} /></View>
-        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.targetLabel}>Actual: </Text><DhValue value={`AED ${formatNum(data.actual)}`} style={s.targetLabel} /></View>
+        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.targetLabel}>Target: </Text><DhValue value={`AED ${formatNum(target)}`} style={s.targetLabel} /></View>
+        <View style={{flexDirection:"row",alignItems:"center"}}><Text style={s.targetLabel}>Actual: </Text><DhValue value={`AED ${formatNum(actual)}`} style={s.targetLabel} /></View>
         <Text style={[s.targetLabel,{color: gap>0?'#ef4444':'#22c55e',fontWeight:'600' as any}]}>
           {gap > 0 ? `Gap: ${formatNum(gap)}` : `Over: ${formatNum(Math.abs(gap))}`}
         </Text>

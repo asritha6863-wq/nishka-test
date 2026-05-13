@@ -3255,15 +3255,22 @@ async def get_targets_vs_actuals(
     if allowed_branches is not None:
         match_filter["branch"] = {"$in": allowed_branches}
 
+    # Pull both Sales AND GP actuals in a single pipeline so the frontend can
+    # render the appropriate comparison (sales-vs-sales or gp-vs-gp) based on
+    # which target is set. GP uses the same SAFE_GP_EXPR formula as every other
+    # endpoint so numbers reconcile across dashboards.
     branch_actuals_pipeline = [
         {"$match": match_filter},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
         {"$group": {
             "_id": "$branch",
-            "actual": {"$sum": "$sales_amount"}
+            "actual": {"$sum": "$sales_amount"},
+            "gp_actual": {"$sum": "$_row_gp"},
         }}
     ]
     branch_actual_rows = await db[SALES_COL].aggregate(branch_actuals_pipeline).to_list(None)
     branch_actuals = {r["_id"]: round(r["actual"], 2) for r in branch_actual_rows if r["_id"]}
+    branch_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in branch_actual_rows if r["_id"]}
 
     all_branches = set(list(branch_targets.keys()) + list(branch_actuals.keys()))
     for br in sorted(all_branches):
@@ -3272,6 +3279,7 @@ async def get_targets_vs_actuals(
             "name": br,
             "target": round(branch_targets.get(br, 0), 2),
             "actual": branch_actuals.get(br, 0),
+            "gp_actual": branch_gp_actuals.get(br, 0),
         })
 
     # --- Salesperson Targets ---
@@ -3291,13 +3299,16 @@ async def get_targets_vs_actuals(
 
     sp_actuals_pipeline = [
         {"$match": match_filter},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
         {"$group": {
             "_id": "$sales_person",
-            "actual": {"$sum": "$sales_amount"}
+            "actual": {"$sum": "$sales_amount"},
+            "gp_actual": {"$sum": "$_row_gp"},
         }}
     ]
     sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
     sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
+    sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
 
     all_sps = set(list(emp_targets.keys()) + list(sp_actuals.keys()))
     for sp in sorted(all_sps):
@@ -3307,6 +3318,7 @@ async def get_targets_vs_actuals(
             "target": round(emp_targets.get(sp, 0), 2),
             "gp_target": round(emp_gp_targets.get(sp, 0), 2),
             "actual": sp_actuals.get(sp, 0),
+            "gp_actual": sp_gp_actuals.get(sp, 0),
         })
 
     return {"items": items}
