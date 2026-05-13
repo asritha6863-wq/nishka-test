@@ -1052,6 +1052,7 @@ async function savePortalAccess(eid) {
   } catch(e) { alert('Error: '+e.message); }
 }
 
+async function unlockAccount(eid) {
   if(!confirm('Unlock account for employee '+eid+'? This will reset their failed login counter and allow them to login again.')) return;
   try {
     const res = await fetch(API+'/unlock-account/'+eid, {method:'POST'});

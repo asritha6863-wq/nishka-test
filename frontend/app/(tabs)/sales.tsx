@@ -859,17 +859,53 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         }
         return handleDownload(format, true);
       }
-      if (e?.response?.status === 403) {
+      // ----- DIAGNOSTIC ERROR PATH -----
+      // Previous error message ("Download failed. Please try again.") was
+      // useless on production because it never told us which step failed.
+      // We now extract the actual server-side message (when there IS one)
+      // OR pin the specific failure mode (network/CORS/4xx) so the user
+      // can copy-paste a useful error back to support.
+      const status = e?.response?.status;
+      const fmtName = format.toUpperCase();
+
+      // Try to read the server response body — it might be a JSON detail
+      // (FastAPI HTTPException) or HTML (proxy error page) or plain text.
+      let serverDetail = '';
+      try {
+        if (e?.response?.data) {
+          const blob = e.response.data;
+          // axios returns a Blob because we asked for responseType:'blob'.
+          const txt = typeof blob.text === 'function' ? await blob.text() : String(blob);
+          // Try JSON first; fall back to truncated raw text.
+          try {
+            const j = JSON.parse(txt);
+            serverDetail = j.detail || j.message || j.error || txt.slice(0, 200);
+          } catch {
+            serverDetail = txt.slice(0, 200).replace(/<[^>]+>/g, ' ').trim();
+          }
+        }
+      } catch { /* swallow — fall through to generic message */ }
+
+      if (status === 403) {
         msg = 'Permission denied: You do not have export access for Sales.';
       } else if (isTimeout) {
-        msg = `${format.toUpperCase()} timed out (even in fast mode). The server is overloaded — please retry in a minute.`;
-      } else if (e?.response?.status === 500) {
-        try {
-          const txt = await e.response.data.text();
-          const j = JSON.parse(txt);
-          msg = `${format.toUpperCase()} failed: ${j.detail || 'Server error'}`;
-        } catch { msg = `${format.toUpperCase()} failed: Server error (500).`; }
+        msg = `${fmtName} timed out (even in fast mode). The server is overloaded — please retry in a minute.`;
+      } else if (status === 401) {
+        msg = `${fmtName} failed: Session expired. Please log out and log in again.`;
+      } else if (status === 413) {
+        msg = `${fmtName} failed: Report payload too large. Try a single branch / shorter period.`;
+      } else if (status === 500) {
+        msg = `${fmtName} failed: Server error${serverDetail ? ` — ${serverDetail}` : ''}. Tap Retry; if it persists, take a screenshot and send to support.`;
+      } else if (status) {
+        msg = `${fmtName} failed (HTTP ${status})${serverDetail ? `: ${serverDetail}` : ''}.`;
+      } else {
+        // No response object — network-layer failure (CORS, DNS, offline,
+        // mixed-content block, etc).
+        msg = `${fmtName} failed: ${e?.message || 'Network error'}. Check your connection / VPN and retry.`;
       }
+      // Always log the full error to the console so an engineer can grab
+      // it from F12 when the user reports a bug.
+      console.error('[Sales export]', { format, lite, status, code: e?.code, message: e?.message, serverDetail });
       if (typeof window !== 'undefined') window.alert(msg);
     }
     setDownloading(null);
