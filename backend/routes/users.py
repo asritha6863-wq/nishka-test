@@ -13,6 +13,7 @@ from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password
 from helpers.permissions import verify_permission
 from helpers.notifications import create_notification
+from helpers.branch_scope import normalize_branch
 
 router = APIRouter(prefix="/api", tags=["Users"])
 
@@ -562,9 +563,20 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     other = employee_data.other_allowances or 0
     employee_dict["gross_salary"] = basic + housing + transport + food + phone + other
     
-    # Normalize assigned_branches to UPPERCASE for consistent matching with sales data
+    # Normalize assigned_branches via the canonical alias map so
+    # typos like "MUSSAFAH" auto-correct to "MUSAFFAH" before save.
+    # Also dedupes (set→list).
     if "assigned_branches" in employee_dict and isinstance(employee_dict["assigned_branches"], list):
-        employee_dict["assigned_branches"] = [b.strip().upper() for b in employee_dict["assigned_branches"] if b]
+        _normed = []
+        _seen = set()
+        for b in employee_dict["assigned_branches"]:
+            if not b:
+                continue
+            n = normalize_branch(b)
+            if n and n not in _seen:
+                _seen.add(n)
+                _normed.append(n)
+        employee_dict["assigned_branches"] = _normed
     
     # Hash password
     employee_dict["password"] = hash_password(employee_data.password)
@@ -1006,9 +1018,19 @@ async def update_employee_full(employee_id: str, update_data: dict):
         other = update_data.get("other_allowances", existing.get("other_allowances", 0)) or 0
         update_data["gross_salary"] = basic + housing + transport + food + phone + other
     
-    # Normalize assigned_branches to UPPERCASE for consistent matching with sales data
+    # Normalize assigned_branches via the canonical alias map so typos
+    # like "MUSSAFAH" auto-correct to "MUSAFFAH" before save.
     if "assigned_branches" in update_data and isinstance(update_data["assigned_branches"], list):
-        update_data["assigned_branches"] = [b.strip().upper() for b in update_data["assigned_branches"] if b]
+        _normed = []
+        _seen = set()
+        for b in update_data["assigned_branches"]:
+            if not b:
+                continue
+            n = normalize_branch(b)
+            if n and n not in _seen:
+                _seen.add(n)
+                _normed.append(n)
+        update_data["assigned_branches"] = _normed
     
     update_data["updated_at"] = datetime.utcnow().isoformat()
     
@@ -1495,15 +1517,16 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         branches = []
     # Silently drop unknown module keys; preserves input order otherwise.
     clean_modules = [m for m in modules if m in VALID_PORTAL_MODULES]
-    # Normalise branch names — uppercase, trimmed. We validate against
-    # the actual sales_invoices `branch` distinct list so a typo never
+    # Normalise branch names via the canonical alias map ("MUSSAFAH"
+    # auto-corrects to "MUSAFFAH" etc.), then validate against the
+    # actual sales_invoices `branch` distinct list so a typo never
     # silently grants no access.
     clean_branches: list[str] = []
     if branches:
         from database import db as _db
-        valid_branches = {(b or "").upper() for b in await _db["sales_invoices"].distinct("branch") if b}
+        valid_branches = {normalize_branch(b) for b in await _db["sales_invoices"].distinct("branch") if b}
         for b in branches:
-            bn = (b or "").upper().strip()
+            bn = normalize_branch(b)
             if bn and bn in valid_branches and bn not in clean_branches:
                 clean_branches.append(bn)
 
@@ -1546,6 +1569,43 @@ async def list_portal_access_bundles():
         "bundles": PORTAL_ACCESS_BUNDLES,
         "all_modules": sorted(VALID_PORTAL_MODULES),
     }
+
+
+@router.get("/branches/canonical-names")
+async def get_canonical_branch_names():
+    """Returns the canonical branch list + every known typo / alias.
+    Powers the "Did you mean MUSAFFAH?" suggestion on Employee Edit
+    forms in the portal — and any future autocomplete dropdown that
+    wants to validate a free-text branch name before save.
+
+    Shape:
+        {
+          "canonical": ["BARSHA", "HAMDAN", "HO", "KARAMA", "MUSAFFAH"],
+          "aliases": {
+            "BARSHA":   ["AL BARSHA", "BARSHA"],
+            "MUSAFFAH": ["AL MUSAFFAH", "AL MUSSAFAH", "MUSAFAH", "MUSAFFAH", "MUSSAFAH", ...],
+            ...
+          },
+          "valid_in_sales": ["BARSHA","HAMDAN","KARAMA","MUSAFFAH"]
+            // = sales_invoices distinct branch — branches with real data
+        }
+    """
+    from helpers.branch_scope import _BRANCH_ALIAS_MAP
+    canonical_set = set(_BRANCH_ALIAS_MAP.values())
+    aliases: dict[str, list[str]] = {}
+    for variant, canonical in _BRANCH_ALIAS_MAP.items():
+        aliases.setdefault(canonical, []).append(variant)
+    for k in aliases:
+        aliases[k] = sorted(set(aliases[k]))
+    valid_in_sales = sorted(
+        {(b or "").upper() for b in await db["sales_invoices"].distinct("branch") if b}
+    )
+    return {
+        "canonical": sorted(canonical_set),
+        "aliases": aliases,
+        "valid_in_sales": valid_in_sales,
+    }
+
 
 
 @router.get("/users/{employee_id}/portal-access")

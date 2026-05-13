@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-13 (latest): **🧹 Branch name auto-normalization at save time + canonical-names endpoint** — the safety net is now also a clean-up tool
+  - **Save-time auto-correct**: `POST /api/employees`, `PUT /api/employees/{eid}/full`, and `PUT /api/users/{eid}/portal-access` now run every `assigned_branches` / `portal_branches` entry through `normalize_branch(...)` before persisting. Admin types `["MUSSAFAH","al barsha","MUSAFFAH","mussafah","AL HAMDAN"]` → DB stores clean deduped `["MUSAFFAH","BARSHA","HAMDAN"]`. Typos can never silently bypass scope filtering again.
+  - **New endpoint `GET /api/branches/canonical-names`**: returns `{canonical: [...], aliases: {MUSAFFAH: [variants]}, valid_in_sales: [...]}` — single source of truth for any future autocomplete / "Did you mean MUSAFFAH?" UI.
+  - **Tested**: 25 v185 tests (23 unit + 2 end-to-end on real PUT endpoint) — all PASS. **71/71 across the whole v18x suite**.
+
 - 2026-05-13 (late evening / final-final): **🐛 MUSAFFAH disappearing from Tharique's heatmap** — branch-alias bug fixed
   - **Root cause**: Director Tharique (employee 107) has `assigned_branches: ['AL BARSHA', 'HAMDAN', 'AL KARAMA', 'MUSSAFAH']` — note the **typo "MUSSAFAH"** (double-S). Sales invoices are tagged `"MUSAFFAH"` (double-F). The branch-scope filter in `helpers/branch_scope.normalize_branch` only stripped "AL " and uppercased — it didn't know the two spellings were the same branch, so MUSAFFAH got silently filtered out of every heatmap, dashboard, and report Tharique opened.
   - **Fix**: extended `normalize_branch` with the SAME canonical alias map already used in `sales_dashboard.py` — `MUSSAFAH / MUSSAFFAH / MUSAFAH / AL MUSAFFAH / AL MUSSAFAH / AL MUSSAFFAH` all fold to `MUSAFFAH`. Same treatment for `AL BARSHA / AL KARAMA / AL HAMDAN`. The two halves of the codebase now agree on what "the same branch" means.
