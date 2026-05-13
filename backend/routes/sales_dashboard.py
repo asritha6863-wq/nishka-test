@@ -10,6 +10,7 @@ from datetime import datetime, timezone, timedelta
 from io import StringIO
 import csv
 import uuid
+import asyncio
 import logging
 
 from database import db
@@ -3720,10 +3721,24 @@ async def export_sales_report(
         target_history = []
 
     if format == "excel":
-        return _generate_excel(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, targets_data, target_history)
+        # CPU-bound (openpyxl) — offload to thread pool so the asyncio
+        # event loop keeps serving other requests while the workbook is
+        # being built. Without this, a 10-second generation blocks every
+        # other HTTP call on the single Render worker.
+        return await asyncio.to_thread(
+            _generate_excel,
+            kpi, period_info, branches, salespeople,
+            branch_gold_purity, branch_studded_articles,
+            name_to_code, targets_data, target_history,
+        )
     else:
         try:
-            return _generate_pdf(kpi, period_info, branches, salespeople, branch_gold_purity, branch_studded_articles, name_to_code, monthly_trend, targets_data, target_history)
+            return await asyncio.to_thread(
+                _generate_pdf,
+                kpi, period_info, branches, salespeople,
+                branch_gold_purity, branch_studded_articles,
+                name_to_code, monthly_trend, targets_data, target_history,
+            )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
             # ("Download failed. Please try again.") — log the full
@@ -6136,3 +6151,224 @@ async def top_salespeople_leaderboard(
         "count": len(leaderboard),
         "results": leaderboard,
     }
+
+
+# ============================================================================
+# /v2/export-report-async — "Email me when ready" flow
+# ============================================================================
+# Kills the recurring "Download failed. Please try again." class of bugs that
+# plagues us on Render's free tier (hard 30s request timeout, even with our
+# lite mode). User clicks "Email me", we return HTTP 202 immediately with a
+# job_id, then a background asyncio task generates the PDF/Excel using the
+# same _generate_pdf / _generate_excel helpers and emails it as an
+# attachment using the SMTP credentials already wired up in email_service.
+@router.post("/v2/export-report-async", status_code=202)
+async def export_sales_report_async(
+    employee_id: str = Query(...),
+    format: str = Query("pdf", description="pdf or excel"),
+    lite: bool = Query(False),
+    body: dict = Body(...),
+):
+    """Queue a sales-report generation job and email the result.
+
+    Returns immediately (HTTP 202) with `{job_id, status, recipient_email}`.
+    The actual work happens in an `asyncio.create_task` so the HTTP request
+    doesn't sit blocked on the 30-second Render free-tier wall clock."""
+    import uuid as _uuid
+    import io as _io
+
+    # ---- 1. AuthZ — same permission as the sync export endpoint ----------
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+        raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
+
+    # ---- 2. Resolve recipient email --------------------------------------
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "email": 1, "name": 1, "personal_email": 1},
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail=f"User {employee_id} not found")
+    recipient = (user.get("email") or user.get("personal_email") or "").strip()
+    if not recipient or "@" not in recipient:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Your profile has no email on file — open Profile → Edit and "
+                "add one so we can send the report there."
+            ),
+        )
+
+    # ---- 3. Persist the job row ------------------------------------------
+    job_id = f"EXP-{_uuid.uuid4().hex[:10].upper()}"
+    job_doc = {
+        "job_id": job_id,
+        "employee_id": employee_id,
+        "employee_name": user.get("name"),
+        "format": format,
+        "lite": bool(lite),
+        "recipient_email": recipient,
+        "status": "queued",
+        "queued_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": None,
+        "completed_at": None,
+        "error": None,
+        "filename": None,
+        "size_bytes": 0,
+    }
+    await db["export_jobs"].insert_one(job_doc)
+
+    # ---- 4. Kick off the background task ---------------------------------
+    async def _run_job():
+        try:
+            await db["export_jobs"].update_one(
+                {"job_id": job_id},
+                {"$set": {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}},
+            )
+
+            # Reuse the existing sync handler — it returns a StreamingResponse
+            # wrapping a BytesIO. We consume the body_iterator to get raw bytes.
+            from starlette.responses import StreamingResponse  # noqa: F401
+            resp = await export_sales_report(
+                employee_id=employee_id, format=format, lite=lite, body=body,
+            )
+            # Drain the iterator (it yields BytesIO directly when no async)
+            buf = _io.BytesIO()
+            async for chunk in resp.body_iterator:
+                if isinstance(chunk, (bytes, bytearray)):
+                    buf.write(chunk)
+                elif isinstance(chunk, str):
+                    buf.write(chunk.encode())
+                else:
+                    # BytesIO returned directly by some StreamingResponse forms
+                    try:
+                        buf.write(chunk.read())
+                    except Exception:
+                        pass
+            file_bytes = buf.getvalue()
+
+            # Extract filename + mime from the Content-Disposition / media type.
+            cd = resp.headers.get("Content-Disposition", "")
+            fname = ""
+            if 'filename="' in cd:
+                fname = cd.split('filename="', 1)[1].rstrip('"')
+            if not fname:
+                ext = "xlsx" if format == "excel" else "pdf"
+                fname = f"Sales_Report.{ext}"
+            mime = resp.media_type or (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                if format == "excel" else "application/pdf"
+            )
+
+            # ---- 5. Email the file ---------------------------------------
+            from routes.email_service import send_email_with_attachment
+            label = (body.get("period_info") or {}).get("label") or ""
+            subj = f"Sales report — {label or fname}".strip()
+            preview_lines = []
+            kpi = body.get("kpi") or {}
+            for key, label_txt in [
+                ("turnover_net", "Total Turnover (Net)"),
+                ("gold_turnover", "Gold Turnover"),
+                ("studded_turnover", "Studded Turnover"),
+                ("total_pieces", "Total Pieces"),
+            ]:
+                v = kpi.get(key)
+                if v is not None:
+                    preview_lines.append(f"<li><b>{label_txt}:</b> {v}</li>")
+            html = (
+                f"<p>Hi {user.get('name', employee_id)},</p>"
+                f"<p>Your Sales report is attached as <code>{fname}</code>"
+                + (f" for the period <b>{label}</b>" if label else "") + ".</p>"
+                + (f"<ul>{''.join(preview_lines)}</ul>" if preview_lines else "")
+                + "<p>This was generated in the background because the file took longer than "
+                "the 30-second download budget. Next time, you can also click "
+                "<b>Download PDF/Excel</b> directly for an instant download.</p>"
+                "<p style='color:#999;font-size:11px'>Nishka One automated export · "
+                f"job <code>{job_id}</code></p>"
+            )
+
+            result = await send_email_with_attachment(
+                to_emails=[recipient],
+                subject=subj,
+                html_body=html,
+                attachment_bytes=file_bytes,
+                attachment_filename=fname,
+                attachment_mime=mime,
+            )
+
+            if result.get("success"):
+                await db["export_jobs"].update_one(
+                    {"job_id": job_id},
+                    {"$set": {
+                        "status": "delivered",
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                        "filename": fname,
+                        "size_bytes": len(file_bytes),
+                    }},
+                )
+            else:
+                await db["export_jobs"].update_one(
+                    {"job_id": job_id},
+                    {"$set": {
+                        "status": "email_failed",
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                        "error": result.get("error") or "SMTP rejected the message",
+                        "filename": fname,
+                        "size_bytes": len(file_bytes),
+                    }},
+                )
+        except HTTPException as he:
+            await db["export_jobs"].update_one(
+                {"job_id": job_id},
+                {"$set": {
+                    "status": "failed",
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "error": f"HTTP {he.status_code}: {he.detail}",
+                }},
+            )
+        except Exception as e:
+            import traceback as _tb
+            logger.error(f"async export job {job_id} crashed: {e}\n{_tb.format_exc()}")
+            await db["export_jobs"].update_one(
+                {"job_id": job_id},
+                {"$set": {
+                    "status": "failed",
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "error": f"{type(e).__name__}: {str(e)[:300]}",
+                }},
+            )
+
+    asyncio.create_task(_run_job())
+
+    return {
+        "job_id": job_id,
+        "status": "queued",
+        "recipient_email": recipient,
+        "format": format,
+        "lite": bool(lite),
+        "estimated_seconds": 90 if format == "pdf" and not lite else 30,
+    }
+
+
+@router.get("/v2/export-job/{job_id}")
+async def get_export_job_status(job_id: str):
+    """Poll job state. Useful when the UI wants a live status pill."""
+    doc = await db["export_jobs"].find_one({"job_id": job_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+    return doc
+
+
+@router.get("/v2/export-jobs")
+async def list_export_jobs(
+    employee_id: str = Query(..., description="Caller's employee_id — only their own jobs are returned"),
+    limit: int = Query(20, ge=1, le=100),
+):
+    """Returns the caller's recent export jobs so the UI can show a small
+    history widget ('Last 5 exports') under the Email button."""
+    rows = await db["export_jobs"].find(
+        {"employee_id": employee_id},
+        {"_id": 0},
+        sort=[("queued_at", -1)],
+    ).to_list(limit)
+    return {"employee_id": employee_id, "count": len(rows), "jobs": rows}

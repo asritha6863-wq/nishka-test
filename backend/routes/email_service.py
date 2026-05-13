@@ -11,6 +11,7 @@ import smtplib
 import ssl
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.application import MIMEApplication
 import logging
 import asyncio
 
@@ -87,6 +88,81 @@ async def send_email(to_emails: List[str], subject: str, html_body: str, cc: Lis
         return {"success": False, "error": f"SMTP error: {str(e)}"}
     except Exception as e:
         logger.error(f"Email send error: {e}", exc_info=True)
+        return {"success": False, "error": f"Failed to send: {str(e)}"}
+
+
+async def send_email_with_attachment(
+    to_emails: List[str],
+    subject: str,
+    html_body: str,
+    attachment_bytes: bytes,
+    attachment_filename: str,
+    attachment_mime: str = "application/octet-stream",
+    cc: List[str] = None,
+) -> dict:
+    """Send an email with a binary file attachment (PDF / XLSX / etc).
+
+    Companion to `send_email`. Kept separate so the original signature stays
+    untouched for every existing caller. Used by the async export-report
+    flow ("Email me when ready") so heavy PDFs don't hit Render's 30s
+    request timeout — the file is generated in the background and dropped
+    into the requester's inbox the moment it's ready.
+    """
+    config = await get_email_config()
+    if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
+        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
+
+    try:
+        # `mixed` for body + attachment; the HTML still appears inline.
+        msg = MIMEMultipart("mixed")
+        msg["Subject"] = subject
+        msg["From"] = f"{config.get('sender_name', 'Nishka One')} <{config['sender_email']}>"
+        msg["To"] = ", ".join(to_emails)
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+
+        body_part = MIMEMultipart("alternative")
+        body_part.attach(MIMEText(html_body, "html"))
+        msg.attach(body_part)
+
+        # Attachment part
+        maintype, _, subtype = attachment_mime.partition("/")
+        att = MIMEApplication(attachment_bytes, _subtype=(subtype or "octet-stream"))
+        # Strip non-ASCII chars from filename so legacy Outlook clients render it.
+        safe_name = attachment_filename.encode("ascii", "ignore").decode("ascii") or "report.bin"
+        att.add_header("Content-Disposition", "attachment", filename=safe_name)
+        msg.attach(att)
+
+        all_recipients = to_emails + (cc or [])
+
+        def _send():
+            context = ssl.create_default_context()
+            # Heavier timeout — SMTP servers can be slow to accept a 2-3 MB attachment.
+            with smtplib.SMTP(config["smtp_server"], config["smtp_port"], timeout=60) as server:
+                if config.get("use_tls", True):
+                    server.starttls(context=context)
+                server.login(config["sender_email"], config["sender_password"])
+                server.sendmail(config["sender_email"], all_recipients, msg.as_string())
+
+        await asyncio.to_thread(_send)
+
+        await db[EMAIL_LOG_COL].insert_one({
+            "to": to_emails,
+            "cc": cc or [],
+            "subject": subject,
+            "attachment_filename": safe_name,
+            "attachment_bytes_size": len(attachment_bytes),
+            "status": "sent",
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return {"success": True, "message": f"Email with {safe_name} sent to {len(all_recipients)} recipient(s)"}
+
+    except smtplib.SMTPAuthenticationError:
+        return {"success": False, "error": "Authentication failed. Check email/password."}
+    except smtplib.SMTPException as e:
+        return {"success": False, "error": f"SMTP error: {str(e)}"}
+    except Exception as e:
+        logger.error(f"Email-with-attachment error: {e}", exc_info=True)
         return {"success": False, "error": f"Failed to send: {str(e)}"}
 
 

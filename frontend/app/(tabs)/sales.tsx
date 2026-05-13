@@ -815,6 +815,38 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 
   React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); }, [activeType]);
 
+  // Companion to handleDownload — "Email me when ready" flow. Queues the
+  // export server-side so heavy PDFs don't hit Render's 30s request budget;
+  // the user gets the file dropped into their inbox the moment it's ready.
+  const handleEmailMe = async (format: 'pdf' | 'excel') => {
+    if (!filterParams?.employee_id || !kpi) return;
+    setDownloading(('email-' + format) as any);
+    try {
+      const res = await api.post(
+        `/sales-dashboard/v2/export-report-async?employee_id=${filterParams.employee_id}&format=${format}`,
+        { kpi: {...kpi, article_breakdown: dashboardData?.article_breakdown || []}, period_info: {...(periodInfo || {}), last_data_date: dashboardData?.last_data_date || '', branches_selected: dashboardData?.branch_breakdown?.map((b:any) => b.branch) || []}, branch_breakdown: dashboardData?.branch_breakdown || [], salespeople: dashboardData?.salespeople || [], branch_gold_purity: dashboardData?.branch_gold_purity || {}, branch_studded_articles: dashboardData?.branch_studded_articles || {} },
+        { timeout: 20000 }
+      );
+      const { job_id, recipient_email, estimated_seconds } = res.data || {};
+      const fmtName = format.toUpperCase();
+      const eta = estimated_seconds ? ` (~${estimated_seconds}s)` : '';
+      if (typeof window !== 'undefined') {
+        window.alert(
+          `${fmtName} queued${eta}.\n\nWe'll email it to ${recipient_email} as soon as it's ready.\n\nJob ID: ${job_id}\n\nTip: leave this app open — you don't have to wait here, the email will arrive even if you close the tab.`
+        );
+      }
+    } catch (e: any) {
+      const status = e?.response?.status;
+      const detail = e?.response?.data?.detail || e?.message || 'Unknown error';
+      const msg = status === 400 ? `${detail}` :
+                  status === 403 ? 'You don\'t have export permission for Sales Dashboard.' :
+                  `Could not queue ${format.toUpperCase()} export${status ? ` (HTTP ${status})` : ''}: ${detail}`;
+      console.error('[Sales export-async]', { format, status, code: e?.code, message: e?.message, detail });
+      if (typeof window !== 'undefined') window.alert(msg);
+    }
+    setDownloading(null);
+  };
+
   const handleDownload = async (format: 'pdf' | 'excel', lite: boolean = false) => {
     if (!filterParams?.employee_id || !kpi) return;
     setDownloading(format);
@@ -1221,6 +1253,37 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               >
                 {downloading==='excel' ? <ActivityIndicator size="small" color="#fff"/> : null}
                 <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {canExport && (
+            // Secondary row — "Email me when ready". Kicks off a
+            // background job server-side and surfaces a job_id. The user
+            // can close the modal / app and the file lands in their
+            // inbox once it's ready. Kills the Render 30s-timeout class
+            // of bugs.
+            <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="email-export-buttons">
+              <TouchableOpacity
+                onPress={() => handleEmailMe('pdf')}
+                disabled={!!downloading || !kpi || !dashboardData}
+                style={{flex:1,backgroundColor: (downloading==='email-pdf' || !kpi || !dashboardData) ? '#94A3B8' : '#6366F1',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6, opacity: (!kpi || !dashboardData) ? 0.6 : 1}}
+                data-testid="email-pdf-btn"
+              >
+                {downloading==='email-pdf' ? <ActivityIndicator size="small" color="#fff"/> : null}
+                <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>
+                  {downloading==='email-pdf' ? 'Queuing…' : '✉ Email PDF'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => handleEmailMe('excel')}
+                disabled={!!downloading || !kpi || !dashboardData}
+                style={{flex:1,backgroundColor: (downloading==='email-excel' || !kpi || !dashboardData) ? '#94A3B8' : '#0EA5E9',borderRadius:8,paddingVertical:8,alignItems:'center',flexDirection:'row',justifyContent:'center',gap:6, opacity: (!kpi || !dashboardData) ? 0.6 : 1}}
+                data-testid="email-excel-btn"
+              >
+                {downloading==='email-excel' ? <ActivityIndicator size="small" color="#fff"/> : null}
+                <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>
+                  {downloading==='email-excel' ? 'Queuing…' : '✉ Email Excel'}
+                </Text>
               </TouchableOpacity>
             </View>
           )}
