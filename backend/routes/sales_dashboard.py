@@ -3203,6 +3203,7 @@ async def get_targets_vs_actuals(
     is_custom = (period or "").lower() == "custom" and from_date and to_date
     target_proration: float = 1.0
     target_month_for_lookup: Optional[int] = None  # which month's target row to load
+    ytd_filter_max_month: Optional[int] = None     # year-mode only: cap target months at YTD
 
     if is_custom:
         date_from = str(from_date)[:10]
@@ -3235,9 +3236,28 @@ async def get_targets_vs_actuals(
         target_month_for_lookup = month
         target_proration = 1.0
     else:
+        # Year mode → YTD (Jan 1 → today) for the current year, full year for
+        # past years. The user explicitly asked for this behaviour:
+        # "If I click year it should show TILL DATE target achievement."
+        # We also scope the target lookup to months 1..current_month so a
+        # year-view doesn't compare YTD actuals against full-year targets
+        # (which would show 50% even if every month was on track).
         date_from = f"{year}-01-01"
-        date_to = f"{year}-12-31"
-        target_month_for_lookup = None  # full year
+        today = _date.today()
+        if today.year == year:
+            date_to = today.isoformat()
+            ytd_month = today.month
+            target_month_for_lookup = None  # sum months 1..ytd_month below
+            ytd_filter_max_month = ytd_month
+        elif year < today.year:
+            date_to = f"{year}-12-31"
+            target_month_for_lookup = None
+            ytd_filter_max_month = 12
+        else:
+            # future year — no actuals, just show all uploaded targets
+            date_to = f"{year}-12-31"
+            target_month_for_lookup = None
+            ytd_filter_max_month = 12
         target_proration = 1.0
 
     # Role-based branch visibility — produce list of normalized variants
@@ -3304,6 +3324,10 @@ async def get_targets_vs_actuals(
     target_query_new = {"year": year, "metric": "sales", "category": {"$ne": "__rollup__"}}
     if target_month_for_lookup and target_month_for_lookup > 0:
         target_query_new["month"] = target_month_for_lookup
+    elif ytd_filter_max_month and ytd_filter_max_month < 12:
+        # Year mode for the current year — only sum targets for months 1..today.month
+        # so we compare YTD targets against YTD actuals (not full-year targets).
+        target_query_new["month"] = {"$lte": ytd_filter_max_month}
     async for t in db["branch_monthly_targets"].find(target_query_new, {"_id": 0}):
         # branch is lowercase in the new collection
         br = (t.get("branch") or "").upper()
@@ -3316,6 +3340,8 @@ async def get_targets_vs_actuals(
         legacy_query = {"year": year}
         if target_month_for_lookup and target_month_for_lookup > 0:
             legacy_query["month"] = target_month_for_lookup
+        elif ytd_filter_max_month and ytd_filter_max_month < 12:
+            legacy_query["month"] = {"$lte": ytd_filter_max_month}
         if allowed_branches is not None:
             legacy_query["branch"] = {"$in": allowed_branches}
         async for t in db[TARGETS_COL].find(legacy_query, {"_id": 0}):
@@ -3406,36 +3432,114 @@ async def get_targets_vs_actuals(
     emp_target_query = {"year": year}
     if target_month_for_lookup and target_month_for_lookup > 0:
         emp_target_query["month"] = target_month_for_lookup
+    elif ytd_filter_max_month and ytd_filter_max_month < 12:
+        # Year mode for the current year — cap target sum at YTD month so
+        # we don't compare YTD actuals against full-year targets.
+        emp_target_query["month"] = {"$lte": ytd_filter_max_month}
     if allowed_branches is not None:
         emp_target_query["branch"] = {"$in": allowed_branches}
 
     emp_targets: Dict[str, float] = {}
     emp_gp_targets: Dict[str, float] = {}
+    # Track which months each person has a target for. In year mode we use
+    # this to scope their actuals to only those months, so a salesperson
+    # who only has a May target doesn't appear as "200% over" when YTD
+    # actuals include Jan-May. Apples to apples.
+    #
+    # We track SALES-target months and GP-target months SEPARATELY because
+    # the same salesperson can have (a) GP-only target in April, (b) Sales
+    # target in May. Without separation, year mode would compare April+May
+    # GP actual against May sales target — meaningless.
+    emp_sales_target_months: Dict[str, set] = {}
+    emp_gp_target_months: Dict[str, set] = {}
+    branch_target_months: Dict[str, set] = {}
     async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
         sp = t["employee_name"]
-        emp_targets[sp] = emp_targets.get(sp, 0) + (t.get("target_amount") or 0)
-        if t.get("gp_target_amount") is not None:
-            emp_gp_targets[sp] = emp_gp_targets.get(sp, 0) + (t.get("gp_target_amount") or 0)
+        st_amt = (t.get("target_amount") or 0)
+        gp_amt = (t.get("gp_target_amount") or 0)
+        if st_amt:
+            emp_targets[sp] = emp_targets.get(sp, 0) + st_amt
+        if gp_amt:
+            emp_gp_targets[sp] = emp_gp_targets.get(sp, 0) + gp_amt
+        m = t.get("month")
+        if m:
+            m_int = int(m)
+            if st_amt:
+                emp_sales_target_months.setdefault(sp, set()).add(m_int)
+            if gp_amt:
+                emp_gp_target_months.setdefault(sp, set()).add(m_int)
+            br = (t.get("branch") or "").upper()
+            if br and (st_amt or gp_amt):
+                branch_target_months.setdefault(br, set()).add(m_int)
 
     # Pro-rate salesperson targets for partial ranges.
     if target_proration != 1.0:
         emp_targets = {k: v * target_proration for k, v in emp_targets.items()}
         emp_gp_targets = {k: v * target_proration for k, v in emp_gp_targets.items()}
 
-    sp_actuals_pipeline = [
-        {"$match": match_filter},
-        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
-        {"$group": {
-            "_id": "$sales_person",
-            "actual": {"$sum": "$sales_amount"},
-            "gp_actual": {"$sum": "$_row_gp"},
-        }}
-    ]
-    sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
-    sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
-    sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
+    # In year mode for the current year, scope actuals per-person to the
+    # months that person has a target. This makes the year view honest:
+    # if you uploaded only May targets, year mode shows May vs May, not
+    # May target vs Jan-May YTD actuals (the "in millions" complaint).
+    scope_by_person = bool(ytd_filter_max_month) and ytd_filter_max_month < 12
 
-    all_sps = set(list(emp_targets.keys()) + list(sp_actuals.keys()))
+    if scope_by_person:
+        # Per-month aggregation — we'll filter rows by per-person months.
+        sp_actuals_pipeline = [
+            {"$match": match_filter},
+            {"$addFields": {
+                "_row_gp": SAFE_GP_EXPR,
+                "_month": {"$toInt": {"$substr": ["$date", 5, 2]}},
+            }},
+            {"$group": {
+                "_id": {"sp": "$sales_person", "month": "$_month"},
+                "actual": {"$sum": "$sales_amount"},
+                "gp_actual": {"$sum": "$_row_gp"},
+            }}
+        ]
+        sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
+        sp_actuals: Dict[str, float] = {}
+        sp_gp_actuals: Dict[str, float] = {}
+        for r in sp_actual_rows:
+            sp_name = r["_id"].get("sp")
+            mth = r["_id"].get("month")
+            if not sp_name or not mth:
+                continue
+            # Apples-to-apples: count sales actuals only for months that
+            # had a SALES target, and GP actuals only for months that had
+            # a GP target. Falls back to "count everything" when person
+            # has no target uploaded so the leaderboard still shows them.
+            sales_months = emp_sales_target_months.get(sp_name)
+            gp_months = emp_gp_target_months.get(sp_name)
+            has_any_target = bool(sales_months or gp_months)
+
+            if not has_any_target:
+                # No target uploaded → use all months (legacy fallback).
+                sp_actuals[sp_name] = sp_actuals.get(sp_name, 0) + (r.get("actual") or 0)
+                sp_gp_actuals[sp_name] = sp_gp_actuals.get(sp_name, 0) + (r.get("gp_actual") or 0)
+            else:
+                if sales_months and mth in sales_months:
+                    sp_actuals[sp_name] = sp_actuals.get(sp_name, 0) + (r.get("actual") or 0)
+                if gp_months and mth in gp_months:
+                    sp_gp_actuals[sp_name] = sp_gp_actuals.get(sp_name, 0) + (r.get("gp_actual") or 0)
+        sp_actuals = {k: round(v, 2) for k, v in sp_actuals.items()}
+        sp_gp_actuals = {k: round(v, 2) for k, v in sp_gp_actuals.items()}
+    else:
+        sp_actuals_pipeline = [
+            {"$match": match_filter},
+            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$group": {
+                "_id": "$sales_person",
+                "actual": {"$sum": "$sales_amount"},
+                "gp_actual": {"$sum": "$_row_gp"},
+            }}
+        ]
+        sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
+        sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
+        sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
+
+    all_sps = set(list(emp_targets.keys()) + list(emp_gp_targets.keys())
+                  + list(sp_actuals.keys()) + list(sp_gp_actuals.keys()))
     sp_rows = []
     for sp in all_sps:
         if not sp:

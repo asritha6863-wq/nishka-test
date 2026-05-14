@@ -22,6 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v192 + v193 — Year mode is now YTD with **apples-to-apples** per-person target/actual scoping)
+  - **User report** (screenshot, 14/05/2026): "Why is the GP target uploaded in backend not reflecting here? Achievement showing in millions. Month → current month achievement, Last Month → last month achievement, Year → till-date achievement."
+  - **Root cause** (two layers):
+    1. Year mode loaded **full-year** (Jan-Dec) actuals against partial targets → showed millions.
+    2. Even when scoped to YTD, salespeople with target only in May had Jan-May YTD actuals compared against May target → 500%+ noise.
+  - **Fix (v192 — YTD)**: `/api/sales-dashboard/v2/targets` Year mode now scopes the date range to Jan 1 → **today** (not Dec 31). Target lookup is capped at months 1..today.month.
+  - **Fix (v193 — apples-to-apples per-person scoping)**: When in year mode, the salesperson actuals aggregation now groups by `(sales_person, month)` and filters actuals to ONLY the months that person has a target. Sales-target months and GP-target months are tracked SEPARATELY so SAMBASIVA's sales actuals come only from his sales-target months (May) while his GP actuals come from his gp-target months (Apr+May). Falls back to "count everything" only when person has NO targets at all (so the leaderboard still shows them).
+  - **Verified** (29/29 tests pass): ARJUN DAS (GP) — was 615% (Jan-May vs May target), now **125.9%** (May vs May, matches Month view). SAMBASIVA — was 723% (Jan-May vs May target), now **202.5%** (May vs May). SURESH MULLUKANDY (GP) **168.2%**, SHIBIN MOYIN (GP) **141.5%**, MOHAMMED ASLAM (GP) **93.2%** — all honest.
+  - **Trade-off**: Salespeople who didn't have any targets uploaded for any month still appear at the bottom of the list with "no-target" actuals. This is intentional so the user can see all sales activity and prompt them to upload targets for the missing people.
+
+
+## Recent Changes
 - 2026-05-13 (v191 — PDF Download root-cause fix: date-filter wiring + memory release): **💥 Production 502 Bad Gateway on every PDF click — FIXED**
   - **User report** (video, 13/05/2026): "Why this problem persists every time, I literally can't download." Production backend returned 502 Bad Gateway after ~7.7s on every `Download PDF` click. Health endpoint flipped 200 → 502 right after each PDF call — **process was being killed**.
   - **Root cause**: The direct PDF endpoint `/v2/export-report-direct` accepted `year + month + branches` but **NOT** `from_date / to_date`. So even when the user filtered the dashboard to a single day (e.g., 12/05/2026), the PDF endpoint internally loaded the **FULL MAY** (1.4M+ invoices) → spike RAM to ~600MB → **OOM-kill on the 512MB Render free-tier instance** → 502 + auto-restart.
