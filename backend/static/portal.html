@@ -1021,7 +1021,11 @@ function uploadPage() {
       <div id="upload-branch-info" style="margin-top:8px;font-size:12px;color:#999"></div>
     </div>
     <div class="card"><h3>Upload Targets</h3>
-      <div class="columns-hint">Simple template: employee_id, branch_id, category, target_amount<br><em style="opacity:.85">Tip: A "Target Branch Wise - YYYY.xlsx" multi-sheet workbook is auto-detected and parsed into the Sales Dashboard heatmap (no extra step needed).</em></div>
+      <div class="columns-hint">
+        <strong>New format (preferred):</strong> Employee ID · Employee Name · Location · GP target Amount<br>
+        <em style="opacity:.85">Tip 1: "Target Branch Wise - YYYY.xlsx" multi-sheet workbooks auto-route to the Sales Dashboard heatmap.<br>
+        Tip 2: Single-sheet per-employee files (like "april gp new.xlsx") write GP targets to the Sales Dashboard directly. Locations like "Al Barsha"/"Al Karama" are auto-normalized.</em>
+      </div>
       <div class="form-row">
         <div class="form-group"><label>Month</label><input type="number" id="t-month" value="${curMonth}" min="1" max="12"></div>
         <div class="form-group"><label>Year</label><input type="number" id="t-year" value="${curYear}"></div>

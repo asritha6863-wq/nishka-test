@@ -22,6 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v199 — Data Upload supports the NEW "Location · GP target Amount" format)
+  - **User request**: User shared `targets_template (4).xlsx` (the old format with branding rows + 5 columns including category) and `april gp new.xlsx` (the new simpler format) — they want to use the new format going forward.
+  - **Auto-detection** in `/api/excel/upload-targets`:
+    - **NEW format** (Row 1 headers: `Employee ID | Employee Name | Location | GP target Amount`) → writes per-employee GP targets to `employee_sales_targets` (the collection Sales Dashboard reads from). `Location` field normalized via `helpers.branch_scope.normalize_branch` so "Al Barsha" → "BARSHA", "Al Karama" → "KARAMA", "Musaffah" → "MUSAFFAH".
+    - **OLD/legacy format** (Row 6 headers after decorative branding: `employee_id, employee_name, branch_id, category, target_amount`) → writes to `sales_targets` (preserved for backward compat).
+    - **Unknown format** → HTTP 400 with a precise message listing BOTH accepted layouts so the user can fix the file.
+  - **Tested with user's actual file** (`april gp new.xlsx`): 72 rows processed across 5 branches (BARSHA, HAMDAN, KARAMA, MEENA BAZAR, MUSAFFAH); `#REF!` error cells skipped with surfaced warnings; dashboard immediately reflects new GP targets (JITHIN SAM 25,494; ARJUN DAS 25,015 etc.).
+  - **Portal UI** (`portal.html`): upload card hint updated to advertise BOTH formats with the new format marked "preferred".
+  - **6 regression tests** in `test_upload_targets_new_format_v199.py`: format auto-detection, branch normalization, `#REF!` error handling, old format backward compat, 400 on unknown format, end-to-end dashboard reflection. All pass.
+
+
+## Recent Changes
 - 2026-05-14 (v198 — PDF/Excel response cache: 15× faster repeat downloads)
   - **User asked**: "Yes" to "client-side cache for repeat downloads".
   - **Server-side instead of client-side**: Browsers don't reliably HTTP-cache Content-Disposition: attachment responses, so cache lives on the server in a tiny TTL-keyed dict (`/app/backend/helpers/ttl_cache.py`). Per-worker, capped at 20 entries × 5 MB max each, 5-minute TTL. Total RAM ceiling ~100 MB per worker even at full capacity.

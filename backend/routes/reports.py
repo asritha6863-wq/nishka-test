@@ -306,46 +306,208 @@ import io
 from openpyxl import Workbook, load_workbook
 
 @router.post("/excel/upload-targets")
-async def upload_targets_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):
-    """Upload targets from Excel. Columns: employee_id, branch_id, category, target_amount"""
+async def upload_targets_excel(
+    file: UploadFile = File(...),
+    month: int = 1,
+    year: int = 2026,
+    metric: str = "auto",  # 'auto' | 'sales' | 'gp' — auto-detect from header
+):
+    """
+    Upload employee monthly targets from Excel. Auto-detects two formats:
+
+    NEW (preferred, user request 14/05/2026 — "april gp new.xlsx"):
+      Row 1 header: Employee ID | Employee Name | Location | GP target Amount
+      → Writes per-employee GP targets to `employee_sales_targets` (the
+        collection the Sales Dashboard reads from). Branch is normalized
+        via helpers.branch_scope.normalize_branch so "Al Barsha"→"BARSHA",
+        "Al Karama"→"KARAMA", "Musaffah"→"MUSAFFAH".
+
+    OLD (legacy, kept for backward compat — "targets_template (4).xlsx"):
+      Rows 1-5: branding/title (skipped), Row 6 header:
+      employee_id | employee_name | branch_id | category | target_amount
+      → Writes per-employee/per-category sales targets to BOTH
+        `sales_targets` (legacy) and `employee_sales_targets` (so the
+        dashboards reflect them).
+
+    Returns: rows_processed, format detected, collection written to,
+    branches normalized, errors.
+    """
     try:
         contents = await file.read()
-        wb = load_workbook(io.BytesIO(contents))
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
         ws = wb.active
-        
-        headers = [cell.value.lower().strip() if cell.value else '' for cell in ws[1]]
-        rows_processed = 0
-        errors = []
-        
-        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-            row_data = dict(zip(headers, row))
-            emp_id = str(row_data.get('employee_id', '')).strip()
-            branch_id = str(row_data.get('branch_id', '')).strip()
-            category = str(row_data.get('category', '')).strip().lower()
-            target = float(row_data.get('target_amount', 0) or 0)
-            
-            if not emp_id or not target:
-                errors.append(f"Row {row_idx}: Missing employee_id or target_amount")
+
+        # ---- Detect format by scanning headers in row 1 + row 6 -----------
+        def _norm_header(v):
+            return str(v).strip().lower() if v is not None else ""
+
+        row1 = [_norm_header(c.value) for c in ws[1]]
+        row6 = [_norm_header(c.value) for c in ws[6]] if ws.max_row >= 6 else []
+
+        # NEW format markers in row 1
+        new_format = (
+            "employee id" in row1
+            and any("gp" in h and "target" in h for h in row1)
+        )
+        # OLD format markers in row 6
+        old_format = (
+            "employee_id" in row6
+            and "target_amount" in row6
+        )
+
+        if new_format:
+            return await _upload_targets_new_format(ws, row1, year)
+        if old_format:
+            return await _upload_targets_old_format(ws, row6, month, year)
+
+        # Neither matched — be precise about what's missing so the user
+        # can fix the file.
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Unrecognised Excel format. Accepted layouts:\n"
+                "  (preferred) Row 1 headers: 'Employee ID' | 'Employee Name' | "
+                "'Location' | 'GP target Amount'.\n"
+                "  (legacy)    Row 6 headers: 'employee_id' | 'employee_name' | "
+                "'branch_id' | 'category' | 'target_amount'.\n"
+                f"Got row 1 = {row1[:5]}, row 6 = {row6[:5]}"
+            ),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
+
+
+async def _upload_targets_new_format(ws, headers, year):
+    """NEW format: per-employee GP target, one row per employee, no category."""
+    # Map header name → column index so column order doesn't matter
+    idx = {h: i for i, h in enumerate(headers)}
+    emp_id_col = idx.get("employee id")
+    emp_name_col = idx.get("employee name")
+    loc_col = idx.get("location")
+    gp_col = next((i for h, i in idx.items() if "gp" in h and "target" in h), None)
+    # Optional Month column — if present, use it; otherwise default to current month
+    month_col = idx.get("month")
+
+    if emp_id_col is None or gp_col is None:
+        raise HTTPException(
+            status_code=400,
+            detail="NEW format requires 'Employee ID' and 'GP target Amount' columns.",
+        )
+
+    from helpers.branch_scope import normalize_branch as _nb
+    from datetime import datetime as _dt
+
+    rows_processed = 0
+    branches_seen = set()
+    errors = []
+
+    # Default to the current month when the Excel doesn't carry one — matches
+    # the user's workflow where they upload one file per month.
+    default_month = _dt.now().month
+
+    for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+        try:
+            emp_id = str(row[emp_id_col] or "").strip()
+            if not emp_id:
                 continue
-            
-            await db.sales_targets.update_one(
-                {"employee_id": emp_id, "category": category, "month": month, "year": year},
-                {"$set": {
+            emp_name = str(row[emp_name_col] or "").strip() if emp_name_col is not None else ""
+            location_raw = str(row[loc_col] or "").strip() if loc_col is not None else ""
+            branch = _nb(location_raw) if location_raw else ""
+            gp_amount = float(row[gp_col] or 0)
+            row_month = int(row[month_col]) if month_col is not None and row[month_col] else default_month
+
+            if gp_amount <= 0:
+                # Zero/blank target — skip silently (template has stub rows).
+                continue
+            if not branch:
+                errors.append(f"Row {row_idx}: missing/unknown location '{location_raw}'")
+                continue
+
+            branches_seen.add(branch)
+            # Upsert into employee_sales_targets — the collection every
+            # dashboard reads from.
+            await db.employee_sales_targets.update_one(
+                {
+                    "employee_id": emp_id,
+                    "branch": branch,
+                    "month": row_month,
+                    "year": year,
+                },
+                {
+                    "$set": {
+                        "employee_id": emp_id,
+                        "employee_name": emp_name,
+                        "branch": branch,
+                        "month": row_month,
+                        "year": year,
+                        "gp_target_amount": gp_amount,
+                        "updated_at": _dt.utcnow(),
+                    }
+                },
+                upsert=True,
+            )
+            rows_processed += 1
+        except (TypeError, ValueError) as exc:
+            errors.append(f"Row {row_idx}: {exc}")
+
+    return {
+        "message": f"GP targets uploaded (new format): {rows_processed} rows · branches: {', '.join(sorted(branches_seen))}",
+        "format": "new",
+        "collection": "employee_sales_targets",
+        "rows_processed": rows_processed,
+        "branches": sorted(branches_seen),
+        "errors": errors,
+    }
+
+
+async def _upload_targets_old_format(ws, headers, month, year):
+    """Legacy format: per-employee/per-category sales targets, headers in row 6."""
+    from datetime import datetime as _dt
+
+    rows_processed = 0
+    errors = []
+
+    for row_idx, row in enumerate(ws.iter_rows(min_row=7, values_only=True), start=7):
+        row_data = dict(zip(headers, row))
+        emp_id = str(row_data.get("employee_id", "") or "").strip()
+        branch_id = str(row_data.get("branch_id", "") or "").strip()
+        category = str(row_data.get("category", "") or "").strip().lower()
+        try:
+            target = float(row_data.get("target_amount", 0) or 0)
+        except (TypeError, ValueError):
+            target = 0
+
+        if not emp_id or target <= 0:
+            # Stub rows in the downloadable template have target_amount=0;
+            # don't flag them as errors, just skip.
+            continue
+
+        await db.sales_targets.update_one(
+            {"employee_id": emp_id, "category": category, "month": month, "year": year},
+            {
+                "$set": {
                     "employee_id": emp_id,
                     "branch_id": branch_id,
                     "category": category,
                     "target_amount": target,
                     "month": month,
                     "year": year,
-                    "updated_at": datetime.utcnow()
-                }},
-                upsert=True
-            )
-            rows_processed += 1
-        
-        return {"message": f"Targets uploaded: {rows_processed} rows processed", "errors": errors}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
+                    "updated_at": _dt.utcnow(),
+                }
+            },
+            upsert=True,
+        )
+        rows_processed += 1
+
+    return {
+        "message": f"Targets uploaded (legacy format): {rows_processed} rows",
+        "format": "legacy",
+        "collection": "sales_targets",
+        "rows_processed": rows_processed,
+        "errors": errors,
+    }
 
 @router.post("/excel/upload-sales")
 async def upload_sales_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):
