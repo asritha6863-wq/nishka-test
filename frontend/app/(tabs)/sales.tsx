@@ -1657,18 +1657,28 @@ function TargetCard({data}:{data:any}) {
   const barPct = Math.min(Math.max(pct, 0), 100);
   const barColor = pct >= 100 ? '#22c55e' : pct >= 70 ? '#f59e0b' : '#ef4444';
   const gap = target - actual;
-  // "Calculated from: May 2026" — answers the user's question
-  // "from where the target is getting calculated?" Showing the months
-  // sourced from `employee_sales_targets` so they can audit.
+  // Display name with employee code prefix when available — user asked for
+  // "emp code not by name". Format: "046 — SAMBASIVA PAILA".
+  const code = (data.employee_code || '').trim();
+  const displayName = code ? `${code} — ${data.name}` : data.name;
+  // "Source: <months> · uploaded <date> by <uploader>" caption — answers
+  // the user's audit question "from where the target is getting calculated?"
   const monthsList: number[] = useGp ? (data.gp_target_months || []) : (data.sales_target_months || []);
   const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const sourceLabel = monthsList.length > 0
-    ? `Source: ${monthsList.map((m: number) => monthNames[m-1]).join(', ')}`
+  const monthsText = monthsList.length > 0
+    ? monthsList.map((m: number) => monthNames[m-1]).join(', ')
     : '';
+  const uploadedAt = data.last_updated_at ? formatDateDDMMYYYY(data.last_updated_at) : '';
+  const uploadedBy = data.uploaded_by || '';
+  const sourceParts: string[] = [];
+  if (monthsText) sourceParts.push(`Source: ${monthsText}`);
+  if (uploadedAt) sourceParts.push(`uploaded ${uploadedAt}`);
+  if (uploadedBy) sourceParts.push(`by ${uploadedBy}`);
+  const sourceLabel = sourceParts.join(' · ');
   return (
     <View style={s.targetCard}>
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-        <Text style={s.targetName}>{data.name}{labelSuffix}</Text>
+        <Text style={s.targetName} numberOfLines={1}>{displayName}{labelSuffix}</Text>
         <Text style={[s.targetPct,{color:barColor}]}>{pct}%</Text>
       </View>
       <View style={s.targetBarBg}>

@@ -3453,6 +3453,12 @@ async def get_targets_vs_actuals(
     emp_sales_target_months: Dict[str, set] = {}
     emp_gp_target_months: Dict[str, set] = {}
     branch_target_months: Dict[str, set] = {}
+    # Provenance — answers "where is this target coming from?" The user
+    # explicitly asked: "I want to know from where the target is getting
+    # calculated." We surface the LATEST upload's assigned_by + updated_at
+    # per salesperson so the UI can show "uploaded 12/05/2026 by superadmin".
+    emp_latest_assigned_by: Dict[str, str] = {}
+    emp_latest_updated_at: Dict[str, str] = {}
     async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
         sp = t["employee_name"]
         st_amt = (t.get("target_amount") or 0)
@@ -3471,6 +3477,16 @@ async def get_targets_vs_actuals(
             br = (t.get("branch") or "").upper()
             if br and (st_amt or gp_amt):
                 branch_target_months.setdefault(br, set()).add(m_int)
+        # Provenance: keep the most recent upload timestamp per person.
+        # `updated_at` may be a datetime (newer records) or an ISO string
+        # (legacy) — coerce to string for safe string-comparison.
+        ua_raw = t.get("updated_at")
+        ua = str(ua_raw)[:25] if ua_raw else ""
+        if ua:
+            existing_ua = emp_latest_updated_at.get(sp)
+            if (not existing_ua) or (ua > existing_ua):
+                emp_latest_updated_at[sp] = ua
+                emp_latest_assigned_by[sp] = t.get("assigned_by") or ""
 
     # Pro-rate salesperson targets for partial ranges.
     if target_proration != 1.0:
@@ -3540,6 +3556,20 @@ async def get_targets_vs_actuals(
 
     all_sps = set(list(emp_targets.keys()) + list(emp_gp_targets.keys())
                   + list(sp_actuals.keys()) + list(sp_gp_actuals.keys()))
+
+    # Look up employee_id for every salesperson row in a single batch query
+    # so we can render "046 — SAMBASIVA PAILA" instead of just the name. The
+    # user explicitly asked: "we can make it emp code not by name."
+    name_to_code: Dict[str, str] = {}
+    if all_sps:
+        async for u in db["users"].find(
+            {"name": {"$in": list(all_sps)}},
+            {"_id": 0, "employee_id": 1, "name": 1},
+        ):
+            nm = u.get("name")
+            if nm and u.get("employee_id"):
+                name_to_code[nm] = u["employee_id"]
+
     sp_rows = []
     for sp in all_sps:
         if not sp:
@@ -3568,12 +3598,15 @@ async def get_targets_vs_actuals(
         sp_rows.append({
             "type": "salesperson",
             "name": sp,
+            "employee_code": name_to_code.get(sp, ""),
             "target": target,
             "gp_target": gp_target,
             "actual": actual,
             "gp_actual": gp_actual,
             "sales_target_months": sales_months_list,
             "gp_target_months": gp_months_list,
+            "last_updated_at": emp_latest_updated_at.get(sp, ""),
+            "uploaded_by": emp_latest_assigned_by.get(sp, ""),
             "_pct": round(pct, 2),
         })
     # Salesperson rows ranked by achievement % desc — highest first, no-target

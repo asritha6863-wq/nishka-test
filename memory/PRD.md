@@ -22,6 +22,19 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v195 — Employee code prefix + upload provenance in Target vs Actual)
+  - **User request**: "yes of course (to upload provenance) — we can make it emp code not by name."
+  - **Backend**: `/api/sales-dashboard/v2/targets` salesperson rows now expose three additional fields per row:
+    - `employee_code: str` — looked up from `users.employee_id` by name match (e.g., SAMBASIVA PAILA → "046", SURESH MULLUKANDY → "014"). Empty string when no user matches (defensive against free-text name typos in invoices).
+    - `last_updated_at: str` — latest `updated_at` across all that person's target rows (coerced to string for legacy datetime values).
+    - `uploaded_by: str` — `assigned_by` employee_id from the most-recent target row.
+  - **Frontend (`TargetCard`)**:
+    - Card header now reads `046 — SAMBASIVA PAILA` (code prefix when available, name only otherwise).
+    - "Source" caption expanded to `Source: May · uploaded 12/05/2026 by 043` — gives directors full provenance for every target row.
+  - **Verified** (47/47 tests pass): 4 new `test_targets_employee_code_v195.py` + 39 v188-v194 regression. SAMBASIVA correctly returns `employee_code=046`, latest `updated_at=2026-05-12 13:51:07`, `uploaded_by=043`. Edge case (`SANNA  HUSSAIN` — double-space typo) returns `employee_code=""` defensively, no crash.
+
+
+## Recent Changes
 - 2026-05-14 (v194 — DD/MM/YYYY date format everywhere + "Source" transparency for targets)
   - **User requests** (screenshots, 14/05/2026):
     1. "I want only DD/MM/YYYY across everywhere — backend, frontend, PDF, Excel, email." Admin Portal Sales Analysis Upload History was showing '2026-05-13 to 2026-05-13' (ISO).
