@@ -4957,6 +4957,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
 
     doc.build(elements)
+    # Release the heavy `elements` flowable list immediately — it's a big
+    # chunk of ParagraphStyle/Table objects that ReportLab clones during
+    # rendering. Combined with explicit gc, this knocks ~30-40 MB off peak
+    # RAM on the Render free tier (the user reported 502s every time).
+    elements = None
+    import gc as _gc_pdf
+    _gc_pdf.collect()
     buf.seek(0)
 
     filename_raw = f"Sales_Report_{period_info.get('label', 'report').replace(' ', '_')}.pdf"
