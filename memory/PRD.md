@@ -22,6 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v196 — Uncapped % display + clickable salesperson drill-down)
+  - **User requests**: "yes of course (clickable drill-down)" + "why there is capping of 200%".
+  - **Uncap %**: `Math.min(..., 200)` removed from `TargetCard` in `sales.tsx::L1685` — the percentage TEXT now shows real values (SANNA HUSSAIN 414%, ABDELGALIL NEMR 343%, SURESH MULLUKANDY 196%, etc.). The visual progress bar still clamps at 100% so the layout doesn't overflow.
+  - **Clickable drill-down**: `TargetCard` accepts an optional `onTap` prop; only set for salesperson rows. Each salesperson card is now a `TouchableOpacity` with a small `›` caret next to the percentage. Tapping routes to `/director/performance-review?focus_sp=<NAME>&year=<Y>&month=<M>`.
+  - **Destination wiring**: `performance-review.tsx` now imports `useLocalSearchParams`, reads `focus_sp / year / month` query params and pre-sets `openSp` so the row is auto-expanded (GOLD/COINS/DIAMOND/OTHER categories visible without scrolling/searching).
+  - **Bug caught by testing agent (iter 177)** — the new TargetCard used `formatDateDDMMYYYY` for the Source caption but its import was missing; Person view crashed with ReferenceError. Fixed in-place by adding `import { formatDateDDMMYYYY } from '../../utils/dateFormat';` at the top of `sales.tsx`. Final: 100% success rate; both features confirmed E2E.
+
+
+## Recent Changes
 - 2026-05-14 (v195 — Employee code prefix + upload provenance in Target vs Actual)
   - **User request**: "yes of course (to upload provenance) — we can make it emp code not by name."
   - **Backend**: `/api/sales-dashboard/v2/targets` salesperson rows now expose three additional fields per row:
