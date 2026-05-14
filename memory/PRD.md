@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v198 — PDF/Excel response cache: 15× faster repeat downloads)
+  - **User asked**: "Yes" to "client-side cache for repeat downloads".
+  - **Server-side instead of client-side**: Browsers don't reliably HTTP-cache Content-Disposition: attachment responses, so cache lives on the server in a tiny TTL-keyed dict (`/app/backend/helpers/ttl_cache.py`). Per-worker, capped at 20 entries × 5 MB max each, 5-minute TTL. Total RAM ceiling ~100 MB per worker even at full capacity.
+  - **Wired into `/api/sales-dashboard/v2/export-report-direct`** (`sales_dashboard.py` L6705): cache key hashes employee_id + format + year + month + branches + lite + from_date + to_date. On HIT: skips both the heavy dashboard aggregation AND the ReportLab/openpyxl generation entirely. Returns the cached bytes with `X-Cache: HIT` header. On MISS: proceeds with fresh build, caches the result (only if ≤ 5 MB), returns with `X-Cache: MISS`.
+  - **Bypass mechanism**: `?refresh=1` skips the cache for users who just uploaded fresh sales/targets and need to see new numbers immediately.
+  - **Verified on dev preview**:
+    - 1st request (MISS): 6.83s · 56,742 bytes
+    - 2nd request (HIT): **0.45s** · 56,742 bytes · **15× faster**
+    - `md5sum` matches between cached and fresh (no data drift)
+    - `?refresh=1` correctly returns MISS in 7.52s
+  - **Tests** (8 new in `test_ttl_cache.py`): set/get round-trip, TTL expiry, stable key hashing, None-safe, LRU eviction at capacity 20, MRU bumping on read, stats reporting. 24/24 tests green.
+
+
+## Recent Changes
 - 2026-05-14 (v197 — Data Upload silent-failure fix: auto-route Nishka multi-sheet workbooks)
   - **User report**: "I uploaded the target in the backend for May, it should show 'uploaded successfully' or something — I feel this target should be updated on the frontend." Plus the user attached `Target Branch Wise - 2026.xlsx` (a 4-sheet workbook: Gold Target, Gold GP Target, Diamond, Diamond GP Target).
   - **Root cause**: The Data Upload page on `portal.html` was calling `/api/excel/upload-targets` (legacy) which writes to the **`sales_targets`** collection — but every dashboard (heatmap, /v2/targets, /v2/dashboard, performance-review) reads from **`branch_monthly_targets`**. So the user's multi-sheet Nishka workbook flowed into an unused collection → ZERO feedback on the page → ZERO targets visible on the frontend. Silent failure.

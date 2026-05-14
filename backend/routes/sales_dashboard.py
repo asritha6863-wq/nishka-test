@@ -6730,10 +6730,36 @@ async def export_sales_report_direct(
     lite: bool = Query(False),
     from_date: Optional[str] = Query(None, description="YYYY-MM-DD — when set, period=custom and only that range is loaded (memory-friendly on Render free tier)"),
     to_date: Optional[str] = Query(None, description="YYYY-MM-DD — paired with from_date"),
+    refresh: bool = Query(False, description="Set true to skip the 5-min server cache and force a fresh build"),
 ):
     from helpers.permissions import verify_permission
     if not await verify_permission(employee_id, "sales_dashboard", "export"):
         raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
+
+    # ---- 5-minute server-side cache --------------------------------------
+    # User asked for "make the 2nd download instant". We cache the assembled
+    # bytes keyed on every request param; on hit, we skip the dashboard
+    # aggregation AND the PDF generation entirely (the two heavy steps).
+    # Cache is bypassed when ?refresh=1 so directors can force a fresh
+    # build after a target/invoice upload.
+    from helpers.ttl_cache import make_key, cache_get, cache_set
+    cache_key = make_key(
+        "export_direct_v2", employee_id, format, year, month,
+        branches or "", lite, from_date or "", to_date or "",
+    )
+    if not refresh:
+        cached = cache_get(cache_key)
+        if cached is not None:
+            content_bytes, media_type, filename = cached
+            import io as _io_cached
+            return StreamingResponse(
+                _io_cached.BytesIO(content_bytes),
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "X-Cache": "HIT",
+                },
+            )
 
     # 1. Resolve the period — same chain the mobile uses.
     #    When the caller passes from_date+to_date we use period=custom so the
@@ -6788,9 +6814,46 @@ async def export_sales_report_direct(
     # 4. Delegate to the existing sync export. It runs CPU-bound work in a
     #    thread pool (`asyncio.to_thread`) so the event loop stays unblocked.
     try:
-        return await export_sales_report(
+        resp = await export_sales_report(
             employee_id=employee_id, format=format, lite=lite, body=body,
         )
+        # Cache the produced bytes so the next click on the same URL within
+        # 5 min is instant (no aggregation, no PDF gen). We have to drain
+        # the StreamingResponse body before we can both cache and return it.
+        try:
+            chunks = []
+            async for chunk in resp.body_iterator:
+                chunks.append(
+                    chunk if isinstance(chunk, (bytes, bytearray)) else chunk.encode("utf-8")
+                )
+            content_bytes = b"".join(chunks)
+            chunks = None
+            media_type = resp.media_type or (
+                "application/pdf" if format == "pdf"
+                else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+            # Pull the filename out of Content-Disposition for the cache+next-serve.
+            disp = resp.headers.get("content-disposition", "")
+            import re as _re
+            m = _re.search(r'filename="([^"]+)"', disp)
+            filename = m.group(1) if m else f"report.{format}"
+            # Only cache reasonably-sized files (<5 MB) — guards against
+            # surprise giant PDFs eating the cache budget.
+            if len(content_bytes) <= 5 * 1024 * 1024:
+                cache_set(cache_key, (content_bytes, media_type, filename))
+            import io as _io_fresh
+            return StreamingResponse(
+                _io_fresh.BytesIO(content_bytes),
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "X-Cache": "MISS",
+                },
+            )
+        except Exception:
+            # If anything goes wrong during cache capture, fall back to the
+            # original response — never break the download path.
+            return resp
     finally:
         # Drop large local refs ASAP so the next request doesn't OOM.
         body = None
