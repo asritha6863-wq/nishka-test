@@ -1041,15 +1041,46 @@ async function upload(type, prefix) {
   const branch = window._uploadBranch || '';
   if(!input.files.length) return;
   btn.disabled=true; btn.innerHTML='<span class="loading"></span> Uploading...';
-  const fd = new FormData(); fd.append('file', input.files[0]);
+  const file = input.files[0];
+  const fd = new FormData(); fd.append('file', file);
   try {
-    const ep = type==='attendance'?'upload-attendance':'upload-'+type;
-    let url = API+'/excel/'+ep+'?month='+month+'&year='+year;
-    if(branch) url += '&branch_id='+encodeURIComponent(branch);
+    // Auto-detect the "Nishka Branch Wise Target" multi-sheet Excel and
+    // route to the dashboard-aware endpoint. The legacy single-sheet
+    // template (employee_id, branch_id, category, target_amount) writes to
+    // the `sales_targets` collection which the dashboards DO NOT read —
+    // that's the silent-failure path the user complained about
+    // ("uploaded but not reflecting").
+    let url, isNishka = false;
+    if (type === 'targets' && /branch.*wise|nishka.*target|target.*branch/i.test(file.name)) {
+      url = API + '/excel/upload-nishka-targets';
+      isNishka = true;
+    } else {
+      const ep = type==='attendance'?'upload-attendance':'upload-'+type;
+      url = API+'/excel/'+ep+'?month='+month+'&year='+year;
+      if(branch) url += '&branch_id='+encodeURIComponent(branch);
+    }
     const res = await fetch(url,{method:'POST',body:fd});
     const data = await res.json();
     result.className='result show '+(res.ok?'success':'error');
-    result.textContent=(res.ok?'Success: ':'Error: ')+(data.message||data.detail||'Done');
+    if (!res.ok) {
+      result.textContent='Error: '+(data.detail||data.message||'Upload failed');
+    } else if (isNishka) {
+      // Rich feedback for the Nishka multi-sheet format — the user explicitly
+      // asked: "it should show right it has been uploaded or something like
+      // that". Tells them exactly what was parsed so they can verify.
+      const sheets = (data.sheets_processed || []).length;
+      const skipped = (data.sheets_skipped || []).length;
+      const annual = data.annual_upserts || 0;
+      const monthly = data.monthly_upserts || 0;
+      const errors = (data.errors || []).length;
+      let msg = `✔ Parsed ${sheets} sheet(s) · ${annual} annual rows · ${monthly} monthly rows`;
+      if (skipped) msg += ` · ${skipped} sheet(s) skipped`;
+      if (errors) msg += ` · ${errors} warning(s)`;
+      msg += `. Targets now visible on the Sales Dashboard.`;
+      result.textContent = msg;
+    } else {
+      result.textContent='Success: '+(data.message||'Done');
+    }
   } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
   btn.disabled=false; btn.textContent='Upload';
 }

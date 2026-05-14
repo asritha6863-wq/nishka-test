@@ -22,6 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v197 — Data Upload silent-failure fix: auto-route Nishka multi-sheet workbooks)
+  - **User report**: "I uploaded the target in the backend for May, it should show 'uploaded successfully' or something — I feel this target should be updated on the frontend." Plus the user attached `Target Branch Wise - 2026.xlsx` (a 4-sheet workbook: Gold Target, Gold GP Target, Diamond, Diamond GP Target).
+  - **Root cause**: The Data Upload page on `portal.html` was calling `/api/excel/upload-targets` (legacy) which writes to the **`sales_targets`** collection — but every dashboard (heatmap, /v2/targets, /v2/dashboard, performance-review) reads from **`branch_monthly_targets`**. So the user's multi-sheet Nishka workbook flowed into an unused collection → ZERO feedback on the page → ZERO targets visible on the frontend. Silent failure.
+  - **Fix** (`backend/static/js/forms-settings.js::upload()`): when the uploaded file's name matches `/branch.*wise|nishka.*target|target.*branch/i` the uploader now AUTO-ROUTES to `/api/excel/upload-nishka-targets` (the proper endpoint that writes to `branch_monthly_targets`). Success output is rich: `"✔ Parsed 4 sheet(s) · 160 annual rows · 2016 monthly rows. Targets now visible on the Sales Dashboard."`. Error path also surfaces the backend detail.
+  - **Hint** (`portal.html` upload card): "Tip: A *Target Branch Wise - YYYY.xlsx* multi-sheet workbook is auto-detected and parsed into the Sales Dashboard heatmap (no extra step needed)." So directors uploading via this card know what to expect.
+  - **Verified** (2/2 v197 tests pass): With the user's actual file: 4 sheets parsed → 160 annual + 2016 monthly upserts. `/v2/targets` for May 2026 now returns KARAMA=10.4M, BARSHA=8.9M (was 0 before this fix because the uploads were going to the wrong collection).
+
+
+## Recent Changes
 - 2026-05-14 (v196 — Uncapped % display + clickable salesperson drill-down)
   - **User requests**: "yes of course (clickable drill-down)" + "why there is capping of 200%".
   - **Uncap %**: `Math.min(..., 200)` removed from `TargetCard` in `sales.tsx::L1685` — the percentage TEXT now shows real values (SANNA HUSSAIN 414%, ABDELGALIL NEMR 343%, SURESH MULLUKANDY 196%, etc.). The visual progress bar still clamps at 100% so the layout doesn't overflow.
