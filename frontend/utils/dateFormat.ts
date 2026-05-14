@@ -129,3 +129,18 @@ export default {
   ddmmyyyyToISO,
   getTodayDDMMYYYY,
 };
+
+// Short aliases matching the backend `helpers/date_fmt.py` / portal
+// `util-datefmt.js` API so all three layers use the same vocabulary.
+export const fmtDate = formatDateDDMMYYYY;
+export const fmtDateTime = formatDateTimeDDMMYYYY;
+export function fmtDateRange(
+  from?: string | Date | null,
+  to?: string | Date | null,
+): string {
+  const a = formatDateDDMMYYYY(from);
+  const b = formatDateDDMMYYYY(to);
+  if (a && b && a === b) return a;
+  if (a && b) return `${a} — ${b}`;
+  return a || b;
+}

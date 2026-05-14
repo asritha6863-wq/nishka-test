@@ -28,7 +28,7 @@ async function renderLeaveAccrualRun(c) {
     html += '<table><tr><th>Employee</th><th>Name</th><th>Month</th><th>Days</th><th>Accruals</th><th>Bonus</th><th>By</th><th>Date</th></tr>';
     logs.slice(0,50).forEach(l => {
       const accrStr = (l.accruals||[]).map(a => a.leave_type+': '+a.earned_days+'d').join(', ');
-      html += '<tr><td>'+l.employee_id+'</td><td>'+l.employee_name+'</td><td>'+l.month+'/'+l.year+'</td><td>'+l.working_days+'</td><td style="font-size:12px">'+accrStr+'</td><td>'+(l.direct_shift_bonus||0)+'</td><td>'+l.triggered_by+'</td><td style="font-size:11px">'+new Date(l.created_at).toLocaleString()+'</td></tr>';
+      html += '<tr><td>'+l.employee_id+'</td><td>'+l.employee_name+'</td><td>'+l.month+'/'+l.year+'</td><td>'+l.working_days+'</td><td style="font-size:12px">'+accrStr+'</td><td>'+(l.direct_shift_bonus||0)+'</td><td>'+l.triggered_by+'</td><td style="font-size:11px">'+fmtDateTime(l.created_at)+'</td></tr>';
     });
     html += '</table>';
   }

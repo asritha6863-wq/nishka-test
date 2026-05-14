@@ -3561,6 +3561,10 @@ async def get_targets_vs_actuals(
             pct = (actual / target * 100) if target > 0 else 0
         else:
             pct = -1  # no target set → push to bottom of the ranking
+        # Sorted list of months that contributed to this row's totals — so
+        # the UI can render "Calculated from: May 2026" tooltips.
+        sales_months_list = sorted(emp_sales_target_months.get(sp, set()))
+        gp_months_list = sorted(emp_gp_target_months.get(sp, set()))
         sp_rows.append({
             "type": "salesperson",
             "name": sp,
@@ -3568,6 +3572,8 @@ async def get_targets_vs_actuals(
             "gp_target": gp_target,
             "actual": actual,
             "gp_actual": gp_actual,
+            "sales_target_months": sales_months_list,
+            "gp_target_months": gp_months_list,
             "_pct": round(pct, 2),
         })
     # Salesperson rows ranked by achievement % desc — highest first, no-target

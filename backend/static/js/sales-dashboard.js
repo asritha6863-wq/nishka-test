@@ -559,7 +559,7 @@ async function openGPAlertSettings() {
         <div>
           <div style="font-size:10px;font-weight:800;color:#C04365;letter-spacing:1px">NISHKA GP ALERTS</div>
           <div style="font-size:17px;font-weight:700;color:#111827">Gold GP Anomaly Detection</div>
-          <div style="font-size:11px;color:#6B7280;margin-top:3px">Auto-flags branch × purity combos whose GP% breaches your floors or ceiling${s.last_evaluated_at ? ` · Last eval: <b>${new Date(s.last_evaluated_at).toLocaleString()}</b>` : ''}.</div>
+          <div style="font-size:11px;color:#6B7280;margin-top:3px">Auto-flags branch × purity combos whose GP% breaches your floors or ceiling${s.last_evaluated_at ? ` · Last eval: <b>${fmtDateTime(s.last_evaluated_at)}</b>` : ''}.</div>
         </div>
         <button onclick="document.getElementById('gp-alert-modal').remove()" style="background:none;border:none;color:#6B7280;font-size:18px;cursor:pointer"><i class="fa fa-times"></i></button>
       </div>

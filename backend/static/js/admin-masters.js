@@ -31,7 +31,7 @@ async function renderLoginAudit(c) {
     html += '<table style="width:100%;font-size:13px;margin-bottom:24px"><tr style="background:#f8f8f8"><th style="padding:8px;text-align:left">Employee ID</th><th style="padding:8px;text-align:left">Logins</th><th style="padding:8px;text-align:left">Failed</th><th style="padding:8px;text-align:left">Last Login</th><th style="padding:8px;text-align:left">Location</th><th style="padding:8px;text-align:left">IPs</th></tr>';
     empList.forEach(e => {
       const failColor = e.failed > 3 ? 'color:#DC3545;font-weight:700' : '';
-      const lastLogin = e.last_login ? new Date(e.last_login).toLocaleString() : 'Never';
+      const lastLogin = e.last_login ? fmtDateTime(e.last_login) : 'Never';
       const loc = [e.last_city, e.last_country].filter(Boolean).join(', ') || '-';
       html += '<tr><td style="padding:8px;font-weight:600">'+e.employee_id+'</td>';
       html += '<td style="padding:8px"><span style="background:#DCFCE7;color:#166534;padding:2px 8px;border-radius:12px;font-weight:600">'+e.logins+'</span></td>';
@@ -50,7 +50,7 @@ async function renderLoginAudit(c) {
       const badge = isSuccess
         ? '<span style="background:#DCFCE7;color:#166534;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">SUCCESS</span>'
         : '<span style="background:#FEE2E2;color:#991B1B;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">FAILED</span>';
-      const ts = log.timestamp ? new Date(log.timestamp).toLocaleString() : '-';
+      const ts = log.timestamp ? fmtDateTime(log.timestamp) : '-';
       const loc = [log.city, log.country].filter(Boolean).join(', ') || '-';
       html += '<tr><td style="padding:8px;color:#666">'+ts+'</td>';
       html += '<td style="padding:8px;font-weight:600">'+log.employee_id+'</td>';
@@ -155,7 +155,7 @@ async function loadAdminAuditTrail() {
         const actionBadge = isGrant 
           ? '<span style="background:#DCFCE7;color:#166534;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">GRANTED</span>' 
           : '<span style="background:#FEE2E2;color:#991B1B;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600">REVOKED</span>';
-        const ts = log.timestamp ? new Date(log.timestamp).toLocaleString() : '-';
+        const ts = log.timestamp ? fmtDateTime(log.timestamp) : '-';
         const location = [log.city, log.country].filter(Boolean).join(', ') || '-';
         html += '<tr><td style="padding:8px;color:#666">'+ts+'</td>';
         html += '<td style="padding:8px">'+actionBadge+'</td>';
@@ -290,7 +290,7 @@ async function renderAuditLog(c) {
     if(entries.length > 0) {
       html += '<table><tr><th>Employee ID</th><th>Successful Logins</th><th>Failed Attempts</th><th>Last Login</th><th>Location</th><th>IP Addresses</th></tr>';
       entries.forEach(([eid, s]) => {
-        const lastLogin = s.last_login ? new Date(s.last_login).toLocaleString() : '-';
+        const lastLogin = s.last_login ? fmtDateTime(s.last_login) : '-';
         const failColor = s.failed > 3 ? '#EF4444' : '#666';
         html += '<tr><td><strong>'+eid+'</strong></td>';
         html += '<td style="text-align:center;color:#10B981;font-weight:600">'+s.logins+'</td>';
@@ -313,7 +313,7 @@ async function renderAuditLog(c) {
         const hasLoc = s.latitude && s.longitude;
         const locText = s.city ? s.city+(s.country?', '+s.country:'') : (hasLoc ? s.latitude.toFixed(3)+', '+s.longitude.toFixed(3) : '-');
         const mapLink = hasLoc ? ' <a href="https://maps.google.com/?q='+s.latitude+','+s.longitude+'" target="_blank" style="color:#3B82F6;font-size:11px">Map</a>' : '';
-        html += '<tr style="background:#FEF2F2"><td style="font-size:12px">'+(s.timestamp?new Date(s.timestamp).toLocaleString():'-')+'</td>';
+        html += '<tr style="background:#FEF2F2"><td style="font-size:12px">'+(s.timestamp?fmtDateTime(s.timestamp):'-')+'</td>';
         html += '<td><strong>'+s.employee_id+'</strong></td>';
         html += '<td>'+(s.details||'-')+'</td>';
         html += '<td style="font-size:12px">'+locText+mapLink+'</td>';
@@ -331,7 +331,7 @@ async function renderAuditLog(c) {
     } else {
       html += '<table><tr><th>Timestamp</th><th>Employee</th><th>Action</th><th>Details</th><th>Location</th><th>IP</th></tr>';
       logs.forEach(l => {
-        const ts = l.timestamp ? new Date(l.timestamp).toLocaleString() : '-';
+        const ts = l.timestamp ? fmtDateTime(l.timestamp) : '-';
         const action = (l.action||'').replace(/_/g,' ').toUpperCase();
         const color = actionColors[l.action] || '#6B7280';
         const hasLoc = l.latitude && l.longitude;
@@ -758,7 +758,7 @@ async function renderEmployeeFeedback(c) {
       filtered.forEach(fb => {
         const catCol = catColors[fb.category] || '#6B7280';
         const stCol = statusColors[fb.status] || '#999';
-        const dt = fb.created_at ? new Date(fb.created_at).toLocaleString() : '';
+        const dt = fb.created_at ? fmtDateTime(fb.created_at) : '';
         html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;border-left:4px solid '+catCol+'">';
         html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">';
         html += '<div><span style="display:inline-block;padding:2px 10px;border-radius:12px;background:'+catCol+'15;color:'+catCol+';font-size:11px;font-weight:600;text-transform:uppercase">'+fb.category+'</span>';
@@ -881,7 +881,7 @@ async function renderProfileApprovals(c) {
         html += '<div><strong>'+_escHtml(r.employee_name||r.employee_id)+'</strong> <span style="font-size:12px;color:#999">(ID: '+_escHtml(r.employee_id)+')</span></div>';
         html += '<span style="padding:2px 10px;border-radius:12px;background:'+stColor+'15;color:'+stColor+';font-size:11px;font-weight:600;text-transform:uppercase">'+r.status+'</span>';
         html += '</div>';
-        html += '<div style="font-size:12px;color:#999;margin-bottom:8px">'+new Date(r.created_at).toLocaleString()+'</div>';
+        html += '<div style="font-size:12px;color:#999;margin-bottom:8px">'+fmtDateTime(r.created_at)+'</div>';
         html += '<div style="background:#f8f9fa;border-radius:8px;padding:12px;margin-bottom:10px">';
         html += '<div style="font-size:12px;color:#666;margin-bottom:6px;font-weight:600">Requested Changes:</div>';
         Object.entries(r.changes||{}).forEach(([k,v]) => {
@@ -897,7 +897,7 @@ async function renderProfileApprovals(c) {
           html += '</div>';
         }
         if (r.reviewed_by) {
-          html += '<div style="font-size:12px;color:#999;margin-top:8px">Reviewed by: '+_escHtml(r.reviewed_by)+' on '+new Date(r.reviewed_at).toLocaleString()+'</div>';
+          html += '<div style="font-size:12px;color:#999;margin-top:8px">Reviewed by: '+_escHtml(r.reviewed_by)+' on '+fmtDateTime(r.reviewed_at)+'</div>';
         }
         if (r.rejection_reason) {
           html += '<div style="font-size:12px;color:#DC2626;margin-top:4px">Reason: '+_escHtml(r.rejection_reason)+'</div>';

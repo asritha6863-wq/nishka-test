@@ -357,7 +357,7 @@ async function renderTicketDashboard(c) {
       tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
         const creator = users.find(u=>u.employee_id===t.created_by);
         const creatorName = creator ? creator.name : (t.created_by||'-');
-        const ts = t.created_at ? new Date(t.created_at).toLocaleDateString() : '-';
+        const ts = t.created_at ? fmtDate(t.created_at) : '-';
         const pColor = priorityColors[t.priority] || '#999';
         const sColor = statusColors[t.status] || '#999';
         html += '<tr><td><strong>'+(t.ticket_id||'-')+'</strong></td>';

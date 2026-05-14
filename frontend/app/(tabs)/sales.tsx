@@ -1657,6 +1657,14 @@ function TargetCard({data}:{data:any}) {
   const barPct = Math.min(Math.max(pct, 0), 100);
   const barColor = pct >= 100 ? '#22c55e' : pct >= 70 ? '#f59e0b' : '#ef4444';
   const gap = target - actual;
+  // "Calculated from: May 2026" — answers the user's question
+  // "from where the target is getting calculated?" Showing the months
+  // sourced from `employee_sales_targets` so they can audit.
+  const monthsList: number[] = useGp ? (data.gp_target_months || []) : (data.sales_target_months || []);
+  const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const sourceLabel = monthsList.length > 0
+    ? `Source: ${monthsList.map((m: number) => monthNames[m-1]).join(', ')}`
+    : '';
   return (
     <View style={s.targetCard}>
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
@@ -1673,6 +1681,9 @@ function TargetCard({data}:{data:any}) {
           {gap > 0 ? `Gap: ${formatNum(gap)}` : `Over: ${formatNum(Math.abs(gap))}`}
         </Text>
       </View>
+      {!!sourceLabel && (
+        <Text style={{fontSize:10,color:'#94A3B8',marginTop:4,fontStyle:'italic'}}>{sourceLabel}</Text>
+      )}
     </View>
   );
 }

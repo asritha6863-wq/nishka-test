@@ -1,0 +1,52 @@
+// Centralised date formatting helper — DD/MM/YYYY across the Admin Portal.
+// Loaded before any module that needs it. Idempotent.
+//
+// User request (14/05/2026): "I want only DD/MM/YYYY across everywhere —
+// backend, frontend, PDF, Excel, email."
+//
+// This file owns the WEB ADMIN PORTAL side. Anything in /app/backend/static/.
+// React Native frontend has its own helper at /app/frontend/utils/dateFormat.ts.
+// Backend PDF/Excel uses the Python helper in /app/backend/helpers/date_fmt.py.
+
+(function (global) {
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+
+  // YYYY-MM-DD (or ISO with time) → DD/MM/YYYY. Empty / falsy → ''.
+  function ddmmyyyy(value) {
+    if (!value) return '';
+    // Accept Date objects, ISO strings, YYYY-MM-DD, or DD/MM/YYYY (idempotent).
+    if (value instanceof Date && !isNaN(value)) {
+      return pad2(value.getDate()) + '/' + pad2(value.getMonth() + 1) + '/' + value.getFullYear();
+    }
+    const s = String(value).trim();
+    if (!s) return '';
+    // already DD/MM/YYYY → return as-is.
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
+    // YYYY-MM-DD with optional time tail.
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return m[3] + '/' + m[2] + '/' + m[1];
+    // Last-resort: parse via Date.
+    const d = new Date(s);
+    if (!isNaN(d)) {
+      return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear();
+    }
+    return s;
+  }
+
+  // YYYY-MM-DD HH:MM:SS / ISO with time → DD/MM/YYYY, HH:MM. Used for
+  // audit log / "Uploaded" columns.
+  function ddmmyyyyHHmm(value) {
+    if (!value) return '';
+    let d;
+    if (value instanceof Date) d = value;
+    else d = new Date(value);
+    if (isNaN(d)) return ddmmyyyy(value);
+    return (
+      pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() +
+      ', ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+    );
+  }
+
+  global.fmtDate = ddmmyyyy;
+  global.fmtDateTime = ddmmyyyyHHmm;
+})(window);

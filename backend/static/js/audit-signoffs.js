@@ -570,8 +570,8 @@ function _asRender() {
     const stateColors = {signed:'#10B981', pending:'#F59E0B', overdue:'#EF4444'};
     const stateLabels = {signed:'SIGNED', pending:'PENDING', overdue:'OVERDUE'};
     const c = stateColors[r._state];
-    const genDate = r.generated_at ? new Date(r.generated_at).toLocaleDateString('en-GB') : '—';
-    const signedDate = r.signed_at ? new Date(r.signed_at).toLocaleDateString('en-GB') + ' ' + new Date(r.signed_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}) : '—';
+    const genDate = r.generated_at ? fmtDate(r.generated_at) : '—';
+    const signedDate = r.signed_at ? fmtDate(r.signed_at) + ' ' + new Date(r.signed_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}) : '—';
 
     html += `<tr style="background:${bg}">`;
     html += `<td style="padding:9px 12px;border-bottom:1px solid #F0F0F0;font-family:monospace;font-size:11px;font-weight:700;color:#C04365">${r.audit_ref || '—'}</td>`;
@@ -924,7 +924,7 @@ async function _mrOpenHistory() {
     }
     let html = '';
     actions.forEach(a => {
-      const when = a.created_at ? new Date(a.created_at).toLocaleString() : '';
+      const when = a.created_at ? fmtDateTime(a.created_at) : '';
       const names = (a.affected_employees || []).map(x => _mrEsc(x.name || x.employee_id)).slice(0, 5).join(', ');
       const more = (a.affected_employees || []).length > 5 ? ` +${a.affected_employees.length - 5} more` : '';
       html += `<div style="padding:12px;border:1px solid #E5E7EB;border-radius:8px;margin-bottom:8px;background:#FFFBEB">

@@ -667,9 +667,9 @@ async function loadSalesUploadHistory() {
     html += '</tr></thead><tbody>';
     data.uploads.forEach(u => {
       const typeLabel = u.file_type === 'gold' ? 'Gold' : 'Diamond/Stone';
-      const dateRange = u.date_range ? `${u.date_range.from || '?'} to ${u.date_range.to || '?'}` : '-';
+      const dateRange = u.date_range ? `${fmtDate(u.date_range.from) || '?'} to ${fmtDate(u.date_range.to) || '?'}` : '-';
       const branches = (u.branches || []).join(', ') || '-';
-      const date = u.created_at ? new Date(u.created_at).toLocaleString() : '';
+      const date = u.created_at ? fmtDateTime(u.created_at) : '';
       const uploadId = u.upload_id || u.id || '';
       const safeFileName = (u.file_name || '').replace(/'/g, "\\'");
       html += `<tr>`;
