@@ -22,6 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v200 — Category column dropped from target upload entirely)
+  - **User request**: "I don't need category in the target upload."
+  - **`/api/excel/upload-targets`** now ONLY accepts the new format. The legacy/category branch is gone:
+    - Required Row 1 headers: `Employee ID | Employee Name | Location | GP target Amount` (optional `Month` column)
+    - Writes per-employee GP targets to `employee_sales_targets` (the dashboard's source of truth)
+    - Auto-normalizes Location → canonical branch ("Al Barsha" → "BARSHA", etc.)
+  - **`reports.py:308`** (`upload_targets_excel`): legacy `_upload_targets_old_format` helper removed; error message now mentions ONLY the new format (no `category` references anywhere).
+  - **`portal.html`** upload card hint simplified: "Required columns (row 1): Employee ID · Employee Name · Location · GP target Amount" — no legacy / category mention.
+  - **Tests updated** (`test_upload_targets_new_format_v199.py`): 6/6 pass. `test_old_format_now_rejected` confirms category-bearing files return HTTP 400 with an error message that does NOT mention "category". `format` field renamed `gp_per_employee`.
+
+
+## Recent Changes
 - 2026-05-14 (v199 — Data Upload supports the NEW "Location · GP target Amount" format)
   - **User request**: User shared `targets_template (4).xlsx` (the old format with branding rows + 5 columns including category) and `april gp new.xlsx` (the new simpler format) — they want to use the new format going forward.
   - **Auto-detection** in `/api/excel/upload-targets`:
