@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -58,17 +58,23 @@ type StatusFilter = 'all' | 'hit' | 'nearly' | 'missed' | 'no_target';
 
 export default function PerformanceReview() {
   const user = useAuthStore(s => s.user);
+  // Read `focus_sp`, `year`, `month` query params so we can deep-link from
+  // the Sales tab's TargetCard ("tap salesperson → open their performance
+  // review with their row pre-expanded").
+  const params = useLocalSearchParams<{ focus_sp?: string; year?: string; month?: string }>();
   const today = new Date();
   const lastMonth = today.getMonth() === 0 ? 12 : today.getMonth();
   const lastMonthYear = today.getMonth() === 0 ? today.getFullYear() - 1 : today.getFullYear();
 
-  const [year, setYear] = useState(lastMonthYear);
-  const [month, setMonth] = useState(lastMonth);
+  const initialYear = params.year ? parseInt(params.year, 10) || lastMonthYear : lastMonthYear;
+  const initialMonth = params.month ? parseInt(params.month, 10) || lastMonth : lastMonth;
+  const [year, setYear] = useState(initialYear);
+  const [month, setMonth] = useState(initialMonth);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [openSp, setOpenSp] = useState<string | null>(null);
+  const [openSp, setOpenSp] = useState<string | null>(params.focus_sp || null);
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [branchFilter, setBranchFilter] = useState<string>('all');
 

@@ -23,6 +23,8 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { NishkaHeatmap } from '../../components/NishkaHeatmap';
 import { BranchYearTargets } from '../../components/BranchYearTargets';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -337,7 +339,24 @@ export default function SalesTab() {
               </View>
             </View>
             {(targets.items.filter((t:any) => t.type===targetView) || []).map((t:any, i:number) => (
-              <TargetCard key={i} data={t}/>
+              <TargetCard
+                key={i}
+                data={t}
+                onTap={t.type==='salesperson' && t.name ? () => {
+                  // Drill-down: tap a salesperson card → Performance Review
+                  // page focused on this person. `focus_sp` opens their row
+                  // expanded so directors see categories/breakdown right
+                  // away (no scrolling/searching).
+                  router.push({
+                    pathname: '/director/performance-review',
+                    params: {
+                      focus_sp: t.name,
+                      year: String(year),
+                      month: String(period==='month' ? month : (new Date().getMonth() + 1)),
+                    },
+                  });
+                } : undefined}
+              />
             ))}
             {targets.items.filter((t:any) => t.type===targetView).length === 0 && (
               <Text style={s.tapHint}>No {targetView} targets set for this period</Text>
@@ -1641,7 +1660,7 @@ function TrendChart({data}:{data:any[]}) {
   );
 }
 
-function TargetCard({data}:{data:any}) {
+function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
   // The team has moved to GP-driven targets. When a salesperson row has only
   // gp_target set (sales target = 0), we show GP-vs-GP comparison instead of
   // sales-vs-sales — otherwise the card would render "Target: AED 0" and a
@@ -1653,7 +1672,11 @@ function TargetCard({data}:{data:any}) {
   const target = useGp ? (data.gp_target || 0) : (data.target || 0);
   const actual = useGp ? (data.gp_actual || 0) : (data.actual || 0);
   const labelSuffix = useGp ? ' (GP)' : '';
-  const pct = target > 0 ? Math.min(Math.round((actual/target)*100), 200) : 0;
+  const pct = target > 0 ? Math.round((actual/target)*100) : 0;
+  // Visual bar stays clamped to 0..100% — going wider would distort the
+  // layout. The TEXT shows the real percentage (no cap), so directors can
+  // see "595%" instead of misleadingly "200%". User feedback (14/05/2026):
+  // "why there is capping of 200%".
   const barPct = Math.min(Math.max(pct, 0), 100);
   const barColor = pct >= 100 ? '#22c55e' : pct >= 70 ? '#f59e0b' : '#ef4444';
   const gap = target - actual;
@@ -1676,10 +1699,20 @@ function TargetCard({data}:{data:any}) {
   if (uploadedBy) sourceParts.push(`by ${uploadedBy}`);
   const sourceLabel = sourceParts.join(' · ');
   return (
-    <View style={s.targetCard}>
+    <TouchableOpacity
+      style={s.targetCard}
+      onPress={onTap}
+      disabled={!onTap}
+      activeOpacity={onTap ? 0.7 : 1}
+    >
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
         <Text style={s.targetName} numberOfLines={1}>{displayName}{labelSuffix}</Text>
-        <Text style={[s.targetPct,{color:barColor}]}>{pct}%</Text>
+        <View style={{flexDirection:'row',alignItems:'center'}}>
+          <Text style={[s.targetPct,{color:barColor}]}>{pct}%</Text>
+          {onTap && (
+            <Text style={{fontSize:14,color:'#94A3B8',marginLeft:6}}>›</Text>
+          )}
+        </View>
       </View>
       <View style={s.targetBarBg}>
         <View style={[s.targetBarFill,{width:`${barPct}%`,backgroundColor:barColor}]}/>
@@ -1694,7 +1727,7 @@ function TargetCard({data}:{data:any}) {
       {!!sourceLabel && (
         <Text style={{fontSize:10,color:'#94A3B8',marginTop:4,fontStyle:'italic'}}>{sourceLabel}</Text>
       )}
-    </View>
+    </TouchableOpacity>
   );
 }
 
