@@ -22,6 +22,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-14 (v194 — DD/MM/YYYY date format everywhere + "Source" transparency for targets)
+  - **User requests** (screenshots, 14/05/2026):
+    1. "I want only DD/MM/YYYY across everywhere — backend, frontend, PDF, Excel, email." Admin Portal Sales Analysis Upload History was showing '2026-05-13 to 2026-05-13' (ISO).
+    2. "SAMBASIVA target/actual same for May and Year — also, from where is the target getting calculated?"
+  - **Date format fix**: Three new shared helpers — same vocabulary across all layers:
+    - `/app/backend/helpers/date_fmt.py` — `fmt_ddmmyyyy()`, `fmt_ddmmyyyy_hhmm()`, `fmt_date_range()` (10 unit tests).
+    - `/app/backend/static/js/util-datefmt.js` — `window.fmtDate()`, `window.fmtDateTime()` (loaded in portal.html before any module).
+    - `/app/frontend/utils/dateFormat.ts` — `fmtDate`, `fmtDateTime`, `fmtDateRange` exported as short aliases of the pre-existing `formatDateDDMMYYYY` helpers.
+    - Applied via `sed` to all Admin Portal JS files: `new Date(X).toLocaleString()` → `fmtDateTime(X)`, `new Date(X).toLocaleDateString()` → `fmtDate(X)`. Sales Analysis Upload History now renders "13/05/2026 to 13/05/2026" instead of ISO.
+    - PDF/Excel exports were already using `_to_ddmmyyyy` / `_to_ddmmyyyy_xl` local helpers (verified in `sales_dashboard.py:4079` and `4962`) — no change needed there.
+  - **Target transparency fix**: `/api/sales-dashboard/v2/targets` salesperson rows now expose `sales_target_months: number[]` and `gp_target_months: number[]` — the months from `employee_sales_targets` that contribute to each row. SAMBASIVA returns `sales_target_months=[5]` + `gp_target_months=[4,5]` so the user sees exactly why his Year = May for sales and Apr+May for GP. The mobile `TargetCard` now renders a small italic "Source: May" caption below each card so directors can audit at a glance.
+  - **Verified** (iter 176, 43/43 tests pass): 10 new `test_date_fmt_helper.py` + 4 new `test_targets_months_exposure_v194.py` + 29 pre-existing v188-v193 regression. Admin Portal Upload History Date Range column = DD/MM/YYYY, Uploaded column = DD/MM/YYYY HH:MM, Source caption shows on mobile TargetCard.
+
+
+## Recent Changes
 - 2026-05-14 (v192 + v193 — Year mode is now YTD with **apples-to-apples** per-person target/actual scoping)
   - **User report** (screenshot, 14/05/2026): "Why is the GP target uploaded in backend not reflecting here? Achievement showing in millions. Month → current month achievement, Last Month → last month achievement, Year → till-date achievement."
   - **Root cause** (two layers):

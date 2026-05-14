@@ -61,7 +61,7 @@ async function renderSalesAnalysis(c) {
     html += `<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:#0369a1">`;
     html += `<i class="fa fa-database" style="margin-right:6px"></i>`;
     html += `<strong>${_dateRange.total_records.toLocaleString()}</strong> records in database`;
-    html += ` &bull; Date range: <strong>${_dateRange.min_date}</strong> to <strong>${_dateRange.max_date}</strong>`;
+    html += ` &bull; Date range: <strong>${fmtDate(_dateRange.min_date)}</strong> to <strong>${fmtDate(_dateRange.max_date)}</strong>`;
     html += ` &bull; <strong>${_dateRange.branches.length}</strong> branches`;
     html += ` &bull; <span style="color:#C04365;font-weight:700"><i class="fa fa-calendar-check-o" style="margin-right:3px"></i>Data till ${lastDateFormatted}</span>`;
     html += `</div>`;
