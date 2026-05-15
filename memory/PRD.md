@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v207 — Form `Month` parameter now correctly honoured on `/api/excel/upload-targets`)
+  - **CRITICAL bug fix — user reported: "Even though I tried to upload April month, it's not reflecting in the backend — it simply says success."**
+  - **Root cause**: `_upload_targets_new_format(ws, headers, year, header_row_idx)` ignored the `month` query parameter sent by the Data Upload form. Inside the helper, `default_month = datetime.now().month` (=5, May) was used for every row. So an admin selecting Month=4 on the form and uploading `targets_template_April.xlsx` silently wrote rows under MAY. The user only saw a green "Success: 54 rows" toast while the April Sales Dashboard kept saying "Not set" for most salespeople.
+  - **Fix**: threaded the form-level month all the way through (`upload_targets_excel(..., month=4)` → `_upload_targets_new_format(..., form_month=4)` → `default_month = form_month if 1 ≤ form_month ≤ 12 else now.month`). When the spreadsheet itself carries a `Month` column, that wins per-row over the form-level default (preserves the v199 spreadsheet-driven multi-month behaviour).
+  - **Response surface**: response message now reads **"GP targets uploaded for Apr 2026: 47 rows..."** instead of the ambiguous "GP targets uploaded: 47 rows". Added `months: [4]` and `year: 2026` fields so the UI can show the exact destination month explicitly. Validated end-to-end: April 2026 dashboard now shows 41 of 62 salespeople with non-zero targets after the user's re-upload (was 0 before the fix).
+  - **Tests** (5 new in `test_upload_targets_form_month_v207.py`):
+    - `test_form_month_honoured_for_files_without_month_column[1|4|7|12]` — parameterised across 4 months, asserts form-selected month is what lands in the DB.
+    - `test_excel_month_column_overrides_form_month` — spreadsheet `Month=7` column wins over form `month=4`, preserving the v199 multi-month behaviour.
+  - **All 33/33 tests pass** in the targeted suite.
+
 - 2026-05-15 (v206 — Excel upload writes targets under canonical sales_invoices name + portal/mobile incentive parity)
   - **CRITICAL bug fix — user reported: "Krishnaprasad target uploaded as 227,500 but portal shows 8,588 and mobile says 'no target set'."**
   - **Root cause #1 (key mismatch)**: `/api/excel/upload-targets` was writing rows keyed under the HR full name from `users.name` (`KRISHNA PRASAD KAJAMALE`) but every dashboard joins by `sales_invoices.sales_person` (`KRISHNA PRASAD K`). The uploaded 227,500 was stored under an unreachable key.

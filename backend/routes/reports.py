@@ -359,19 +359,28 @@ async def upload_targets_excel(
                     "branding band (5 decorative rows) — we auto-skip those."
                 ),
             )
-        return await _upload_targets_new_format(ws, headers, year, header_row_idx)
+        return await _upload_targets_new_format(ws, headers, year, header_row_idx, form_month=month)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
 
 
-async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
+async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_month: int = 0):
     """Per-employee GP target — single row per employee, no category.
 
     `header_row_idx` is where the column headers live. Data rows start
     AFTER this — supports both un-branded files (headers in row 1) and the
     downloadable branded template (headers in row 6).
+
+    `form_month` is the Month value selected on the Data Upload form (1-12).
+    When > 0, it is used as the default month for every row that doesn't
+    carry its OWN `Month` column. v207 bug fix (15/05/2026): previously this
+    parameter was ignored and the helper silently fell back to
+    `datetime.now().month`, so an admin who selected April (month=4) on the
+    form and uploaded `targets_template_April.xlsx` ended up writing rows
+    under May (the current month) — the Sales Dashboard's April view stayed
+    "Not set" and the operator only saw a green "Success" toast.
     """
     idx = {h: i for i, h in enumerate(headers)}
     emp_id_col = idx.get("employee id")
@@ -379,7 +388,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
     loc_col = idx.get("location")
     gp_col = next((i for h, i in idx.items() if "gp" in h and "target" in h), None)
     # Optional Month column — when present each row carries its own month,
-    # otherwise we default to the current month.
+    # otherwise we default to the form-selected month, then current month.
     month_col = idx.get("month")
 
     if emp_id_col is None or gp_col is None:
@@ -393,10 +402,13 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
 
     rows_processed = 0
     branches_seen = set()
+    months_seen = set()
     errors = []
     orphans_cleaned = 0
     name_remappings: list[tuple[str, str]] = []  # (hr_name, canonical) for audit
-    default_month = _dt.now().month
+    # v207: prefer the explicit Month chosen on the form. Only fall back to
+    # `now().month` if both the form and the spreadsheet are silent on month.
+    default_month = int(form_month) if form_month and 1 <= int(form_month) <= 12 else _dt.now().month
 
     # ------------------------------------------------------------------
     # Build the branch → set(sales_person) cache up-front so we don't run
@@ -493,6 +505,8 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
                 errors.append(f"Row {row_idx}: missing/unknown location '{location_raw}'")
                 continue
 
+            months_seen.add(row_month)
+
             hr_upper = emp_name.upper().strip()
             sp_pool = await _sales_persons_for_branch(branch)
             canonical_name = _resolve_canonical_name(hr_upper, sp_pool)
@@ -578,12 +592,19 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
         except (TypeError, ValueError) as exc:
             errors.append(f"Row {row_idx}: {exc}")
 
+    # Format the month list for the success toast — show "Apr 2026" not "4".
+    _MONTH_NAMES = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    months_label = ", ".join(f"{_MONTH_NAMES[m]} {year}" for m in sorted(months_seen)) or f"{_MONTH_NAMES[default_month]} {year}"
+
     response = {
-        "message": f"GP targets uploaded: {rows_processed} rows · branches: {', '.join(sorted(branches_seen))}",
+        "message": f"GP targets uploaded for {months_label}: {rows_processed} rows · branches: {', '.join(sorted(branches_seen))}",
         "format": "gp_per_employee",
         "collection": "employee_sales_targets",
         "rows_processed": rows_processed,
         "branches": sorted(branches_seen),
+        "months": sorted(months_seen),
+        "year": year,
         "errors": errors,
     }
     if name_remappings:
