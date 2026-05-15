@@ -332,29 +332,47 @@ async def upload_targets_excel(
         def _norm_header(v):
             return str(v).strip().lower() if v is not None else ""
 
-        row1 = [_norm_header(c.value) for c in ws[1]]
-        ok = (
-            "employee id" in row1
-            and any("gp" in h and "target" in h for h in row1)
-        )
-        if not ok:
+        # Scan the first 10 rows looking for a row that contains BOTH
+        # "Employee ID" AND a GP-target-style header. This makes the
+        # upload robust against the Nishka branding band (5 decorative
+        # rows pushed in by `helpers.excel_branding.brand_workbook`) AND
+        # against raw, un-branded files like the user's `april gp new.xlsx`
+        # which has its headers in row 1.
+        header_row_idx = None
+        headers = []
+        for r in range(1, min(ws.max_row + 1, 11)):
+            row_vals = [_norm_header(c.value) for c in ws[r]]
+            if "employee id" in row_vals and any(
+                "gp" in h and "target" in h for h in row_vals
+            ):
+                header_row_idx = r
+                headers = row_vals
+                break
+
+        if header_row_idx is None:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Unrecognised Excel format. Required headers in row 1: "
-                    "'Employee ID' | 'Employee Name' | 'Location' | 'GP target Amount'.\n"
-                    f"Got: {row1[:6]}"
+                    "Unrecognised Excel format. Required headers somewhere in "
+                    "rows 1-10: 'Employee ID' | 'Employee Name' | 'Location' | "
+                    "'GP target Amount'. The file can include the Nishka "
+                    "branding band (5 decorative rows) — we auto-skip those."
                 ),
             )
-        return await _upload_targets_new_format(ws, row1, year)
+        return await _upload_targets_new_format(ws, headers, year, header_row_idx)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
 
 
-async def _upload_targets_new_format(ws, headers, year):
-    """Per-employee GP target — single row per employee, no category."""
+async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
+    """Per-employee GP target — single row per employee, no category.
+
+    `header_row_idx` is where the column headers live. Data rows start
+    AFTER this — supports both un-branded files (headers in row 1) and the
+    downloadable branded template (headers in row 6).
+    """
     idx = {h: i for i, h in enumerate(headers)}
     emp_id_col = idx.get("employee id")
     emp_name_col = idx.get("employee name")
@@ -378,7 +396,10 @@ async def _upload_targets_new_format(ws, headers, year):
     errors = []
     default_month = _dt.now().month
 
-    for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+    for row_idx, row in enumerate(
+        ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
+        start=header_row_idx + 1,
+    ):
         try:
             emp_id = str(row[emp_id_col] or "").strip()
             if not emp_id:
@@ -488,13 +509,39 @@ async def download_template(template_type: str, branch_id: str = None):
     branch_label = branch_id or "ALL"
     
     if template_type == "targets":
+        # New format (v200 — user dropped category): one row per active
+        # salesperson with the same headers the upload endpoint expects.
+        # Branch is rendered as "Al Barsha" / "Al Karama" so it matches the
+        # user's existing workflow; the upload-time normalizer maps it back
+        # to canonical BARSHA/KARAMA on save.
         ws.title = "Targets"
-        ws.append(["employee_id", "employee_name", "branch_id", "category", "target_amount"])
-        if emp_list:
-            for e in emp_list:
-                ws.append([e["employee_id"], e.get("name",""), e.get("branch_id",""), "gold", 0])
+        ws.append(["Employee ID", "Employee Name", "Location", "GP target Amount"])
+        # Skip non-salesperson roles so the template doesn't include
+        # directors / HO / accounts users.
+        non_sales_roles = {
+            "superadmin", "director", "cluster_director", "zonal_director",
+            "hod", "coo", "hr", "chairman", "md", "manager",
+            "accountant", "accounts", "it",
+        }
+        sp_list = [e for e in emp_list if (e.get("role") or "").lower() not in non_sales_roles]
+        # Make the location render in title-case ("Al Barsha") for parity
+        # with the file the user has been uploading. Idempotent — already
+        # title-case strings pass through unchanged.
+        def _pretty_branch(b: str) -> str:
+            if not b:
+                return ""
+            words = [w.capitalize() for w in str(b).replace("_", " ").split() if w]
+            return " ".join(words)
+        if sp_list:
+            for e in sp_list:
+                ws.append([
+                    e["employee_id"],
+                    e.get("name", ""),
+                    _pretty_branch(e.get("branch_id", "")),
+                    0,  # GP target — left blank for the user to fill
+                ])
         else:
-            ws.append(["EMP001", "Sample Employee", branch_label, "gold", 500000])
+            ws.append(["EMP001", "Sample Employee", _pretty_branch(branch_label), 0])
     elif template_type == "sales":
         ws.title = "Sales"
         ws.append(["employee_id", "employee_name", "branch_id", "category", "sales_amount"])

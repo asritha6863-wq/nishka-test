@@ -22,6 +22,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v201 — Downloadable targets template also dropped category)
+  - **User report**: Re-uploaded `targets_template (6).xlsx` saying "in this I want to remove category". This was the OLD template (downloaded from `/api/excel/template/targets` before v200) which still had `employee_id, employee_name, branch_id, category, target_amount` headers in row 6.
+  - **Template generator fix** (`reports.py:474` `excel_template`):
+    - Header row now reads: **`Employee ID | Employee Name | Location | GP target Amount`** (NO category).
+    - Branch field rendered as title-case ("Al Karama", "Al Barsha", "Hamdan", "Musaffah") to match the user's existing workflow — uploaded values are normalized server-side back to canonical UPPERCASE.
+    - Only active salespeople are pre-filled (directors/HO/managers/accounts/HR/IT/COO/chairman/superadmin filtered out via `non_sales_roles` set).
+    - GP target column pre-filled with 0 so the user can scan-and-fill quickly.
+  - **Upload endpoint hardened**: `/api/excel/upload-targets` now scans rows 1-10 for the header row instead of assuming row 1. This makes the upload robust to (a) raw un-branded files like `april gp new.xlsx` (headers in row 1) AND (b) the downloadable branded template (5 decorative rows + headers in row 6). User can now download → fill in → re-upload without removing branding.
+  - **Verified**:
+    - Fresh template: 117 active salespeople pre-filled, NO category column.
+    - Round-trip: download branded template → upload back → HTTP 200, `format=gp_per_employee`, 0 rows processed (all 0 targets — expected; user fills in then re-uploads).
+    - 30/30 backend tests pass.
+
+
+## Recent Changes
 - 2026-05-14 (v200 — Category column dropped from target upload entirely)
   - **User request**: "I don't need category in the target upload."
   - **`/api/excel/upload-targets`** now ONLY accepts the new format. The legacy/category branch is gone:
