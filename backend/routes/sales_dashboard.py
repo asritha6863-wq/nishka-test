@@ -373,6 +373,8 @@ async def download_employee_target_template(
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),
     branch: Optional[str] = None,
+    copy_from_year: Optional[int] = Query(None, description="Pre-fill target columns with values from this year (paired with copy_from_month). Typically previous month."),
+    copy_from_month: Optional[int] = Query(None, ge=1, le=12, description="Pre-fill target columns with values from this month."),
 ):
     """Download a pre-filled Excel template for salesperson Sales+GP targets.
 
@@ -380,8 +382,16 @@ async def download_employee_target_template(
     (year, month). Empty rows are auto-included for any active salesperson not
     yet present.  Editing the 2 numeric columns and re-uploading via
     `/targets/employee/upload` will upsert all rows in one shot.
+
+    When `copy_from_year` + `copy_from_month` are provided, the target_amount &
+    gp_target_amount columns are seeded from those source rows instead of the
+    destination (year, month). Useful for the "Copy last month's targets"
+    pre-fill workflow — admin then only tweaks the rows that have changed.
     """
-    # 1) Pull existing targets first (so admins can see+edit current numbers).
+    # 1) Pull existing targets for the destination month FIRST — even when a
+    # copy_from is provided, we still surface rows that already exist for the
+    # destination so the admin doesn't accidentally overwrite work-in-progress
+    # by re-uploading the seeded template.
     q: Dict = {"year": int(year), "month": int(month)}
     if branch:
         q["branch"] = branch.upper()
@@ -390,6 +400,44 @@ async def download_employee_target_template(
         emp_key = (r.get("employee_name") or "").upper().strip()
         if emp_key:
             existing[emp_key] = r
+
+    # 1b) If copy_from is specified, layer source-month targets BEHIND the
+    # destination rows. We only seed amounts for employees who don't already
+    # have an explicit destination row — admin's in-progress edits win.
+    copy_summary = {"source_year": None, "source_month": None, "rows_seeded": 0}
+    if copy_from_year is not None and copy_from_month is not None:
+        copy_summary["source_year"] = int(copy_from_year)
+        copy_summary["source_month"] = int(copy_from_month)
+        src_q: Dict = {"year": int(copy_from_year), "month": int(copy_from_month)}
+        if branch:
+            src_q["branch"] = branch.upper()
+        async for sr in db.employee_sales_targets.find(src_q, {"_id": 0}):
+            emp_key = (sr.get("employee_name") or "").upper().strip()
+            if not emp_key:
+                continue
+            if emp_key in existing:
+                # Destination row already exists — only fill blanks (target=0).
+                # This preserves an admin's prior decision to set a 0 target.
+                dest = existing[emp_key]
+                seeded = False
+                if not float(dest.get("target_amount") or 0):
+                    dest["target_amount"] = float(sr.get("target_amount") or 0)
+                    seeded = bool(dest["target_amount"])
+                if not float(dest.get("gp_target_amount") or 0):
+                    dest["gp_target_amount"] = float(sr.get("gp_target_amount") or 0)
+                    seeded = seeded or bool(dest["gp_target_amount"])
+                if seeded:
+                    copy_summary["rows_seeded"] += 1
+            else:
+                # New row — seed amounts + branch from the source row.
+                existing[emp_key] = {
+                    "employee_name": sr.get("employee_name", emp_key),
+                    "branch": sr.get("branch", ""),
+                    "target_amount": float(sr.get("target_amount") or 0),
+                    "gp_target_amount": float(sr.get("gp_target_amount") or 0),
+                }
+                if existing[emp_key]["target_amount"] or existing[emp_key]["gp_target_amount"]:
+                    copy_summary["rows_seeded"] += 1
 
     # 2) Add any salesperson seen in `sales_invoices` recently but missing here.
     fallback_pipeline = [
@@ -451,14 +499,24 @@ async def download_employee_target_template(
         ["4. Leaving a row's amount as 0 will store 0 (i.e., 'no target')."],
         ["5. After editing, save as .xlsx and re-upload via 'Upload Salesperson Targets'."],
     ]
+    if copy_summary["source_year"] is not None:
+        notes.extend([
+            [""],
+            [f"NOTE: target columns were pre-seeded from {copy_summary['source_month']:02d}-{copy_summary['source_year']} "
+             f"({copy_summary['rows_seeded']} rows). Review and adjust before re-uploading — re-uploading "
+             f"this file as-is will copy last month's numbers into {month:02d}-{year}."],
+        ])
     for r in notes:
         ins.append(r)
     ins.column_dimensions["A"].width = 110
 
     try:
         from helpers.excel_branding import brand_workbook
+        subtitle = f"{month:02d}-{year}  ·  Branch: {branch or 'ALL'}"
+        if copy_summary["source_year"] is not None:
+            subtitle += f"  ·  Seeded from {copy_summary['source_month']:02d}-{copy_summary['source_year']}"
         brand_workbook(wb, title="Salesperson Targets Template",
-                       subtitle=f"{month:02d}-{year}  ·  Branch: {branch or 'ALL'}",
+                       subtitle=subtitle,
                        span_cols=6)
     except Exception:
         pass
@@ -467,11 +525,17 @@ async def download_employee_target_template(
     wb.save(out)
     out.seek(0)
     bname = (branch or "all-branches").upper().replace(" ", "-")
-    filename = f"salesperson-targets-template_{month:02d}-{year}_{bname}.xlsx"
+    suffix = ""
+    if copy_summary["source_year"] is not None:
+        suffix = f"_seeded-{copy_summary['source_month']:02d}-{copy_summary['source_year']}"
+    filename = f"salesperson-targets-template_{month:02d}-{year}{suffix}_{bname}.xlsx"
     return StreamingResponse(
         out,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Rows-Seeded": str(copy_summary["rows_seeded"]),
+        },
     )
 
 
@@ -1766,14 +1830,27 @@ async def get_performance_dashboard(
         elif cat == "UDJW":
             s["uncut_making"] += r["collected_making"]
 
-    # Get targets
+    # Get targets — read BOTH sales (target_amount) AND GP (gp_target_amount)
+    # so the dashboard reflects whichever metric directors uploaded. The new
+    # /excel/upload-targets flow (v200) only sets gp_target_amount; previously
+    # this endpoint ignored it entirely and showed "Not set" for every row.
+    # Normalize the employee_name key to UPPERCASE to match sales_invoices.sales_person.
     target_query = {"month": month, "year": year}
     if branch:
         target_query["branch"] = branch.upper()
 
-    emp_targets = {}
+    emp_targets = {}      # sales target
+    emp_gp_targets = {}   # gp target
     async for t in db[EMP_TARGETS_COL].find(target_query, {"_id": 0}):
-        emp_targets[t["employee_name"]] = t.get("target_amount", 0)
+        key = (t.get("employee_name") or "").strip().upper()
+        if not key:
+            continue
+        st = float(t.get("target_amount") or 0)
+        gt = float(t.get("gp_target_amount") or 0)
+        if st:
+            emp_targets[key] = emp_targets.get(key, 0) + st
+        if gt:
+            emp_gp_targets[key] = emp_gp_targets.get(key, 0) + gt
 
     branch_targets = {}
     btq = {"month": month, "year": year}
@@ -1800,10 +1877,26 @@ async def get_performance_dashboard(
     slabs = await get_incentive_slabs()
 
     # Calculate performance for each salesperson
+    # Match-key is UPPERCASE (sales_invoices.sales_person is always upper).
+    # When ONLY gp_target_amount is uploaded (the new format flow), we fall
+    # back to GP-vs-GP comparison so the dashboard doesn't show "Not set".
     results = []
     for sp_name, s in sp_map.items():
-        target = emp_targets.get(sp_name, 0)
-        achievement_pct = (s["total_sales"] / target * 100) if target > 0 else 0
+        match_key = (sp_name or "").strip().upper()
+        sales_target = emp_targets.get(match_key, 0)
+        gp_target = emp_gp_targets.get(match_key, 0)
+        if sales_target > 0:
+            target = sales_target
+            achievement_pct = (s["total_sales"] / target * 100)
+            target_metric = "sales"
+        elif gp_target > 0:
+            target = gp_target
+            achievement_pct = (s["total_profit"] / target * 100) if target > 0 else 0
+            target_metric = "gp"
+        else:
+            target = 0
+            achievement_pct = 0
+            target_metric = "none"
 
         incentive = calc_incentive(achievement_pct, s, slabs)
 
@@ -1816,6 +1909,9 @@ async def get_performance_dashboard(
             "total_gross_wt": round(s["total_gross_wt"], 3),
             "total_bills": s["total_bills"],
             "target_amount": target,
+            "gp_target_amount": gp_target,
+            "sales_target_amount": sales_target,
+            "target_metric": target_metric,
             "achievement_pct": round(achievement_pct, 1),
             "incentive": incentive,
             "categories": s["categories"]

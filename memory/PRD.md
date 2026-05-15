@@ -22,6 +22,38 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v205 — "Copy Last Month" target seeding + clean branch-checkbox list)
+  - **User-facing 1 — "Copy Last Month" pre-fill button** (portal Data Upload → Salesperson Targets card):
+    - New backend params on `GET /api/sales-dashboard/targets/employee/template`: optional `copy_from_year` + `copy_from_month`. When both are passed, the destination workbook's `target_amount` and `gp_target_amount` columns are pre-seeded from the source month's `employee_sales_targets` rows. Destination rows with existing non-zero values are **preserved** (admin's prior edits win) — only blank dest rows or rows that don't exist yet at the destination get seeded.
+    - Workbook still writes the **destination** year+month into the row keys, so re-uploading the seeded file promotes the source month's numbers forward into the destination.
+    - Response includes `X-Rows-Seeded` header for UI toast. Filename gets a `_seeded-MM-YYYY` suffix when copy_from was used. README sheet documents the seed source so admins reviewing the file later know what was pre-filled.
+    - New `dlSalespersonTargetsCopyLast()` in `forms-settings.js` computes "previous month" with proper Jan → Dec/prev-year rollback. Sky-blue **"📋 Copy Last Month"** button added next to "Download Template" in `portal.html`.
+  - **User-facing 2 — Cleaner Assigned-Branches checkbox list** (portal Employee Create + Edit modals):
+    - Was: `(window._portalBranches || []).map(b => b.branch_id || b.name)` → rendered "Mussafah", "Al Barsha", "AL Karama", "HO", "Hamdan", "Meena Bazar", "SAFARI MALL-SHARJAH" (inconsistent casing, included Head Office which is never a director assignment).
+    - Now: uses `b.name` (canonical UPPER), filters out `HO`/`HEAD OFFICE`, de-duplicates, sorts → renders clean uniform "BARSHA, HAMDAN, KARAMA, MEENA BAZAR, MUSAFFAH, SAFARI MALL-SHARJAH". Server-side `normalize_branch` (v185) still safety-nets any legacy stored value.
+    - Same fix applied to both `showCreateEmployeeForm` and `showEditEmployeeForm` in `employees.js`. Existing assignments display via UPPER-case match.
+  - **Tests** (3 new in `test_targets_template_copy_last_month_v205.py`):
+    1. `test_copy_from_seeds_missing_rows_and_preserves_existing` — seeds Alice & Bob (no dest rows) with source values, preserves Carl's existing destination values, verifies dest year+month + filename + X-Rows-Seeded header + README mention.
+    2. `test_no_copy_from_returns_destination_only_v204_backward_compat` — v204 callers (no copy_from) still get the destination month's rows only, X-Rows-Seeded=0.
+    3. `test_january_rolls_back_to_december_previous_year` — Dec 2098 → Jan 2099 edge case works end-to-end.
+    - **All 34/34 tests pass** in the targeted regression suite (v190 proration + v194 months exposure + v195 emp codes + v199 upload + v202 HO filter + v205 copy-last + ttl_cache).
+
+## Recent Changes
+- 2026-05-15 (v204 — Sales Dashboard portal targets fix + "Last updated" pill)
+  - **User report** (2 screenshots, 15/05/2026): (a) uploaded GP targets via Data Upload — success toast showed "GP targets uploaded: 48 rows · branches: BARSHA, HAMDAN, KARAMA, MEENA BAZAR, MUSAFFAH" — but the Salesperson Performance table on the Sales Dashboard portal still showed "Not set" for every employee. (b) After page refresh, the "uploaded" feedback was gone with no way to see *when* the last upload happened.
+  - **Fix A — portal Sales Dashboard reads GP targets**: `/api/sales-dashboard/performance` (`sales_dashboard.py::get_performance_dashboard`) was only reading `target_amount` (legacy sales target) and ignoring `gp_target_amount`. The new GP-only upload flow set only `gp_target_amount` → portal showed 0 for everyone. Endpoint now:
+    - Pulls BOTH `target_amount` and `gp_target_amount` per row.
+    - For each salesperson, picks the available metric (sales when both, GP when only GP, none when neither).
+    - Normalises the join key to UPPERCASE (sales_invoices.sales_person is always upper; uploaded names came in mixed case → silent miss).
+    - Returns `target_metric` field ("sales" / "gp" / "none") so the UI can label the achievement source.
+    - Verified: ROBIN DAVIS 32.7% (GP), SHIBIN MOYIN 52.2% (GP), SAMBASIVA PAILA 191.3% (Sales), ABDELGALIL NEMR 71.3% (GP), ASMITA SUBEDI 8.7% (GP) — all reflecting correctly now.
+  - **Fix B — Last-updated pill**: New endpoint `/api/excel-upload/targets-last-upload` returns the most recent target row's metadata (month, year, updated_at, uploaded_by, batch row count, distinct branches in the batch). New `loadTargetsLastUpload()` JS function fetches this on the Data Upload page load and after every successful target upload. Pill renders under the Upload Targets card:
+    > **Last update: May 2026 · 48 rows**  ·  15/05/2026, 07:09 (17 min ago) by SUPERADMIN
+    > *Branches: BARSHA, HAMDAN, KARAMA, MEENA BAZAR, MUSAFFAH*
+  - **Verified** both fixes via screenshot + curl on dev preview.
+
+
+## Recent Changes
 - 2026-05-15 (v203 — GP% Trend chart auto-scales + readable dots + formula caption)
   - **User report** (screenshot 15/05/2026): "What is this percentage related to? GP or making-charge % ranges from 1 to 50 but this line very small, not able to see which percentage it is."
   - **Root causes**:

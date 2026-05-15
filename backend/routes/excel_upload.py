@@ -1114,6 +1114,117 @@ async def delete_upload(upload_id: str, confirm: str = Query(...)):
 
 
 
+@router.get("/targets-last-upload")
+async def get_targets_last_upload():
+    """Compact "when were the per-employee GP targets last uploaded?" widget.
+
+    Powers a small "Last updated" pill on the Data Upload page's Upload
+    Targets card so directors know whether anyone has actually pushed
+    targets recently (and which month they're for) without opening the
+    Sales Dashboard. User asked (15/05/2026): "when I come back again
+    it's not showing when was last updated".
+
+    Returns the most-recent `employee_sales_targets` row keyed by
+    (year, month, uploaded_by) — gives a quick snapshot of the last
+    upload batch.
+    """
+    from datetime import datetime, timezone
+
+    def _ago(value) -> str:
+        try:
+            if isinstance(value, datetime):
+                dt = value
+            else:
+                dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = datetime.now(timezone.utc) - dt
+            secs = int(delta.total_seconds())
+            if secs < 60: return f"{secs}s ago"
+            mins = secs // 60
+            if mins < 60: return f"{mins} min ago"
+            hrs = mins // 60
+            if hrs < 24: return f"{hrs}h {mins % 60}m ago"
+            return f"{hrs // 24}d ago"
+        except Exception:
+            return ""
+
+    # Find the single most-recent target row.
+    doc = await db.employee_sales_targets.find_one(
+        {},
+        {"_id": 0, "employee_id": 1, "employee_name": 1, "branch": 1,
+         "year": 1, "month": 1, "gp_target_amount": 1, "target_amount": 1,
+         "assigned_by": 1, "updated_at": 1},
+        sort=[("updated_at", -1)],
+    )
+    if not doc:
+        return {"latest": None}
+
+    latest_ts = doc.get("updated_at")
+    year = doc.get("year")
+    month = doc.get("month")
+    uploaded_by = doc.get("assigned_by") or ""
+
+    # Count how many rows are in the SAME batch (same year+month+timestamp
+    # within ±2 minutes — assumes one Excel upload = one batch).
+    batch_count = 0
+    if latest_ts and isinstance(latest_ts, datetime):
+        from datetime import timedelta
+        window_start = latest_ts - timedelta(minutes=2)
+        window_end = latest_ts + timedelta(minutes=2)
+        batch_count = await db.employee_sales_targets.count_documents({
+            "year": year, "month": month,
+            "updated_at": {"$gte": window_start, "$lte": window_end},
+        })
+
+    # Resolve uploader name from users collection.
+    uploader_label = uploaded_by
+    if uploaded_by and uploaded_by.upper() != "SUPERADMIN":
+        try:
+            u = await db.users.find_one(
+                {"employee_id": uploaded_by},
+                {"_id": 0, "name": 1},
+            )
+            if u and u.get("name"):
+                uploader_label = f"{u['name']} ({uploaded_by})"
+        except Exception:
+            pass
+
+    # Distinct branches in the same batch — gives directors quick sense of
+    # scope ("did they upload for all 5 branches or just Karama?").
+    branches_in_batch = []
+    if latest_ts:
+        try:
+            from datetime import timedelta
+            window_start = latest_ts - timedelta(minutes=2)
+            window_end = latest_ts + timedelta(minutes=2)
+            branches_in_batch = await db.employee_sales_targets.distinct(
+                "branch",
+                {"year": year, "month": month,
+                 "updated_at": {"$gte": window_start, "$lte": window_end}},
+            )
+        except Exception:
+            branches_in_batch = []
+
+    return {
+        "latest": {
+            "year": year,
+            "month": month,
+            "month_label": (
+                ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month]
+                if month and 1 <= month <= 12 else str(month)
+            ),
+            "updated_at": (latest_ts.isoformat() if isinstance(latest_ts, datetime) else str(latest_ts)),
+            "updated_ago": _ago(latest_ts),
+            "uploaded_by": uploaded_by,
+            "uploader_label": uploader_label,
+            "rows_in_batch": batch_count,
+            "branches": sorted(branches_in_batch),
+        }
+    }
+
+
 @router.get("/debug-dates")
 async def debug_dates():
     """Debug: show sample date values from sales_invoices to diagnose parsing issues."""

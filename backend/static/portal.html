@@ -815,7 +815,7 @@ async function renderPage(page) {
   try {
     switch(page) {
       case 'dashboard': c.innerHTML = await dashboardPage(); break;
-      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); break;
+      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); break;
       case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
       case 'users':
         if (_need('renderUsers')) await _safeCall('Employee Management', () => renderUsers(c));
@@ -1034,6 +1034,7 @@ function uploadPage() {
       <input type="file" id="t-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('t')">
       <button class="btn btn-primary" id="t-btn" onclick="upload('targets','t')" disabled>Upload Targets</button>
       <div class="result" id="t-result"></div>
+      <div id="t-last-upload" style="margin-top:10px;font-size:12px;color:#475569"></div>
     </div>
     <div class="card"><h3>Upload Sales Data</h3>
       <div class="columns-hint">Columns: employee_id, branch_id, category, sales_amount</div>
@@ -1078,6 +1079,7 @@ function uploadPage() {
         <div class="form-group"><label>Month</label><input type="number" id="sgt-month" value="${curMonth}" min="1" max="12"></div>
         <div class="form-group"><label>Year</label><input type="number" id="sgt-year" value="${curYear}"></div>
         <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dlSalespersonTargets()" data-testid="sgt-template-btn">Download Template</button></div>
+        <div class="form-group"><label>&nbsp;</label><button class="btn btn-outline" onclick="dlSalespersonTargetsCopyLast()" data-testid="sgt-copy-last-btn" style="border-color:#0EA5E9;color:#0EA5E9" title="Download a template for the selected month, pre-seeded with last month's target_amount + gp_target_amount values. Saves re-typing every row when targets barely change month-over-month.">📋 Copy Last Month</button></div>
       </div>
       <div class="file-drop" id="sgt-drop" onclick="document.getElementById('sgt-file').click()" data-testid="sgt-drop">Click to select Salesperson Targets Excel</div>
       <input type="file" id="sgt-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('sgt')">

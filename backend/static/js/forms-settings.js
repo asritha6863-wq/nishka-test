@@ -1032,6 +1032,35 @@ function filePick(prefix) {
   if(input.files.length) { drop.textContent='Selected: '+input.files[0].name; drop.classList.add('has-file'); btn.disabled=false; }
 }
 
+async function loadTargetsLastUpload() {
+  // Persists the "Last updated for May 2026 (48 rows · BARSHA, HAMDAN, …)"
+  // pill under the Upload Targets card so directors don't lose context
+  // after a page refresh. User asked (15/05/2026): "after I come back
+  // again it's not showing when was last updated."
+  const el = document.getElementById('t-last-upload');
+  if (!el) return;
+  try {
+    const r = await fetch(API + '/excel-upload/targets-last-upload');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.latest) {
+      el.innerHTML = '<em style="color:#94a3b8">No targets uploaded yet for this database.</em>';
+      return;
+    }
+    const L = d.latest;
+    const when = window.fmtDateTime ? fmtDateTime(L.updated_at) : L.updated_at;
+    const branches = (L.branches || []).join(', ') || '—';
+    const by = L.uploader_label ? ` by ${L.uploader_label}` : '';
+    el.innerHTML =
+      `<span style="display:inline-flex;gap:6px;align-items:center;padding:4px 10px;border-radius:999px;background:#dcfce7;color:#166534;font-weight:600">` +
+      `Last update: ${L.month_label} ${L.year} · ${L.rows_in_batch} rows</span> ` +
+      `<span style="margin-left:8px;color:#475569">${when} (${L.updated_ago})${by}</span><br>` +
+      `<em style="color:#64748b">Branches: ${branches}</em>`;
+  } catch (e) {
+    // Silent — pill is optional, not a blocking widget.
+  }
+}
+
 async function upload(type, prefix) {
   const input = document.getElementById(prefix+'-file');
   const month = document.getElementById(prefix+'-month').value;
@@ -1078,8 +1107,10 @@ async function upload(type, prefix) {
       if (errors) msg += ` · ${errors} warning(s)`;
       msg += `. Targets now visible on the Sales Dashboard.`;
       result.textContent = msg;
+      if (type === 'targets') loadTargetsLastUpload();
     } else {
       result.textContent='Success: '+(data.message||'Done');
+      if (type === 'targets') loadTargetsLastUpload();
     }
   } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
   btn.disabled=false; btn.textContent='Upload';
@@ -1116,6 +1147,25 @@ function dlSalespersonTargets() {
   const month = document.getElementById('sgt-month').value;
   const year = document.getElementById('sgt-year').value;
   let url = API+'/sales-dashboard/targets/employee/template?year='+year+'&month='+month;
+  if(branch) url += '&branch='+encodeURIComponent(branch);
+  window.open(url, '_blank');
+}
+
+function dlSalespersonTargetsCopyLast() {
+  // Pre-fill the destination month's template with last month's
+  // target_amount + gp_target_amount values. Saves admins from re-typing
+  // 90+ rows when month-over-month targets barely change.
+  // Handles January correctly (rolls back to December of previous year).
+  const branch = window._uploadBranch || '';
+  const month = parseInt(document.getElementById('sgt-month').value, 10);
+  const year = parseInt(document.getElementById('sgt-year').value, 10);
+  if (!month || !year) { alert('Please enter Month and Year first.'); return; }
+  let srcMonth = month - 1;
+  let srcYear = year;
+  if (srcMonth < 1) { srcMonth = 12; srcYear = year - 1; }
+  let url = API+'/sales-dashboard/targets/employee/template'
+          + '?year='+year+'&month='+month
+          + '&copy_from_year='+srcYear+'&copy_from_month='+srcMonth;
   if(branch) url += '&branch='+encodeURIComponent(branch);
   window.open(url, '_blank');
 }

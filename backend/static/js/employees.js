@@ -422,11 +422,20 @@ function showCreateEmployeeForm() {
   html += '<div class="form-row"><div class="form-group"><label>Country Code</label><select id="emp-emergency_country_code">'+_createCountryCodes.map(c=>'<option value="'+c.code+'"'+(c.code==='+971'?' selected':'')+'>'+c.code+' ('+c.c+')</option>').join('')+'</select></div><div class="form-group"><label>Phone Number</label><input id="emp-emergency_contact_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')"></div></div>';
   
   // Assigned Branches (for director, cluster_director, zonal_director)
-  const allCreateBranches = (window._portalBranches || []).map(b => b.branch_id || b.name);
+  // Use canonical branch.name (UPPERCASE) instead of the legacy branch_id label.
+  // The server normalizes any variant (e.g. "Mussafah" → "MUSAFFAH") on save,
+  // but rendering the canonical name avoids the user ever seeing the typo'd
+  // variant "MUSSAFAH" alongside the correct "MUSAFFAH". HO (head office) is
+  // not a sales branch — exclude it from director assignment lists.
+  const allCreateBranches = (window._portalBranches || [])
+    .map(b => (b.name || b.branch_id || '').toUpperCase())
+    .filter(b => b && b !== 'HO' && b !== 'HEAD OFFICE');
+  // De-duplicate (in case both an "AL BARSHA" branch_id and a "BARSHA" name exist).
+  const uniqueCreateBranches = Array.from(new Set(allCreateBranches)).sort();
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Assigned Branches (Directors)</h4>';
   html += '<p style="font-size:12px;color:#888;margin-bottom:8px">Select branches this employee manages. Applies to Director, Cluster Director, Zonal Director roles.</p>';
   html += '<div id="create-assigned-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">';
-  allCreateBranches.forEach(b => {
+  uniqueCreateBranches.forEach(b => {
     html += '<label style="display:flex;align-items:center;gap:4px;background:#FDF2F4;border:1px solid #F0D4DB;border-radius:6px;padding:4px 10px;font-size:13px;cursor:pointer"><input type="checkbox" class="create-assigned-branch-cb" value="'+b+'"> '+b+'</label>';
   });
   html += '</div>';
@@ -707,13 +716,20 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Reviewer 2</label><select id="edit-reviewer_2"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_2===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div><div class="form-group"><label>Reviewer 3</label><select id="edit-reviewer_3"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_3===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
   
   // Assigned Branches (for director, cluster_director, zonal_director)
+  // Use canonical branch.name (UPPERCASE) so the list never shows the typo
+  // variant "MUSSAFAH" beside the correct "MUSAFFAH" (same fix as the Create
+  // form above). HO/Head Office is excluded — directors are never assigned
+  // to head office.
   const assignedBranches = (u.assigned_branches || []).map(b => b.toUpperCase());
-  const allBranches = (window._portalBranches || []).map(b => b.branch_id || b.name);
+  const allBranches = (window._portalBranches || [])
+    .map(b => (b.name || b.branch_id || '').toUpperCase())
+    .filter(b => b && b !== 'HO' && b !== 'HEAD OFFICE');
+  const uniqueBranches = Array.from(new Set(allBranches)).sort();
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Assigned Branches (Directors)</h4>';
   html += '<p style="font-size:12px;color:#888;margin-bottom:8px">Select branches this employee manages. Applies to Director, Cluster Director, Zonal Director roles.</p>';
   html += '<div id="assigned-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">';
-  allBranches.forEach(b => {
-    const checked = assignedBranches.includes(b.toUpperCase()) ? ' checked' : '';
+  uniqueBranches.forEach(b => {
+    const checked = assignedBranches.includes(b) ? ' checked' : '';
     html += '<label style="display:flex;align-items:center;gap:4px;background:#FDF2F4;border:1px solid #F0D4DB;border-radius:6px;padding:4px 10px;font-size:13px;cursor:pointer"><input type="checkbox" class="assigned-branch-cb" value="'+b+'"'+checked+'> '+b+'</label>';
   });
   html += '</div>';
