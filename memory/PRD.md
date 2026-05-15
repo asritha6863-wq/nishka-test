@@ -22,6 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v211 — PDF: Dirham glyph everywhere + per-branch sections under each total + mobile DhValue tighten)
+  - **User reported 3 issues** on the all-branches May 2026 PDF:
+    1. When "All Branches" is selected, totals appear but per-branch breakdowns are scattered at the end. User asked: "after every total summary can we have branches also" — each consolidated total should be immediately followed by the branch-wise version.
+    2. The Branch-wise Performance table uses "AED" text in tight columns, causing Staff and Avg/Day to overlap (e.g. "14 AED 205,018.49" runs together). User asked to use the Dirham logo (Đ) "to reduce overlapping".
+    3. Mobile Gross Profit Breakdown modal: "the dirham logo and the amount have lot of space they are standing separate" — the Đ glyph sat at the left edge of the column while the value floated to the right edge (purity table rows).
+  - **Fixes**:
+    1. **PDF order restructured**: Branch-wise Performance now renders immediately after KPI Summary (was at the very end). Branch-wise Gold Purity Breakdown renders immediately after the consolidated Gold Jewellery - Purity Breakdown. Branch-wise Studded Breakdown renders immediately after the consolidated Studded Jewellery - Category Breakdown. Employee Rankings by Profit stays at the very end (leaderboard view). Single-branch reports still skip the per-branch sub-tables to avoid duplicating the total.
+    2. **Dirham glyph in every cell**: Added `_dh_cell(amount, size, bold)` helper that returns a Paragraph with the inline Dirham PNG. Replaced every `f"AED {_fmt(...)}"` table cell across KPI Summary, Purity Breakdowns, Category Breakdowns, Profit Breakdown, Gold Profit by Karat, Studded Article Breakdown, Studded Profit by Karat, Branch-wise Performance, Employee Rankings, and the inlined Branch-wise Gold/Studded sub-tables. Widened Branch-wise Performance column widths (Staff 30→40, Avg/Day 60→75) so 7-digit values can never spill into the Staff column.
+    3. **Mobile `DhValue` tightened**: The inner Text was still inheriting `flex` and `textAlign:'right'` so it grew to fill the column width and right-aligned its content while the Image stayed pinned at flex-start — visually scattering them. Added `textAlign` to the layout-key strip-list and removed every layout prop from the inner Text style so Image + value render as a tight unit anchored by the outer View's `justifyContent`.
+  - **Tests**: 7 new in `test_pdf_v211_dirham_glyph_branch_order.py`: Dirham glyph replaces AED (≤6 legend strings allowed) · Branch-wise Performance follows KPI Summary · Branch-wise Gold follows total Gold · Branch-wise Studded follows total Studded · Employee Rankings at end · single-branch skips per-branch sub-tables · Avg/Day not truncated. **All 48/48 tests pass** (8 v209 + 8 v210 + 7 v211 + 25 earlier).
+  - **Verification**: PDF regenerated for all-branches May 2026 — Dirham glyph confirmed in KPI Summary, Purity Breakdowns, Branch-wise Performance, Employee Rankings · section order confirmed (KPI → Branch-wise Perf → Gold total → Branch-wise Gold → Studded total → Branch-wise Studded → Profit → ... → Employee Rankings) · no column overlap.
+
 - 2026-05-15 (v210 — PDF: cross-section consistency + studded breakdown redesign + mobile alignment)
   - **User reported 5 issues** on the Karama-only 01-13 May 2026 PDF:
     1. **Targets table actuals didn't match header KPI** (MTD Sales 1,637,075 / GP 411,912 vs header 1,509,470 / 149,186 — both for the same range, same branch).

@@ -4324,6 +4324,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     styles = getSampleStyleSheet()
     elements = []
 
+    # v211 (15/05/2026): Helpers for using the Dirham glyph inside Table cells.
+    # ReportLab Tables accept Paragraph objects as cells — by wrapping the
+    # `_dh(...)` markup in a Paragraph we can render the official Dirham
+    # symbol (instead of plain "AED" text) consistently across every table:
+    # KPI Summary, Purity Breakdowns, Branch-wise Performance, Employee
+    # Rankings, etc. The narrower glyph also frees ~14pt per cell, fixing
+    # the cramped Staff/Avg-Day overlap reported on the Branch-wise table.
+    _dh_cell_style_8 = ParagraphStyle("DhCell8", parent=styles["Normal"], fontSize=8, alignment=2, leading=10, textColor=colors.HexColor("#111827"))
+    _dh_cell_style_9 = ParagraphStyle("DhCell9", parent=styles["Normal"], fontSize=9, alignment=2, leading=11, textColor=colors.HexColor("#111827"))
+    _dh_cell_style_9b = ParagraphStyle("DhCell9b", parent=styles["Normal"], fontSize=9, alignment=2, leading=11, textColor=colors.HexColor("#111827"), fontName="Helvetica-Bold")
+
+    def _dh_cell(amount_val, size: int = 9, bold: bool = False):
+        """Return a Paragraph with the Dirham glyph + formatted amount for use inside Tables."""
+        amt = _fmt(amount_val) if not isinstance(amount_val, str) else amount_val
+        style = _dh_cell_style_8 if size == 8 else (_dh_cell_style_9b if bold else _dh_cell_style_9)
+        return Paragraph(_dh(amt, size=size), style)
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+    styles = getSampleStyleSheet()
+    elements = []
+
     # Title
     title_style = ParagraphStyle("ReportTitle", parent=styles["Heading1"], fontSize=16, spaceAfter=4, textColor=colors.HexColor("#8B1A3A"))
     sub_style = ParagraphStyle("ReportSub", parent=styles["Normal"], fontSize=10, textColor=colors.HexColor("#64748B"), spaceAfter=2)
@@ -4794,13 +4814,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     elements.append(Paragraph("KPI Summary", section_style))
     kpi_data = [
         ["Metric", "Value"],
-        ["Turnover (Net)", f"AED {_fmt(kpi.get('turnover_net', 0))}"],
-        ["Avg Turnover/Day", f"AED {_fmt(kpi.get('avg_turnover', 0))}"],
+        ["Turnover (Net)", _dh_cell(kpi.get('turnover_net', 0))],
+        ["Avg Turnover/Day", _dh_cell(kpi.get('avg_turnover', 0))],
         ["Gold Gross Weight", f"{kpi.get('total_gold_weight', 0):,.3f} gm"],
         ["Avg Gold Weight/Day", f"{kpi.get('avg_weight', 0):,.3f} gm"],
-        ["Studded Value", f"AED {_fmt(kpi.get('diamond_silver_value', 0))}"],
-        ["Avg Studded/Day", f"AED {_fmt(kpi.get('avg_studded', 0))}"],
-        ["Gross Profit", f"AED {_fmt(kpi.get('gross_profit', 0))}"],
+        ["Studded Value", _dh_cell(kpi.get('diamond_silver_value', 0))],
+        ["Avg Studded/Day", _dh_cell(kpi.get('avg_studded', 0))],
+        ["Gross Profit", _dh_cell(kpi.get('gross_profit', 0))],
         # v209 (15/05/2026): Profit Margin must use the same denominator
         # as the cover-page tile (= turnover_net, post-discount) so the
         # report doesn't show "9.5% in summary" vs "9.9% in header" for the
@@ -4825,6 +4845,49 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     elements.append(t)
     elements.append(Spacer(1, 10))
 
+    # v211 (15/05/2026): Branch-wise Performance moved up to immediately
+    # follow the consolidated KPI Summary — the user asked that "after every
+    # total summary we have branches also" so leadership scans each total
+    # then immediately sees how each branch contributes.
+    if branches:
+        elements.append(Paragraph("Branch-wise Performance", section_style))
+        # v209 (15/05/2026): use NET amount for the "Sales" column so the
+        # figure agrees with the header KPI tile ("Turnover (Net)") and
+        # the KPI Summary table.
+        _bw_num_days = kpi.get("num_data_days", 1) or 1
+        bw_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
+        for b in branches:
+            b_sales = b.get("net_amount", b.get("sales_amount", 0))
+            b_profit = b.get("profit", 0)
+            margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
+            bw_data.append([
+                b.get("branch", ""),
+                _dh_cell(b_sales, size=8),
+                _dh_cell(b_profit, size=8),
+                margin,
+                f"{b.get('gross_wt', 0):,.1f} gm",
+                str(b.get("bills", 0)),
+                str(b.get("salespeople_count", 0)),
+                _dh_cell(b_sales / _bw_num_days, size=8),
+            ])
+        # Widened Sales/Profit/Avg-Day columns (7-digit values previously
+        # spilled into the Staff column on the 30pt original width).
+        t_bw = Table(bw_data, colWidths=[60, 75, 65, 40, 55, 30, 40, 75], repeatRows=1)
+        t_bw.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        elements.append(t_bw)
+        elements.append(Spacer(1, 10))
+
     # Gold Purity Sales Breakdown (Turnover by Karat)
     gpb = kpi.get("gold_purity_breakdown", {})
     if gpb:
@@ -4838,13 +4901,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             pct = (v.get("net_amount", 0) / total_gold_sales * 100) if total_gold_sales > 0 else 0
             gold_sale_data.append([
                 purity,
-                f"AED {_fmt(v.get('net_amount', 0))}",
+                _dh_cell(v.get('net_amount', 0)),
                 f"{v.get('gross_wt', 0):,.3f}",
                 str(v.get("bills", 0)),
                 f"{pct:.1f}%",
             ])
         gold_sale_data.append([
-            "Total", f"AED {_fmt(total_gold_sales)}", f"{total_gold_wt:,.3f}", "", "100%"
+            "Total", _dh_cell(total_gold_sales, bold=True), f"{total_gold_wt:,.3f}", "", "100%"
         ])
         t_gs = Table(gold_sale_data, colWidths=[60, 110, 90, 50, 70], repeatRows=1)
         t_gs.setStyle(TableStyle([
@@ -4863,6 +4926,39 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(t_gs)
         elements.append(Spacer(1, 10))
 
+        # v211 (15/05/2026): Per-branch Gold Purity table — render below
+        # the consolidated total so the user sees each branch's contribution
+        # immediately after the rollup. Skipped for single-branch reports
+        # since the consolidated total is already that branch's number.
+        _is_single_branch_gp = len((period_info.get("branches_selected") or [])) == 1
+        if branch_gold_purity and not _is_single_branch_gp:
+            elements.append(Paragraph("Branch-wise Gold Purity Breakdown", section_style))
+            for branch_name in sorted(branch_gold_purity.keys()):
+                purities = branch_gold_purity[branch_name]
+                total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
+                branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
+                br_gold_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "%"]]
+                for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                    if purity == "OTHER" or not isinstance(v, dict):
+                        continue
+                    pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
+                    br_gold_data.append([purity, _dh_cell(v.get('net_amount', 0), size=8), f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+                if len(br_gold_data) > 1:
+                    t_bgp_top = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50], repeatRows=1)
+                    t_bgp_top.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("FONTSIZE", (0, 0), (-1, -1), 8),
+                        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFFBEB")]),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]))
+                    elements.append(KeepTogether([branch_heading, t_bgp_top, Spacer(1, 4)]))
+            elements.append(Spacer(1, 8))
+
     # Studded Jewellery - Category Sales Breakdown
     ab = kpi.get("article_breakdown", [])
     studded_articles = [a for a in ab if not a.get("is_gold", False)] if ab else []
@@ -4879,13 +4975,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             pct = (a.get("sales_amount", 0) / total_studded_sales * 100) if total_studded_sales > 0 else 0
             studded_sale_data.append([
                 a.get("label", a.get("article_type", "")),
-                f"AED {_fmt(a.get('sales_amount', 0))}",
+                _dh_cell(a.get('sales_amount', 0)),
                 f"{a.get('gross_wt', 0):,.3f}",
                 str(a.get("bills", 0)),
                 f"{pct:.1f}%",
             ])
         studded_sale_data.append([
-            "Total", f"AED {_fmt(total_studded_sales)}", "", "", "100%"
+            "Total", _dh_cell(total_studded_sales, bold=True), "", "", "100%"
         ])
         t_ss = Table(studded_sale_data, colWidths=[100, 100, 80, 50, 70], repeatRows=1)
         t_ss.setStyle(TableStyle([
@@ -4905,20 +5001,53 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(t_ss)
         elements.append(Spacer(1, 10))
 
+        # v211 (15/05/2026): Per-branch Studded table — render below
+        # the consolidated total so each branch's studded mix appears
+        # right after the rollup. Skipped for single-branch reports.
+        _is_single_branch_st = len((period_info.get("branches_selected") or [])) == 1
+        if branch_studded_articles and not _is_single_branch_st:
+            elements.append(Paragraph("Branch-wise Studded Breakdown", section_style))
+            for branch_name in sorted(branch_studded_articles.keys()):
+                articles = branch_studded_articles[branch_name]
+                total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
+                branch_heading_s = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameSTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED")))
+                br_stud_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "%"]]
+                for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                    if not isinstance(v, dict):
+                        continue
+                    pct = (v.get("net_amount", 0) / total_br_stud * 100) if total_br_stud > 0 else 0
+                    br_stud_data.append([art, _dh_cell(v.get('net_amount', 0), size=8), f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+                if len(br_stud_data) > 1:
+                    t_bsa_top = Table(br_stud_data, colWidths=[90, 100, 70, 40, 50], repeatRows=1)
+                    t_bsa_top.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("FONTSIZE", (0, 0), (-1, -1), 8),
+                        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                        ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]))
+                    elements.append(KeepTogether([branch_heading_s, t_bsa_top, Spacer(1, 4)]))
+            elements.append(Spacer(1, 8))
+
     # Gold Profit Breakdown
     elements.append(Paragraph("Profit Breakdown", section_style))
     profit_data = [
         ["Category", "Amount", "% of Total"],
-        ["Gold Gross Profit", f"AED {_fmt(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)))}", f"{((kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
-        ["  Making Profit", f"AED {_fmt(kpi.get('gold_making_profit', 0))}", ""],
-        ["  Stone Profit", f"AED {_fmt(kpi.get('gold_stone_profit', 0))}", ""],
-        ["Studded Profit", f"AED {_fmt(kpi.get('diamond_profit', 0))}", f"{((kpi.get('diamond_profit', 0) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
+        ["Gold Gross Profit", _dh_cell(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0))), f"{((kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
+        ["  Making Profit", _dh_cell(kpi.get('gold_making_profit', 0)), ""],
+        ["  Stone Profit", _dh_cell(kpi.get('gold_stone_profit', 0)), ""],
+        ["Studded Profit", _dh_cell(kpi.get('diamond_profit', 0)), f"{((kpi.get('diamond_profit', 0) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
     ]
     # Add studded sub-items
     spb = kpi.get("studded_profit_breakdown", {})
     for name, val in sorted(spb.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
         profit_val = val.get("profit", 0) if isinstance(val, dict) else val
-        profit_data.append([f"  {name}", f"AED {_fmt(profit_val)}", ""])
+        profit_data.append([f"  {name}", _dh_cell(profit_val), ""])
 
     t2 = Table(profit_data, colWidths=[160, 120, 80])
     t2.setStyle(TableStyle([
@@ -4945,9 +5074,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 continue
             gold_table_data.append([
                 purity,
-                f"AED {_fmt(v.get('making_profit', 0))}",
+                _dh_cell(v.get('making_profit', 0)),
                 f"{v.get('making_profit_pct', 0):.1f}%",
-                f"AED {_fmt(v.get('discount', 0))}",
+                _dh_cell(v.get('discount', 0)),
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
         t3 = Table(gold_table_data, colWidths=[60, 100, 70, 100, 70], repeatRows=1)
@@ -4982,9 +5111,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _profit_pct = (v.get("profit", 0) / _net * 100) if _net else 0
                 article_table_data.append([
                     article,
-                    f"AED {_fmt(v.get('profit', 0))}",
+                    _dh_cell(v.get('profit', 0)),
                     f"{_profit_pct:.1f}%",
-                    f"AED {_fmt(v.get('discount', 0))}",
+                    _dh_cell(v.get('discount', 0)),
                     f"{v.get('net_discount_pct', 0):.1f}%",
                 ])
         t_art = Table(article_table_data, colWidths=[100, 80, 60, 80, 60], repeatRows=1)
@@ -5013,8 +5142,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 continue
             studded_table_data.append([
                 purity,
-                f"AED {_fmt(v.get('profit', 0))}",
-                f"AED {_fmt(v.get('discount', 0))}",
+                _dh_cell(v.get('profit', 0)),
+                _dh_cell(v.get('discount', 0)),
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
         t4 = Table(studded_table_data, colWidths=[60, 120, 120, 80], repeatRows=1)
@@ -5031,50 +5160,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         ]))
         elements.append(t4)
 
-    # Branch Breakdown with Top 3 Performers
+    # Branch Breakdown — Employee Rankings only
+    # (Branch-wise Performance summary moved up to follow the KPI Summary —
+    # see v211 (15/05/2026) restructure: "after every total summary we have
+    # branches also". Employee Rankings stays at the end as a leaderboard.)
     if branches:
-        elements.append(Spacer(1, 10))
-        elements.append(Paragraph("Branch-wise Performance", section_style))
-        # v209 (15/05/2026): use NET amount for the "Sales" column so the
-        # figure agrees with the header KPI tile ("Turnover (Net)") and
-        # the KPI Summary table. Pre-discount gross was visually labelled
-        # "Sales" but the same figure flipped to "Net" elsewhere — causing
-        # the user-reported "1,575,229 vs 1,509,470 for the same period".
-        # Fallback to sales_amount so old payloads without `net_amount`
-        # still render (just labelled inconsistently — not crashing).
-        total_sales = sum(b.get("net_amount", b.get("sales_amount", 0)) for b in branches)
-        num_days = kpi.get("num_data_days", 1) or 1
-        branch_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
-        for b in branches:
-            b_sales = b.get("net_amount", b.get("sales_amount", 0))
-            b_profit = b.get("profit", 0)
-            margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
-            avg_day = f"AED {_fmt(b_sales / num_days)}"
-            branch_data.append([
-                b.get("branch", ""),
-                f"AED {_fmt(b_sales)}",
-                f"AED {_fmt(b_profit)}",
-                margin,
-                f"{b.get('gross_wt', 0):,.1f} gm",
-                str(b.get("bills", 0)),
-                str(b.get("salespeople_count", 0)),
-                avg_day,
-            ])
-        t5 = Table(branch_data, colWidths=[65, 70, 65, 45, 60, 35, 30, 60], repeatRows=1)
-        t5.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-            ("ALIGN", (0, 0), (0, -1), "LEFT"),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
-            ("TOPPADDING", (0, 0), (-1, -1), 3),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ]))
-        elements.append(t5)
-
         # All Employees per branch (ranked by profit)
         if salespeople:
             elements.append(Spacer(1, 8))
@@ -5111,8 +5201,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     sp_data.append([
                         Paragraph(name_text, name_cell_style),
                         _lookup_code(sp_name),
-                        f"AED {_fmt(sp.get('total_profit', 0))}",
-                        f"AED {_fmt(sp.get('total_sales', 0))}",
+                        _dh_cell(sp.get('total_profit', 0), size=8),
+                        _dh_cell(sp.get('total_sales', 0), size=8),
                         f"{sp.get('total_gross_wt', 0):,.1f}",
                         str(sp.get("total_bills", 0)),
                     ])
@@ -5134,75 +5224,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 elements.append(KeepTogether([t6, Spacer(1, 4)]))
     elements.append(Spacer(1, 16))
 
-    # v210 (15/05/2026): When the report is scoped to a SINGLE branch the
-    # per-branch breakdowns below show identical numbers to the aggregate
-    # "Gold Jewellery - Purity Breakdown" + "Studded Jewellery - Category
-    # Breakdown" sections rendered earlier on the page — they're just the
-    # aggregate split by 1 branch. So we skip them. (User explicitly asked
-    # "Branch-wise sections showing only once is fine, remove the last one"
-    # for single-branch reports.)
-    _is_single_branch = len((period_info.get("branches_selected") or [])) == 1
-
-    # Branch-wise Gold Purity Breakdown
-    if branch_gold_purity and not _is_single_branch:
-        elements.append(Paragraph("Branch-wise Gold Purity Breakdown", section_style))
-        for branch_name in sorted(branch_gold_purity.keys()):
-            purities = branch_gold_purity[branch_name]
-            total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
-            branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchName", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
-            br_gold_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "%"]]
-            for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
-                if purity == "OTHER" or not isinstance(v, dict):
-                    continue
-                pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
-                br_gold_data.append([purity, f"AED {_fmt(v.get('net_amount', 0))}", f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
-            if len(br_gold_data) > 1:
-                t_bgp = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50], repeatRows=1)
-                t_bgp.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 8),
-                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFFBEB")]),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ]))
-                # Keep branch heading + its table together on the same page when possible
-                elements.append(KeepTogether([branch_heading, t_bgp, Spacer(1, 4)]))
-        elements.append(Spacer(1, 8))
-
-    # Branch-wise Studded Article Breakdown
-    if branch_studded_articles and not _is_single_branch:
-        elements.append(Paragraph("Branch-wise Studded Breakdown", section_style))
-        for branch_name in sorted(branch_studded_articles.keys()):
-            articles = branch_studded_articles[branch_name]
-            total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
-            branch_heading_s = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameS", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED")))
-            br_stud_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "%"]]
-            for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
-                if not isinstance(v, dict):
-                    continue
-                pct = (v.get("net_amount", 0) / total_br_stud * 100) if total_br_stud > 0 else 0
-                br_stud_data.append([art, f"AED {_fmt(v.get('net_amount', 0))}", f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
-            if len(br_stud_data) > 1:
-                t_bsa = Table(br_stud_data, colWidths=[90, 100, 70, 40, 50], repeatRows=1)
-                t_bsa.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 8),
-                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-                    ("ALIGN", (0, 0), (0, -1), "LEFT"),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ]))
-                # Keep branch heading + its table together on the same page when possible
-                elements.append(KeepTogether([branch_heading_s, t_bsa, Spacer(1, 4)]))
-        elements.append(Spacer(1, 8))
+    # v211 (15/05/2026): Branch-wise Gold Purity and Studded Breakdowns
+    # moved up directly under their consolidated total tables (per user
+    # request "after every total summary we have branches also"). The old
+    # standalone sections that used to render at the very end of the report
+    # have been removed — they would have duplicated the content.
 
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
     elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
