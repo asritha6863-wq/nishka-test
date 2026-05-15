@@ -670,6 +670,11 @@ async function loadSalesUploadHistory() {
       const dateRange = u.date_range ? `${fmtDate(u.date_range.from) || '?'} to ${fmtDate(u.date_range.to) || '?'}` : '-';
       const branches = (u.branches || []).join(', ') || '-';
       const date = u.created_at ? fmtDateTime(u.created_at) : '';
+      // v208 (15/05/2026): surface the uploader's employee_id (or
+      // "SUPERADMIN") alongside the timestamp so directors can audit who
+      // pushed each file. Renders as "15/05/2026, 10:55 · by 050".
+      const uploader = u.created_by || u.uploaded_by || '';
+      const uploaderChip = uploader ? `<div style="font-size:10px;color:#888;margin-top:2px">by <strong style="color:#555">${uploader}</strong></div>` : '';
       const uploadId = u.upload_id || u.id || '';
       const safeFileName = (u.file_name || '').replace(/'/g, "\\'");
       html += `<tr>`;
@@ -679,7 +684,7 @@ async function loadSalesUploadHistory() {
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;color:#888">${u.duplicates_skipped || 0}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${dateRange}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${branches}</td>`;
-      html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${date}</td>`;
+      html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${date}${uploaderChip}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">`;
       if (uploadId) {
         html += `<button onclick="deleteUpload('${uploadId}','${safeFileName}')" style="background:#C04365;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="delete-upload-${uploadId}">Delete</button>`;

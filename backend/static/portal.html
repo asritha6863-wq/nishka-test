@@ -335,14 +335,26 @@ function canSeeModule(moduleKey) {
 function renderSidebar() {
   const isAdmin = currentUser && currentUser.is_admin;
   const hasPortalList = currentUser && Array.isArray(currentUser.portal_access) && currentUser.portal_access.length > 0;
+  // Dashboard is always the landing page so it stays visible — without it the
+  // sidebar would be empty for a user whose explicit list doesn't include any
+  // top-level item, leaving them stranded.
   let html = '<div class="nav-item active" onclick="navigate(\'dashboard\')">Dashboard</div>';
-  // These four items show for every portal user — they're the baseline
-  // navigation everyone needs.
-  html += '<div class="nav-item" onclick="navigate(\'users\')">Employee Management</div>';
-  html += '<div class="nav-item" onclick="navigate(\'scores\')">Score Dashboard</div>';
-  html += '<div class="nav-item" onclick="navigate(\'store-ranking\')">Store Ranking</div>';
-  html += '<div class="nav-item" onclick="navigate(\'employee-positions\')">Employee Positions</div>';
-  html += '<div class="nav-item" onclick="navigate(\'hr-completed\')">Completed Reviews</div>';
+  // BUG FIX (v208 — 15/05/2026): These 5 HR/People items used to be hardcoded
+  // as "baseline navigation everyone needs". That broke the explicit "Pick
+  // which portal modules this user can see — empty list = no portal access"
+  // policy. A director with portal_access=['sales-analysis','sales-dashboard']
+  // was still being shown Employee Management, Score Dashboard, Store Ranking,
+  // Employee Positions, Completed Reviews. They are now gated through
+  // canSeeModule() like every other item.
+  const _addRoot = (key, label) => {
+    if (!canSeeModule(key)) return;
+    html += '<div class="nav-item" onclick="navigate(\'' + key + '\')">' + label + '</div>';
+  };
+  _addRoot('users', 'Employee Management');
+  _addRoot('scores', 'Score Dashboard');
+  _addRoot('store-ranking', 'Store Ranking');
+  _addRoot('employee-positions', 'Employee Positions');
+  _addRoot('hr-completed', 'Completed Reviews');
 
   // Per-module helper — appends a sidebar item only if the user is
   // allowed to see this module key. `is_admin=true` and executive roles

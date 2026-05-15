@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v208 — Portal sidebar respects portal_access list + Upload History shows uploader emp_id)
+  - **Bug 1 — Director Tharique sees 8 sidebar items even though only 2 modules ticked**
+  - **User report:** Tharique's portal_access = `['sales-analysis','sales-dashboard']` but his sidebar still showed Dashboard + Employee Management + Score Dashboard + Store Ranking + Employee Positions + Completed Reviews + Sales Analysis + Sales Dashboard.
+  - **Root cause:** `renderSidebar` in `portal.html` hardcoded 6 "baseline navigation everyone needs" items unconditionally, bypassing the `canSeeModule()` gate and contradicting the stated policy "Empty list = no portal access".
+  - **Fix:** Threaded the 5 hardcoded HR/People items (`users`, `scores`, `store-ranking`, `employee-positions`, `hr-completed`) through the same `canSeeModule()` helper used everywhere else. Dashboard remains always-visible (landing page — without it the sidebar could be empty leaving the user stranded). Verified via JS simulation: Tharique now sees exactly **Dashboard + Sales Analysis + Sales Dashboard** (3 items, was 8).
+
+  - **Improvement 1 — Upload History now shows uploader emp_id**
+  - **User request:** "for the screenshot uploaded time and date showing along with include just emp id to show"
+  - **Implementation:** Sales Analysis → Upload History table now renders a small chip below each timestamp: "by **050**" / "by **SUPERADMIN**" (whichever `created_by` field the upload doc carries). Pure frontend change in `sales-analysis.js`; the backend `/api/excel-upload/history` endpoint already returned `created_by` since v82 — it just wasn't being rendered.
+
 - 2026-05-15 (v207 — Form `Month` parameter now correctly honoured on `/api/excel/upload-targets`)
   - **CRITICAL bug fix — user reported: "Even though I tried to upload April month, it's not reflecting in the backend — it simply says success."**
   - **Root cause**: `_upload_targets_new_format(ws, headers, year, header_row_idx)` ignored the `month` query parameter sent by the Data Upload form. Inside the helper, `default_month = datetime.now().month` (=5, May) was used for every row. So an admin selecting Month=4 on the form and uploading `targets_template_April.xlsx` silently wrote rows under MAY. The user only saw a green "Success: 54 rows" toast while the April Sales Dashboard kept saying "Not set" for most salespeople.
