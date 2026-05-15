@@ -22,6 +22,26 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v209 — Single-branch PDF export agrees with itself everywhere)
+  - **User report (Karama-only PDF, 01/05/2026 → 13/05/2026):**
+    - Header tile: "TURNOVER (NET) AED 1,575,229.06" + 9.5% margin
+    - KPI Summary (page 3): "Turnover (Net) AED 1,509,470.63" + 9.5% margin
+    - Branch-wise Performance (page 4): Karama Sales AED 1,575,229.06 + 9.5% margin
+    - Branch achievement table: showed Barsha + Hamdan + Karama + Musaffah (even though only Karama was selected)
+    - MTD/YTD targets: AED 43.5M (all-branch sum), not Karama-only
+  - **4 root causes** all under v209 (15/05/2026) markers:
+    1. **`by_branch` mongo aggregation** only summed `sales_amount` (gross, pre-discount), never `net_amount`. So the PDF "Branch-wise Performance" table read `sales_amount` and labelled it "Sales" while KPI Summary already used `turnover_net`. → Added `"net_amount": {"$sum": "$net_amount"}` to the group + propagated through `branch_breakdown_map`.
+    2. **Header KPI tile** preferred `total_sales` over `turnover_net` (`total_sales or turnover_net`) even when the tile was labelled "TURNOVER (NET)". → Flipped to prefer `turnover_net`.
+    3. **KPI Summary's Profit Margin** used `total_sales` as the denominator while the header used `turnover_net`. Same numbers → 9.5% vs 9.9%. → Both summaries (PDF and Excel) now use `turnover_net` consistently.
+    4. **`/branch-targets/comprehensive`** always returns ALL branches + an all-branch total. The export endpoint didn't filter the response, so a single-branch report still showed the per-branch achievement table for every branch + the all-branch MTD target (AED 43.5M = sum of 4 branches). → Filter `target_history` to keep only `period_info.branches_selected` and recompute `totals.mtd` / `totals.ytd` from the kept rows.
+  - **Verification end-to-end** (Karama 01-13 May 2026 PDF regenerated):
+    - Header tile: AED **1,509,470.63** · 9.9% margin ✅
+    - KPI Summary: AED **1,509,470.63** · 9.9% margin ✅
+    - Branch-wise Performance (col now reads "Sales (Net)"): AED **1,509,470.63** · 9.9% margin ✅
+    - Multi-branch achievement table: **absent** (was 4 rows) ✅
+    - MTD Sales Target: AED **10,422,673** (Karama-only, was AED 43.5M all-branch) ✅
+  - **Tests** (4 new in `test_pdf_export_branch_filter_v209.py`): branch_breakdown carries net_amount + sanity-check net ≤ gross + end-to-end PDF download + `/branch-targets/comprehensive` returns multi-branch (so the export's filter step has work to do). **All 37/37 tests pass**.
+
 - 2026-05-15 (v208 — Portal sidebar respects portal_access list + Upload History shows uploader emp_id)
   - **Bug 1 — Director Tharique sees 8 sidebar items even though only 2 modules ticked**
   - **User report:** Tharique's portal_access = `['sales-analysis','sales-dashboard']` but his sidebar still showed Dashboard + Employee Management + Score Dashboard + Store Ranking + Employee Positions + Completed Reviews + Sales Analysis + Sales Dashboard.

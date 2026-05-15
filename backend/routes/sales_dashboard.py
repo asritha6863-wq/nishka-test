@@ -2491,6 +2491,13 @@ async def get_dashboard_v2(
                     "salespeople": {"$addToSet": "$sales_person"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
+                    # v209 (15/05/2026): sum the NET column too so per-branch
+                    # consumers can use the post-discount figure when the
+                    # label says "Turnover (Net)". Without this the PDF
+                    # Branch-wise Performance table showed pre-discount
+                    # AED 1,575,229.06 while the header/KPI Summary already
+                    # used the AED 1,509,470.63 net total.
+                    "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": "$profit"},
                     "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
                     "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
@@ -2858,6 +2865,7 @@ async def get_dashboard_v2(
                 "salespeople": set(),
                 "gross_wt": 0,
                 "sales_amount": 0,
+                "net_amount": 0,
                 "profit": 0,
             }
         entry = branch_breakdown_map[canonical]
@@ -2865,6 +2873,11 @@ async def get_dashboard_v2(
         entry["salespeople"].update(b.get("salespeople", []))
         entry["gross_wt"] += b["gross_wt"]
         entry["sales_amount"] += b["sales_amount"]
+        # v209 (15/05/2026): also surface NET (post-discount) so the PDF
+        # Branch-wise Performance table can show the same figure the KPI
+        # Summary uses. Without this the report contradicted itself —
+        # header & branch-table showed gross, summary showed net.
+        entry["net_amount"] += b.get("net_amount", b["sales_amount"])
         # Corrected profit: gold = making + stone, studded = raw profit
         b_gold_making = b.get("gold_collected_making", 0) - b.get("gold_making_cost", 0)
         b_gold_stone = b.get("gold_stone_collected", 0) - b.get("gold_stone_cost", 0)
@@ -2878,6 +2891,7 @@ async def get_dashboard_v2(
             "salespeople_count": len(entry["salespeople"]),
             "gross_wt": round(entry["gross_wt"], 3),
             "sales_amount": round(entry["sales_amount"], 2),
+            "net_amount": round(entry["net_amount"], 2),
             "profit": round(entry["profit"], 2),
         })
 
@@ -4176,6 +4190,54 @@ async def export_sales_report(
                 "month": hm,
                 "data": res,
             })
+
+        # v209 (15/05/2026): /branch-targets/comprehensive doesn't accept a
+        # branch filter — it always returns ALL branches and an all-branch
+        # total. When the user selected a SINGLE branch on the dashboard
+        # the PDF previously still showed every branch in the achievement
+        # table AND an MTD target of AED 43.5M (sum of every branch's
+        # target) which made the report look completely wrong for that
+        # branch. Filter the response in-place to only keep selected
+        # branches and recompute totals from the filtered subset.
+        selected_branches = {(b or "").upper() for b in (period_info.get("branches_selected") or []) if b}
+        if selected_branches:
+            def _filter_btc(payload: dict) -> dict:
+                branches_list = payload.get("branches") or []
+                kept = [b for b in branches_list if (b.get("branch") or "").upper() in selected_branches]
+                if not kept:
+                    return payload  # No match (defensive — keep raw)
+                # Recompute totals.mtd & totals.ytd from the kept rows so
+                # the cover-page tile and the "Targets — Sales & GP" table
+                # both reflect the branch filter.
+                def _agg(window: str) -> dict:
+                    sales_a = sum(((b.get(window) or {}).get("sales") or {}).get("actual") or 0 for b in kept)
+                    sales_t = sum(((b.get(window) or {}).get("sales") or {}).get("target") or 0 for b in kept)
+                    gp_a = sum(((b.get(window) or {}).get("gp") or {}).get("actual") or 0 for b in kept)
+                    gp_t = sum(((b.get(window) or {}).get("gp") or {}).get("target") or 0 for b in kept)
+                    def _pct(a, t):
+                        return round((a / t * 100), 1) if t > 0 else 0
+                    def _tier(pct):
+                        if pct >= 95: return "green"
+                        if pct >= 70: return "amber"
+                        return "red"
+                    s_pct = _pct(sales_a, sales_t)
+                    g_pct = _pct(gp_a, gp_t)
+                    return {
+                        "sales": {"actual": round(sales_a, 2), "target": round(sales_t, 2),
+                                  "achievement_pct": s_pct, "tier": _tier(s_pct)},
+                        "gp": {"actual": round(gp_a, 2), "target": round(gp_t, 2),
+                               "achievement_pct": g_pct, "tier": _tier(g_pct)},
+                    }
+                filtered = dict(payload)
+                filtered["branches"] = kept
+                filtered["totals"] = {"mtd": _agg("mtd"), "ytd": _agg("ytd")}
+                return filtered
+
+            target_history = [
+                {**h, "data": _filter_btc(h.get("data") or {})}
+                for h in target_history
+            ]
+
         targets_data = target_history[0]["data"] if target_history else {}
     except Exception as _te:
         logger.warning(f"export-report: failed to fetch target data: {_te}")
@@ -4282,7 +4344,15 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # ============ HIGHLIGHTS COVER PAGE ============
     # Top KPI tiles + Top-5 Performers across all branches, on page 1 for leadership at-a-glance
     try:
-        total_sales_val = kpi.get('total_sales', 0) or kpi.get('turnover_net', 0)
+        # BUG FIX (v209 — 15/05/2026): Use `turnover_net` (post-discount Net
+        # amount) for the header tile labelled "TURNOVER (NET)" — the previous
+        # code preferred `total_sales` (pre-discount Sales) which made the
+        # header tile show AED 1,575,229.06 while the KPI Summary table
+        # (which already used turnover_net) showed AED 1,509,470.63 for the
+        # SAME period. The label says "TURNOVER (NET)" so the NET value wins.
+        # Profit margin and the Branch-wise Performance "Sales" column are
+        # also recomputed against the same net figure for consistency.
+        total_sales_val = kpi.get('turnover_net', 0) or kpi.get('total_sales', 0)
         gross_profit_val = kpi.get('gross_profit', 0)
         margin_val = ((gross_profit_val / total_sales_val) * 100) if total_sales_val else 0
         gold_wt_val = kpi.get('total_gold_weight', 0)
@@ -4713,7 +4783,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         ["Studded Value", f"AED {_fmt(kpi.get('diamond_silver_value', 0))}"],
         ["Avg Studded/Day", f"AED {_fmt(kpi.get('avg_studded', 0))}"],
         ["Gross Profit", f"AED {_fmt(kpi.get('gross_profit', 0))}"],
-        ["Profit Margin", f"{((kpi.get('gross_profit',0) / kpi.get('total_sales',1)) * 100):.1f}%" if kpi.get('total_sales') else "0.0%"],
+        # v209 (15/05/2026): Profit Margin must use the same denominator
+        # as the cover-page tile (= turnover_net, post-discount) so the
+        # report doesn't show "9.5% in summary" vs "9.9% in header" for the
+        # same numbers.
+        ["Profit Margin", f"{((kpi.get('gross_profit',0) / kpi.get('turnover_net',1)) * 100):.1f}%" if kpi.get('turnover_net') else "0.0%"],
         ["Total Bills", f"{kpi.get('total_bills', 0):,}"],
         ["Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"],
         ["Data Days", f"{kpi.get('num_data_days', 0)}"],
@@ -4938,11 +5012,18 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     if branches:
         elements.append(Spacer(1, 10))
         elements.append(Paragraph("Branch-wise Performance", section_style))
-        total_sales = sum(b.get("sales_amount", 0) for b in branches)
+        # v209 (15/05/2026): use NET amount for the "Sales" column so the
+        # figure agrees with the header KPI tile ("Turnover (Net)") and
+        # the KPI Summary table. Pre-discount gross was visually labelled
+        # "Sales" but the same figure flipped to "Net" elsewhere — causing
+        # the user-reported "1,575,229 vs 1,509,470 for the same period".
+        # Fallback to sales_amount so old payloads without `net_amount`
+        # still render (just labelled inconsistently — not crashing).
+        total_sales = sum(b.get("net_amount", b.get("sales_amount", 0)) for b in branches)
         num_days = kpi.get("num_data_days", 1) or 1
-        branch_data = [["Branch", "Sales", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
+        branch_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
         for b in branches:
-            b_sales = b.get("sales_amount", 0)
+            b_sales = b.get("net_amount", b.get("sales_amount", 0))
             b_profit = b.get("profit", 0)
             margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
             avg_day = f"AED {_fmt(b_sales / num_days)}"
@@ -5172,7 +5253,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         ("Studded Value", f"AED {_fmt(kpi.get('diamond_silver_value', 0))}"),
         ("Avg Studded/Day", f"AED {_fmt(kpi.get('avg_studded', 0))}"),
         ("Gross Profit", f"AED {_fmt(kpi.get('gross_profit', 0))}"),
-        ("Profit Margin", f"{((kpi.get('gross_profit',0) / max(kpi.get('total_sales',1),1)) * 100):.1f}%"),
+        ("Profit Margin", f"{((kpi.get('gross_profit',0) / max(kpi.get('turnover_net',1),1)) * 100):.1f}%"),
         ("Total Bills", f"{kpi.get('total_bills', 0):,}"),
         ("Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"),
         ("Data Days", f"{kpi.get('num_data_days', 0)}"),
