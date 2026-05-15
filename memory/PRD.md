@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v203 — GP% Trend chart auto-scales + readable dots + formula caption)
+  - **User report** (screenshot 15/05/2026): "What is this percentage related to? GP or making-charge % ranges from 1 to 50 but this line very small, not able to see which percentage it is."
+  - **Root causes**:
+    1. Y-axis was forced to include the dashed reference lines (`data.ceiling = 60%`, per-purity `floors`). With actual data sitting at 1-3%, the line was visually compressed against the bottom and indistinguishable.
+    2. Data dots were `r=3` (too small to spot in a wide chart).
+    3. No explanation of what the % actually meant on the page itself.
+  - **Fix** (`/app/frontend/app/leadership/gp-trend.tsx`):
+    1. **Auto-scaling**: Y-axis now scales from `dataMin - 15% padding` to `dataMax + 15% padding`. Floors / ceiling are still drawn as dashed reference lines but only folded into the visible range if within 1.5× the data range (a 60% ceiling against 2% data was just noise → dropped). 5 evenly-spaced tick labels, rounded to 1 decimal (no more `2.937%` noise).
+    2. **Visible data points**: dots increased to `r=5` (overall) / `r=4.5` (per-purity) with white outline for contrast against the line.
+    3. **Value labels**: each overall data point now renders its % value above the dot (e.g., `3.9%` directly visible).
+    4. **Formula caption** under the title: *"GP% = (Gross Profit ÷ Sales) × 100 · per-month, computed from sales_invoices"* — answers the "what is this %?" question on the page itself.
+
+
+## Recent Changes
 - 2026-05-15 (v202 — Target template excludes HO/head-office employees)
   - **User report**: "i want remove HO employees from that list" (referring to the downloaded targets template — `019 AHAMMED MANZOOR MANNARAKK Ho 0` was still showing up).
   - **Root cause**: v201's filter only excluded by role (director/manager/etc.). An employee with `role=employee` but `branch_id=HO` would still pass the filter.

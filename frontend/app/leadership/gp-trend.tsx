@@ -67,8 +67,31 @@ export default function GPTrendScreen() {
         <Text style={styles.emptyText}>No Gold Sales GP history yet.{'\n'}Upload the Gold Sales Excel to populate this trend.</Text>
       </View>
     );
-    const yMin = Math.floor(Math.min(...allPts, 0) - 1);
-    const yMax = Math.ceil(Math.max(...allPts, data.ceiling || 0, ...Object.values(data.floors || {})) + 1);
+    // Auto-scale Y axis based on ACTUAL data only, with a small padding band.
+    // Previously we forced the axis to include `data.ceiling` and the per-
+    // purity floors which could be 50-60% — so when the real GP data sat at
+    // 1-3%, the lines were squished against the bottom and unreadable. The
+    // floors / ceiling are still drawn as dashed reference lines, but they
+    // no longer dictate the visible range.
+    const dataMin = Math.min(...allPts);
+    const dataMax = Math.max(...allPts);
+    const range = Math.max(dataMax - dataMin, 0.5);
+    const padBand = Math.max(range * 0.15, 0.5);
+    let yMin = Math.floor((dataMin - padBand) * 10) / 10;
+    let yMax = Math.ceil((dataMax + padBand) * 10) / 10;
+    // Only fold in floors/ceiling that are close enough to the data band to
+    // stay informative (within 1.5× the data range). A 60% ceiling against
+    // 2% data is just noise — drop it.
+    const visibleFloors = Object.values(data.floors || {}).filter(
+      (v: number) => v !== null && v !== undefined && Math.abs(v - dataMax) <= range * 1.5,
+    );
+    if (visibleFloors.length) {
+      yMin = Math.min(yMin, Math.floor((Math.min(...visibleFloors) - padBand) * 10) / 10);
+      yMax = Math.max(yMax, Math.ceil((Math.max(...visibleFloors) + padBand) * 10) / 10);
+    }
+    if (data.ceiling != null && Math.abs(data.ceiling - dataMax) <= range * 1.5) {
+      yMax = Math.max(yMax, Math.ceil((data.ceiling + padBand) * 10) / 10);
+    }
     const span = yMax - yMin || 1;
     const n = (data.window || []).length;
     const xStep = n > 1 ? (W - pad.l - pad.r) / (n - 1) : 0;
@@ -81,7 +104,9 @@ export default function GPTrendScreen() {
       .filter(Boolean)
       .join(' ');
 
-    const yTicks = [yMin, Math.round((yMin + yMax) / 2), yMax];
+    // 5 tick marks, rounded to 1 decimal so we don't get noisy 2.937% labels.
+    const tickStep = span / 4;
+    const yTicks = Array.from({ length: 5 }, (_, i) => Math.round((yMin + tickStep * i) * 10) / 10);
 
     return (
       <View style={styles.chartWrap}>
@@ -100,8 +125,16 @@ export default function GPTrendScreen() {
               <SvgText x={W - pad.r - 4} y={toY(v) - 3} fill={PURITY_COLORS[p] || '#9CA3AF'} fontSize={8} textAnchor="end">{p} floor {v}%</SvgText>
             </React.Fragment>
           ))}
-          {/* Overall line */}
+          {/* Overall line + dots + labels */}
           {overallPath ? <Path d={overallPath} stroke="#111827" strokeWidth={2.5} fill="none" /> : null}
+          {overall.map((pt, i) =>
+            pt.pct !== null && pt.pct !== undefined ? (
+              <React.Fragment key={`ov-${i}`}>
+                <Circle cx={toX(i)} cy={toY(pt.pct)} r={5} fill="#111827" />
+                <SvgText x={toX(i)} y={toY(pt.pct) - 10} fill="#111827" fontSize={10} fontWeight="700" textAnchor="middle">{pt.pct.toFixed(1)}%</SvgText>
+              </React.Fragment>
+            ) : null
+          )}
           {/* Purity lines + dots */}
           {Object.entries(purities).map(([p, series]) => {
             let path = '';
@@ -117,7 +150,7 @@ export default function GPTrendScreen() {
                 <Path d={path} stroke={color} strokeWidth={2} fill="none" />
                 {series.map((pt, i) =>
                   pt.pct !== null && pt.pct !== undefined ? (
-                    <Circle key={i} cx={toX(i)} cy={toY(pt.pct)} r={3} fill={color} />
+                    <Circle key={i} cx={toX(i)} cy={toY(pt.pct)} r={4.5} fill={color} stroke="#fff" strokeWidth={1.5} />
                   ) : null
                 )}
               </React.Fragment>
@@ -144,6 +177,9 @@ export default function GPTrendScreen() {
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>GP% Trend · 12 Months</Text>
           <Text style={styles.sub}>{branch}</Text>
+          <Text style={styles.formula}>
+            GP% = (Gross Profit ÷ Sales) × 100 · per-month, computed from sales_invoices
+          </Text>
         </View>
       </View>
 
@@ -224,6 +260,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
   sub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2, letterSpacing: 0.5 },
+  formula: { fontSize: 10, color: Colors.textSecondary, marginTop: 4, fontStyle: 'italic', opacity: 0.75 },
   centerFill: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
   kpiRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
   kpi: {
