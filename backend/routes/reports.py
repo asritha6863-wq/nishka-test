@@ -516,14 +516,25 @@ async def download_template(template_type: str, branch_id: str = None):
         # to canonical BARSHA/KARAMA on save.
         ws.title = "Targets"
         ws.append(["Employee ID", "Employee Name", "Location", "GP target Amount"])
-        # Skip non-salesperson roles so the template doesn't include
-        # directors / HO / accounts users.
+        # Skip non-salesperson roles AND head-office branches so the
+        # template only contains revenue-generating salespeople at the
+        # actual sales floor (user request 15/05/2026 — "remove HO employees
+        # from that list").
         non_sales_roles = {
             "superadmin", "director", "cluster_director", "zonal_director",
             "hod", "coo", "hr", "chairman", "md", "manager",
             "accountant", "accounts", "it",
         }
-        sp_list = [e for e in emp_list if (e.get("role") or "").lower() not in non_sales_roles]
+        non_sales_branches = {"HO", "HEAD OFFICE", "HEADOFFICE", "HEAD-OFFICE"}
+        def _is_salesperson(e):
+            role = (e.get("role") or "").lower()
+            branch = str(e.get("branch_id") or "").strip().upper()
+            if role in non_sales_roles:
+                return False
+            if branch in non_sales_branches:
+                return False
+            return True
+        sp_list = [e for e in emp_list if _is_salesperson(e)]
         # Make the location render in title-case ("Al Barsha") for parity
         # with the file the user has been uploading. Idempotent — already
         # title-case strings pass through unchanged.

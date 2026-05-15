@@ -22,6 +22,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v202 — Target template excludes HO/head-office employees)
+  - **User report**: "i want remove HO employees from that list" (referring to the downloaded targets template — `019 AHAMMED MANZOOR MANNARAKK Ho 0` was still showing up).
+  - **Root cause**: v201's filter only excluded by role (director/manager/etc.). An employee with `role=employee` but `branch_id=HO` would still pass the filter.
+  - **Fix** (`reports.py` `excel_template`): added a `non_sales_branches = {"HO", "HEAD OFFICE", "HEADOFFICE", "HEAD-OFFICE"}` set; `_is_salesperson()` helper now rejects BOTH non-sales roles AND head-office branches.
+  - **Verified**: Fresh template downloads now contain **95 salespeople** (down from 117) across 5 real branches: Mussafah 29 · Al Karama 25 · Hamdan 18 · Al Barsha 14 · Meena Bazar 9. **Zero HO entries.** 3 new regression tests in `test_target_template_no_ho_v202.py` (excludes HO, still contains real salespeople, branch values stay pretty-cased) — all pass.
+
+
+## Recent Changes
 - 2026-05-15 (v201 — Downloadable targets template also dropped category)
   - **User report**: Re-uploaded `targets_template (6).xlsx` saying "in this I want to remove category". This was the OLD template (downloaded from `/api/excel/template/targets` before v200) which still had `employee_id, employee_name, branch_id, category, target_amount` headers in row 6.
   - **Template generator fix** (`reports.py:474` `excel_template`):
