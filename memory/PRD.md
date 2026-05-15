@@ -22,6 +22,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v210 — PDF: cross-section consistency + studded breakdown redesign + mobile alignment)
+  - **User reported 5 issues** on the Karama-only 01-13 May 2026 PDF:
+    1. **Targets table actuals didn't match header KPI** (MTD Sales 1,637,075 / GP 411,912 vs header 1,509,470 / 149,186 — both for the same range, same branch).
+    2. **Branch-wise Gold Purity Breakdown + Branch-wise Studded Breakdown** appeared twice in the PDF — once aggregate, once per-branch. For single-branch reports the per-branch sections were redundant (and the studded one rendered as an empty title).
+    3. **Studded Article Breakdown columns** showed confusing values like `"MC 3231.9%"` and `"Dm 31.2%"` — user wanted: Article | Profit | Profit % | Discount | Discount %.
+    4. **Mobile app Gross Profit Breakdown modal**: "the amount and text head is not matching" — Discount values like 38.2K visually drifted into the Making % column.
+    5. **Date range** in reports should reflect actual data availability (last_data_date) rather than calendar end-of-month / end-of-year.
+  - **Root causes & fixes**:
+    1. `export_sales_report_direct` never threaded `from_date`/`to_date` into `period_info`, AND the Targets fetch (`_btc`) never received them — so the section ALWAYS pulled full-month MTD actuals across all branches. → Populated `period_info` with `period` + `date_from` + `date_to` from the export's own URL params, then forwarded them to the *current month's* `_btc` call so MTD Sales/GP actuals respect the user's range.
+    2. Added `_is_single_branch = len(branches_selected) == 1` gate around both Branch-wise sections — they only render when the report spans 2+ branches.
+    3. Restructured the Studded Article Breakdown columns to **Article | Profit | Profit % | Discount | Discount %**. Profit % = profit/net_amount × 100 (or charge fallback). Dropped the bogus "Disc %" column that exploded on tiny collected_making denominators.
+    4. **Mobile `DhValue` component fix**: was wrapping `<View>{img}<Text style={incoming style}>` — the inner Text picked up flex:1.5 / textAlign:'right' / color but the OUTER View defaulted to natural-content width, collapsing to a pill that visually drifted into the previous cell. Split the style: layout props (`flex`, `width`, `marginX`, `padding*`, `alignSelf`, plus `textAlign`→`justifyContent`) now live on the outer View; typography props stay on the inner Text. Column headers and data now share the same flex widths.
+    5. Date range already respects `last_data_date` since v177 (`period_info["date_to"] = last_dd` block at line 4090). The user's complaint was actually traced to issue #1 above — fixing the Targets fetch fixed it.
+  - **Verified end-to-end** (Karama 01-13 May 2026 PDF regenerated): Header tile = MTD Sales Actual = Branch-wise Sales (Net) = KPI Summary Turnover = AED **1,509,470.63** · all show 9.9% profit margin · MTD GP Actual = AED **149,186.94** matches header · Branch-wise Gold Purity + Branch-wise Studded sections **absent** · Studded Article columns **Article | Profit | Profit % | Discount | Discount %** confirmed.
+  - **Tests** (4 new in `test_pdf_export_consistency_v210.py`): branch-wise purity/studded absent for single-branch + Profit %/Discount % column headers present + branch_breakdown carries net_amount. **All 41/41 tests pass**.
+
 - 2026-05-15 (v209 — Single-branch PDF export agrees with itself everywhere)
   - **User report (Karama-only PDF, 01/05/2026 → 13/05/2026):**
     - Header tile: "TURNOVER (NET) AED 1,575,229.06" + 9.5% margin

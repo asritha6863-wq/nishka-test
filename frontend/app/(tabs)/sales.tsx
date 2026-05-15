@@ -4,13 +4,36 @@ import { Ionicons } from '@expo/vector-icons';
 const DIRHAM_ICON = require('../../assets/images/dirham.png');
 // Render "AED 1,234.56" style strings with the Dirham glyph instead of the "AED" text.
 function DhValue({value, style}:{value:string; style?:any}) {
+  // v210 (15/05/2026): Bug fix for column alignment in tables.
+  // The component was returning `<View>{img}<Text style={style}/></View>` —
+  // but the inner Text picked up the flex:1.5 / textAlign:'right' / color
+  // props, while the OUTER View defaulted to natural width. In a row of
+  // flex-children that meant the dirham image + value collapsed to a tiny
+  // pill that visually drifted into the previous column's cell. We split
+  // the style into layout (applied to the outer View — flex, width,
+  // textAlign-via-justifyContent) and typography (color, fontSize, etc —
+  // applied to the inner Text).
+  const flat = StyleSheet.flatten(style) || {};
   const m = typeof value === 'string' ? value.match(/^AED\s+(.*)$/) : null;
-  const fontSize = (StyleSheet.flatten(style) || {}).fontSize as number || 14;
+  const fontSize = (flat.fontSize as number) || 14;
   const h = Math.round(fontSize * 0.92);
-  const color = ((StyleSheet.flatten(style) || {}).color as string) || '#1A1A2E';
+  const color = (flat.color as string) || '#1A1A2E';
   if (!m) return <Text style={style} numberOfLines={1}>{value}</Text>;
+  // Layout-affecting props that must live on the outer View so flexbox
+  // honours them in row containers. Keep typography on the inner Text.
+  const layoutKeys = ['flex', 'width', 'minWidth', 'maxWidth', 'marginRight',
+                      'marginLeft', 'marginHorizontal', 'marginVertical',
+                      'margin', 'paddingHorizontal', 'paddingLeft',
+                      'paddingRight', 'alignSelf'];
+  const textAlign = flat.textAlign || 'left';
+  const justify = textAlign === 'right' ? 'flex-end'
+                 : textAlign === 'center' ? 'center' : 'flex-start';
+  const outerStyle: any = {flexDirection: 'row', alignItems: 'center', justifyContent: justify};
+  for (const k of layoutKeys) {
+    if (flat[k] !== undefined) outerStyle[k] = flat[k];
+  }
   return (
-    <View style={{flexDirection:'row', alignItems:'center'}}>
+    <View style={outerStyle}>
       <Image source={DIRHAM_ICON} style={{width: h*1.15, height: h, tintColor: color, resizeMode: 'contain', marginRight: 4}} />
       <Text style={style} numberOfLines={1}>{m[1]}</Text>
     </View>

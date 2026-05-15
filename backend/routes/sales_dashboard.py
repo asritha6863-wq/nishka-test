@@ -4180,7 +4180,25 @@ async def export_sales_report(
             _m -= 1
             if _m == 0:
                 _m, _y = 12, _y - 1
-        coros = [_btc(year=hy, month=hm, employee_id=employee_id) for (hy, hm) in hist_months]
+
+        # v210 (15/05/2026): pass the report's actual date range to the
+        # /branch-targets/comprehensive call so "Sales Actual" + "GP Actual"
+        # in the PDF Targets table reflect the SAME period as the rest of
+        # the report. Previously the export ignored date_from / date_to and
+        # always pulled full-month MTD — so a Karama-only 1-13 May report
+        # showed AED 1,509,470 in the header KPI tile but AED 6,589,032 in
+        # the Targets table, which the user (correctly) called a discrepancy.
+        # Only the FIRST (current) history month inherits the range — older
+        # months still use their natural full-month MTD/YTD.
+        _df = period_info.get("date_from") or ""
+        _dt_ = period_info.get("date_to") or ""
+        coros = []
+        for idx, (hy, hm) in enumerate(hist_months):
+            if idx == 0 and _df and _dt_:
+                coros.append(_btc(year=hy, month=hm, employee_id=employee_id,
+                                  date_from=_df, date_to=_dt_))
+            else:
+                coros.append(_btc(year=hy, month=hm, employee_id=employee_id))
         results = await _aio.gather(*coros, return_exceptions=True)
         for (hy, hm), res in zip(hist_months, results):
             if isinstance(res, Exception):
@@ -4947,24 +4965,29 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(t3)
         elements.append(Spacer(1, 10))
 
-    # Studded Article Breakdown (with Diamond Discount)
+    # Studded Article Breakdown — v210 (15/05/2026) restructured columns
+    # to user-requested layout: Article | Profit | Profit % | Discount |
+    # Discount %. The old layout had a confusing "Disc %" column that
+    # rendered values like "MC 3231.9%" (collected_making was tiny so the
+    # ratio exploded) and a duplicated "Net Disc %" — both removed.
     spb_data = kpi.get("studded_profit_breakdown", {})
     if spb_data and any(isinstance(v, dict) for v in spb_data.values()):
         elements.append(Paragraph("Studded Article Breakdown", section_style))
-        article_table_data = [["Article", "Profit", "Discount", "Disc %", "Net Disc %"]]
+        article_table_data = [["Article", "Profit", "Profit %", "Discount", "Discount %"]]
         for article, v in sorted(spb_data.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
             if isinstance(v, dict):
-                label = v.get("special_discount_label", "-")
-                special = v.get("special_discount_pct", 0)
-                disc_col = f"{label} {special:.1f}%" if label != "-" else "-"
+                # Profit % = profit / net (Margin on net). If net unavailable
+                # fall back to charge so we don't divide by zero.
+                _net = v.get("net_amount") or v.get("charge") or 0
+                _profit_pct = (v.get("profit", 0) / _net * 100) if _net else 0
                 article_table_data.append([
                     article,
                     f"AED {_fmt(v.get('profit', 0))}",
+                    f"{_profit_pct:.1f}%",
                     f"AED {_fmt(v.get('discount', 0))}",
-                    disc_col,
                     f"{v.get('net_discount_pct', 0):.1f}%",
                 ])
-        t_art = Table(article_table_data, colWidths=[100, 80, 80, 60, 60], repeatRows=1)
+        t_art = Table(article_table_data, colWidths=[100, 80, 60, 80, 60], repeatRows=1)
         t_art.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -5111,8 +5134,17 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 elements.append(KeepTogether([t6, Spacer(1, 4)]))
     elements.append(Spacer(1, 16))
 
+    # v210 (15/05/2026): When the report is scoped to a SINGLE branch the
+    # per-branch breakdowns below show identical numbers to the aggregate
+    # "Gold Jewellery - Purity Breakdown" + "Studded Jewellery - Category
+    # Breakdown" sections rendered earlier on the page — they're just the
+    # aggregate split by 1 branch. So we skip them. (User explicitly asked
+    # "Branch-wise sections showing only once is fine, remove the last one"
+    # for single-branch reports.)
+    _is_single_branch = len((period_info.get("branches_selected") or [])) == 1
+
     # Branch-wise Gold Purity Breakdown
-    if branch_gold_purity:
+    if branch_gold_purity and not _is_single_branch:
         elements.append(Paragraph("Branch-wise Gold Purity Breakdown", section_style))
         for branch_name in sorted(branch_gold_purity.keys()):
             purities = branch_gold_purity[branch_name]
@@ -5142,7 +5174,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(Spacer(1, 8))
 
     # Branch-wise Studded Article Breakdown
-    if branch_studded_articles:
+    if branch_studded_articles and not _is_single_branch:
         elements.append(Paragraph("Branch-wise Studded Breakdown", section_style))
         for branch_name in sorted(branch_studded_articles.keys()):
             articles = branch_studded_articles[branch_name]
@@ -7016,6 +7048,15 @@ async def export_sales_report_direct(
         },
         "period_info": {
             **(dashboard_resp.get("period_info") or {}),
+            # v210 (15/05/2026): explicitly thread the user's date range
+            # into period_info so the Targets section can pass it to
+            # /branch-targets/comprehensive. Without this the period_info
+            # arrived empty (`get_dashboard_v2` returns it as null) and
+            # the Targets table still showed full-month MTD actuals which
+            # contradicted the header KPI tile for the same period.
+            "period": period,
+            "date_from": from_date or "",
+            "date_to": to_date or "",
             "last_data_date": dashboard_resp.get("last_data_date") or "",
             "branches_selected": [b.get("branch") for b in (dashboard_resp.get("branch_breakdown") or [])],
         },
