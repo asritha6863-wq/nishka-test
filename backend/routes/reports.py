@@ -394,7 +394,84 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
     rows_processed = 0
     branches_seen = set()
     errors = []
+    orphans_cleaned = 0
+    name_remappings: list[tuple[str, str]] = []  # (hr_name, canonical) for audit
     default_month = _dt.now().month
+
+    # ------------------------------------------------------------------
+    # Build the branch → set(sales_person) cache up-front so we don't run
+    # `distinct(...)` per-row. With 6 branches × ~100 employees this is a
+    # ~10 ms one-shot lookup instead of N round-trips.
+    #
+    # BUG FIX (v206 — 15/05/2026): Previously the upload wrote targets keyed
+    # under the HR full name (`KRISHNA PRASAD KAJAMALE`) from `users.name`.
+    # But every dashboard reads `sales_invoices.sales_person` which stores
+    # the canonical SHORT name (`KRISHNA PRASAD K`). The two never matched
+    # so the user's uploaded targets were stored but UNREACHABLE — directors
+    # saw the legacy in-app manual entry instead of the Excel value.
+    #
+    # The fix: at upload time, look up `sales_invoices.sales_person` for the
+    # same branch and find the canonical short name that token-matches the
+    # HR full name. Then store the target keyed by canonical name + delete
+    # any prior orphan rows that were keyed under the HR name (cleanup of
+    # the old bad upload's leftovers).
+    # ------------------------------------------------------------------
+    branch_sp_cache: dict[str, list[str]] = {}
+
+    async def _sales_persons_for_branch(branch: str) -> list[str]:
+        if branch not in branch_sp_cache:
+            names = await db.sales_invoices.distinct(
+                "sales_person", {"branch": branch, "sales_person": {"$ne": None, "$ne": ""}},
+            )
+            branch_sp_cache[branch] = [(n or "").strip().upper() for n in names if n]
+        return branch_sp_cache[branch]
+
+    def _resolve_canonical_name(hr_upper: str, sp_pool: list[str]) -> str:
+        """Fold an HR/full name to the canonical `sales_invoices.sales_person`
+        value used by every dashboard. Returns the HR name unchanged when no
+        match is found (preserves the legacy behaviour for inactive employees
+        with zero sales activity).
+
+        Matching strategy (first hit wins):
+          1. Exact match.
+          2. Token prefix match — first token MUST equal, subsequent tokens
+             may be a prefix (handles `KRISHNA PRASAD K` ⊑ `KRISHNA PRASAD KAJAMALE`
+             AND `SAMBATH K V` ⊑ `SAMBATH KARUPPAN VELAYUDHAN`).
+        When multiple candidates qualify, the LONGEST match wins (most
+        specific). When still tied, return alphabetically first for stability.
+        """
+        if not hr_upper or not sp_pool:
+            return hr_upper
+        if hr_upper in sp_pool:
+            return hr_upper
+        hr_tokens = hr_upper.split()
+        if not hr_tokens:
+            return hr_upper
+        best: Optional[str] = None
+        best_score = -1
+        for sp in sp_pool:
+            sp_tokens = sp.split()
+            if not sp_tokens:
+                continue
+            shorter, longer = (sp_tokens, hr_tokens) if len(sp_tokens) <= len(hr_tokens) else (hr_tokens, sp_tokens)
+            # First token MUST be an exact match
+            if shorter[0] != longer[0]:
+                continue
+            # Remaining tokens of the shorter list must be a prefix of the
+            # corresponding token in the longer list.
+            ok = True
+            for i in range(1, len(shorter)):
+                if not longer[i].startswith(shorter[i]):
+                    ok = False
+                    break
+            if not ok:
+                continue
+            # Score = number of matching tokens (prefer more specific matches)
+            score = sum(1 for i in range(len(shorter)) if shorter[i] == longer[i])
+            if score > best_score or (score == best_score and best is not None and sp < best):
+                best = sp
+                best_score = score
+        return best or hr_upper
 
     for row_idx, row in enumerate(
         ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
@@ -416,18 +493,27 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
                 errors.append(f"Row {row_idx}: missing/unknown location '{location_raw}'")
                 continue
 
+            hr_upper = emp_name.upper().strip()
+            sp_pool = await _sales_persons_for_branch(branch)
+            canonical_name = _resolve_canonical_name(hr_upper, sp_pool)
+            if canonical_name and canonical_name != hr_upper:
+                name_remappings.append((hr_upper, canonical_name))
+
             branches_seen.add(branch)
-            await db.employee_sales_targets.update_one(
-                {
-                    "employee_id": emp_id,
-                    "branch": branch,
-                    "month": row_month,
-                    "year": year,
-                },
+            from pymongo import ReturnDocument as _RD
+            upsert_key = {
+                "employee_name": canonical_name,
+                "branch": branch,
+                "month": row_month,
+                "year": year,
+            }
+            kept = await db.employee_sales_targets.find_one_and_update(
+                upsert_key,
                 {
                     "$set": {
                         "employee_id": emp_id,
-                        "employee_name": emp_name,
+                        "employee_name": canonical_name,
+                        "employee_full_name": hr_upper,  # audit trail
                         "branch": branch,
                         "month": row_month,
                         "year": year,
@@ -436,12 +522,63 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
                     }
                 },
                 upsert=True,
+                return_document=_RD.AFTER,
             )
             rows_processed += 1
+
+            # Collapse any DUPLICATE docs that share the same canonical key
+            # but a different `_id` from the row we just kept. This handles
+            # the legacy state where the in-app manual editor and the
+            # upload-targets endpoint each created their own document with
+            # an identical canonical key (Mongo doesn't enforce a unique
+            # index on this collection, so both survived). After v206 there
+            # is always EXACTLY ONE doc per (canonical_name, branch, year, month).
+            dup_cleanup = await db.employee_sales_targets.delete_many({
+                **upsert_key,
+                "_id": {"$ne": kept["_id"]},
+            })
+            orphans_cleaned += dup_cleanup.deleted_count
+
+            # Cleanup: drop any duplicates of THIS employee for the same
+            # (month, year) that don't share the canonical key. Two flavours:
+            #   a) Old bad upload row keyed under HR full name (e.g.
+            #      "KRISHNA PRASAD KAJAMALE") in the SAME branch.
+            #   b) Orphan row in a DIFFERENT branch with gp_target=0 and
+            #      target_amount=0 (e.g. the legacy KARAMA stub when the
+            #      employee was reassigned to MUSAFFAH). Non-zero rows in
+            #      other branches are preserved — those represent valid
+            #      mid-month transfers.
+            cleanup = await db.employee_sales_targets.delete_many({
+                "year": year,
+                "month": row_month,
+                "$or": [
+                    # (a) same branch, name differs from canonical
+                    {
+                        "branch": branch,
+                        "employee_name": {"$ne": canonical_name},
+                        "employee_id": emp_id,
+                    },
+                    {
+                        "branch": branch,
+                        "employee_name": hr_upper,
+                        # Guard against deleting the just-upserted row when
+                        # canonical == hr_upper (no remap happened).
+                        "$expr": {"$ne": ["$employee_name", canonical_name]},
+                    },
+                    # (b) different branch, empty stub
+                    {
+                        "branch": {"$ne": branch},
+                        "employee_name": canonical_name,
+                        "gp_target_amount": {"$in": [0, 0.0, None]},
+                        "target_amount": {"$in": [0, 0.0, None]},
+                    },
+                ],
+            })
+            orphans_cleaned += cleanup.deleted_count
         except (TypeError, ValueError) as exc:
             errors.append(f"Row {row_idx}: {exc}")
 
-    return {
+    response = {
         "message": f"GP targets uploaded: {rows_processed} rows · branches: {', '.join(sorted(branches_seen))}",
         "format": "gp_per_employee",
         "collection": "employee_sales_targets",
@@ -449,6 +586,18 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1):
         "branches": sorted(branches_seen),
         "errors": errors,
     }
+    if name_remappings:
+        # Surface the HR-name → canonical-name mappings so admins can audit
+        # which rows were folded to a different key. Limit to first 10 so the
+        # response doesn't balloon on large uploads.
+        response["name_remappings"] = [
+            {"from": fr, "to": to} for fr, to in name_remappings[:10]
+        ]
+        response["total_remappings"] = len(name_remappings)
+    if orphans_cleaned:
+        response["orphans_cleaned"] = orphans_cleaned
+        response["message"] += f" · {orphans_cleaned} stale duplicate row(s) removed"
+    return response
 
 @router.post("/excel/upload-sales")
 async def upload_sales_excel(file: UploadFile = File(...), month: int = 1, year: int = 2026):

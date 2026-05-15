@@ -22,6 +22,25 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-15 (v206 — Excel upload writes targets under canonical sales_invoices name + portal/mobile incentive parity)
+  - **CRITICAL bug fix — user reported: "Krishnaprasad target uploaded as 227,500 but portal shows 8,588 and mobile says 'no target set'."**
+  - **Root cause #1 (key mismatch)**: `/api/excel/upload-targets` was writing rows keyed under the HR full name from `users.name` (`KRISHNA PRASAD KAJAMALE`) but every dashboard joins by `sales_invoices.sales_person` (`KRISHNA PRASAD K`). The uploaded 227,500 was stored under an unreachable key.
+  - **Root cause #2 (duplicate rows)**: A prior manual entry by director 007 wrote `KRISHNA PRASAD K`→8,588 with no `employee_id`. The Excel upload created a second doc keyed under `KRISHNA PRASAD KAJAMALE`→227,500. The portal aggregation summed both (returning 8,588 since the KAJAMALE key didn't match any sales). Plus an orphan KARAMA stub (`gp_target=0`) was shadowing the real MUSAFFAH row in mobile's `find_one` lookup.
+  - **Root cause #3 (portal incentive bypass)**: `get_sales_performance` called `calc_incentive(achievement_pct, s, slabs)` passing only the bare slabs LIST. Inside `calc_incentive`, the `min_eligibility_pct=30%` floor only fires when the FULL `setting` dict is passed; with just a list, `setting={}` and the floor silently bypassed → Krishna (6.1% achievement) got AED 64.63 incentive on the portal but AED 0 on mobile.
+  - **Fixes**:
+    1. **`_resolve_canonical_name` helper** (`reports.py`) — folds an HR/full name to the canonical `sales_invoices.sales_person` short name for the same branch. Token-prefix algorithm: first token must equal, subsequent tokens may be a prefix (handles `KRISHNA PRASAD K` ⊑ `KRISHNA PRASAD KAJAMALE` AND `SAMBATH K V` ⊑ `SAMBATH KARUPPAN VELAYUDHAN`). Per-branch sales_person pool cached for the upload.
+    2. **Bulletproof upsert** — `find_one_and_update` + `delete_many` with `_id != kept_id` GUARANTEES exactly one row per `(canonical_name, branch, year, month)`. Mongo doesn't enforce a unique index on this collection, so without this, two upserts with the same logical key could leave two physical docs.
+    3. **Orphan cleanup** — same-branch HR-name leftovers + cross-branch zero-stubs deleted automatically on every upload. Non-zero rows in other branches are preserved (valid mid-month transfers).
+    4. **Portal incentive fix** — `get_sales_performance` now passes the full `setting` dict (not the bare slabs list) so the 30% eligibility floor fires identically to mobile `/v2/dashboard`.
+    5. **Mobile incentive defensive** — `get_dashboard_v2` target lookup now prefers the user's own branch + non-zero target row when multiple candidate rows match (defense against legacy duplicates).
+  - **Response surface** — `/api/excel/upload-targets` now returns `name_remappings` (first 10 HR→canonical mappings) + `total_remappings` + `orphans_cleaned` count so admins can audit which rows got folded.
+  - **Validated against the user's actual Excel** (47 rows): 4 employees got remapped (`KRISHNA PRASAD KAJAMALE`→`KRISHNA PRASAD K`, `ABDELGALIL NEMR ABDELNAEIM ABDELGALIL`→`ABDELGALIL NEMR`, `ABIN KANAPATTIL PRABHAKARAN`→`ABIN`, `NITHYALAKSHMI M MOHAN`→`NITHYALAKSHMI M`), 39 stale duplicates auto-cleaned. After upload: Portal and Mobile show **identical** target=AED 227,500, achievement=6.1%, slab="Not eligible (<30% GP)", incentive=AED 0.
+  - **Tests** (2 new in `test_targets_upload_canonical_name_v206.py` + v190 fixture hardening):
+    - `test_upload_collapses_duplicates_and_uses_canonical_name` — seeds 3 dup rows (manual + bad upload + KARAMA orphan), uploads, verifies ONE canonical row remains.
+    - `test_re_uploading_same_file_is_idempotent` — uploading twice must NOT create duplicates.
+    - v190 proration tests now seed SAMBASIVA's target=100K via an `autouse=True` fixture (no longer relies on live DB state which was being mutated by real uploads).
+    - **All 28/28 tests pass**.
+
 - 2026-05-15 (v205 — "Copy Last Month" target seeding + clean branch-checkbox list)
   - **User-facing 1 — "Copy Last Month" pre-fill button** (portal Data Upload → Salesperson Targets card):
     - New backend params on `GET /api/sales-dashboard/targets/employee/template`: optional `copy_from_year` + `copy_from_month`. When both are passed, the destination workbook's `target_amount` and `gp_target_amount` columns are pre-seeded from the source month's `employee_sales_targets` rows. Destination rows with existing non-zero values are **preserved** (admin's prior edits win) — only blank dest rows or rows that don't exist yet at the destination get seeded.

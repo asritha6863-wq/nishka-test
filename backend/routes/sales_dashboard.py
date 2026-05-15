@@ -1873,8 +1873,17 @@ async def get_performance_dashboard(
                 continue
             branch_targets[br] = branch_targets.get(br, 0) + float(t.get("amount") or 0)
 
-    # Get incentive slabs
-    slabs = await get_incentive_slabs()
+    # Get incentive slabs PLUS top-level policy fields (min_eligibility_pct,
+    # common_pool_pct, gold_gp_rate etc.). Passing the FULL setting dict —
+    # not just the bare slab list — is critical: calc_incentive's eligibility
+    # floor (08/05/2026 policy: <30% GP → AED 0) only fires when the full
+    # setting is supplied. Bug fix v206 (15/05/2026): previously this endpoint
+    # passed `slabs` (list) which silently bypassed the floor and produced
+    # AED 64.63 incentives for salespeople at 6% achievement — mobile
+    # /v2/dashboard correctly returned AED 0 for the same person, hence the
+    # user's complaint "incentive amount different across app and backend".
+    setting = await get_incentive_setting()
+    slabs = setting.get("target_slabs") or DEFAULT_TARGET_SLABS
 
     # Calculate performance for each salesperson
     # Match-key is UPPERCASE (sales_invoices.sales_person is always upper).
@@ -1898,7 +1907,11 @@ async def get_performance_dashboard(
             achievement_pct = 0
             target_metric = "none"
 
-        incentive = calc_incentive(achievement_pct, s, slabs)
+        # Pass the FULL setting dict (not just `slabs`) so calc_incentive's
+        # min_eligibility_pct floor fires correctly. v206 fix — was passing
+        # `slabs` list, which made setting={} inside calc_incentive and
+        # silently bypassed the 30% eligibility floor.
+        incentive = calc_incentive(achievement_pct, s, setting)
 
         results.append({
             "sales_person": sp_name,
@@ -2941,11 +2954,40 @@ async def get_dashboard_v2(
         # views so the most recent monthly target is shown rather than nothing.
         target_month = month or now.month
         target_year = year
-        emp_target_doc = await db[EMP_TARGETS_COL].find_one({
+        # BUG FIX (v206 — 15/05/2026): include branch in the target lookup
+        # so an orphan stub row in a DIFFERENT branch (e.g. a stale KARAMA
+        # row left over from a transfer) doesn't shadow the real target row
+        # in the user's current branch. Also prefer the row with non-zero
+        # gp_target_amount when multiple exist (defensive against legacy
+        # duplicate rows from the pre-v206 upload bug).
+        target_filter = {
             "year": target_year,
             "month": target_month,
             "employee_name": my_data["sales_person"],
-        }, {"_id": 0})
+        }
+        candidate_targets = await db[EMP_TARGETS_COL].find(target_filter, {"_id": 0}).to_list(None)
+        # Resolve the user's branch (UPPER, normalized) so we can prefer rows
+        # in that branch over any orphan stubs in other branches.
+        _user_branch = ""
+        try:
+            from helpers.branch_scope import normalize_branch as _nb_v206
+            _user_doc = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "branch_id": 1}) or {}
+            _user_branch = _nb_v206((_user_doc.get("branch_id") or ""))
+        except Exception:
+            pass
+        emp_target_doc: Optional[dict] = None
+        if candidate_targets:
+            def _score(d):
+                s = 0
+                if _user_branch and (d.get("branch") or "").upper() == _user_branch:
+                    s += 100
+                if float(d.get("gp_target_amount") or 0) > 0:
+                    s += 10
+                if float(d.get("target_amount") or 0) > 0:
+                    s += 5
+                return s
+            candidate_targets.sort(key=_score, reverse=True)
+            emp_target_doc = candidate_targets[0]
         sales_target = float((emp_target_doc or {}).get("target_amount", 0) or 0)
         gp_target = float((emp_target_doc or {}).get("gp_target_amount", 0) or 0)
 
