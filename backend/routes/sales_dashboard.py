@@ -7318,10 +7318,17 @@ async def export_sales_report_direct(
         period = "month" if month and month > 0 else "year"
     branch_list = [b.strip() for b in (branches or "").split(",") if b.strip()] or None
 
-    # 2. Fetch fresh dashboard data using the canonical endpoint logic.
-    #    `get_dashboard_v2` returns the same shape the POST export consumes.
-    #    Pass ALL kwargs explicitly — when omitted, FastAPI Query defaults
-    #    leak through and code like `from_date.split()` crashes.
+    # v211.4 (16/05/2026): pass the multi-branch filter through verbatim.
+    # The original `branch_list[0] if len == 1 else None` silently dropped
+    # multi-branch selections — so when a user with access to multiple
+    # branches selected 2 in the UI, the PDF download endpoint forwarded
+    # `branch=None` to `get_dashboard_v2`, which then defaulted to that
+    # user's *full* allowed-branch set (= ALL branches for an admin) and
+    # produced a "Branches: All (4 branches)" PDF even though the user
+    # only asked for 2.
+    # `get_dashboard_v2` already supports comma-separated multi-branch
+    # input (see the `branch.split(",")` handling at line ~2421), so we
+    # just forward the raw branches string here.
     dashboard_resp = await get_dashboard_v2(
         employee_id=employee_id,
         period=period,
@@ -7329,7 +7336,7 @@ async def export_sales_report_direct(
         month=month if month and month > 0 else None,
         from_date=from_date,
         to_date=to_date,
-        branch=branch_list[0] if branch_list and len(branch_list) == 1 else None,
+        branch=",".join(branch_list) if branch_list else None,
         article_type=None,
     )
 

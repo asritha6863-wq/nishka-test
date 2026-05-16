@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-16 (v211.4 — 🔴 Privacy fix: multi-branch filter silently dropped on PDF export)
+  - **User-reported bug**: "even though i selected the only 2 branch work and report showing in mobile is correct, but in pdf showing all branches. why?"
+  - **Root cause**: `/v2/export-report-direct` at line 7332 was passing `branch=branch_list[0] if len(branch_list) == 1 else None` to `get_dashboard_v2`. When the user selected 2+ branches in the mobile UI (e.g. `?branches=BARSHA,HAMDAN`), the endpoint silently discarded the list and passed `branch=None`, which let the dashboard default to the caller's full allowed-branch set (= ALL 4 branches for an admin). Mobile worked because it called `/v2/dashboard?branch=BARSHA,HAMDAN` directly — the bug was only in the export wrapper.
+  - **Fix**: Forward the comma-separated string verbatim: `branch=",".join(branch_list) if branch_list else None`. `get_dashboard_v2` already supports multi-branch input (see line ~2421 — `branch.split(",")`).
+  - **Tests**: 5 new in `test_pdf_v211_4_multi_branch_filter.py` — no filter shows all · 1-branch isolates · 2-branch isolates (regression case — was producing "All 4" before) · 3-branch isolates · branch-wise sections still render for 2+ branches. Verified: `?branches=BARSHA,HAMDAN` → "Branches: HAMDAN, BARSHA" with **0 occurrences of MUSAFFAH or KARAMA anywhere in the PDF**. **All 33/33 PDF regression tests pass**.
+
 - 2026-05-16 (v211.3 — "vs Pace" delta column on Targets tables)
   - **User-approved enhancement** ("Furthest from target delta column"): Added an 8th column "vs Pace" to both the consolidated and per-branch Targets — Sales & GP Achievement tables. Each MTD/YTD row shows: ▲/▼ ±X.X% — the worst of (Sales %, GP %) minus the elapsed-days pace.
   - **Pace formula**: `pace_pct = elapsed_days / total_days_in_period × 100`. For May 14: MTD pace = 14/31 ≈ 45.2%, YTD pace = 134/365 ≈ 36.7%. Delta = `worst(Sales %, GP %) - pace_pct`. Tier: green if delta ≥ 0 (ahead), amber if -5 ≤ delta < 0 (on track), red if < -5 (behind).
