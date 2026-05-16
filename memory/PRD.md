@@ -22,7 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-16 (v211.7 — Date range now ALWAYS visible on PDF/Excel cover for Custom/Month/Year)
+- 2026-05-16 (v211.8 — Targets table no-wrap fix: Period/Sales%/decimals all stay on one line)
+  - **User-reported bug** (screenshot, 16/05/2026): "CAN U CHECK THE TEXT PERIOD AND FIGURES ARE COMING IN TWO LINES CAN U MAKE IT CORRECT". The "Targets — Sales & GP Achievement" table on the PDF cover wrapped in three places:
+    - "Period" column header → "Perio" + "d" (38pt column too narrow)
+    - "Sales %" column header → "Sales" + "%" (45pt column couldn't hold "Sales %" at fontSize 9 bold)
+    - 8-digit money values like "Đ 43,578,431.35" → ".35" decimal dropped to a 2nd line (72pt column too narrow at fontSize 9)
+  - **Fix** (`routes/sales_dashboard.py`): rebalanced column widths to **[44, 80, 80, 46, 80, 80, 42, 58]** = 510pt (exactly fills A4 usable width at 15mm margins). Money cells dropped from fontSize=9 → 8 with a new `tgt_value_style_sm` style so 8-digit decimals fit comfortably. Applied to BOTH the consolidated table (line ~4709) and the per-branch sub-tables (line ~4925) so the layout is consistent across the entire report.
+  - **Tests**: 5 new in `test_pdf_v211_8_targets_table_no_wrap.py`: Period header one-line · Sales % header one-line · money decimals stay on value line · all 8 headers present without wrap signatures · per-branch sub-tables also un-wrapped. **All 5/5 v211.8 + 14/14 v211.5-8 regression PASS**. Visually verified by AI analyzer (Gemini 2.5 vision): all 4 layout checks PASS.
+
+
   - **User request** (16/05/2026): "IF I SELECT CUSTOM DATE OR MONTH OR YEAR, I WANT DATE RANGE IN PDF AND EXCEL. IF LATEST MONTH MEANS IT SHOULD SHOW DATE TILL LAST UPDATED. THE SAME THING APPLIES TO YEAR ALSO." User showed two PDFs (BARSHA · Diamond Jewellery filter — May 2026 and Year 2026) that displayed "Branches: BARSHA · Articles: Diamond Jewellery" on the cover but had NO date range / period header at all.
   - **Root cause**: `period_text` in `_generate_pdf` (line ~4376) only appended `(DD/MM/YYYY to DD/MM/YYYY)` when `date_from` AND `date_to` were both populated on `period_info`. The frontend only sent `from_date`/`to_date` for Custom-mode exports, so Month and Year exports arrived with empty strings → the cover went straight from the title to "Branches:" with no period context.
   - **Fix** (`routes/sales_dashboard.py::export_sales_report_direct`): derive the period range server-side based on the period type:

@@ -4564,6 +4564,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 tgt_head_style = ParagraphStyle("TgtHead", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
                 tgt_label_style = ParagraphStyle("TgtLabel", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"), alignment=0)
                 tgt_value_style = ParagraphStyle("TgtVal", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=2)
+                # v211.8 (16/05/2026): smaller variant for the 4 money cells in the
+                # Targets table. 8-digit values like "Đ 43,578,431.35" wouldn't fit
+                # at fontSize 9 in the available column width without wrapping the
+                # `.35` decimal onto a 2nd line — user reported the misalignment.
+                tgt_value_style_sm = ParagraphStyle("TgtValSm", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=2, leading=10)
                 tgt_delta_style = ParagraphStyle("TgtDelta", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=1, leading=10)
 
                 def _tgt_pct_cell(metric: dict) -> str:
@@ -4678,19 +4683,30 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     _delta_para, _delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
                     rows_data.append([
                         Paragraph(f"<b>{label}</b>", tgt_label_style),
-                        Paragraph(_dh(_fmt(s.get('actual') or 0), 9), tgt_value_style),
-                        Paragraph(_dh(_fmt(s.get('target') or 0), 9), tgt_value_style),
+                        # v211.8 (16/05/2026): money cells dropped from fontSize=9 → 8 so
+                        # 8-digit values like "Đ 43,578,431.35" fit on ONE line at the
+                        # wider 80pt column. Pre-fix the .35/.44/.51 decimals were
+                        # wrapping to a second line which broke vertical alignment with
+                        # the % and Period cells.
+                        Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_dh(_fmt(s.get('target') or 0), 8), tgt_value_style_sm),
                         Paragraph(_tgt_pct_cell(s), tgt_value_style),
-                        Paragraph(_dh(_fmt(g.get('actual') or 0), 9), tgt_value_style),
-                        Paragraph(_dh(_fmt(g.get('target') or 0), 9), tgt_value_style),
+                        Paragraph(_dh(_fmt(g.get('actual') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_dh(_fmt(g.get('target') or 0), 8), tgt_value_style_sm),
                         Paragraph(_tgt_pct_cell(g), tgt_value_style),
                         _delta_para,
                     ])
                     tier_meta.append((len(rows_data) - 1, s.get("tier") or "red", g.get("tier") or "red", _delta_tier))
 
-                # v211.3 (16/05/2026): added "vs Pace" column (8th) — slightly
-                # shrank existing columns to fit A4 usable width (~510pt).
-                tgt_table = Table(rows_data, colWidths=[38, 72, 72, 45, 72, 72, 45, 60])
+                # v211.8 (16/05/2026): rebalanced column widths to fix the
+                # user-reported wrap bug — "Perio/d", "Sales/%", and money
+                # decimals (.35/.44) were dropping to a second line.
+                # Total = 44+80+80+46+80+80+42+58 = 510pt (A4 usable @ 15mm margins).
+                # Period: 38→44 (fits "Period" + side padding on one line)
+                # Money cols: 72→80 (fits 8-digit values like 43,578,431.35)
+                # Sales %: 45→46 (fits "Sales %" on one line at fontSize 9 bold)
+                # GP %: 45→42 ("GP %" is shorter — frees 3pt for money cols)
+                tgt_table = Table(rows_data, colWidths=[44, 80, 80, 46, 80, 80, 42, 58])
                 tgt_style_cmds = [
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
                     ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
@@ -4888,11 +4904,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
                             per_rows.append([
                                 Paragraph(f"<b>{label}</b>", tgt_label_style),
-                                Paragraph(_dh(_fmt(s.get('actual') or 0), 9), tgt_value_style),
-                                Paragraph(_dh(_fmt(s.get('target') or 0), 9), tgt_value_style),
+                                Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_dh(_fmt(s.get('target') or 0), 8), tgt_value_style_sm),
                                 Paragraph(_tgt_pct_cell(s), tgt_value_style),
-                                Paragraph(_dh(_fmt(g.get('actual') or 0), 9), tgt_value_style),
-                                Paragraph(_dh(_fmt(g.get('target') or 0), 9), tgt_value_style),
+                                Paragraph(_dh(_fmt(g.get('actual') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_dh(_fmt(g.get('target') or 0), 8), tgt_value_style_sm),
                                 Paragraph(_tgt_pct_cell(g), tgt_value_style),
                                 _per_delta_para,
                             ])
@@ -4904,7 +4920,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             ))
                         if len(per_rows) <= 2:
                             continue  # only header rows, nothing to render
-                        per_table = Table(per_rows, colWidths=[38, 72, 72, 45, 72, 72, 45, 60])
+                        # v211.8: same column widths as the consolidated table
+                        # so headers/values line up across the report.
+                        per_table = Table(per_rows, colWidths=[44, 80, 80, 46, 80, 80, 42, 58])
                         per_style_cmds = [
                             # Branch banner row
                             ("SPAN", (0, 0), (-1, 0)),
