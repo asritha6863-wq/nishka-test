@@ -4703,17 +4703,28 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         elements.append(spark_table)
                         elements.append(Spacer(1, 8))
 
-                # Per-branch target rows (if multiple branches selected).
+                # Per-branch Targets — Sales & GP Achievement (mirrors the
+                # consolidated layout above so the user sees, for each branch,
+                # the same Sales Actual / Sales Target / Sales % / GP Actual /
+                # GP Target / GP % breakdown — not just the 4 percentages.
+                # v211.2 (16/05/2026): User explicitly asked "if select all
+                # branches or only 2 or 3 branches, i need to know the
+                # targets - sales and achievement" — they want absolute
+                # values per branch, not only percentages.
                 br_targets = (targets_data or {}).get("branches") or []
                 if len(br_targets) > 1:
-                    br_rows = [[
-                        Paragraph("Branch", tgt_head_style),
-                        Paragraph("MTD Sales %", tgt_head_style),
-                        Paragraph("MTD GP %", tgt_head_style),
-                        Paragraph("YTD Sales %", tgt_head_style),
-                        Paragraph("YTD GP %", tgt_head_style),
-                    ]]
-                    br_tier_meta: list = []  # (row_idx, [tiers])
+                    elements.append(Paragraph(
+                        "Branch-wise Targets — Sales & GP Achievement",
+                        ParagraphStyle("BrTgtHead", parent=styles["Normal"],
+                                       fontSize=10, fontName="Helvetica-Bold",
+                                       spaceBefore=4, spaceAfter=4,
+                                       textColor=colors.HexColor("#8B1A3A"))
+                    ))
+                    br_name_style = ParagraphStyle(
+                        "BrTgtName", parent=styles["Normal"], fontSize=9,
+                        fontName="Helvetica-Bold",
+                        textColor=colors.HexColor("#FFFFFF"), alignment=0,
+                    )
                     for br in br_targets:
                         bm = br.get("mtd") or {}
                         by = br.get("ytd") or {}
@@ -4721,34 +4732,79 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         bmg = bm.get("gp") or {}
                         bys = by.get("sales") or {}
                         byg = by.get("gp") or {}
-                        br_rows.append([
-                            Paragraph(f"<b>{(br.get('branch') or '').title()}</b>", tgt_label_style),
-                            Paragraph(f"{(bms.get('achievement_pct') or 0):.1f}%", tgt_value_style),
-                            Paragraph(f"{(bmg.get('achievement_pct') or 0):.1f}%", tgt_value_style),
-                            Paragraph(f"{(bys.get('achievement_pct') or 0):.1f}%", tgt_value_style),
-                            Paragraph(f"{(byg.get('achievement_pct') or 0):.1f}%", tgt_value_style),
+                        # Skip rendering a branch that has no targets and no
+                        # actuals — keeps the report compact.
+                        _has_data = any([
+                            (bms.get('target') or 0) > 0, (bms.get('actual') or 0) > 0,
+                            (bmg.get('target') or 0) > 0, (bmg.get('actual') or 0) > 0,
+                            (bys.get('target') or 0) > 0, (bys.get('actual') or 0) > 0,
+                            (byg.get('target') or 0) > 0, (byg.get('actual') or 0) > 0,
                         ])
-                        br_tier_meta.append((len(br_rows) - 1, [
-                            bms.get("tier") or "red", bmg.get("tier") or "red",
-                            bys.get("tier") or "red", byg.get("tier") or "red",
-                        ]))
-                    br_table = Table(br_rows, colWidths=[90, 90, 90, 90, 90])
-                    br_style_cmds = [
-                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
-                        ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#1A1A2E")),
-                        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
-                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                        ("TOPPADDING", (0, 0), (-1, -1), 4),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                    ]
-                    for r_idx, tiers in br_tier_meta:
-                        for col_off, tier in enumerate(tiers):
-                            c_idx = 1 + col_off
-                            br_style_cmds.append(("BACKGROUND", (c_idx, r_idx), (c_idx, r_idx), _tier_bg.get(tier, colors.white)))
-                            br_style_cmds.append(("TEXTCOLOR", (c_idx, r_idx), (c_idx, r_idx), _tier_fg.get(tier, colors.black)))
-                    br_table.setStyle(TableStyle(br_style_cmds))
-                    elements.append(br_table)
-                    elements.append(Spacer(1, 14))
+                        if not _has_data:
+                            continue
+                        # Build a 7-column table per branch with a branch-name
+                        # banner row + header row + MTD + YTD.
+                        br_name = (br.get('branch') or '').title() or 'Branch'
+                        per_rows = [
+                            # Branch banner — spans all 7 columns
+                            [Paragraph(br_name, br_name_style)] + [""] * 6,
+                            # Column header row (reuses the consolidated styles)
+                            [
+                                Paragraph("Period", tgt_head_style),
+                                Paragraph("Sales Actual", tgt_head_style),
+                                Paragraph("Sales Target", tgt_head_style),
+                                Paragraph("Sales %", tgt_head_style),
+                                Paragraph("GP Actual", tgt_head_style),
+                                Paragraph("GP Target", tgt_head_style),
+                                Paragraph("GP %", tgt_head_style),
+                            ],
+                        ]
+                        br_tier_meta_rows: list = []  # (row_idx, sales_tier, gp_tier)
+                        for label, s, g in (("MTD", bms, bmg), ("YTD", bys, byg)):
+                            # Skip empty halves (e.g. brand-new branch w/o YTD)
+                            if not (s or g):
+                                continue
+                            per_rows.append([
+                                Paragraph(f"<b>{label}</b>", tgt_label_style),
+                                Paragraph(_dh(_fmt(s.get('actual') or 0), 9), tgt_value_style),
+                                Paragraph(_dh(_fmt(s.get('target') or 0), 9), tgt_value_style),
+                                Paragraph(_tgt_pct_cell(s), tgt_value_style),
+                                Paragraph(_dh(_fmt(g.get('actual') or 0), 9), tgt_value_style),
+                                Paragraph(_dh(_fmt(g.get('target') or 0), 9), tgt_value_style),
+                                Paragraph(_tgt_pct_cell(g), tgt_value_style),
+                            ])
+                            br_tier_meta_rows.append((
+                                len(per_rows) - 1,
+                                s.get("tier") or "red",
+                                g.get("tier") or "red",
+                            ))
+                        if len(per_rows) <= 2:
+                            continue  # only header rows, nothing to render
+                        per_table = Table(per_rows, colWidths=[42, 80, 80, 50, 80, 80, 50])
+                        per_style_cmds = [
+                            # Branch banner row
+                            ("SPAN", (0, 0), (-1, 0)),
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                            ("LEFTPADDING", (0, 0), (-1, 0), 8),
+                            # Column header row
+                            ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#8B1A3A")),
+                            # Outer frame + interior
+                            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+                            ("INNERGRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ]
+                        for r_idx, s_tier, g_tier in br_tier_meta_rows:
+                            per_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _tier_bg.get(s_tier, colors.white)))
+                            per_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _tier_fg.get(s_tier, colors.black)))
+                            per_style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg.get(g_tier, colors.white)))
+                            per_style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg.get(g_tier, colors.black)))
+                        per_table.setStyle(TableStyle(per_style_cmds))
+                        # Keep each branch's mini-table glued together — never
+                        # split the header from its MTD/YTD rows across a page.
+                        elements.append(KeepTogether([per_table, Spacer(1, 6)]))
+                    elements.append(Spacer(1, 8))
         except Exception as _tgte:
             logger.warning(f"export-report: target section failed: {_tgte}")
 
