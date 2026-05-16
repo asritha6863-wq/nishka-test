@@ -4727,6 +4727,58 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     tgt_style_cmds.append(("TEXTCOLOR", (7, r_idx), (7, r_idx), _tier_fg.get(d_tier, colors.black)))
                 tgt_table.setStyle(TableStyle(tgt_style_cmds))
                 elements.append(Paragraph("Targets — Sales & GP Achievement", section_style))
+
+                # v211.9 (16/05/2026) — "Best / Worst MTD" highlighter bar.
+                # User-approved enhancement: above the Targets table, render a
+                # one-line callout showing the leader + laggard branch this
+                # month so directors get the headline narrative in one glance
+                # before they read any rows. Only meaningful when 2+ branches
+                # are in scope (single-branch reports = nothing to compare).
+                try:
+                    _br_t = (targets_data or {}).get("branches") or []
+                    _candidates = []
+                    for _br in _br_t:
+                        _bm = (_br.get("mtd") or {})
+                        _s = (_bm.get("sales") or {})
+                        _g = (_bm.get("gp") or {})
+                        _name = _br.get("branch") or _br.get("name") or ""
+                        _s_pct = _s.get("achievement_pct")
+                        _g_pct = _g.get("achievement_pct")
+                        # GP-only or Sales-only branches: use whichever pct
+                        # exists; "worst of" otherwise so the laggard surfaces
+                        # honestly (matches the vs-Pace classifier).
+                        _pcts = [p for p in (_s_pct, _g_pct) if isinstance(p, (int, float)) and p > 0]
+                        if not _pcts or not _name:
+                            continue
+                        _candidates.append((_name, min(_pcts), _s_pct or 0, _g_pct or 0))
+                    if len(_candidates) >= 2:
+                        _candidates.sort(key=lambda x: x[1])
+                        _worst = _candidates[0]
+                        _best = _candidates[-1]
+                        # Build a soft-tinted call-out. "▲" + green for leader,
+                        # "▼" + red for laggard. Truncate long branch names so
+                        # the line never overflows the page.
+                        def _fmt_cand(prefix, glyph, color, cand):
+                            n = (cand[0] or "").upper()[:18]
+                            return (f'<font color="{color}"><b>{glyph} {prefix}: {n}</b></font> '
+                                    f'<font color="#374151">(Sales {cand[2]:.1f}% · GP {cand[3]:.1f}%)</font>')
+                        callout = (
+                            _fmt_cand("Leader", "▲", "#0F766E", _best)
+                            + '  &nbsp; · &nbsp;  '
+                            + _fmt_cand("Trailing", "▼", "#B91C1C", _worst)
+                        )
+                        elements.append(Paragraph(
+                            callout,
+                            ParagraphStyle("BestWorstBar", parent=styles["Normal"],
+                                           fontSize=9, alignment=0, leading=12,
+                                           backColor=colors.HexColor("#FEF9F0"),
+                                           borderColor=colors.HexColor("#E5E7EB"),
+                                           borderWidth=0.5, borderPadding=6,
+                                           spaceBefore=2, spaceAfter=6),
+                        ))
+                except Exception as _bwerr:
+                    logger.warning(f"export-report: best/worst bar failed: {_bwerr}")
+
                 elements.append(tgt_table)
                 # Footnote explaining what "vs Pace" means so the report
                 # remains self-contained when forwarded by email.

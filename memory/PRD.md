@@ -22,7 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-16 (v211.8 — Targets table no-wrap fix: Period/Sales%/decimals all stay on one line)
+- 2026-05-16 (v211.9 — "Best/Worst MTD" highlighter bar above Targets table)
+  - **User-approved enhancement** (16/05/2026): one-line callout above the Targets — Sales & GP Achievement table summarising who's leading and who's trailing this month. Format: `▲ Leader: KARAMA (Sales 37.1% · GP 42.7%)   ·   ▼ Trailing: HAMDAN (Sales 27.5% · GP 18.5%)` rendered on a soft cream/yellow background card with a thin border.
+  - **Implementation** (`routes/sales_dashboard.py`, ~50 LOC right after the Targets section heading): scans `targets_data.branches`, computes `min(achievement_pct_sales, achievement_pct_gp)` per branch (matches the vs-Pace classifier so the worst metric surfaces honestly), sorts, and renders the leader/laggard pair. Branch names UPPERCASE to match the rest of the report. Auto-suppressed when fewer than 2 branches are in scope (single-branch reports have nothing to compare). Wrapped in try/except so a malformed targets payload can never blow up the entire PDF pipeline.
+  - **Tests**: 4 new in `test_pdf_v211_9_best_worst_bar.py` — multi-branch callout present · single-branch callout suppressed · ranking logic correctness (Leader's min% ≥ Trailing's min%) · existing layout (Targets headers, footnote order) preserved. **All 4/4 v211.9 + 13/13 v211.6-8 regression PASS**. Visually verified by Gemini 2.5 (100% confidence): all 4 layout checks PASS.
+
+
   - **User-reported bug** (screenshot, 16/05/2026): "CAN U CHECK THE TEXT PERIOD AND FIGURES ARE COMING IN TWO LINES CAN U MAKE IT CORRECT". The "Targets — Sales & GP Achievement" table on the PDF cover wrapped in three places:
     - "Period" column header → "Perio" + "d" (38pt column too narrow)
     - "Sales %" column header → "Sales" + "%" (45pt column couldn't hold "Sales %" at fontSize 9 bold)
