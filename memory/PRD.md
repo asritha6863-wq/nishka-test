@@ -22,7 +22,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-16 (v211.6 — 🔴 P0 privacy/accuracy bug: PDF ignored the article-type filter)
+- 2026-05-16 (v211.7 — Date range now ALWAYS visible on PDF/Excel cover for Custom/Month/Year)
+  - **User request** (16/05/2026): "IF I SELECT CUSTOM DATE OR MONTH OR YEAR, I WANT DATE RANGE IN PDF AND EXCEL. IF LATEST MONTH MEANS IT SHOULD SHOW DATE TILL LAST UPDATED. THE SAME THING APPLIES TO YEAR ALSO." User showed two PDFs (BARSHA · Diamond Jewellery filter — May 2026 and Year 2026) that displayed "Branches: BARSHA · Articles: Diamond Jewellery" on the cover but had NO date range / period header at all.
+  - **Root cause**: `period_text` in `_generate_pdf` (line ~4376) only appended `(DD/MM/YYYY to DD/MM/YYYY)` when `date_from` AND `date_to` were both populated on `period_info`. The frontend only sent `from_date`/`to_date` for Custom-mode exports, so Month and Year exports arrived with empty strings → the cover went straight from the title to "Branches:" with no period context.
+  - **Fix** (`routes/sales_dashboard.py::export_sales_report_direct`): derive the period range server-side based on the period type:
+    - `custom` → use supplied `from_date`/`to_date` verbatim; label = "Custom Range".
+    - `month` → `01/MM/YYYY` to `min(last_day_of_month, last_data_date)`; label = "Month YYYY" (e.g. "May 2026"). The clamp prevents a current-month report from showing "ending 31/05/2026" when the live data only flows through 14/05 — misleading the reader into thinking 17 days had zero sales.
+    - `year` → `01/01/YYYY` to `min(31/12/YYYY, last_data_date)`; label = "YYYY". Same clamp logic so YTD reports terminate at the most recent invoice, not Dec 31.
+    - Historical periods (year/month entirely before today): clamp does NOT fire → uses calendar end-of-period correctly (March 2026 ends at 31/03/2026, not at today's last_data_date).
+  - **Tests**: 5 new in `test_pdf_v211_7_date_range_in_cover.py` — current-month clamp, current-year clamp, custom verbatim, Excel parity, historical month uses calendar EOM. **All 5/5 v211.7 + 14/14 v211.4-6 regression PASS**.
+
+
   - **User-reported bug** (4 screenshots, 16/05/2026): "i clicked on particular article , in report showing correctly, but in pdf showing all details why , why its linking accorging to the report". On the mobile dashboard the user picked 2 branches (HAMDAN+BARSHA) and 1 Article — the on-screen heatmap/KPIs narrowed correctly, but the downloaded PDF still showed ALL articles for those 2 branches.
   - **Root cause** (two-layer drop): (1) `/v2/export-report-direct` had `article_type=None` hardcoded on the call to `get_dashboard_v2` and didn't even accept the param. (2) `handleDownload` in `sales.tsx` only appended `&branches=` — never `&article_type=`. So the filter the user picked was silently lost between the dashboard view and the PDF export pipeline.
   - **Fix (backend)**: Added `article_type: Optional[str]` to `export_sales_report_direct` endpoint signature → forwarded verbatim to `get_dashboard_v2` (which already supports CSV multi-article filtering via `match_filter["article_type"] = {"$in": types}`). Also added `article_type` to the `make_key(...)` cache key tuple so different filter selections can't share a cached entry, and injected `articles_selected: [..]` into `period_info` for the PDF cover to render.

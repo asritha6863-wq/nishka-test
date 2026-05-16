@@ -7377,6 +7377,52 @@ async def export_sales_report_direct(
     # the dashboard (was previously silently ignored — P0 bug).
     article_list = [a.strip().upper() for a in (article_type or "").split(",") if a.strip()]
 
+    # v211.7 (16/05/2026): user-reported — "IF I SELECT CUSTOM DATE OR MONTH
+    # OR YEAR, I WANT DATE RANGE IN PDF AND EXCEL. IF LATEST MONTH MEANS IT
+    # SHOULD SHOW DATE TILL LAST UPDATED, THE SAME THING APPLIES TO YEAR".
+    # Previously `period_text` was empty for Month/Year mode because the
+    # frontend only sends `from_date`/`to_date` for Custom. Now we derive
+    # the correct range here on the backend so every PDF/Excel cover
+    # shows the actual period covered.
+    import calendar as _cal
+    from datetime import date as _date
+    _today = _date.today()
+    _last_dd = dashboard_resp.get("last_data_date") or ""
+
+    def _clamp_to_last_data_date(default_iso: str) -> str:
+        """Return last_data_date if the default end-date overshoots reality.
+        For current month/year the report should end at the most recent
+        invoice we have on file, not the calendar end-of-period — otherwise
+        the user is misled into thinking they had zero sales on days that
+        simply haven't synced yet."""
+        if not _last_dd:
+            return default_iso
+        try:
+            d_default = _date.fromisoformat(default_iso)
+            d_last = _date.fromisoformat(_last_dd[:10])
+            return _last_dd[:10] if d_last < d_default else default_iso
+        except Exception:
+            return default_iso
+
+    _period_label = ""
+    _period_from = ""
+    _period_to = ""
+    if period == "custom" and from_date and to_date:
+        _period_from = from_date
+        _period_to = to_date
+        _period_label = "Custom Range"
+    elif period == "month" and month and 1 <= month <= 12:
+        _last_day = _cal.monthrange(year, month)[1]
+        _period_from = f"{year:04d}-{month:02d}-01"
+        _eom = f"{year:04d}-{month:02d}-{_last_day:02d}"
+        _period_to = _clamp_to_last_data_date(_eom)
+        _period_label = f"{_cal.month_name[month]} {year}"
+    else:  # year
+        _period_from = f"{year:04d}-01-01"
+        _eoy = f"{year:04d}-12-31"
+        _period_to = _clamp_to_last_data_date(_eoy)
+        _period_label = f"{year}"
+
     # 3. Build the same body shape `export_sales_report` expects.
     body = {
         "kpi": {
@@ -7392,9 +7438,14 @@ async def export_sales_report_direct(
             # the Targets table still showed full-month MTD actuals which
             # contradicted the header KPI tile for the same period.
             "period": period,
-            "date_from": from_date or "",
-            "date_to": to_date or "",
-            "last_data_date": dashboard_resp.get("last_data_date") or "",
+            # v211.7: always populate date_from/date_to and label so the
+            # PDF/Excel cover renders "<Label> (DD/MM/YYYY to DD/MM/YYYY)"
+            # in every mode (custom/month/year). Current periods clamp to
+            # last_data_date — historical periods use calendar end-dates.
+            "label": _period_label,
+            "date_from": _period_from,
+            "date_to": _period_to,
+            "last_data_date": _last_dd,
             "branches_selected": [b.get("branch") for b in (dashboard_resp.get("branch_breakdown") or [])],
             "articles_selected": article_list,
         },
