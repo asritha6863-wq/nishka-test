@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-16 (v211.5 — End-to-end branch-scope enforcement verified + 403 hardening)
+  - **User question**: "if I give access to particular branch in employee management, only that branch will be viewed right in the frontend?". **Answer: YES — verified end-to-end.**
+  - **Enforcement chain**:
+    1. Employee Management sets `assigned_branches` (and optionally `portal_branches` for a tighter override).
+    2. `helpers/branch_scope.py` `get_user_allowed_branches()` resolves the user's role + `assigned_branches` into the canonical list.
+    3. `/v2/dashboard` (`get_dashboard_v2`) reads that list and (a) returns `available_branches` containing ONLY those branches (so the mobile picker can't even surface forbidden branches), (b) clamps `branch_breakdown` aggregation to allowed-only.
+    4. `/v2/export-report-direct` calls `get_dashboard_v2` underneath so it inherits the same scoping for the PDF — plus the v211.4 fix that forwards multi-branch CSV verbatim.
+  - **Hardening**: Added a defence-in-depth 403 response in `/v2/export-report-direct`: when the dashboard returns `access: none` (caller explicitly asked for a branch outside their allowed set via tampered URL), surface that as a clean `HTTPException(403, "No access to selected branch")` instead of building an empty PDF labelled "Branches: All". The mobile UI already prevents this case (picker only shows allowed branches), so the 403 only fires for direct-URL probing.
+  - **Tests**: 4 new in `test_pdf_v211_5_branch_scope_enforcement.py` using live restricted director `098` (MIRSHID YASIN, single-branch HAMDAN): mobile dashboard `available_branches == ['HAMDAN']` · PDF with no filter auto-clamps to HAMDAN (0 leakage) · PDF asking for forbidden MUSAFFAH returns 403 · PDF with mixed-allowed CSV (`HAMDAN,MUSAFFAH`) intersects to HAMDAN-only. **All 37/37 PDF regression tests pass** (8 v209+v210 + 7 v211 + 4 v211.1 + 4 v211.2 + 5 v211.3 + 5 v211.4 + 4 v211.5).
+
 - 2026-05-16 (v211.4 — 🔴 Privacy fix: multi-branch filter silently dropped on PDF export)
   - **User-reported bug**: "even though i selected the only 2 branch work and report showing in mobile is correct, but in pdf showing all branches. why?"
   - **Root cause**: `/v2/export-report-direct` at line 7332 was passing `branch=branch_list[0] if len(branch_list) == 1 else None` to `get_dashboard_v2`. When the user selected 2+ branches in the mobile UI (e.g. `?branches=BARSHA,HAMDAN`), the endpoint silently discarded the list and passed `branch=None`, which let the dashboard default to the caller's full allowed-branch set (= ALL 4 branches for an admin). Mobile worked because it called `/v2/dashboard?branch=BARSHA,HAMDAN` directly — the bug was only in the export wrapper.

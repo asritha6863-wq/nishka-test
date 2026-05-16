@@ -7340,6 +7340,20 @@ async def export_sales_report_direct(
         article_type=None,
     )
 
+    # v211.4 (16/05/2026): Defence-in-depth on branch scoping. If the caller
+    # asked for branches outside their allowed set, `get_dashboard_v2`
+    # returns `{"access": "none", "reason": "..."}` instead of normal data.
+    # Surface that as a 403 here — otherwise we'd silently build an empty
+    # PDF labelled "Branches: All", which is confusing and looks broken.
+    # The frontend picker already prevents this case (it only shows
+    # branches the user can access), so a 403 only fires for tampered
+    # clients / direct URL hits.
+    if (dashboard_resp or {}).get("access") == "none":
+        raise HTTPException(
+            status_code=403,
+            detail=dashboard_resp.get("reason") or "No access to the selected branch(es)",
+        )
+
     # 3. Build the same body shape `export_sales_report` expects.
     body = {
         "kpi": {
