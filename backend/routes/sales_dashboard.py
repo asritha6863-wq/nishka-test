@@ -4307,9 +4307,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     import os as _os
 
-    # Path to the official Dirham symbol (extracted from CBUAE guideline)
-    _DIRHAM_PATH = _os.path.join(_os.path.dirname(__file__), "..", "static", "img", "dirham.png")
+    # Path to the official Dirham symbol (extracted from CBUAE guideline).
+    # v211.1 (16/05/2026): Switched from `dirham.png` (1497x1310 RGBA — ~7.8MB
+    # uncompressed per `<img>` parse in a Paragraph) to a 64x56 downscaled
+    # `dirham_inline.png` (~14KB uncompressed). With ~200+ monetary cells per
+    # all-branches PDF, the original size was OOM'ing the Render free tier
+    # (502 Bad Gateway after v211 added inline glyphs to every cell). The
+    # tiny inline version renders identically at fontSize 8-13 but uses
+    # ~500x less RAM per parse.
+    _DIRHAM_PATH = _os.path.join(_os.path.dirname(__file__), "..", "static", "img", "dirham_inline.png")
     _DIRHAM_PATH = _os.path.abspath(_DIRHAM_PATH)
+    if not _os.path.exists(_DIRHAM_PATH):
+        # Fallback to the high-res asset if the inline copy is missing
+        _DIRHAM_PATH = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..", "static", "img", "dirham.png"))
     _HAS_DIRHAM = _os.path.exists(_DIRHAM_PATH)
 
     def _dh(amount_str: str, size: int = 10) -> str:
@@ -4378,6 +4388,95 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         branch_text = "Branches: All"
     elements.append(Paragraph(branch_text, branch_style))
     elements.append(Spacer(1, 4))
+
+    # ============ QUICK INSIGHTS CHIPS ============
+    # v211.1 (16/05/2026): A row of "at-a-glance" chips just under the period
+    # header so directors can scan the headline narrative in one second
+    # without reading any tables. Each chip has a soft tinted background
+    # and a short icon-less label (we deliberately avoid emoji per the
+    # design guidelines — colour + bold label do the visual lifting).
+    try:
+        _qi_total_sales = kpi.get('turnover_net', 0) or kpi.get('total_sales', 0)
+        _qi_total_gp = kpi.get('gross_profit', 0)
+        _qi_total_bills = kpi.get('total_bills', 0)
+        _qi_studded = kpi.get('diamond_silver_value', 0)
+        _qi_margin = (_qi_total_gp / _qi_total_sales * 100) if _qi_total_sales else 0
+        _qi_avg_ticket = (_qi_total_sales / _qi_total_bills) if _qi_total_bills else 0
+        _qi_studded_mix = (_qi_studded / _qi_total_sales * 100) if _qi_total_sales else 0
+
+        # Top branch by net sales (only meaningful when >1 branches in scope)
+        _qi_top_branch = None
+        _qi_top_branch_share = 0
+        if branches and len(branches) > 1:
+            _by_sales = sorted(
+                branches,
+                key=lambda x: -(x.get('net_amount', x.get('sales_amount', 0)) or 0),
+            )
+            if _by_sales:
+                top = _by_sales[0]
+                top_sales = top.get('net_amount', top.get('sales_amount', 0)) or 0
+                if _qi_total_sales:
+                    _qi_top_branch_share = (top_sales / _qi_total_sales * 100)
+                _qi_top_branch = top.get('branch', '')
+
+        # Top employee by profit (only when we have salespeople data)
+        _qi_top_emp = None
+        if salespeople:
+            _emp_sorted = sorted(salespeople, key=lambda x: -(x.get('total_profit', 0) or 0))
+            if _emp_sorted and (_emp_sorted[0].get('total_profit') or 0) > 0:
+                _qi_top_emp = _emp_sorted[0].get('sales_person', '')
+
+        chip_label_style = ParagraphStyle("ChipLabel", parent=styles["Normal"], fontSize=7, textColor=colors.HexColor("#6B7280"), alignment=1, leading=8)
+        chip_value_style_purple = ParagraphStyle("ChipValueP", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#7C3AED"), alignment=1, leading=11)
+        chip_value_style_green = ParagraphStyle("ChipValueG", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#15803D"), alignment=1, leading=11)
+        chip_value_style_blue = ParagraphStyle("ChipValueB", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#1565C0"), alignment=1, leading=11)
+        chip_value_style_amber = ParagraphStyle("ChipValueA", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#B45309"), alignment=1, leading=11)
+
+        def _chip(label, value_text, value_style):
+            return [Paragraph(label, chip_label_style), Spacer(1, 1), Paragraph(value_text, value_style)]
+
+        # Margin chip — colour by health (red <5%, amber 5-8%, green ≥8%)
+        if _qi_margin >= 8:
+            margin_style = chip_value_style_green
+        elif _qi_margin >= 5:
+            margin_style = chip_value_style_amber
+        else:
+            margin_style = ParagraphStyle("ChipValueR", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#B91C1C"), alignment=1, leading=11)
+
+        chips = []
+        # Always-present chips
+        chips.append(_chip("MARGIN", f"{_qi_margin:.1f}%", margin_style))
+        chips.append(_chip("AVG TICKET", _dh(f"{_fmt(_qi_avg_ticket)}", 9), chip_value_style_blue))
+        chips.append(_chip("STUDDED MIX", f"{_qi_studded_mix:.1f}%", chip_value_style_purple))
+        # Conditional chips (only when meaningful)
+        if _qi_top_branch:
+            chips.append(_chip("TOP BRANCH", f"{_qi_top_branch} · {_qi_top_branch_share:.0f}%", chip_value_style_green))
+        if _qi_top_emp:
+            # Truncate long names so the chip doesn't push others off the row
+            _emp_short = _qi_top_emp if len(_qi_top_emp) <= 18 else (_qi_top_emp[:15] + "…")
+            chips.append(_chip("TOP EARNER", _emp_short, chip_value_style_amber))
+
+        # Lay out chips on a single row with equal widths
+        if chips:
+            page_width = 180  # rough mm of usable A4 width
+            col_w = int((180 * 2.834) / len(chips))  # mm → points
+            chip_table = Table([chips], colWidths=[col_w] * len(chips), rowHeights=[30])
+            chip_table.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8F9FB")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                ("LINEAFTER", (0, 0), (-2, -1), 0.5, colors.HexColor("#E5E7EB")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]))
+            elements.append(chip_table)
+            elements.append(Spacer(1, 6))
+    except Exception as _qi_err:
+        logger.warning(f"Quick Insights chips build failed, continuing: {_qi_err}")
+    # ============ END QUICK INSIGHTS CHIPS ============
 
     # ============ HIGHLIGHTS COVER PAGE ============
     # Top KPI tiles + Top-5 Performers across all branches, on page 1 for leadership at-a-glance

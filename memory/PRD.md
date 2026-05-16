@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-16 (v211.1 — Render OOM fix + Quick Insights chips on cover page)
+  - **🔴 P0 user-reported regression after v211**: "pdf is getting breaked" → 502 Bad Gateway from the Render free-tier deployment. **Root cause**: v211 added an inline `<img src="dirham.png">` to every monetary cell — but `dirham.png` was 1497×1310 RGBA (~7.8MB uncompressed per parse). With 200+ cells in an all-branches report, the worker OOM'd on Render's ~512MB tier. **Fix**: Created `/app/backend/static/img/dirham_inline.png` (64×56, ~4KB on disk, ~14KB uncompressed) — visually identical at fontSize 8-13 but ~500× less RAM per parse. PDF size dropped from 66KB → 30KB (all-branches) / from 30KB → 19KB (single-branch). Updated `_DIRHAM_PATH` with fallback to the high-res asset if the inline copy is ever missing.
+  - **✨ Enhancement** (user-approved Quick Insights chips): A row of at-a-glance chips renders below the period header on page 1 — gives directors the headline narrative in one second before reading any tables. Always-shown: MARGIN (colour-coded: red <5%, amber 5-8%, green ≥8%), AVG TICKET (turnover ÷ bills, with Dirham glyph), STUDDED MIX (studded ÷ turnover). Conditionally shown: TOP BRANCH with % of total (multi-branch reports only), TOP EARNER (truncated to 18 chars). Wrapped in try/except so a bad chip never blocks the rest of the PDF.
+  - **Tests**: 4 new in `test_pdf_v211_1_chips_and_inline_image.py`: inline asset exists + ≤128px + ≤20KB · all chip labels render · chip row above main tiles · all-branches PDF stays under 200KB. Lowered v209 single-branch size threshold from 20KB → 10KB (legitimately smaller now). **All 19/19 PDF regression tests pass** (8 v209+v210 + 7 v211 + 4 v211.1).
+
 - 2026-05-15 (v211 — PDF: Dirham glyph everywhere + per-branch sections under each total + mobile DhValue tighten)
   - **User reported 3 issues** on the all-branches May 2026 PDF:
     1. When "All Branches" is selected, totals appear but per-branch breakdowns are scattered at the end. User asked: "after every total summary can we have branches also" — each consolidated total should be immediately followed by the branch-wise version.
