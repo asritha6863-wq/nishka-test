@@ -22,6 +22,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-16 (v211.3 — "vs Pace" delta column on Targets tables)
+  - **User-approved enhancement** ("Furthest from target delta column"): Added an 8th column "vs Pace" to both the consolidated and per-branch Targets — Sales & GP Achievement tables. Each MTD/YTD row shows: ▲/▼ ±X.X% — the worst of (Sales %, GP %) minus the elapsed-days pace.
+  - **Pace formula**: `pace_pct = elapsed_days / total_days_in_period × 100`. For May 14: MTD pace = 14/31 ≈ 45.2%, YTD pace = 134/365 ≈ 36.7%. Delta = `worst(Sales %, GP %) - pace_pct`. Tier: green if delta ≥ 0 (ahead), amber if -5 ≤ delta < 0 (on track), red if < -5 (behind).
+  - **Robust date inference**: `date_to` falls back through `period_info.date_to` → `period_info.last_data_date` → `today minus num_data_days`. First draft fell back to 100% pace when date_to was empty (direct year+month queries), producing nonsense `-87.8%` deltas for a `12.2%` achievement. Fixed.
+  - **Footnote**: A small italic legend appears under the consolidated table explaining "vs Pace = worst of (Sales %, GP %) − elapsed-days pace. ▲ green = ahead, amber = on track, ▼ red = behind schedule." so the report stays self-contained when emailed.
+  - **Tests**: 5 new in `test_pdf_v211_3_vs_pace_delta.py` — column header repeats (consolidated + 4 branches) · footnote present · arrow glyphs render (≥10) · no extreme deltas (pace fallback bug regression) · at least one ▲ (Karama is ahead-of-pace). **All 28/28 PDF regression tests pass**.
+  - **Verified output** for May 14: Consolidated MTD ▼ -33.0% / YTD ▼ -7.0% · Karama YTD ▲ +4.8% (only branch ahead of pace) · Musaffah YTD ▼ -1.3% (essentially on track) · Hamdan/Barsha well behind.
+
 - 2026-05-16 (v211.2 — Branch-wise Targets — Sales & GP Achievement)
   - **User feedback**: "likewise the above targets-sales and achievement the total summary is good and must and along with this only if select all branches or only 2 or 3 branches, i need to know the targets - sales and achievement". The existing per-branch table only showed 4 percentages (MTD Sales %, MTD GP %, YTD Sales %, YTD GP %). The user wants the FULL 7-column layout — same as the consolidated table — for EACH branch when >1 branch is in scope.
   - **Fix**: Replaced the slim percentages-only per-branch table with a richer "Branch-wise Targets — Sales & GP Achievement" section. For each branch: a maroon banner row with the branch name → the 7-column header (Period · Sales Actual · Sales Target · Sales % · GP Actual · GP Target · GP %) → MTD row → YTD row. All monetary cells use the Dirham glyph; % cells are colour-coded by tier (green/amber/red). Branches with no targets+actuals are silently skipped to keep the report compact. Sub-tables are `KeepTogether`-wrapped so headers never split across pages.

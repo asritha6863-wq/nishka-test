@@ -4549,10 +4549,98 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 tgt_head_style = ParagraphStyle("TgtHead", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
                 tgt_label_style = ParagraphStyle("TgtLabel", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"), alignment=0)
                 tgt_value_style = ParagraphStyle("TgtVal", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=2)
+                tgt_delta_style = ParagraphStyle("TgtDelta", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=1, leading=10)
 
                 def _tgt_pct_cell(metric: dict) -> str:
                     pct = metric.get("achievement_pct") or 0
                     return f"{pct:.1f}%"
+
+                # v211.3 (16/05/2026): "vs Pace" delta — answers the user
+                # question "who is furthest behind right now?". For MTD we
+                # compute the elapsed-days pace inside the report month
+                # (e.g. day 13 of May → pace = 13/31 ≈ 41.9%). YTD pace =
+                # day-of-year / total days in year. Delta = achievement_pct
+                # - pace_pct: positive = ahead of schedule (green), 0..-5 =
+                # on track (amber), <-5 = behind (red). Worst of Sales/GP
+                # used so the laggard column dominates — exactly what the
+                # daily 5-min leadership review wants to see.
+                import datetime as _dt
+                _pi_from = (period_info or {}).get("date_from") or ""
+                _pi_to = (period_info or {}).get("date_to") or ""
+                _pi_lastdd = (period_info or {}).get("last_data_date") or ""
+
+                def _parse_ymd(s: str):
+                    try:
+                        parts = s.split("-")
+                        if len(parts) < 3:
+                            return None
+                        return _dt.date(int(parts[0]), int(parts[1]), int(parts[2]))
+                    except Exception:
+                        return None
+                # Fall back to last_data_date if explicit date_to wasn't
+                # provided (e.g. /v2/export-report-direct?year=&month= passes
+                # an empty date_to but populates last_data_date from the
+                # dashboard payload).
+                _date_to = _parse_ymd(_pi_to) or _parse_ymd(_pi_lastdd)
+                _date_from = _parse_ymd(_pi_from)
+                # If only num_data_days is available (no usable date_to),
+                # infer date_to as today and date_from as today - num_days.
+                if _date_to is None:
+                    _nd = int(kpi.get("num_data_days") or 0)
+                    if _nd > 0:
+                        _date_to = _dt.date.today()
+                        _date_from = _date_to - _dt.timedelta(days=_nd - 1)
+
+                def _days_in_month(y: int, m: int) -> int:
+                    if m == 12:
+                        return 31
+                    return (_dt.date(y, m + 1, 1) - _dt.date(y, m, 1)).days
+
+                def _pace_pct(period_key: str) -> float:
+                    """Return the expected pace (0..100) based on elapsed
+                    days inside the reporting period. Falls back to 100 if
+                    we cannot infer dates (which makes the delta = achievement
+                    - 100, i.e. "gap to target")."""
+                    if not _date_to:
+                        return 100.0
+                    if period_key == "mtd":
+                        y, m = _date_to.year, _date_to.month
+                        month_total = _days_in_month(y, m)
+                        # If date_from is in the same month use that, else
+                        # assume MTD starts at day 1 of date_to's month.
+                        if _date_from and _date_from.year == y and _date_from.month == m:
+                            start = _date_from
+                        else:
+                            start = _dt.date(y, m, 1)
+                        elapsed = (_date_to - start).days + 1
+                        return min(100.0, max(0.0, (elapsed / month_total) * 100))
+                    # ytd
+                    y = _date_to.year
+                    year_start = _dt.date(y, 1, 1)
+                    year_total = (_dt.date(y, 12, 31) - year_start).days + 1
+                    elapsed = (_date_to - year_start).days + 1
+                    return min(100.0, max(0.0, (elapsed / year_total) * 100))
+
+                def _delta_paragraph(sales: dict, gp: dict, period_key: str):
+                    """Build the 'vs Pace' cell: take the worse of (sales
+                    delta, gp delta) so underperformers visually pop, with
+                    a tier-tinted background."""
+                    pace = _pace_pct(period_key)
+                    s_pct = float(sales.get("achievement_pct") or 0)
+                    g_pct = float(gp.get("achievement_pct") or 0)
+                    s_delta = s_pct - pace
+                    g_delta = g_pct - pace
+                    worst_delta = s_delta if s_delta <= g_delta else g_delta
+                    arrow = "▲" if worst_delta >= 0 else "▼"
+                    sign = "+" if worst_delta >= 0 else ""
+                    if worst_delta >= 0:
+                        tier = "green"
+                    elif worst_delta >= -5:
+                        tier = "amber"
+                    else:
+                        tier = "red"
+                    txt = f"<b>{arrow} {sign}{worst_delta:.1f}%</b>"
+                    return Paragraph(txt, tgt_delta_style), tier
 
                 rows_data = [
                     [
@@ -4563,14 +4651,16 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph("GP Actual", tgt_head_style),
                         Paragraph("GP Target", tgt_head_style),
                         Paragraph("GP %", tgt_head_style),
+                        Paragraph("vs Pace", tgt_head_style),
                     ],
                 ]
-                tier_meta: list = []  # (row_idx, sales_tier, gp_tier)
+                tier_meta: list = []  # (row_idx, sales_tier, gp_tier, delta_tier)
                 for label, m in (("MTD", t_mtd), ("YTD", t_ytd)):
                     if not m:
                         continue
                     s = m.get("sales") or {}
                     g = m.get("gp") or {}
+                    _delta_para, _delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
                     rows_data.append([
                         Paragraph(f"<b>{label}</b>", tgt_label_style),
                         Paragraph(_dh(_fmt(s.get('actual') or 0), 9), tgt_value_style),
@@ -4579,10 +4669,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(_dh(_fmt(g.get('actual') or 0), 9), tgt_value_style),
                         Paragraph(_dh(_fmt(g.get('target') or 0), 9), tgt_value_style),
                         Paragraph(_tgt_pct_cell(g), tgt_value_style),
+                        _delta_para,
                     ])
-                    tier_meta.append((len(rows_data) - 1, s.get("tier") or "red", g.get("tier") or "red"))
+                    tier_meta.append((len(rows_data) - 1, s.get("tier") or "red", g.get("tier") or "red", _delta_tier))
 
-                tgt_table = Table(rows_data, colWidths=[42, 80, 80, 50, 80, 80, 50])
+                # v211.3 (16/05/2026): added "vs Pace" column (8th) — slightly
+                # shrank existing columns to fit A4 usable width (~510pt).
+                tgt_table = Table(rows_data, colWidths=[38, 72, 72, 45, 72, 72, 45, 60])
                 tgt_style_cmds = [
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
                     ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
@@ -4593,14 +4686,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 ]
                 # Tint the % cells by tier so the user can scan in one
                 # second which line is healthy / borderline / behind.
-                for r_idx, s_tier, g_tier in tier_meta:
+                for r_idx, s_tier, g_tier, d_tier in tier_meta:
                     tgt_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _tier_bg.get(s_tier, colors.white)))
                     tgt_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _tier_fg.get(s_tier, colors.black)))
                     tgt_style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg.get(g_tier, colors.white)))
                     tgt_style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg.get(g_tier, colors.black)))
+                    # vs Pace cell — independent tier (computed from elapsed-days delta)
+                    tgt_style_cmds.append(("BACKGROUND", (7, r_idx), (7, r_idx), _tier_bg.get(d_tier, colors.white)))
+                    tgt_style_cmds.append(("TEXTCOLOR", (7, r_idx), (7, r_idx), _tier_fg.get(d_tier, colors.black)))
                 tgt_table.setStyle(TableStyle(tgt_style_cmds))
                 elements.append(Paragraph("Targets — Sales & GP Achievement", section_style))
                 elements.append(tgt_table)
+                # Footnote explaining what "vs Pace" means so the report
+                # remains self-contained when forwarded by email.
+                elements.append(Paragraph(
+                    "<i>vs Pace = worst of (Sales %, GP %) − elapsed-days pace. "
+                    "▲ green = ahead, amber = on track, ▼ red = behind schedule.</i>",
+                    ParagraphStyle("PaceFoot", parent=styles["Normal"], fontSize=7,
+                                   textColor=colors.HexColor("#6B7280"),
+                                   spaceBefore=2, spaceAfter=4)
+                ))
                 elements.append(Spacer(1, 8))
 
                 # 6-Month Achievement % sparklines — user explicitly asked
@@ -4742,12 +4847,12 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         ])
                         if not _has_data:
                             continue
-                        # Build a 7-column table per branch with a branch-name
+                        # Build an 8-column table per branch with a branch-name
                         # banner row + header row + MTD + YTD.
                         br_name = (br.get('branch') or '').title() or 'Branch'
                         per_rows = [
-                            # Branch banner — spans all 7 columns
-                            [Paragraph(br_name, br_name_style)] + [""] * 6,
+                            # Branch banner — spans all 8 columns
+                            [Paragraph(br_name, br_name_style)] + [""] * 7,
                             # Column header row (reuses the consolidated styles)
                             [
                                 Paragraph("Period", tgt_head_style),
@@ -4757,13 +4862,15 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                                 Paragraph("GP Actual", tgt_head_style),
                                 Paragraph("GP Target", tgt_head_style),
                                 Paragraph("GP %", tgt_head_style),
+                                Paragraph("vs Pace", tgt_head_style),
                             ],
                         ]
-                        br_tier_meta_rows: list = []  # (row_idx, sales_tier, gp_tier)
+                        br_tier_meta_rows: list = []  # (row_idx, sales_tier, gp_tier, delta_tier)
                         for label, s, g in (("MTD", bms, bmg), ("YTD", bys, byg)):
                             # Skip empty halves (e.g. brand-new branch w/o YTD)
                             if not (s or g):
                                 continue
+                            _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
                             per_rows.append([
                                 Paragraph(f"<b>{label}</b>", tgt_label_style),
                                 Paragraph(_dh(_fmt(s.get('actual') or 0), 9), tgt_value_style),
@@ -4772,15 +4879,17 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                                 Paragraph(_dh(_fmt(g.get('actual') or 0), 9), tgt_value_style),
                                 Paragraph(_dh(_fmt(g.get('target') or 0), 9), tgt_value_style),
                                 Paragraph(_tgt_pct_cell(g), tgt_value_style),
+                                _per_delta_para,
                             ])
                             br_tier_meta_rows.append((
                                 len(per_rows) - 1,
                                 s.get("tier") or "red",
                                 g.get("tier") or "red",
+                                _per_delta_tier,
                             ))
                         if len(per_rows) <= 2:
                             continue  # only header rows, nothing to render
-                        per_table = Table(per_rows, colWidths=[42, 80, 80, 50, 80, 80, 50])
+                        per_table = Table(per_rows, colWidths=[38, 72, 72, 45, 72, 72, 45, 60])
                         per_style_cmds = [
                             # Branch banner row
                             ("SPAN", (0, 0), (-1, 0)),
@@ -4795,11 +4904,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             ("TOPPADDING", (0, 0), (-1, -1), 4),
                             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                         ]
-                        for r_idx, s_tier, g_tier in br_tier_meta_rows:
+                        for r_idx, s_tier, g_tier, d_tier in br_tier_meta_rows:
                             per_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _tier_bg.get(s_tier, colors.white)))
                             per_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _tier_fg.get(s_tier, colors.black)))
                             per_style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg.get(g_tier, colors.white)))
                             per_style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg.get(g_tier, colors.black)))
+                            # vs Pace cell — independent tier
+                            per_style_cmds.append(("BACKGROUND", (7, r_idx), (7, r_idx), _tier_bg.get(d_tier, colors.white)))
+                            per_style_cmds.append(("TEXTCOLOR", (7, r_idx), (7, r_idx), _tier_fg.get(d_tier, colors.black)))
                         per_table.setStyle(TableStyle(per_style_cmds))
                         # Keep each branch's mini-table glued together — never
                         # split the header from its MTD/YTD rows across a page.
