@@ -22,7 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-16 (v211.5 — End-to-end branch-scope enforcement verified + 403 hardening)
+- 2026-05-16 (v211.6 — 🔴 P0 privacy/accuracy bug: PDF ignored the article-type filter)
+  - **User-reported bug** (4 screenshots, 16/05/2026): "i clicked on particular article , in report showing correctly, but in pdf showing all details why , why its linking accorging to the report". On the mobile dashboard the user picked 2 branches (HAMDAN+BARSHA) and 1 Article — the on-screen heatmap/KPIs narrowed correctly, but the downloaded PDF still showed ALL articles for those 2 branches.
+  - **Root cause** (two-layer drop): (1) `/v2/export-report-direct` had `article_type=None` hardcoded on the call to `get_dashboard_v2` and didn't even accept the param. (2) `handleDownload` in `sales.tsx` only appended `&branches=` — never `&article_type=`. So the filter the user picked was silently lost between the dashboard view and the PDF export pipeline.
+  - **Fix (backend)**: Added `article_type: Optional[str]` to `export_sales_report_direct` endpoint signature → forwarded verbatim to `get_dashboard_v2` (which already supports CSV multi-article filtering via `match_filter["article_type"] = {"$in": types}`). Also added `article_type` to the `make_key(...)` cache key tuple so different filter selections can't share a cached entry, and injected `articles_selected: [..]` into `period_info` for the PDF cover to render.
+  - **Fix (PDF cover)**: New "Articles: Gold Jewellery, Diamond" line renders right under the existing "Branches:" line — only when the filter is active (no clutter for default reports). Collapses to "Articles: N types selected" when 4+ are picked.
+  - **Fix (frontend)**: `BreakdownModal` `filterParams` now carries `article_type: selectedArticles.length ? selectedArticles.join(',') : undefined`. `handleDownload` URL builder appends `&article_type=...` when present.
+  - **Tests**: 5 new in `test_pdf_v211_6_article_filter.py`: (1) baseline no-filter PDF has no "Articles:" line · (2) single-article PDF renders the label · (3) multi-article PDF lists both · (4) **regression case** — GJW-only turnover is strictly less than unfiltered turnover (pre-fix the PDFs were byte-identical) · (5) cache_key segregates GJW vs DJW (pre-fix the 2nd request could serve the cached 1st filter). **All 5/5 v211.6 PASS + 29/29 v211 regression suite PASS** (no regressions).
+
+
   - **User question**: "if I give access to particular branch in employee management, only that branch will be viewed right in the frontend?". **Answer: YES — verified end-to-end.**
   - **Enforcement chain**:
     1. Employee Management sets `assigned_branches` (and optionally `portal_branches` for a tighter override).

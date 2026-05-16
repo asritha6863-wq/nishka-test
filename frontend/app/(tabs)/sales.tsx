@@ -589,6 +589,11 @@ export default function SalesTab() {
               from_date: period === 'custom' ? fromDate : undefined,
               to_date: period === 'custom' ? toDate : undefined,
               branch: selectedBranches.length ? selectedBranches.join(',') : undefined,
+              // v211.6 (16/05/2026): propagate the article filter into the modal so
+              // breakdown drill-downs AND the PDF export honour it. Was previously
+              // missing — selecting an article narrowed the on-screen totals but
+              // the downloaded PDF still showed ALL articles (P0 privacy/accuracy bug).
+              article_type: selectedArticles.length ? selectedArticles.join(',') : undefined,
             }}
             periodInfo={{
               label: period === 'month' ? `${MONTH_NAMES[month]} ${year}` : period === 'year' ? `${year}` : 'Custom',
@@ -941,7 +946,13 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       `&year=${yr}` +
       `&month=${mo}` +
       dateQs +
-      (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '');
+      (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
+      // v211.6 (16/05/2026): forward the article-type filter so the PDF
+      // honours the same filter the user applied on the dashboard. Was
+      // previously dropped silently — user reported that selecting an
+      // article narrowed the on-screen report but the PDF still showed
+      // ALL articles.
+      (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
 
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {

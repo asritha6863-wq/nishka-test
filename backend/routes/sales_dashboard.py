@@ -4387,6 +4387,21 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     else:
         branch_text = "Branches: All"
     elements.append(Paragraph(branch_text, branch_style))
+
+    # v211.6 (16/05/2026): show selected article-type filter right under the
+    # Branches line so directors can confirm at-a-glance that the PDF
+    # respects the same filter they applied on the dashboard. Without this
+    # the user had no way to tell from the PDF itself whether the article
+    # picker on mobile had taken effect — the numbers just changed and they
+    # had to compare against the screen.
+    articles_selected = period_info.get("articles_selected", []) if isinstance(period_info, dict) else []
+    if articles_selected:
+        _labels = [ARTICLE_LABELS.get(a, a) for a in articles_selected]
+        if len(_labels) <= 3:
+            articles_text = "Articles: " + ", ".join(_labels)
+        else:
+            articles_text = f"Articles: {len(_labels)} types selected"
+        elements.append(Paragraph(articles_text, branch_style))
     elements.append(Spacer(1, 4))
 
     # ============ QUICK INSIGHTS CHIPS ============
@@ -7271,6 +7286,7 @@ async def export_sales_report_direct(
     year: int = Query(...),
     month: int = Query(0, ge=0, le=12, description="0 = full year"),
     branches: Optional[str] = Query(None, description="Comma-separated branch ids; omit for all"),
+    article_type: Optional[str] = Query(None, description="Comma-separated article codes (GJW,GCGB,DJW,PRJW,UDJW,PTJW); omit for all. Must mirror the on-screen filter so the PDF and the dashboard agree."),
     lite: bool = Query(False),
     from_date: Optional[str] = Query(None, description="YYYY-MM-DD — when set, period=custom and only that range is loaded (memory-friendly on Render free tier)"),
     to_date: Optional[str] = Query(None, description="YYYY-MM-DD — paired with from_date"),
@@ -7289,7 +7305,7 @@ async def export_sales_report_direct(
     from helpers.ttl_cache import make_key, cache_get, cache_set
     cache_key = make_key(
         "export_direct_v2", employee_id, format, year, month,
-        branches or "", lite, from_date or "", to_date or "",
+        branches or "", article_type or "", lite, from_date or "", to_date or "",
     )
     if not refresh:
         cached = cache_get(cache_key)
@@ -7337,7 +7353,7 @@ async def export_sales_report_direct(
         from_date=from_date,
         to_date=to_date,
         branch=",".join(branch_list) if branch_list else None,
-        article_type=None,
+        article_type=article_type,
     )
 
     # v211.4 (16/05/2026): Defence-in-depth on branch scoping. If the caller
@@ -7353,6 +7369,13 @@ async def export_sales_report_direct(
             status_code=403,
             detail=dashboard_resp.get("reason") or "No access to the selected branch(es)",
         )
+
+    # v211.6 (16/05/2026): if the caller passed an article filter, expose
+    # it on period_info so the PDF cover can render an "Articles:" line
+    # right under the "Branches:" line — gives directors at-a-glance
+    # confirmation that the PDF respects the same filter they applied on
+    # the dashboard (was previously silently ignored — P0 bug).
+    article_list = [a.strip().upper() for a in (article_type or "").split(",") if a.strip()]
 
     # 3. Build the same body shape `export_sales_report` expects.
     body = {
@@ -7373,6 +7396,7 @@ async def export_sales_report_direct(
             "date_to": to_date or "",
             "last_data_date": dashboard_resp.get("last_data_date") or "",
             "branches_selected": [b.get("branch") for b in (dashboard_resp.get("branch_breakdown") or [])],
+            "articles_selected": article_list,
         },
         "branch_breakdown": dashboard_resp.get("branch_breakdown") or [],
         "salespeople": dashboard_resp.get("salespeople") or [],
