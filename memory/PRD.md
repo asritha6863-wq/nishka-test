@@ -22,7 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v213.0 — Portal "View on Mobile" QR chip)
+- 2026-05-18 (v213.1 — QR code embedded on PDF cover)
+  - **User-approved enhancement**: every generated PDF now carries a small "Scan to view live" QR code in the top-right corner of the cover page. Lets recipients of an emailed/printed report jump straight to the live mobile dashboard for the latest numbers instead of being stuck with the stale snapshot they were sent.
+  - **Implementation** (`routes/sales_dashboard.py::_generate_pdf`, ~50 LOC):
+    - Uses the `qrcode` Python library (installed via `pip install qrcode[pil]` → `qrcode==8.2`). Library is offline (no external HTTP) so PDF gen stays fast and works even when the Render outbound network is rate-limited.
+    - QR encodes `os.environ.get("NISHKA_MOBILE_URL", "https://nishka-frontend.onrender.com")` so deployments on non-default hosts can override without code changes.
+    - Title is now rendered inside a 2-column Table (`[440, 70]` pt) — title-left, QR + "Scan to view live" caption right. Layout unchanged when QR generation is skipped (fall-through to plain Paragraph title).
+    - Wrapped in `try/except` — a missing `qrcode` library, PIL import failure, or any rendering issue logs a warning and falls back to the plain title. PDF generation never breaks.
+  - **First-run bug** (caught & fixed during smoke test): `os.environ` referenced inside `_generate_pdf` raised `NameError("name 'os' is not defined")` because `os` wasn't in that function's local scope. Fix: `import os as _os` inside the try block. Confirmed by inspecting logs (`QR generation skipped: NameError(...)`) → fixed → next run logged `QR generated for cover, size=826 bytes`.
+  - **Verified end-to-end**: live PDF for May 2026 now has 2 image XObjects on page 1 (the 124×124 QR + the existing 64×56 dirham glyph). Vision check (Gemini 2.5) confirms 100%: QR present top-right, "Scan to view live" caption visible, title not overlapped, rest of cover layout unaffected.
+  - **Tests**: 4 new in `test_v213_1_pdf_qr_cover.py` — page 1 carries ≥2 image XObjects (and at least one is roughly square = the QR) · "Scan to view live" caption present · try/except + plain-title fallback path is in the code (grep guard) · QR generation does NOT call api.qrserver.com / requests.get (offline-only guard). **All 4/4 v213.1 + 28/28 v211.5-v213.1 regression PASS**.
+
+
   - **User-approved enhancement**: one-click QR code at the top of the Sales Dashboard so directors can hand the phone to a salesperson on the spot to scan and open the mobile app. Common pattern in UAE jewellery showrooms where managers carry tablets but staff use phones.
   - **Implementation** (`static/js/sales-dashboard.js`):
     - New `<button data-testid="open-mobile-qr-btn">` with QR icon, placed next to "Visibility Settings" in the dashboard header.

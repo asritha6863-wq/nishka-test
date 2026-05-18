@@ -5116,7 +5116,58 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     branch_style = ParagraphStyle("BranchInfo", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#8B1A3A"), spaceAfter=10)
     section_style = ParagraphStyle("SectionTitle", parent=styles["Heading2"], fontSize=12, spaceBefore=14, spaceAfter=6, textColor=colors.HexColor("#1A1A2E"), keepWithNext=True)
 
-    elements.append(Paragraph("Nishka Jewellery - Sales Report", title_style))
+    # v213.1 (18/05/2026): embed a "Scan to view live" QR on the cover.
+    # User-approved enhancement — lets recipients of an emailed/printed
+    # PDF jump straight to the live mobile dashboard for the latest
+    # numbers, instead of being stuck with the stale snapshot they were
+    # sent. Falls back to plain title-only if qrcode is missing or fails.
+    qr_flowable = None
+    try:
+        import qrcode as _qrlib
+        import os as _os
+        from reportlab.platypus import Image as _RLImage
+        _mobile_url = _os.environ.get("NISHKA_MOBILE_URL", "https://nishka-frontend.onrender.com")
+        _qr = _qrlib.QRCode(
+            version=1, error_correction=_qrlib.constants.ERROR_CORRECT_L,
+            box_size=4, border=1,
+        )
+        _qr.add_data(_mobile_url)
+        _qr.make(fit=True)
+        _qr_img = _qr.make_image(fill_color="#1A1A2E", back_color="white")
+        _qr_buf = io.BytesIO()
+        _qr_img.save(_qr_buf, format="PNG")
+        _qr_buf.seek(0)
+        qr_flowable = _RLImage(_qr_buf, width=58, height=58)
+    except Exception as _qe:
+        logger.warning(f"QR generation skipped: {_qe!r}")
+
+    if qr_flowable is not None:
+        # Render the title on the left, QR + caption on the right. Table
+        # column widths must sum to A4 usable width (180 mm @ 15 mm side
+        # margins → ~510 pt).
+        qr_caption_style = ParagraphStyle(
+            "QrCaption", parent=styles["Normal"], fontSize=7,
+            textColor=colors.HexColor("#64748B"), alignment=1, leading=8,
+        )
+        qr_stack = [
+            qr_flowable,
+            Paragraph("Scan to view live", qr_caption_style),
+        ]
+        header_tbl = Table(
+            [[Paragraph("Nishka Jewellery - Sales Report", title_style), qr_stack]],
+            colWidths=[440, 70],
+        )
+        header_tbl.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (0, 0), "MIDDLE"),
+            ("VALIGN", (1, 0), (1, 0), "TOP"),
+            ("LEFTPADDING",   (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING",  (0, 0), (-1, -1), 0),
+            ("TOPPADDING",    (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        elements.append(header_tbl)
+    else:
+        elements.append(Paragraph("Nishka Jewellery - Sales Report", title_style))
     period_text = period_info.get("label", "")
     if period_info.get("date_from") and period_info.get("date_to"):
         def _to_ddmmyyyy(d):
