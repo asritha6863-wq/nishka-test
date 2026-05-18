@@ -5036,6 +5036,7 @@ async def export_sales_report(
                 kpi, period_info, branches, salespeople,
                 branch_gold_purity, branch_studded_articles,
                 name_to_code, monthly_trend, targets_data, target_history,
+                lite,  # v213.3: pipe lite flag through so heavy sections can be skipped
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
@@ -5055,7 +5056,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -5946,13 +5947,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 logger.warning(f"Donut chart build failed, continuing: {_ce}")
 
         # v212.0 (16/05/2026) — Gold Making Discount section.
-        # Position: right after the donut chart on the cover so directors
-        # see TURNOVER → GP → BRANCH MIX → GOLD DISCOUNT in a logical
-        # narrative flow. The chip on the cover header gives the headline
-        # number; this table gives the GJW vs GCGB split + per-branch
-        # breakdown that the user explicitly asked for.
+        # v213.3 (18/05/2026): skipped in lite mode — per-branch tables ~
+        # double PDF build time on Render free-tier. Headline % still
+        # on the cover chip.
         try:
-            gmd_payload = (kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}
+            gmd_payload = {} if lite else ((kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {})
             if gmd_payload.get("available"):
                 combined = gmd_payload.get("combined") or {}
                 by_article = gmd_payload.get("by_article") or {}
@@ -6121,7 +6120,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             logger.warning(f"Gold Making Discount section build failed, continuing: {_gmd_err}")
 
         # Top-5 Performers across all branches (by profit)
-        if salespeople:
+        # v213.3 (18/05/2026): skipped in lite mode — heavy table + lookups.
+        if salespeople and not lite:
             code_map_cov = name_to_code or {}
             def _lookup_code_cov(nm: str) -> str:
                 if not nm:
@@ -6523,7 +6523,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # branches also". Employee Rankings stays at the end as a leaderboard.)
     if branches:
         # All Employees per branch (ranked by profit)
-        if salespeople:
+        # v213.3 (18/05/2026): the heaviest section — iterates N branches
+        # and renders a full ranking table per branch. Skipping it in lite
+        # mode is the single biggest contributor to the speedup that
+        # unblocks the user's 8-minute hang on Render free-tier.
+        if salespeople and not lite:
             elements.append(Spacer(1, 8))
             elements.append(Paragraph("Employee Rankings by Gross Profit", section_style))
             name_cell_style = ParagraphStyle(

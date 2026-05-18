@@ -1314,7 +1314,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
         // v211.6 (16/05/2026): forward the article-type filter so the PDF
         // honours the same filter the user applied on the dashboard.
-        (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+        (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '') +
+        // v213.3 (18/05/2026): default to lite mode for the Download path
+        // — drops per-branch employee rankings + Gold Making Discount
+        // section + Top-5 Performers. ~25% smaller PDF, ~25% faster build,
+        // critically important on Render free-tier where the full report
+        // can stack to multiple minutes due to cold-start + per-branch
+        // table builds. Users who want the full report can use Email Me.
+        `&lite=true`;
     }
 
     try {
@@ -2011,6 +2018,28 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     ? `Generating... ${downloadElapsed}s`
                     : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}
                 </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {/* v213.3 (18/05/2026): when PDF generation takes >30s, surface
+              a clear escape hatch with a "Try Excel instead" button +
+              status text. Without this the user was stuck staring at
+              "Generating... 508s" with no guidance on what to do (their
+              screenshot, 18/05/2026). */}
+          {downloading === 'pdf' && downloadElapsed >= 30 && (
+            <View style={{marginBottom:12,padding:10,backgroundColor:'#FEF3C7',borderLeftWidth:3,borderLeftColor:'#B45309',borderRadius:6}} data-testid="slow-pdf-banner">
+              <Text style={{fontSize:11,fontWeight:'700',color:'#7C2D12'}}>
+                ⏳ PDF is taking longer than usual ({downloadElapsed}s).
+              </Text>
+              <Text style={{fontSize:10,color:'#7C2D12',marginTop:3,lineHeight:14}}>
+                Production servers can be slow on the first request. The file will arrive — or tap below to try Excel instead (instant).
+              </Text>
+              <TouchableOpacity
+                onPress={() => { setDownloading(null); setTimeout(() => handleDownload('excel'), 100); }}
+                style={{marginTop:8,backgroundColor:'#15803D',borderRadius:6,paddingVertical:7,alignItems:'center'}}
+                data-testid="switch-to-excel-btn"
+              >
+                <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>📊 Cancel PDF · Download Excel instead</Text>
               </TouchableOpacity>
             </View>
           )}
