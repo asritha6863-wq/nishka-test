@@ -3634,6 +3634,9 @@ async def get_targets_vs_actuals(
 
     # Apply target pro-ration so partial-range comparisons are honest
     # (single-day pick vs monthly target = 200% over otherwise).
+    # v212.8 (18/05/2026): keep the un-prorated branch totals too so the
+    # mobile UI can show "Target for selected days · Monthly total".
+    branch_targets_full = dict(branch_targets)
     if target_proration != 1.0:
         branch_targets = {k: v * target_proration for k, v in branch_targets.items()}
 
@@ -3702,6 +3705,9 @@ async def get_targets_vs_actuals(
             "type": "branch",
             "name": br,
             "target": target,
+            # v212.8 (18/05/2026): full-month un-prorated target so mobile
+            # can display both values for clarity.
+            "target_full": round(branch_targets_full.get(br, 0), 2),
             "actual": actual,
             "gp_actual": gp_actual,
             "_pct": round(pct, 2),
@@ -3773,6 +3779,14 @@ async def get_targets_vs_actuals(
                 emp_latest_assigned_by[sp] = t.get("assigned_by") or ""
 
     # Pro-rate salesperson targets for partial ranges.
+    # v212.8 (18/05/2026): keep the un-prorated "full month" values too so
+    # the mobile UI can display BOTH numbers ("Target: AED 16,300 for 4
+    # days · Monthly: AED 112,100"). Pre-fix the user complained that the
+    # mobile-displayed target didn't match what was uploaded — the upload
+    # was the monthly figure but the UI only showed the prorated slice
+    # with no indication it had been scaled.
+    emp_targets_full = dict(emp_targets)
+    emp_gp_targets_full = dict(emp_gp_targets)
     if target_proration != 1.0:
         emp_targets = {k: v * target_proration for k, v in emp_targets.items()}
         emp_gp_targets = {k: v * target_proration for k, v in emp_gp_targets.items()}
@@ -3865,6 +3879,13 @@ async def get_targets_vs_actuals(
             continue
         target = round(emp_targets.get(sp, 0), 2)
         gp_target = round(emp_gp_targets.get(sp, 0), 2)
+        # v212.8 (18/05/2026): full-month (un-prorated) targets exposed
+        # alongside the prorated values so the mobile UI can render
+        # "Target: AED 16,300 for 4 days · Monthly: AED 112,100" — fixes the
+        # user-reported confusion where the on-screen target didn't match
+        # the uploaded value.
+        target_full = round(emp_targets_full.get(sp, 0), 2)
+        gp_target_full = round(emp_gp_targets_full.get(sp, 0), 2)
         actual = sp_actuals.get(sp, 0)
         gp_actual = sp_gp_actuals.get(sp, 0)
         # Effective achievement %: GP-vs-GP when only gp_target is set
@@ -3885,6 +3906,11 @@ async def get_targets_vs_actuals(
             "employee_code": name_to_code.get(sp, ""),
             "target": target,
             "gp_target": gp_target,
+            # v212.8 (18/05/2026): full-month un-prorated targets so mobile
+            # can show both numbers when a custom date range narrows the
+            # display.
+            "target_full": target_full,
+            "gp_target_full": gp_target_full,
             "actual": actual,
             "gp_actual": gp_actual,
             "sales_target_months": sales_months_list,

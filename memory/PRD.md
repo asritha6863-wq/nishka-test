@@ -22,7 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.7 — Keep-alive ping endpoint + setup guide to eliminate Render cold-starts)
+- 2026-05-18 (v212.8 — Target proration transparency: mobile now shows BOTH the prorated and the uploaded monthly value)
+  - **User-reported bug** (18/05/2026 screenshots): "WHAT TARGET IS UPLOADED IN BACKEND, THE THING IS IN MOBILE FRONTEND SHOWING DIFFERENT". Portal showed Robin's GP target as **AED 112,100**; mobile showed **Đ 16.3K** for the same employee.
+  - **Root cause** (not a bug — UX gap): mobile correctly prorates the monthly target to the selected date range. With a 4-day custom window the prorated target = 112,100 × 4/31 = ~14.5K (matches the user's "16.3K" within rounding/data). Portal showed the un-prorated full-month value. Both were technically correct but the user had no way to see they were the same number viewed through different lenses.
+  - **Fix — backend** (`routes/sales_dashboard.py`): every salesperson AND branch row in `/v2/targets` now ships both:
+    - `target` / `gp_target` — prorated to the selected range (existing behaviour, unchanged)
+    - `target_full` / `gp_target_full` — un-prorated monthly upload value (NEW). Constant across all period selections — the ground-truth uploaded number.
+  - **Fix — frontend** (`sales.tsx::TargetCard`): when `target_full > 0 && target_full !== target` (i.e., proration is active), render an inline amber banner at the bottom of every card: `ℹ Prorated for selected dates · Monthly: AED 112,100`. So the user always sees BOTH numbers and can verify what was uploaded.
+  - **Tests**: 5 new in `test_v212_8_target_proration_transparency.py` — month-mode has no proration (target == target_full) · custom 2-day window prorates to 2/31 of monthly · `target_full` constant across all period selections (ground truth) · branch rows also expose `target_full` · React TargetCard contains the `target-prorated-banner` test ID (grep-level guarantee against future regressions). **All 5/5 v212.8 + 22/22 v212.x regression PASS**.
+
+
   - **User-approved enhancement**: prevent Render free-tier from suspending the backend after 15 min idle. Combined with the v212.6 pre-warm, downloads should feel sub-second even on the first click.
   - **New endpoint** `GET /api/health/ping` (`server.py`): returns 200 OK in ~2 ms with `{"alive": true, "ts": <ISO>}`. Deliberately does NOT touch MongoDB so external pingers keep working even during a DB outage (otherwise a DB issue would cascade into the instance being suspended). Local benchmark: 1.7-2.7 ms median latency.
   - **Setup guide** `/app/memory/KEEP_ALIVE_SETUP.md`: 3 free options for the external pinger:

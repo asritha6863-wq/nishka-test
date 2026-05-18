@@ -2300,6 +2300,14 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
   const useGp = hasGpTarget && !hasSalesTarget;
   const target = useGp ? (data.gp_target || 0) : (data.target || 0);
   const actual = useGp ? (data.gp_actual || 0) : (data.actual || 0);
+  // v212.8 (18/05/2026): full-month (un-prorated) target. When the active
+  // period is "custom" the backend prorates `target` to the selected slice
+  // (e.g. 4 days out of 31 → 12.9% of monthly). Showing only the prorated
+  // value confused users — they saw 16K on mobile vs 112K on the portal
+  // and asked "what target is uploaded?". The fix surfaces BOTH numbers
+  // when proration is active, with an explicit "Monthly: …" caption.
+  const targetFull = useGp ? (data.gp_target_full ?? data.gp_target ?? 0) : (data.target_full ?? data.target ?? 0);
+  const isProrated = targetFull > 0 && Math.abs(targetFull - target) > 0.5;
   const labelSuffix = useGp ? ' (GP)' : '';
   const pct = target > 0 ? Math.round((actual/target)*100) : 0;
   // Visual bar stays clamped to 0..100% — going wider would distort the
@@ -2355,6 +2363,13 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
       </View>
       {!!sourceLabel && (
         <Text style={{fontSize:10,color:'#94A3B8',marginTop:4,fontStyle:'italic'}}>{sourceLabel}</Text>
+      )}
+      {isProrated && (
+        <View style={{flexDirection:'row',alignItems:'center',marginTop:4,paddingTop:4,borderTopWidth:1,borderTopColor:'#F1F5F9',flexWrap:'wrap'}} data-testid="target-prorated-banner">
+          <Text style={{fontSize:10,color:'#B45309',fontWeight:'700'}}>ℹ Prorated for selected dates · </Text>
+          <Text style={{fontSize:10,color:'#475569',fontWeight:'600'}}>Monthly: </Text>
+          <DhValue value={`AED ${formatNum(targetFull)}`} style={{fontSize:10,color:'#1A1A2E',fontWeight:'700'}} />
+        </View>
       )}
     </TouchableOpacity>
   );
