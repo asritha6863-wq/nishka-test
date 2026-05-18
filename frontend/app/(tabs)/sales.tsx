@@ -911,6 +911,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
   const [categoryDrill, setCategoryDrill] = useState<{product: string, purity: string, categories: any[], articleType?: string} | null>(null);
+  // v212.2 (18/05/2026): Level-4 stock-item drill — itemized rows with all
+  // stock attributes (supplier, sub-brand, gender, sub-category, metal color,
+  // collection). User-approved scope: flat by default, with chips at the top
+  // to pivot (Group by Supplier / Sub-Brand / Collection / Gender / etc).
+  const [stockDrill, setStockDrill] = useState<{
+    purity: string, product?: string, articleType?: string, category?: string,
+    groupBy: string | null, data: any, loading: boolean,
+  } | null>(null);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingPurity, setLoadingPurity] = useState(false);
   const [loadingCategories, setLoadingCategories] = useState(false);
@@ -962,7 +970,38 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     setLoadingCategories(false);
   };
 
-  React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); }, [activeType]);
+  // v212.2 (18/05/2026): Level-4 — fetch stock-item rows (flat or grouped).
+  // Accessible from BOTH Level 2 (product list — "Show all items") AND
+  // Level 3 (category list — "Items in <category>"). The chip row inside
+  // the modal re-calls this with a different `groupBy` for one-tap pivots.
+  const fetchStockDetail = async (
+    purity: string,
+    args: {product?: string; articleType?: string; category?: string; groupBy?: string | null},
+  ) => {
+    if (!filterParams) return;
+    setStockDrill({purity, ...args, groupBy: args.groupBy ?? null, data: null, loading: true});
+    try {
+      const params = new URLSearchParams({
+        employee_id: filterParams.employee_id,
+        purity,
+        period: filterParams.period,
+        year: String(filterParams.year),
+      });
+      if (args.articleType) params.set("article_type", args.articleType);
+      if (args.product)     params.set("product", args.product);
+      if (filterParams.month)     params.set("month", String(filterParams.month));
+      if (filterParams.from_date) params.set("from_date", filterParams.from_date);
+      if (filterParams.to_date)   params.set("to_date", filterParams.to_date);
+      if (filterParams.branch)    params.set("branch", filterParams.branch);
+      if (args.groupBy)           params.set("group_by", args.groupBy);
+      const res = await api.get(`/sales-dashboard/v2/stock-detail?${params.toString()}`);
+      setStockDrill({purity, ...args, groupBy: args.groupBy ?? null, data: res.data, loading: false});
+    } catch (e) {
+      setStockDrill({purity, ...args, groupBy: args.groupBy ?? null, data: {error: 'Failed to load stock detail'}, loading: false});
+    }
+  };
+
+  React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); setStockDrill(null); }, [activeType]);
 
   // Companion to handleDownload — "Email me when ready" flow. Queues the
   // export server-side so heavy PDFs don't hit Render's 30s request budget;
@@ -1195,6 +1234,195 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 
   if (!activeType || !config) return null;
 
+  // v212.2 (18/05/2026) — Level-4 itemised stock-detail drill (Gold Weight
+  // Breakdown). Renders BEFORE categoryDrill so when both are set this one
+  // takes precedence (deepest level wins). Mode toggles between flat list
+  // (every line item with all attributes) and grouped totals (one row per
+  // supplier / sub-brand / collection / gender / etc) via the chip row.
+  if (stockDrill) {
+    const groupOptions: {key: string; label: string}[] = [
+      {key: '',              label: 'Items'},
+      {key: 'supplier_name', label: 'Supplier'},
+      {key: 'sub_brand',     label: 'Sub-Brand'},
+      {key: 'collection',    label: 'Collection'},
+      {key: 'gender',        label: 'Gender'},
+      {key: 'category',      label: 'Category'},
+      {key: 'sub_category',  label: 'Sub-Category'},
+      {key: 'metal_color',   label: 'Metal Color'},
+    ];
+    const t = stockDrill.data?.totals || {items: 0, pcs: 0, gross_wt: 0, net_amount: 0};
+    const isGrouped = stockDrill.data?.mode === 'grouped';
+    const headerTitle = stockDrill.product
+      ? `${stockDrill.purity} · ${stockDrill.product}`
+      : `${stockDrill.purity} Products`;
+    return (
+      <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setStockDrill(null)}>
+        <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="stock-drill-fullscreen">
+          <View style={{paddingHorizontal:16,paddingTop:Platform.OS==='ios'?50:24,paddingBottom:12,borderBottomWidth:1,borderBottomColor:'#F1F5F9'}}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <TouchableOpacity onPress={() => setStockDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="stock-drill-back">
+                <Text style={{fontSize:18,color:'#1A1A2E',marginRight:6}}>‹</Text>
+                <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700'}} numberOfLines={2}>{headerTitle}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setStockDrill(null)} data-testid="stock-drill-close">
+                <Text style={{color:'#7E1B27',fontSize:14,fontWeight:'700'}}>Close</Text>
+              </TouchableOpacity>
+            </View>
+            {/* v212.2 (18/05/2026): Excel export button — fetches the
+                stock-detail-export endpoint with the same filter set as
+                the modal so what the user sees is exactly what they
+                download. Only surfaces from this drill (per user-approved
+                scope: "only when I click gold weight breakdown"). */}
+            <TouchableOpacity
+              onPress={() => {
+                if (!filterParams) return;
+                const params = new URLSearchParams({
+                  employee_id: filterParams.employee_id,
+                  purity: stockDrill.purity,
+                  period: filterParams.period,
+                  year: String(filterParams.year),
+                });
+                if (stockDrill.articleType) params.set('article_type', stockDrill.articleType);
+                if (stockDrill.product)     params.set('product', stockDrill.product);
+                if (filterParams.month)     params.set('month', String(filterParams.month));
+                if (filterParams.from_date) params.set('from_date', filterParams.from_date);
+                if (filterParams.to_date)   params.set('to_date', filterParams.to_date);
+                if (filterParams.branch)    params.set('branch', filterParams.branch);
+                const base = (process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
+                const url = `${base}/api/sales-dashboard/v2/stock-detail-export?${params.toString()}`;
+                if (Platform.OS === 'web') {
+                  if (typeof window !== 'undefined') window.open(url, '_blank');
+                } else {
+                  // RN runtime: fall back to Linking. (web build covers desktop usage today.)
+                  // eslint-disable-next-line @typescript-eslint/no-var-requires
+                  const { Linking } = require('react-native');
+                  Linking.openURL(url);
+                }
+              }}
+              style={{marginTop:10,backgroundColor:'#15803D',borderRadius:8,paddingVertical:9,alignItems:'center'}}
+              data-testid="stock-detail-xlsx-btn"
+            >
+              <Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'700'}}>⬇ Download Stock Detail (Excel)</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Totals strip */}
+          <View style={{flexDirection:'row',justifyContent:'space-around',backgroundColor:'#F8FAFC',paddingVertical:12,marginHorizontal:12,marginTop:12,borderRadius:10}}>
+            <View style={{alignItems:'center'}}>
+              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>ITEMS</Text>
+              <Text style={{fontSize:14,color:'#15803D',fontWeight:'700',marginTop:2}}>{t.items}</Text>
+            </View>
+            <View style={{alignItems:'center'}}>
+              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>PIECES</Text>
+              <Text style={{fontSize:14,color:'#1A1A2E',fontWeight:'700',marginTop:2}}>{t.pcs}</Text>
+            </View>
+            <View style={{alignItems:'center'}}>
+              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>WEIGHT</Text>
+              <Text style={{fontSize:14,color:'#D4A017',fontWeight:'700',marginTop:2}}>{(t.gross_wt||0).toFixed(1)} g</Text>
+            </View>
+            <View style={{alignItems:'center'}}>
+              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>AMOUNT</Text>
+              <DhValue value={`AED ${formatNum(t.net_amount||0)}`} style={{fontSize:14,color:'#1565C0',fontWeight:'700',marginTop:2}} />
+            </View>
+          </View>
+
+          {/* Group-by chips */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{maxHeight:48,marginTop:10}} contentContainerStyle={{paddingHorizontal:12,gap:6,alignItems:'center'}}>
+            {groupOptions.map(({key, label}) => {
+              const active = (stockDrill.groupBy || '') === key;
+              return (
+                <TouchableOpacity
+                  key={key || 'flat'}
+                  onPress={() => fetchStockDetail(stockDrill.purity, {
+                    product: stockDrill.product, articleType: stockDrill.articleType,
+                    category: stockDrill.category, groupBy: key || null,
+                  })}
+                  style={{
+                    paddingHorizontal:14, paddingVertical:7, borderRadius:18,
+                    backgroundColor: active ? '#7E1B27' : '#F1F5F9',
+                    borderWidth:1, borderColor: active ? '#7E1B27' : '#E2E8F0',
+                  }}
+                  data-testid={`stock-group-chip-${key || 'flat'}`}
+                >
+                  <Text style={{fontSize:12, fontWeight:'700', color: active ? '#FFFFFF' : '#475569'}}>
+                    {key ? `By ${label}` : 'Items'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {stockDrill.loading ? (
+            <View style={{flex:1,justifyContent:'center',alignItems:'center'}}>
+              <ActivityIndicator size="large" color="#7E1B27" />
+              <Text style={{marginTop:10,color:'#64748B'}}>Loading stock detail…</Text>
+            </View>
+          ) : stockDrill.data?.error ? (
+            <Text style={{marginTop:20,textAlign:'center',color:'#B91C1C'}}>{stockDrill.data.error}</Text>
+          ) : (
+            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
+              {isGrouped ? (
+                /* Grouped buckets — one card per supplier/sub-brand/etc. */
+                (stockDrill.data?.groups || []).map((g: any, i: number) => {
+                  const pctAmt = t.net_amount > 0 ? (g.net_amount / t.net_amount * 100).toFixed(1) : '0';
+                  return (
+                    <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`stock-group-row-${i}`}>
+                      <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
+                        <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={2}>{g.key}</Text>
+                        <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{g.items} items · {g.pcs} pcs</Text>
+                      </View>
+                      <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8}}>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#D4A017'}}>{g.gross_wt.toFixed(3)} gm</Text>
+                        <DhValue value={`AED ${formatNum(g.net_amount)} (${pctAmt}%)`} style={{fontSize:12,fontWeight:'700',color:'#1565C0'}} />
+                      </View>
+                    </View>
+                  );
+                })
+              ) : (
+                /* Flat items — each row shows every stock attribute */
+                (stockDrill.data?.items || []).map((it: any, i: number) => (
+                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`stock-item-row-${i}`}>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start',marginBottom:6}}>
+                      <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={2}>
+                        {it.product || '—'} · <Text style={{color:'#64748B',fontWeight:'600'}}>{it.branch || ''}</Text>
+                      </Text>
+                      <DhValue value={`AED ${formatNum(it.net_amount||0)}`} style={{fontSize:12,fontWeight:'700',color:'#1565C0',marginLeft:8}} />
+                    </View>
+                    {/* Attribute chips — compact, two columns */}
+                    <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+                      {it.supplier_name ? <Text style={s.stockChip}>🏭 {it.supplier_name.slice(0,28)}</Text> : null}
+                      {it.sub_brand     ? <Text style={s.stockChip}>📛 {it.sub_brand}</Text> : null}
+                      {it.collection    ? <Text style={s.stockChip}>📚 {it.collection}</Text> : null}
+                      {it.gender        ? <Text style={s.stockChip}>👤 {it.gender}</Text> : null}
+                      {it.category      ? <Text style={s.stockChip}>🏷 {it.category}</Text> : null}
+                      {it.sub_category  ? <Text style={s.stockChip}>↳ {it.sub_category}</Text> : null}
+                      {it.metal_color   ? <Text style={s.stockChip}>🎨 {it.metal_color}</Text> : null}
+                    </View>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:6}}>
+                      <Text style={{fontSize:11,color:'#64748B'}}>
+                        Pcs <Text style={{color:'#1A1A2E',fontWeight:'700'}}>{it.pcs}</Text> · Wt <Text style={{color:'#D4A017',fontWeight:'700'}}>{(it.gross_wt||0).toFixed(3)}g</Text>
+                      </Text>
+                      <Text style={{fontSize:10,color:'#94A3B8'}}>{it.date} · {it.invoice_no || ''}</Text>
+                    </View>
+                  </View>
+                ))
+              )}
+              {stockDrill.data?.truncated && (
+                <Text style={{fontSize:11,color:'#B91C1C',textAlign:'center',marginVertical:12,fontWeight:'600'}}>
+                  Showing first {stockDrill.data.returned} of {t.items} items — use Group by chips to summarise instead.
+                </Text>
+              )}
+              {((isGrouped ? stockDrill.data?.groups : stockDrill.data?.items) || []).length === 0 && (
+                <Text style={s.tapHint}>No stock items match this filter.</Text>
+              )}
+              <View style={{height:30}}/>
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+    );
+  }
+
   // Full-screen category drill view (Level 3 - Categories)
   if (categoryDrill) {
     const totalWt = categoryDrill.categories.reduce((s: number, c: any) => s + c.gross_wt, 0);
@@ -1239,16 +1467,43 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <ActivityIndicator size="large" color={Colors.primary} style={{marginTop:40}}/>
           ) : (
             <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
+              {/* v212.2 (18/05/2026): "Show All Stock Items" entry to Level-4.
+                  Lets the user skip the per-category step and jump straight to
+                  the itemised stock detail for the whole product. */}
+              <TouchableOpacity
+                onPress={() => fetchStockDetail(categoryDrill.purity, {
+                  product: categoryDrill.product,
+                  articleType: categoryDrill.articleType,
+                  groupBy: null,
+                })}
+                style={{backgroundColor:'#7E1B27',borderRadius:10,paddingVertical:12,marginBottom:12,alignItems:'center'}}
+                data-testid="show-all-stock-items-btn"
+              >
+                <Text style={{color:'#FFFFFF',fontSize:13,fontWeight:'700'}}>
+                  View All Stock Items ({totalItems}) — Supplier · Sub-Brand · Gender · Collection
+                </Text>
+              </TouchableOpacity>
               {categoryDrill.categories.map((c: any, i: number) => {
                 const wtPct = totalWt > 0 ? ((c.gross_wt / totalWt) * 100).toFixed(1) : '0';
                 const amtPct = totalAmt > 0 ? ((c.net_amount / totalAmt) * 100).toFixed(1) : '0';
                 const itemPct = totalItems > 0 ? ((c.count / totalItems) * 100).toFixed(1) : '0';
                 const dmCarat = c.diamond_carat || 0;
                 return (
-                  <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`category-row-${i}`}>
+                  <TouchableOpacity
+                    key={i}
+                    onPress={() => fetchStockDetail(categoryDrill.purity, {
+                      product: categoryDrill.product,
+                      articleType: categoryDrill.articleType,
+                      category: c.category,
+                      groupBy: null,
+                    })}
+                    activeOpacity={0.7}
+                    style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}}
+                    data-testid={`category-row-${i}`}
+                  >
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                       <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={2}>{c.category}</Text>
-                      <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{c.count} items ({itemPct}%)</Text>
+                      <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',marginLeft:8}}>{c.count} items ({itemPct}%)  ›</Text>
                     </View>
                     <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8}}>
                       <View>
@@ -1266,7 +1521,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                         <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{amtPct}% of amount</Text>
                       </View>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
               {categoryDrill.categories.length === 0 && <Text style={s.tapHint}>No categories found</Text>}
@@ -2028,6 +2283,11 @@ const s = StyleSheet.create({
   // before margins get permanently eroded.
   gmdAlertBanner:{marginHorizontal:20,marginTop:14,backgroundColor:'#FEE2E2',borderLeftWidth:4,borderLeftColor:'#B91C1C',borderRadius:8,paddingHorizontal:14,paddingVertical:10},
   gmdAlertText:{fontSize:13,fontWeight:'700',color:'#7F1D1D'},
+  // v212.2 (18/05/2026): tiny rounded chip used to render each stock-item
+  // attribute (supplier / sub-brand / gender / etc) on the Level-4 item
+  // detail rows. Kept compact (fontSize 10, paddingX 6) so 4-6 chips fit
+  // on a single phone-width row without wrapping awkwardly.
+  stockChip:{fontSize:10,fontWeight:'600',color:'#475569',backgroundColor:'#F1F5F9',paddingHorizontal:6,paddingVertical:2,borderRadius:6,overflow:'hidden'},
   targetCard:{backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,marginBottom:6,borderWidth:1,borderColor:Colors.border},
   targetName:{fontSize:13,fontWeight:'600',color:Colors.textPrimary},
   targetPct:{fontSize:14,fontWeight:'800'},

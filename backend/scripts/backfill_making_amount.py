@@ -157,6 +157,19 @@ async def backfill(xlsx_path: str) -> dict:
     c_collected = col(["Collected Making Amount", "Collected Making Charge",
                        "Making Amt. Collected"])
     c_making = col(["Making Amt.", "Making Amt", "Making Amount"])
+    # v212.2 (18/05/2026): stock attribute columns — used to backfill the
+    # drill-down detail. Missing columns are simply ignored (script then
+    # only fills `making_amount` per v212.0 behaviour).
+    c_category = col(["Category"])
+    c_sub_category = col(["SUB CATEGORY", "Sub Category"])
+    c_supplier = col(["Supplier Name", "Supplier"])
+    c_sub_brand = col(["SUB BRAND", "Sub Brand"])
+    c_gender = col(["GENDER", "Gender"])
+    c_metal_color = col(["METAL COLOR", "Metal Color"])
+    c_collection = col(["COLLECTION", "Collection"])
+    c_product = col(["Product"])
+    c_barcode = col(["Barcode"])
+    c_pcs = col(["Pcs", "Pcs.", "PCS"])
 
     if c_making is None:
         return {"matched": 0, "updated": 0, "error": "No 'Making Amt.' column found in workbook"}
@@ -187,10 +200,10 @@ async def backfill(xlsx_path: str) -> dict:
         collected_making = _safe_float(row[c_collected]) if c_collected is not None else 0.0
         making_amount = _safe_float(row[c_making])
 
-        if making_amount == 0:
-            skipped_zero_making += 1
-            continue
-
+        # v212.2 (18/05/2026): no longer skip zero-making rows — we may still
+        # need to backfill stock attributes on them. Only the making_amount
+        # field gets the (potentially zero) value; everything else is
+        # populated from whatever columns are present.
         fp = _build_fingerprint(date_str, branch, sp_name, article_type,
                                 gross_wt, sales_amount, net_amount, profit, collected_making)
         if fp in seen_fps:
@@ -200,11 +213,37 @@ async def backfill(xlsx_path: str) -> dict:
 
         # Atomic update on fingerprint match. Only writes when the field is
         # missing or stale — keeps the script idempotent for repeated runs.
+        # v212.2 (18/05/2026): also fill stock attributes (Category / Sub
+        # Category / Supplier / Sub Brand / Gender / Metal Color / Collection
+        # / Product / Pcs / Barcode). Builds the $set dict dynamically so
+        # historical workbooks that lack some columns still backfill what
+        # they have.
+        set_doc = {"making_amount": round(making_amount, 2)}
+        if c_category is not None and row[c_category]:
+            set_doc["category"] = str(row[c_category]).strip()
+        if c_sub_category is not None and row[c_sub_category]:
+            set_doc["sub_category"] = str(row[c_sub_category]).strip()
+        if c_supplier is not None and row[c_supplier]:
+            set_doc["supplier_name"] = str(row[c_supplier]).strip()
+        if c_sub_brand is not None and row[c_sub_brand]:
+            set_doc["sub_brand"] = str(row[c_sub_brand]).strip()
+        if c_gender is not None and row[c_gender]:
+            set_doc["gender"] = str(row[c_gender]).strip()
+        if c_metal_color is not None and row[c_metal_color]:
+            set_doc["metal_color"] = str(row[c_metal_color]).strip()
+        if c_collection is not None and row[c_collection]:
+            set_doc["collection"] = str(row[c_collection]).strip()
+        if c_product is not None and row[c_product]:
+            set_doc["product"] = str(row[c_product]).strip()
+        if c_barcode is not None and row[c_barcode]:
+            set_doc["barcode"] = str(row[c_barcode]).strip()
+        if c_pcs is not None:
+            pcs = _safe_float(row[c_pcs])
+            set_doc["pcs"] = pcs if pcs > 0 else 1.0
+
         res = await coll.update_many(
-            {"row_fingerprint": fp,
-             "$or": [{"making_amount": {"$exists": False}},
-                     {"making_amount": {"$ne": round(making_amount, 2)}}]},
-            {"$set": {"making_amount": round(making_amount, 2)}}
+            {"row_fingerprint": fp},
+            {"$set": set_doc},
         )
         if res.matched_count:
             matched += res.matched_count

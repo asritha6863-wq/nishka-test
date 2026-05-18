@@ -4136,6 +4136,320 @@ async def get_product_categories(
     return {"product": product, "purity": purity.upper(), "categories": categories}
 
 
+@router.get("/v2/stock-detail")
+async def get_stock_detail(
+    employee_id: str = Query(...),
+    purity: str = Query(..., description="22K / 24K / 18K / 14K — required so the result set stays bounded"),
+    product: Optional[str] = Query(None, description="Optional narrower filter, e.g. '22 KARAT CHAIN'"),
+    article_type: Optional[str] = Query(None, description="GJW / GCGB / DJW / PRJW / UDJW / PTJW. Defaults to gold types when omitted."),
+    period: str = Query("month"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+    group_by: Optional[str] = Query(
+        None,
+        description="One of: supplier_name | sub_brand | collection | gender | category | sub_category | metal_color. "
+                    "When set, returns grouped totals only (no individual line items)."
+    ),
+    limit: int = Query(500, le=2000, description="Max line items returned in flat mode (safety cap)."),
+):
+    """Level-4 stock-item drill-down for the Gold Weight Breakdown (and Studded
+    when article_type is overridden). Returns per-item rows in flat mode, or
+    aggregated buckets when `group_by` is set so the user can pivot on
+    supplier / sub-brand / collection / gender / category / sub-category /
+    metal-color with one tap.
+
+    User-approved scope (18/05/2026 ask_human): "I want stock details — what is
+    sold — category, supplier name, sub-brand, gender, sub-category, metal
+    color, collection-wise". Honours the active period filter and the user's
+    branch-scope privacy (only branches the user is allowed to see are
+    aggregated; data leakage to unauthorised branches is impossible).
+    """
+    import calendar
+    from helpers.branch_scope import get_user_allowed_branches
+
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from, date_to = from_date, to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Article-type scope. Default = gold (GJW + GCGB) so the Gold Weight
+    # Breakdown drill-down doesn't accidentally include studded rows that
+    # happen to share the same Excel sheet.
+    if article_type:
+        at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+    else:
+        at_list = list(GOLD_WEIGHT_TYPES)
+
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "article_type": {"$in": at_list},
+        "purity": purity.upper(),
+    }
+    if product:
+        match_filter["product"] = product
+
+    # v212.2: branch scope — apply user privacy FIRST, then the explicit
+    # `branch` query filter on top. A user limited to HAMDAN cannot get
+    # KARAMA data even if they spoof the URL.
+    allowed = await get_user_allowed_branches(db, employee_id)
+    allowed_upper = {(b or "").strip().upper() for b in (allowed or [])}
+    requested_upper: set | None = None
+    if branch:
+        requested_upper = {b.strip().upper() for b in branch.split(",") if b.strip()}
+        if allowed_upper and not requested_upper.issubset(allowed_upper):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=403, detail="Requested branches outside your scope.")
+    final_branches = (requested_upper or allowed_upper)
+    if final_branches:
+        expanded: set = set()
+        for cn in final_branches:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    # Grouped mode — one bucket per distinct value of the chosen attribute.
+    GROUPABLE = {
+        "supplier_name": "$supplier_name",
+        "sub_brand": "$sub_brand",
+        "collection": "$collection",
+        "gender": "$gender",
+        "category": "$category",
+        "sub_category": "$sub_category",
+        "metal_color": "$metal_color",
+    }
+    if group_by:
+        if group_by not in GROUPABLE:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail=f"group_by must be one of {sorted(GROUPABLE)}")
+        pipeline = [
+            {"$match": match_filter},
+            {"$group": {
+                "_id": GROUPABLE[group_by],
+                "gross_wt": {"$sum": "$gross_wt"},
+                "net_amount": {"$sum": "$net_amount"},
+                "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
+                "items": {"$sum": 1},
+            }},
+            {"$sort": {"net_amount": -1}},
+        ]
+        rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+        groups = []
+        for r in rows:
+            key = r["_id"] or "—"
+            groups.append({
+                "key": str(key),
+                "gross_wt": round(r.get("gross_wt", 0) or 0, 3),
+                "net_amount": round(r.get("net_amount", 0) or 0, 2),
+                "pcs": int(r.get("pcs", 0) or 0),
+                "items": r.get("items", 0),
+            })
+        totals = {
+            "items": sum(g["items"] for g in groups),
+            "pcs": sum(g["pcs"] for g in groups),
+            "gross_wt": round(sum(g["gross_wt"] for g in groups), 3),
+            "net_amount": round(sum(g["net_amount"] for g in groups), 2),
+        }
+        return {
+            "mode": "grouped", "group_by": group_by, "purity": purity.upper(),
+            "product": product, "totals": totals, "groups": groups,
+        }
+
+    # Flat mode — return up to `limit` individual line items, sorted by amount desc.
+    pipeline = [
+        {"$match": match_filter},
+        {"$sort": {"net_amount": -1}},
+        {"$limit": limit},
+        {"$project": {
+            "_id": 0,
+            "branch": 1,
+            "date": 1,
+            "invoice_no": 1,
+            "article_code": "$article_code",   # may be missing → null
+            "barcode": {"$ifNull": ["$barcode", ""]},
+            "product": {"$ifNull": ["$product", ""]},
+            # v212.2 (18/05/2026): use $ifNull on every stock attribute so
+            # rows ingested before the v212.2 importer still produce a
+            # consistent JSON shape (empty string instead of missing key).
+            # Frontend treats "" as "no value" and hides the chip.
+            "category": {"$ifNull": ["$category", ""]},
+            "sub_category": {"$ifNull": ["$sub_category", ""]},
+            "supplier_name": {"$ifNull": ["$supplier_name", ""]},
+            "sub_brand": {"$ifNull": ["$sub_brand", ""]},
+            "gender": {"$ifNull": ["$gender", ""]},
+            "metal_color": {"$ifNull": ["$metal_color", ""]},
+            "collection": {"$ifNull": ["$collection", ""]},
+            "gross_wt": 1,
+            "net_amount": 1,
+            "pcs": {"$ifNull": ["$pcs", 1]},
+        }},
+    ]
+    items = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    # Round numerics for display
+    for it in items:
+        it["gross_wt"] = round(it.get("gross_wt", 0) or 0, 3)
+        it["net_amount"] = round(it.get("net_amount", 0) or 0, 2)
+        it["pcs"] = int(it.get("pcs", 1) or 1)
+
+    # Compute totals from the *filtered* match (not just the page) so the
+    # summary doesn't lie when limit truncates.
+    totals_agg = await db[SALES_COL].aggregate([
+        {"$match": match_filter},
+        {"$group": {
+            "_id": None,
+            "items": {"$sum": 1},
+            "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_amount": {"$sum": "$net_amount"},
+        }},
+    ]).to_list(1)
+    totals = totals_agg[0] if totals_agg else {"items": 0, "pcs": 0, "gross_wt": 0, "net_amount": 0}
+    totals.pop("_id", None)
+    totals = {
+        "items": int(totals.get("items", 0) or 0),
+        "pcs": int(totals.get("pcs", 0) or 0),
+        "gross_wt": round(totals.get("gross_wt", 0) or 0, 3),
+        "net_amount": round(totals.get("net_amount", 0) or 0, 2),
+    }
+    return {
+        "mode": "flat", "purity": purity.upper(), "product": product,
+        "totals": totals,
+        "returned": len(items),
+        "truncated": len(items) >= limit and totals["items"] > len(items),
+        "items": items,
+    }
+
+
+@router.get("/v2/stock-detail-export")
+async def export_stock_detail(
+    employee_id: str = Query(...),
+    purity: str = Query(...),
+    product: Optional[str] = Query(None),
+    article_type: Optional[str] = Query(None),
+    period: str = Query("month"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+    format: str = Query("xlsx", description="xlsx only (PDF stock detail is in v213 backlog)"),
+):
+    """Excel export of the Level-4 stock-detail drill — every line item with
+    all attributes (Supplier, Sub-Brand, Gender, Sub-Category, Metal Color,
+    Collection, Pcs, Wt, Amount). User-approved (18/05/2026 ask_human):
+    only surfaces from the Gold Weight Breakdown download path — NOT in the
+    main Sales Report PDF — so the regular report stays compact.
+
+    Branch scope is enforced by reusing /v2/stock-detail upstream; the same
+    privacy guarantees apply. Returns up to 5000 rows per export which is
+    enough for ~6 months of UAE retail volume.
+    """
+    if format.lower() != "xlsx":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Only xlsx supported in this release.")
+
+    # Reuse the JSON endpoint internally so privacy + filtering + projection
+    # all stay in one place. We bypass FastAPI and call the function directly
+    # for zero serialization overhead.
+    detail = await get_stock_detail(
+        employee_id=employee_id, purity=purity, product=product,
+        article_type=article_type, period=period, year=year, month=month,
+        from_date=from_date, to_date=to_date, branch=branch,
+        group_by=None, limit=5000,
+    )
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"{purity.upper()} Stock Detail"
+
+    # Title block
+    ws["A1"] = f"Nishka Jewellery — {purity.upper()} Stock Detail"
+    ws["A1"].font = Font(size=14, bold=True, color="1A1A2E")
+    ws["A2"] = (f"Product: {product or 'All products'}"
+                f" · Period: {period} {year or ''}{('-'+str(month).zfill(2)) if month else ''}")
+    ws["A2"].font = Font(size=10, italic=True, color="6B7280")
+
+    # Summary row
+    t = detail.get("totals") or {}
+    ws["A4"] = "Items"; ws["B4"] = t.get("items", 0)
+    ws["C4"] = "Pieces"; ws["D4"] = t.get("pcs", 0)
+    ws["E4"] = "Gross Wt (g)"; ws["F4"] = round(t.get("gross_wt", 0), 3)
+    ws["G4"] = "Total Amount (AED)"; ws["H4"] = round(t.get("net_amount", 0), 2)
+    for c in ("A4", "C4", "E4", "G4"):
+        ws[c].font = Font(bold=True, color="6B7280", size=10)
+
+    # Header row
+    headers = ["Date", "Branch", "Invoice", "Product",
+               "Category", "Sub Category", "Supplier", "Sub Brand",
+               "Gender", "Metal Color", "Collection",
+               "Pcs", "Gross Wt (g)", "Amount (AED)"]
+    header_row = 6
+    for ci, h in enumerate(headers, start=1):
+        cell = ws.cell(row=header_row, column=ci, value=h)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1A1A2E")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    thin = Side(border_style="thin", color="E5E7EB")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    # Data rows
+    items = detail.get("items") or []
+    for ri, it in enumerate(items, start=header_row + 1):
+        ws.cell(row=ri, column=1, value=it.get("date") or "")
+        ws.cell(row=ri, column=2, value=it.get("branch") or "")
+        ws.cell(row=ri, column=3, value=it.get("invoice_no") or "")
+        ws.cell(row=ri, column=4, value=it.get("product") or "")
+        ws.cell(row=ri, column=5, value=it.get("category") or "")
+        ws.cell(row=ri, column=6, value=it.get("sub_category") or "")
+        ws.cell(row=ri, column=7, value=it.get("supplier_name") or "")
+        ws.cell(row=ri, column=8, value=it.get("sub_brand") or "")
+        ws.cell(row=ri, column=9, value=it.get("gender") or "")
+        ws.cell(row=ri, column=10, value=it.get("metal_color") or "")
+        ws.cell(row=ri, column=11, value=it.get("collection") or "")
+        ws.cell(row=ri, column=12, value=int(it.get("pcs", 1) or 1))
+        ws.cell(row=ri, column=13, value=round(it.get("gross_wt", 0) or 0, 3))
+        ws.cell(row=ri, column=14, value=round(it.get("net_amount", 0) or 0, 2))
+        for ci in range(1, 15):
+            ws.cell(row=ri, column=ci).border = border
+            if ci >= 12:  # numeric cols right-align
+                ws.cell(row=ri, column=ci).alignment = Alignment(horizontal="right")
+
+    # Column widths sized for actual UAE retail data
+    widths = [12, 11, 14, 28, 14, 18, 28, 16, 10, 14, 16, 6, 12, 14]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = f"A{header_row + 1}"
+
+    # Stream
+    import io
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"stock_detail_{purity.upper()}_{year or ''}{('-' + str(month).zfill(2)) if month else ''}.xlsx"
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 # ============ EXPORT REPORT (PDF / Excel) ============
 
 from fastapi import Body

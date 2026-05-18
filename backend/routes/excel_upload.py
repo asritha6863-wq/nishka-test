@@ -344,6 +344,21 @@ async def upload_and_save(
             # impossible to derive without re-reading the source file.
             making_amount = safe_float(get_cell(row, col_map, "Making Amt.", "Making_Amt.", "Making Amt", "Making_Amt", "Making Amount", "Making_Amount", "MakingAmt", "Mkng Amt", "Mkng_Amt"))
             making_cost = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
+            # v212.2 (18/05/2026): persist stock attributes so the Gold Weight
+            # Breakdown drill-down can show item-level detail (Category /
+            # Sub Category / Supplier / Sub Brand / Gender / Metal Color /
+            # Collection). Pre-v212.2 these columns were read from Excel but
+            # immediately discarded — only the numeric totals were kept.
+            category_val = (get_cell(row, col_map, "Category", "Category_") or "").strip()
+            sub_category = (get_cell(row, col_map, "SUB CATEGORY", "Sub Category", "Sub_Category") or "").strip()
+            supplier_name = (get_cell(row, col_map, "Supplier Name", "Supplier_Name", "Supplier") or "").strip()
+            sub_brand = (get_cell(row, col_map, "SUB BRAND", "Sub Brand", "Sub_Brand", "SubBrand") or "").strip()
+            gender = (get_cell(row, col_map, "GENDER", "Gender") or "").strip()
+            metal_color = (get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color") or "").strip()
+            collection = (get_cell(row, col_map, "COLLECTION", "Collection") or "").strip()
+            product_desc = (get_cell(row, col_map, "Product", "Product_") or "").strip()
+            barcode_val = (get_cell(row, col_map, "Barcode", "Barcode_") or "").strip()
+            pcs_val = safe_float(get_cell(row, col_map, "Pcs", "Pcs.", "PCS", "Pieces"))
             stone_collected = safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Amt. Collected", "Stone_Amt_Collected", "Stone Collected", "Stone_Collected", "Stone Amt Collected", "Stone Charge Collected", "Stone_Charge_Collected", "St. Amt Collected", "St Amt Collected"))
             stone_cost = safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost", "St. Cost", "St Cost", "Stone Actual Cost", "Stone_Actual_Cost"))
             discount = safe_float(get_cell(row, col_map, "Discount", "Discount Amt", "Discount_Amt", "Disc", "Disc Amt"))
@@ -410,6 +425,18 @@ async def upload_and_save(
                 # Pair with collected_making to derive Gold Making Discount.
                 "making_amount": round(making_amount, 2),
                 "making_cost": round(making_cost, 2),
+                # v212.2 (18/05/2026): stock attributes for the Gold Weight
+                # Breakdown drill-down (also reused for Studded Articles).
+                "category": category_val,
+                "sub_category": sub_category,
+                "supplier_name": supplier_name,
+                "sub_brand": sub_brand,
+                "gender": gender,
+                "metal_color": metal_color,
+                "collection": collection,
+                "product": product_desc,
+                "barcode": barcode_val,
+                "pcs": pcs_val if pcs_val > 0 else 1.0,
                 "stone_collected": round(stone_collected, 2),
                 "stone_cost": round(stone_cost, 2),
                 "discount": round(discount, 2),
