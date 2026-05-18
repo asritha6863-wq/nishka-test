@@ -2289,6 +2289,96 @@ ARTICLE_LABELS = {
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
 STUDDED_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
 
+# v212.0 (16/05/2026): Gold Making Discount thresholds — user-approved.
+# These tier the % of making waived from the price tag at the till.
+#   < GREEN   → healthy margin, no flag
+#   < AMBER   → watch
+#   ≥ AMBER   → alert (banner on dashboard, red chip on PDF cover)
+GOLD_MAKING_DISCOUNT_GREEN = 30.0
+GOLD_MAKING_DISCOUNT_AMBER = 50.0
+
+
+def _build_gold_making_discount(making_amount: float,
+                                 collected_making: float,
+                                 by_article_rows: list,
+                                 by_branch_rows: list) -> dict:
+    """Produce the Gold Making Discount payload — combined + GJW vs GCGB
+    + per-branch + threshold tier. Returns an honest "available: False"
+    flag when `making_amount` is zero across the entire period (old data
+    ingested before v212.0 lacks the gross column so we can't compute
+    the discount — show a friendly empty state instead of a fake 100%).
+    """
+
+    def _tier(pct: float) -> str:
+        if pct is None:
+            return "unknown"
+        if pct < GOLD_MAKING_DISCOUNT_GREEN:
+            return "green"
+        if pct < GOLD_MAKING_DISCOUNT_AMBER:
+            return "amber"
+        return "red"
+
+    def _row(ma: float, cm: float) -> dict:
+        ma = round(ma or 0, 2)
+        cm = round(cm or 0, 2)
+        discount = round(ma - cm, 2)
+        pct = round((discount / ma) * 100, 1) if ma > 0 else None
+        return {
+            "making_amount": ma,
+            "collected_making": cm,
+            "discount_aed": discount,
+            "discount_pct": pct,
+            "tier": _tier(pct),
+        }
+
+    by_article = {}
+    for r in by_article_rows or []:
+        code = r.get("_id")
+        if code in ("GJW", "GCGB"):
+            by_article[code] = _row(r.get("making_amount"), r.get("collected_making"))
+
+    # Aggregate per-branch (rows arrive as branch+article pairs — we sum to branch level)
+    branch_acc: dict = {}
+    for r in by_branch_rows or []:
+        key = (r.get("_id") or {}).get("branch")
+        if not key:
+            continue
+        b = branch_acc.setdefault(key, {"making_amount": 0.0, "collected_making": 0.0,
+                                         "gjw": {"making_amount": 0.0, "collected_making": 0.0},
+                                         "gcgb": {"making_amount": 0.0, "collected_making": 0.0}})
+        ma = float(r.get("making_amount") or 0)
+        cm = float(r.get("collected_making") or 0)
+        b["making_amount"] += ma
+        b["collected_making"] += cm
+        art = (r.get("_id") or {}).get("article_type", "").upper()
+        if art == "GJW":
+            b["gjw"]["making_amount"] += ma
+            b["gjw"]["collected_making"] += cm
+        elif art == "GCGB":
+            b["gcgb"]["making_amount"] += ma
+            b["gcgb"]["collected_making"] += cm
+    by_branch = []
+    for branch_name, acc in branch_acc.items():
+        item = _row(acc["making_amount"], acc["collected_making"])
+        item["branch"] = branch_name
+        item["gjw"] = _row(acc["gjw"]["making_amount"], acc["gjw"]["collected_making"])
+        item["gcgb"] = _row(acc["gcgb"]["making_amount"], acc["gcgb"]["collected_making"])
+        by_branch.append(item)
+    # Sort branches by discount % desc (laggard first — directors see the worst offender)
+    by_branch.sort(key=lambda x: (x.get("discount_pct") or 0), reverse=True)
+
+    combined = _row(making_amount, collected_making)
+    return {
+        # When no rows in the period carried `making_amount`, the metric is
+        # not computable. Tell the client honestly instead of showing "0%".
+        "available": (making_amount or 0) > 0,
+        "thresholds": {"green": GOLD_MAKING_DISCOUNT_GREEN, "amber": GOLD_MAKING_DISCOUNT_AMBER},
+        "combined": combined,
+        "by_article": by_article,   # {"GJW": {...}, "GCGB": {...}}
+        "by_branch": by_branch,     # list sorted by discount % desc
+    }
+
+
 # Canonical branch names — all variants map to these
 BRANCH_CANONICAL_MAP = {
     "AL BARSHA": "BARSHA",
@@ -2519,7 +2609,36 @@ async def get_dashboard_v2(
                     "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "gold_stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
                     "gold_stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                    # v212.0 (16/05/2026): gross "Making Amt." (charged to customer) so we
+                    # can compute Gold Making Discount = (making_amount − collected_making).
+                    "gold_making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
                 }}
+            ],
+            # v212.0 (16/05/2026): per-article (GJW vs GCGB) Gold Making Discount.
+            # User explicitly asked to "Also split GJW vs GCGB separately" so directors
+            # can see which line (Jewellery vs Coins/Bars) is being discounted more
+            # aggressively. Pre-fix the dashboard only exposed a combined "Gold GP" view.
+            "gold_making_discount_by_article": [
+                {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
+                {"$group": {
+                    "_id": "$article_type",
+                    "making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"making_amount": -1}}
+            ],
+            # v212.0 (16/05/2026): per-branch Gold Making Discount. User asked for
+            # this so directors can spot branches that systematically over-discount
+            # (e.g., one branch giving 60% off making vs the chain's 30% baseline).
+            "gold_making_discount_by_branch": [
+                {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "article_type": "$article_type"},
+                    "making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
             ],
             "diamond_profit": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
@@ -2630,6 +2749,9 @@ async def get_dashboard_v2(
     # Gross Profit = Gold Making Profit + Gold Stone Profit + Diamond/Studded Profit
     gold_collected = round(gold_wt_data.get("gold_collected_making", 0), 2)
     gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2)
+    # v212.0 (16/05/2026): gross Making Amt. — pair with gold_collected to get
+    # the Gold Making Discount (amount waived from the price tag at the till).
+    gold_making_amount_total = round(gold_wt_data.get("gold_making_amount", 0), 2)
     gold_making_profit = round(gold_collected - gold_cost, 2)
     gold_stone_collected = round(gold_wt_data.get("gold_stone_collected", 0), 2)
     gold_stone_cost_val = round(gold_wt_data.get("gold_stone_cost", 0), 2)
@@ -2797,6 +2919,16 @@ async def get_dashboard_v2(
         "gold_gross_profit": gold_gross_profit,
         "gold_collected_making": gold_collected,
         "gold_making_cost": gold_cost,
+        # v212.0 (16/05/2026): Gold Making Discount surface — combined +
+        # GJW vs GCGB split + per-branch + threshold tier. User asked for
+        # "Both Mobile/Web Dashboard tile + PDF cover KPI tile + drill-down
+        # breakdowns" so the whole stack of values must ship together.
+        "gold_making_discount": _build_gold_making_discount(
+            gold_making_amount_total,
+            gold_collected,
+            facets.get("gold_making_discount_by_article", []),
+            facets.get("gold_making_discount_by_branch", []),
+        ),
         "diamond_profit": diamond_profit,
         "studded_profit_breakdown": studded_profit_breakdown,
         "diamond_silver_value": studded_value,
@@ -4471,6 +4603,29 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             _emp_short = _qi_top_emp if len(_qi_top_emp) <= 18 else (_qi_top_emp[:15] + "…")
             chips.append(_chip("TOP EARNER", _emp_short, chip_value_style_amber))
 
+        # v212.0 (16/05/2026): Gold Making Discount chip — only when the
+        # metric is computable for this period. Tier-coloured (green/amber/red)
+        # so the cover page tells directors at-a-glance whether discounting
+        # is healthy, watch, or in alert territory. User explicitly asked
+        # for an alert when the figure crosses 50% so the chip turns red.
+        gmd = (kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}
+        if gmd.get("available"):
+            combined = gmd.get("combined") or {}
+            pct = combined.get("discount_pct")
+            tier = combined.get("tier", "amber")
+            if tier == "green":
+                gmd_style = chip_value_style_green
+            elif tier == "amber":
+                gmd_style = chip_value_style_amber
+            else:  # red — alert
+                gmd_style = ParagraphStyle(
+                    "ChipValueGmdR", parent=styles["Normal"], fontSize=9,
+                    fontName="Helvetica-Bold", textColor=colors.HexColor("#B91C1C"),
+                    alignment=1, leading=11,
+                )
+            if pct is not None:
+                chips.append(_chip("GOLD DISC %", f"{pct:.1f}%", gmd_style))
+
         # Lay out chips on a single row with equal widths
         if chips:
             page_width = 180  # rough mm of usable A4 width
@@ -5114,6 +5269,181 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     elements.append(Spacer(1, 10))
             except Exception as _ce:
                 logger.warning(f"Donut chart build failed, continuing: {_ce}")
+
+        # v212.0 (16/05/2026) — Gold Making Discount section.
+        # Position: right after the donut chart on the cover so directors
+        # see TURNOVER → GP → BRANCH MIX → GOLD DISCOUNT in a logical
+        # narrative flow. The chip on the cover header gives the headline
+        # number; this table gives the GJW vs GCGB split + per-branch
+        # breakdown that the user explicitly asked for.
+        try:
+            gmd_payload = (kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}
+            if gmd_payload.get("available"):
+                combined = gmd_payload.get("combined") or {}
+                by_article = gmd_payload.get("by_article") or {}
+                by_branch_gmd = gmd_payload.get("by_branch") or []
+
+                tier_bg = {"green": colors.HexColor("#DCFCE7"),
+                           "amber": colors.HexColor("#FEF3C7"),
+                           "red":   colors.HexColor("#FEE2E2")}
+                tier_fg = {"green": colors.HexColor("#15803D"),
+                           "amber": colors.HexColor("#B45309"),
+                           "red":   colors.HexColor("#B91C1C")}
+
+                # v212.0 (16/05/2026): the per-row tier colour MUST live on
+                # the Paragraph itself — ReportLab's TableStyle TEXTCOLOR
+                # command is overridden by a Paragraph's own textColor, so
+                # plain BACKGROUND-only highlighting leaves the % text in
+                # default black. Generate per-tier ParagraphStyles upfront.
+                def _pct_style(t):
+                    return ParagraphStyle(
+                        f"GmdPct_{t}", parent=styles["Normal"], fontSize=9,
+                        fontName="Helvetica-Bold", alignment=1,
+                        textColor=tier_fg.get(t, colors.HexColor("#1A1A2E")),
+                    )
+                pct_style_by_tier = {t: _pct_style(t) for t in ("green", "amber", "red", "unknown")}
+
+                elements.append(Paragraph("Gold Making Discount", section_style))
+                # Inline note explaining the formula so the report is self-documenting.
+                elements.append(Paragraph(
+                    "<i>Discount = Making Amt. − Collected Making Amount &nbsp; · &nbsp; "
+                    f"Discount % = Discount / Making Amt. &nbsp; · &nbsp; "
+                    f"Thresholds: <font color=\"#15803D\">≤ 30%</font> healthy, "
+                    f"<font color=\"#B45309\">30–50%</font> watch, "
+                    f"<font color=\"#B91C1C\">≥ 50%</font> alert</i>",
+                    ParagraphStyle("GmdNote", parent=styles["Normal"], fontSize=8,
+                                   textColor=colors.HexColor("#6B7280"),
+                                   spaceBefore=0, spaceAfter=4, leading=10)
+                ))
+
+                head = ParagraphStyle("GmdHead", parent=styles["Normal"], fontSize=9,
+                                      fontName="Helvetica-Bold",
+                                      textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                label = ParagraphStyle("GmdLabel", parent=styles["Normal"], fontSize=9,
+                                       fontName="Helvetica-Bold",
+                                       textColor=colors.HexColor("#111827"), alignment=0)
+                val = ParagraphStyle("GmdVal", parent=styles["Normal"], fontSize=8,
+                                     fontName="Helvetica-Bold",
+                                     textColor=colors.HexColor("#1A1A2E"), alignment=2,
+                                     leading=10)
+                pct_style = ParagraphStyle("GmdPct", parent=styles["Normal"], fontSize=9,
+                                           fontName="Helvetica-Bold", alignment=1)
+
+                def _gmd_pct_cell(r: dict) -> str:
+                    p = r.get("discount_pct")
+                    return f"{p:.1f}%" if isinstance(p, (int, float)) else "—"
+
+                def _gmd_pct_para(r: dict):
+                    """Build the % cell as a Paragraph whose own textColor
+                    matches the tier — bypasses ReportLab's quirk where a
+                    Paragraph's textColor overrides TableStyle TEXTCOLOR."""
+                    return Paragraph(
+                        _gmd_pct_cell(r),
+                        pct_style_by_tier.get(r.get("tier") or "unknown", pct_style),
+                    )
+
+                # Roll-up table: Combined / GJW / GCGB
+                roll_rows = [[
+                    Paragraph("Scope", head),
+                    Paragraph("Making Amt.", head),
+                    Paragraph("Collected", head),
+                    Paragraph("Discount", head),
+                    Paragraph("Discount %", head),
+                ]]
+                roll_tier_meta = []
+                def _push(scope_label, r):
+                    if not r or not r.get("making_amount"):
+                        return
+                    roll_rows.append([
+                        Paragraph(f"<b>{scope_label}</b>", label),
+                        Paragraph(_dh(_fmt(r.get('making_amount') or 0), 8), val),
+                        Paragraph(_dh(_fmt(r.get('collected_making') or 0), 8), val),
+                        Paragraph(_dh(_fmt(r.get('discount_aed') or 0), 8), val),
+                        _gmd_pct_para(r),
+                    ])
+                    roll_tier_meta.append((len(roll_rows) - 1, r.get("tier") or "amber"))
+                _push("Combined (GJW + GCGB)", combined)
+                _push("GJW — Gold Jewellery", by_article.get("GJW") or {})
+                _push("GCGB — Coins & Bars",  by_article.get("GCGB") or {})
+
+                roll_table = Table(roll_rows, colWidths=[150, 95, 95, 95, 70])
+                roll_style = [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+                # Highlight the % column for each row based on tier.
+                for r_idx, t in roll_tier_meta:
+                    roll_style.append(("BACKGROUND", (4, r_idx), (4, r_idx), tier_bg.get(t, colors.white)))
+                    roll_style.append(("TEXTCOLOR",  (4, r_idx), (4, r_idx), tier_fg.get(t, colors.black)))
+                roll_table.setStyle(TableStyle(roll_style))
+                elements.append(roll_table)
+                elements.append(Spacer(1, 6))
+
+                # Per-branch breakdown — only when 2+ branches are in scope.
+                # Otherwise the roll-up above already tells the full story.
+                if len(by_branch_gmd) >= 2:
+                    br_head = ParagraphStyle("GmdBrHead", parent=head, alignment=1)
+                    br_rows = [[
+                        Paragraph("Branch", br_head),
+                        Paragraph("Gold Disc %", br_head),
+                        Paragraph("GJW Disc %", br_head),
+                        Paragraph("GCGB Disc %", br_head),
+                        Paragraph("Discount", br_head),
+                    ]]
+                    br_tier_rows = []
+                    for b in by_branch_gmd:
+                        nm = (b.get("branch") or "").upper()
+                        gjw = (b.get("gjw") or {})
+                        gcgb = (b.get("gcgb") or {})
+                        br_rows.append([
+                            Paragraph(f"<b>{nm}</b>", label),
+                            _gmd_pct_para(b),
+                            _gmd_pct_para(gjw),
+                            _gmd_pct_para(gcgb),
+                            Paragraph(_dh(_fmt(b.get('discount_aed') or 0), 8), val),
+                        ])
+                        br_tier_rows.append((
+                            len(br_rows) - 1,
+                            b.get("tier") or "amber",
+                            gjw.get("tier") or "amber",
+                            gcgb.get("tier") or "amber",
+                        ))
+                    br_table = Table(br_rows, colWidths=[110, 80, 80, 80, 130])
+                    br_style = [
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("ALIGN", (1, 1), (-1, -1), "CENTER"),
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
+                        ("ALIGN", (4, 1), (4, -1), "RIGHT"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                    for r_idx, t, t_gjw, t_gcgb in br_tier_rows:
+                        br_style.append(("BACKGROUND", (1, r_idx), (1, r_idx), tier_bg.get(t, colors.white)))
+                        br_style.append(("TEXTCOLOR",  (1, r_idx), (1, r_idx), tier_fg.get(t, colors.black)))
+                        br_style.append(("BACKGROUND", (2, r_idx), (2, r_idx), tier_bg.get(t_gjw, colors.white)))
+                        br_style.append(("TEXTCOLOR",  (2, r_idx), (2, r_idx), tier_fg.get(t_gjw, colors.black)))
+                        br_style.append(("BACKGROUND", (3, r_idx), (3, r_idx), tier_bg.get(t_gcgb, colors.white)))
+                        br_style.append(("TEXTCOLOR",  (3, r_idx), (3, r_idx), tier_fg.get(t_gcgb, colors.black)))
+                    br_table.setStyle(TableStyle(br_style))
+                    elements.append(br_table)
+                    elements.append(Spacer(1, 10))
+        except Exception as _gmd_err:
+            logger.warning(f"Gold Making Discount section build failed, continuing: {_gmd_err}")
 
         # Top-5 Performers across all branches (by profit)
         if salespeople:

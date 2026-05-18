@@ -336,6 +336,13 @@ async def upload_and_save(
             net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
             profit = safe_float(get_cell(row, col_map, "Profit"))
             collected_making = safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
+            # v212.0 (16/05/2026): also ingest the GROSS "Making Amt." column so
+            # we can compute Gold Making Discount = (making_amount − collected_making).
+            # Pre-fix the gross figure was only used to compute `collected_making`
+            # and then thrown away (see v157 migration notes); the importer
+            # therefore had no field to populate, so the discount metric was
+            # impossible to derive without re-reading the source file.
+            making_amount = safe_float(get_cell(row, col_map, "Making Amt.", "Making_Amt.", "Making Amt", "Making_Amt", "Making Amount", "Making_Amount", "MakingAmt", "Mkng Amt", "Mkng_Amt"))
             making_cost = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
             stone_collected = safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Amt. Collected", "Stone_Amt_Collected", "Stone Collected", "Stone_Collected", "Stone Amt Collected", "Stone Charge Collected", "Stone_Charge_Collected", "St. Amt Collected", "St Amt Collected"))
             stone_cost = safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost", "St. Cost", "St Cost", "Stone Actual Cost", "Stone_Actual_Cost"))
@@ -399,6 +406,9 @@ async def upload_and_save(
                 "sales_amount": round(sales_amount, 2),
                 "net_amount": round(net_amount, 2),
                 "collected_making": round(collected_making, 2),
+                # v212.0: gross "Making Amt." (charged to customer, pre-discount).
+                # Pair with collected_making to derive Gold Making Discount.
+                "making_amount": round(making_amount, 2),
                 "making_cost": round(making_cost, 2),
                 "stone_collected": round(stone_collected, 2),
                 "stone_cost": round(stone_cost, 2),

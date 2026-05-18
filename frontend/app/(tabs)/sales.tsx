@@ -344,6 +344,44 @@ export default function SalesTab() {
           </TouchableOpacity>
         </View>
 
+        {/* v212.0 (16/05/2026): Gold Making Discount tile + threshold alert banner.
+            Shows the % of "Making Amt." waived from the price tag for GJW+GCGB
+            combined. Tier-coloured: green ≤30%, amber 30-50%, red ≥50% (alert).
+            Hidden entirely when the metric is not available for the period
+            (i.e. data ingested before v212.0 importer change). */}
+        {kpi?.gold_making_discount?.available && (
+          <>
+            {/* Threshold alert banner — only when the combined number breaches 50% */}
+            {kpi.gold_making_discount.combined?.tier === 'red' && (
+              <View style={s.gmdAlertBanner} data-testid="gmd-alert-banner">
+                <Text style={s.gmdAlertText}>
+                  ⚠ Gold Making Discount {kpi.gold_making_discount.combined?.discount_pct?.toFixed(1)}% — above 50% alert threshold
+                </Text>
+              </View>
+            )}
+            <View style={s.kpiGrid} data-testid="kpi-row-gold-discount">
+              <TouchableOpacity
+                onPress={() => setActiveBreakdown('gold_discount')}
+                activeOpacity={0.7}
+                style={{width:'100%' as any}}
+                data-testid="kpi-gold-discount"
+              >
+                <KpiCard
+                  label={`Gold Making Discount${kpi.gold_making_discount.combined?.tier === 'red' ? ' ⚠' : ''}`}
+                  value={`${kpi.gold_making_discount.combined?.discount_pct?.toFixed(1) ?? '—'}%`}
+                  color={
+                    kpi.gold_making_discount.combined?.tier === 'red' ? '#B91C1C'
+                    : kpi.gold_making_discount.combined?.tier === 'amber' ? '#B45309'
+                    : '#15803D'
+                  }
+                  sub={`AED ${formatNum(kpi.gold_making_discount.combined?.discount_aed||0)} · Tap for branch + GJW/GCGB split`}
+                  fullWidth
+                />
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
+
         {/* Daily Trend Chart */}
         {trendData?.daily?.length > 0 && (
           <View style={s.section}>
@@ -816,6 +854,50 @@ function getBreakdownConfig(type: string, kpi: any) {
           {name:'Avg Studded Bills', display:`${formatNum(kpi.avg_studded_bills||0)}`, pct: pct(kpi.avg_studded_bills||0, kpi.avg_bills||0)},
         ]
       };
+    // v212.0 (16/05/2026): Gold Making Discount drill-down — surfaces the
+    // combined % + GJW vs GCGB split + per-branch breakdown the user asked
+    // for. Tier colour on the % cells matches the PDF (green ≤30% / amber
+    // 30-50% / red ≥50%) so the mobile and PDF views tell the same story.
+    case 'gold_discount': {
+      const gmd = kpi.gold_making_discount || {};
+      if (!gmd.available) {
+        return {
+          title: 'Gold Making Discount', totalLabel: 'Status',
+          totalDisplay: 'Not available for this period',
+          items: [
+            {name:'No "Making Amt." data found', display:'Re-upload the gold-sales Excel', pct: 0},
+          ]
+        };
+      }
+      const combined = gmd.combined || {};
+      const gjw = (gmd.by_article && gmd.by_article.GJW) || {};
+      const gcgb = (gmd.by_article && gmd.by_article.GCGB) || {};
+      const tierColor = (t: string) => t === 'red' ? '#B91C1C' : t === 'amber' ? '#B45309' : '#15803D';
+      const items: any[] = [
+        {name: 'GJW — Gold Jewellery',
+         display: `${(gjw.discount_pct ?? 0).toFixed(1)}% · AED ${formatNum(gjw.discount_aed||0)}`,
+         pct: pct(gjw.discount_aed||0, combined.discount_aed||0),
+         color: tierColor(gjw.tier || 'amber')},
+        {name: 'GCGB — Coins & Bars',
+         display: `${(gcgb.discount_pct ?? 0).toFixed(1)}% · AED ${formatNum(gcgb.discount_aed||0)}`,
+         pct: pct(gcgb.discount_aed||0, combined.discount_aed||0),
+         color: tierColor(gcgb.tier || 'amber')},
+      ];
+      (gmd.by_branch || []).forEach((b: any) => {
+        items.push({
+          name: `Branch · ${b.branch}`,
+          display: `${(b.discount_pct ?? 0).toFixed(1)}% · AED ${formatNum(b.discount_aed||0)}`,
+          pct: pct(b.discount_aed||0, combined.discount_aed||0),
+          color: tierColor(b.tier || 'amber'),
+        });
+      });
+      return {
+        title: 'Gold Making Discount',
+        totalLabel: `Discount % (${gmd.thresholds?.green ?? 30}% / ${gmd.thresholds?.amber ?? 50}% thresholds)`,
+        totalDisplay: `${(combined.discount_pct ?? 0).toFixed(1)}%`,
+        items,
+      };
+    }
     default: return null;
   }
 }
@@ -1940,6 +2022,12 @@ const s = StyleSheet.create({
   tglBtnActive:{backgroundColor:'#C04365',borderColor:'#C04365'},
   tglBtnText:{fontSize:11,color:Colors.textSecondary,fontWeight:'600'},
   tglBtnTextActive:{color:'#fff'},
+  // v212.0 (16/05/2026): Gold Making Discount alert banner — surfaces above
+  // the tile when the combined discount % crosses 50% (red tier). The user
+  // explicitly asked for an alert at this threshold so they can intervene
+  // before margins get permanently eroded.
+  gmdAlertBanner:{marginHorizontal:20,marginTop:14,backgroundColor:'#FEE2E2',borderLeftWidth:4,borderLeftColor:'#B91C1C',borderRadius:8,paddingHorizontal:14,paddingVertical:10},
+  gmdAlertText:{fontSize:13,fontWeight:'700',color:'#7F1D1D'},
   targetCard:{backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,marginBottom:6,borderWidth:1,borderColor:Colors.border},
   targetName:{fontSize:13,fontWeight:'600',color:Colors.textPrimary},
   targetPct:{fontSize:14,fontWeight:'800'},
