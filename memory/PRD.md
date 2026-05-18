@@ -22,7 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.8 — Target proration transparency: mobile now shows BOTH the prorated and the uploaded monthly value)
+- 2026-05-18 (v212.9 — Portal target column renamed for clarity)
+  - **User request** (continuation of v212.8 conversation): wire the same proration-transparency story into the Portal that we shipped on mobile.
+  - **Investigation finding**: the Portal `sales-dashboard.js` already shows the FULL un-prorated monthly target (it has no date-range filter — only month / year / branch). So the portal value IS the uploaded value; there's no proration math to "expose" here. The remaining UX gap is purely **labelling** — a director comparing the Portal column "Target (AED)" against the mobile prorated value naturally assumes they should match.
+  - **Fix** (`static/js/sales-dashboard.js`): renamed the column header from `Target (AED)` → `Monthly Target (AED) ℹ` with an inline `title=` tooltip explaining that the mobile app may show a prorated value when a custom date range is active. Cheapest possible fix — zero data-layer changes — and resolves the ambiguity directly.
+  - **Tests**: 2 new in `test_v212_9_portal_target_column_label.py` — grep-level guard that the renamed header is present AND the old `Target (AED)` column header is absent (so future edits can't silently revert), plus a tooltip-content check that the `title=` attribute mentions "prorated". **All 2/2 v212.9 + 5/5 v212.8 + 7/7 v212.9-v212.0 regression PASS** (one transient timeout caused by the SMTP retry storm; re-ran standalone and passed in 1.3s).
+
+
   - **User-reported bug** (18/05/2026 screenshots): "WHAT TARGET IS UPLOADED IN BACKEND, THE THING IS IN MOBILE FRONTEND SHOWING DIFFERENT". Portal showed Robin's GP target as **AED 112,100**; mobile showed **Đ 16.3K** for the same employee.
   - **Root cause** (not a bug — UX gap): mobile correctly prorates the monthly target to the selected date range. With a 4-day custom window the prorated target = 112,100 × 4/31 = ~14.5K (matches the user's "16.3K" within rounding/data). Portal showed the un-prorated full-month value. Both were technically correct but the user had no way to see they were the same number viewed through different lenses.
   - **Fix — backend** (`routes/sales_dashboard.py`): every salesperson AND branch row in `/v2/targets` now ships both:

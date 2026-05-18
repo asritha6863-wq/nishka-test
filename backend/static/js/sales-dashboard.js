@@ -867,7 +867,12 @@ function renderDashboardContent(data, month, year) {
   html += '<th style="padding:10px 12px;text-align:left">Salesperson</th>';
   html += '<th style="padding:10px 8px;text-align:left">Branch</th>';
   html += '<th style="padding:10px 8px;text-align:right">Sales (AED)</th>';
-  html += '<th style="padding:10px 8px;text-align:right">Target (AED)</th>';
+  // v212.9 (18/05/2026): renamed "Target (AED)" → "Monthly Target (AED)"
+  // and added an inline tooltip to make it unambiguous that this is the
+  // un-prorated full-month uploaded target. User was confused when the
+  // mobile app (custom date range) showed prorated values that didn't
+  // match what they saw here.
+  html += '<th style="padding:10px 8px;text-align:right" title="The full-month uploaded target. The mobile app may show a prorated value when a custom date range is active — see &quot;Monthly: AED …&quot; caption on each card.">Monthly Target (AED) ℹ</th>';
   html += '<th style="padding:10px 8px;text-align:center;width:120px">Achievement</th>';
   html += '<th style="padding:10px 8px;text-align:right">Gross Profit (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Gross Wt (gm)</th>';
