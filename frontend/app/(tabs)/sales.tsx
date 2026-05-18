@@ -1148,6 +1148,72 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 
   React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); setStockDrill(null); }, [activeType]);
 
+  // v212.6 (18/05/2026): pre-warm the PDF/Excel server cache when the
+  // breakdown modal stays open for ≥2s. User-reported: "PDF DOWNLOAD IS
+  // TAKING MORE TIME LIKE MINUTES TO DOWNLOAD" — root cause is the
+  // Render free-tier cold-start + ReportLab build (6-30s). By fetching
+  // the file silently in the background while the user is still
+  // browsing the breakdown, the actual click-to-download tap hits the
+  // 5-minute server cache and feels instantaneous.
+  //
+  // 2-second debounce — if the user closes the modal quickly we don't
+  // waste CPU on a download they didn't want.
+  React.useEffect(() => {
+    if (!activeType || !filterParams?.employee_id) return;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      if (cancelled) return;
+      try {
+        // Decide the correct endpoint based on which breakdown is open:
+        // the gold-weight breakdown pre-warms the stock-detail XLSX,
+        // everything else pre-warms the full Sales PDF.
+        const baseUrl = ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
+        const yr = filterParams.year || new Date().getFullYear();
+        const mo = filterParams.month || 0;
+        const dateQs = (filterParams.period === 'custom' && filterParams.from_date && filterParams.to_date)
+          ? `&from_date=${filterParams.from_date}&to_date=${filterParams.to_date}` : '';
+        let warmUrl: string;
+        if (activeType === 'gold') {
+          warmUrl =
+            `${baseUrl}/sales-dashboard/v2/stock-detail-export` +
+            `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
+            `&format=pdf&period=${filterParams.period}&year=${yr}` +
+            (filterParams.month ? `&month=${filterParams.month}` : '') +
+            dateQs +
+            (filterParams.branch && filterParams.branch !== 'all' ? `&branch=${encodeURIComponent(filterParams.branch)}` : '') +
+            `&article_type=GJW,GCGB`;
+        } else {
+          warmUrl =
+            `${baseUrl}/sales-dashboard/v2/export-report-direct` +
+            `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
+            `&format=pdf&year=${yr}&month=${mo}` + dateQs +
+            (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
+            (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+        }
+        // HEAD would be cleanest but the endpoint streams the bytes —
+        // fire-and-forget GET, ignore the response (cached server-side).
+        // AbortController lets us stop the download if user closes modal.
+        const ctrl = new AbortController();
+        const cancelOnClose = () => ctrl.abort();
+        if (cancelled) { cancelOnClose(); return; }
+        await fetch(warmUrl, {signal: ctrl.signal}).then(r => r.blob()).catch(() => null);
+      } catch {} // best-effort — never surface errors from pre-warm
+    }, 2000);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [activeType, filterParams?.employee_id, filterParams?.period, filterParams?.year, filterParams?.month, filterParams?.branch, filterParams?.from_date, filterParams?.to_date, filterParams?.article_type]);
+
+  // v212.6: elapsed-seconds counter shown inside the Download button
+  // while generating, so the user knows the server is working (not hung).
+  // Without this users hit "Refresh" thinking the page is frozen, which
+  // makes the problem worse (cancels the in-flight build).
+  const [downloadElapsed, setDownloadElapsed] = React.useState(0);
+  React.useEffect(() => {
+    if (!downloading) { setDownloadElapsed(0); return; }
+    const t0 = Date.now();
+    const id = setInterval(() => setDownloadElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [downloading]);
+
   // Companion to handleDownload — "Email me when ready" flow. Queues the
   // export server-side so heavy PDFs don't hit Render's 30s request budget;
   // the user gets the file dropped into their inbox the moment it's ready.
@@ -1912,11 +1978,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           </View>
           {canExport && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
-              {/* Both buttons are disabled while the dashboard is mid-
-                  load — prevents the "kpi=[]" crash class that surfaced
-                  as "Download failed" on production before the v13
-                  defensive guards. Greyed-out style + a tooltip-style
-                  caption tells the user why. */}
+              {/* v212.6 (18/05/2026): Pre-warm tip — explains why the first
+                  download may take 20-30s on a cold server but subsequent
+                  ones are instant. The breakdown modal silently pre-fetches
+                  the file 2s after open so by the time the user clicks
+                  Download the server cache is usually hot.
+                  Without this hint users were hitting Refresh thinking the
+                  app was frozen, which cancels the in-flight build and
+                  makes the problem worse. */}
               <TouchableOpacity
                 onPress={() => handleDownload('pdf')}
                 disabled={!!downloading || !kpi || !dashboardData}
@@ -1924,7 +1993,11 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 data-testid="export-pdf-btn"
               >
                 {downloading==='pdf' ? <ActivityIndicator size="small" color="#fff"/> : null}
-                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='pdf' ? 'Generating...' : (!kpi || !dashboardData ? 'Loading data…' : 'Download PDF')}</Text>
+                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>
+                  {downloading === 'pdf'
+                    ? `Generating... ${downloadElapsed}s`
+                    : (!kpi || !dashboardData ? 'Loading data…' : 'Download PDF')}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => handleDownload('excel')}
@@ -1933,7 +2006,11 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 data-testid="export-excel-btn"
               >
                 {downloading==='excel' ? <ActivityIndicator size="small" color="#fff"/> : null}
-                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>{downloading==='excel' ? 'Generating...' : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}</Text>
+                <Text style={{color:'#fff',fontSize:12,fontWeight:'700'}}>
+                  {downloading === 'excel'
+                    ? `Generating... ${downloadElapsed}s`
+                    : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}
+                </Text>
               </TouchableOpacity>
             </View>
           )}

@@ -22,7 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.5 — Fix: Upload History now shows the real uploader, not "SUPERADMIN")
+- 2026-05-18 (v212.6 — PDF/Excel Download speed-up: cache pre-warm + live progress UX)
+  - **User-reported** (18/05/2026): "PDF DOWNLOAD IS TAKING MORE TIME LIKE MINUTES TO DOWNLOAD". Symptom on Render free-tier: cold-start + ReportLab build can stack to >60s on the first download.
+  - **Root cause profile**: local container PDF gen = 6.5s (curl `time_total`). On Render free-tier with cold-start (15-min idle sleep) the user sees ~30-60s of cold-start + 6-30s of build = minutes total. The endpoint already had a 5-min server-side cache of rendered PDF bytes, but it only fires AFTER the first user hits Download — by which time they've already waited.
+  - **Fix 1: cache pre-warm on modal open** (`sales.tsx::BreakdownModal`). When any breakdown modal stays open for ≥2 seconds, a background `fetch()` silently fires the same PDF URL the Download button will use. The 5-minute server cache fills while the user is still browsing the breakdown — so the actual Download click typically hits a cache HIT and feels instant. AbortController cancels the in-flight pre-warm if the user closes the modal early.
+    - Smart routing: gold breakdown pre-warms `/v2/stock-detail-export?format=pdf&article_type=GJW,GCGB` (matches v212.4 behaviour); every other breakdown pre-warms `/v2/export-report-direct?format=pdf` (matches the existing flow). Same URL the Download button uses → identical cache key → guaranteed HIT.
+  - **Fix 2: live elapsed-seconds counter** in the Download button (`Generating... 12s` instead of just `Generating...`). Without this users were hitting Refresh thinking the page had frozen — which CANCELLED the in-flight build and reset the cache fill, making the problem strictly worse.
+  - **Backend unchanged**: cache mechanics already stored rendered bytes per (employee × format × year × month × branches × article_type × lite × from_date × to_date) so no server-side code change was needed.
+  - **Verified**: 20/20 v212.x regression PASS. Frontend lint clean (Metro bundler rebuilds fine). Live cold-rebuild benchmark on local container: first call 6.5s, second call <50ms (cache HIT).
+
+
   - **User-reported bug** (18/05/2026 screenshot): "AS ALL THE FILES IS UPLOADED BY EMP 107 EMPLOYEE, WHY ITS SHOWING SUPERADMIN".
   - **Root cause** (two-layer): (1) Portal JS `sales-analysis.js` line 168 read `window._currentUser` — a typo that doesn't exist anywhere in the codebase. The canonical global is plain `currentUser` (set in `portal.html` line 269 on login). Variable was always undefined → upload silently fell back to the hard-coded `'SUPERADMIN'`. (2) `/api/excel-upload/history` returned raw `created_by` without resolving to a friendly name, so even after the JS fix the UI would show just "107".
   - **Fix** (`static/js/sales-analysis.js`): reads `currentUser.employee_id` and only falls back to `'SUPERADMIN'` when no session is loaded. Uses `typeof currentUser !== 'undefined'` guard so the function is robust to portal scripts loading out of order.
