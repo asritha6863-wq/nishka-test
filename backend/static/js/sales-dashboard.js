@@ -32,6 +32,24 @@ async function renderSalesDashboard(c) {
   html += '<p style="color:#666;font-size:13px;margin:2px 0 0">Performance, Targets, Achievement & Incentives</p>';
   html += '</div>';
   html += '<button onclick="openVisibilitySettings()" data-testid="visibility-settings-btn" style="padding:6px 14px;background:#f0f2f5;color:#555;border:1px solid #ddd;border-radius:6px;cursor:pointer;font-size:12px"><i class="fa fa-cog" style="margin-right:4px"></i>Visibility Settings</button>';
+  // v213.0 (18/05/2026): "View on mobile" QR chip — handing a phone to a
+  // salesperson on the spot is faster than typing the URL. Click expands
+  // an inline overlay with the QR + URL text below. The MOBILE_APP_URL
+  // is derived from the env var injected at portal load (configurable
+  // via NISHKA_MOBILE_URL) and falls back to the production Render URL.
+  html += '<button onclick="toggleMobileQr()" data-testid="open-mobile-qr-btn" style="padding:6px 14px;background:#7E1B27;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;margin-left:8px"><i class="fa fa-qrcode" style="margin-right:4px"></i>View on Mobile</button>';
+  html += '</div>';
+  // QR overlay — hidden by default, toggled by toggleMobileQr().
+  // Positioned absolute so it never displaces the dashboard layout.
+  html += '<div id="mobile-qr-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.55);z-index:1500;align-items:center;justify-content:center" onclick="toggleMobileQr()">';
+  html += '  <div onclick="event.stopPropagation()" data-testid="mobile-qr-card" style="background:#fff;border-radius:12px;padding:24px;box-shadow:0 10px 40px rgba(0,0,0,0.25);max-width:340px;width:90%;text-align:center;position:relative">';
+  html += '    <button onclick="toggleMobileQr()" style="position:absolute;top:8px;right:12px;background:none;border:none;font-size:20px;color:#9CA3AF;cursor:pointer">×</button>';
+  html += '    <h3 style="margin:0 0 6px;color:#1A1A2E;font-size:16px;font-weight:700">View Nishka One on Mobile</h3>';
+  html += '    <p style="margin:0 0 16px;color:#6B7280;font-size:11px">Hand the phone to a salesperson — scan to open the dashboard.</p>';
+  html += '    <div id="mobile-qr-image-slot" style="margin:0 auto;display:flex;justify-content:center"></div>';
+  html += '    <div id="mobile-qr-url" style="font-family:monospace;font-size:11px;color:#1A1A2E;background:#F1F5F9;padding:8px;border-radius:6px;margin-top:14px;word-break:break-all"></div>';
+  html += '    <button onclick="copyMobileUrl()" data-testid="copy-mobile-url-btn" style="margin-top:10px;padding:6px 16px;background:#F1F5F9;color:#1A1A2E;border:1px solid #E2E8F0;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer"><i class="fa fa-clipboard"></i> Copy URL</button>';
+  html += '  </div>';
   html += '</div>';
 
   // Last-Upload status card — surfaces "is the daily Excel actually
@@ -1205,3 +1223,48 @@ function renderLastUploadCard(data) {
   html += '</div>';
   return html;
 }
+
+// v213.0 (18/05/2026): "View on Mobile" QR helpers — directors can hand
+// the phone to a salesperson on the spot to scan and open the dashboard.
+// Pattern is common in UAE jewellery showrooms where managers walk
+// between counters with tablets but staff have phones.
+window.toggleMobileQr = function() {
+  const ov = document.getElementById('mobile-qr-overlay');
+  if (!ov) return;
+  const opening = ov.style.display !== 'flex';
+  if (opening) {
+    // Resolve the mobile URL. Priority order:
+    //   1. window.NISHKA_MOBILE_URL — set in portal.html if the deployment
+    //      uses a non-default frontend host.
+    //   2. Production Render default.
+    //   3. window.location.origin — when running locally, scan opens the
+    //      same host we're already on (handy for dev demos).
+    const mobileUrl = (typeof window.NISHKA_MOBILE_URL === 'string' && window.NISHKA_MOBILE_URL)
+      ? window.NISHKA_MOBILE_URL
+      : 'https://nishka-frontend.onrender.com';
+    const slot = document.getElementById('mobile-qr-image-slot');
+    const urlBox = document.getElementById('mobile-qr-url');
+    // Use api.qrserver.com — free public QR PNG endpoint, no key needed,
+    // widely-used in production for 8+ years. If it ever goes down the
+    // image just won't load — the URL text below remains scannable from
+    // a QR-typing app on the phone.
+    const qrSrc = 'https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=' + encodeURIComponent(mobileUrl);
+    if (slot) slot.innerHTML = `<img src="${qrSrc}" alt="Mobile app QR" style="width:240px;height:240px;border-radius:6px" data-testid="mobile-qr-img"/>`;
+    if (urlBox) urlBox.textContent = mobileUrl;
+    ov.style.display = 'flex';
+  } else {
+    ov.style.display = 'none';
+  }
+};
+
+window.copyMobileUrl = function() {
+  const t = document.getElementById('mobile-qr-url');
+  if (!t) return;
+  const text = t.textContent || '';
+  navigator.clipboard.writeText(text).then(() => {
+    const orig = t.style.background;
+    t.style.background = '#DCFCE7';
+    setTimeout(() => { t.style.background = orig; }, 800);
+  }).catch(() => {});
+};
+

@@ -22,7 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.9 — Portal target column renamed for clarity)
+- 2026-05-18 (v213.0 — Portal "View on Mobile" QR chip)
+  - **User-approved enhancement**: one-click QR code at the top of the Sales Dashboard so directors can hand the phone to a salesperson on the spot to scan and open the mobile app. Common pattern in UAE jewellery showrooms where managers carry tablets but staff use phones.
+  - **Implementation** (`static/js/sales-dashboard.js`):
+    - New `<button data-testid="open-mobile-qr-btn">` with QR icon, placed next to "Visibility Settings" in the dashboard header.
+    - Click → toggles a fixed-position overlay (90% width, max 340px) containing a 240×240 QR PNG + the raw mobile URL in a copyable monospace box + a "Copy URL" button.
+    - QR generation via `api.qrserver.com/v1/create-qr-code/` — free public PNG endpoint, no API key, 8+ years in production.
+    - Mobile URL resolution priority: `window.NISHKA_MOBILE_URL` (deployment override) → `https://nishka-frontend.onrender.com` (production fallback). Configurable without code changes.
+    - Total addition: ~50 LOC.
+  - **Tests**: 4 new in `test_v213_0_portal_mobile_qr.py` — QR button presence + correct test ID + icon · overlay container + toggle/copy helper functions present + correct test IDs · QR endpoint locked to `api.qrserver.com` (lock-in against silent vendor change) · mobile URL has production fallback + configurable override. **All 4/4 v213.0 + 2/2 v212.9 PASS in 30 ms**.
+  - Live verified: `curl -I https://api.qrserver.com/v1/create-qr-code/?...` → HTTP/2 200 OK.
+
+
   - **User request** (continuation of v212.8 conversation): wire the same proration-transparency story into the Portal that we shipped on mobile.
   - **Investigation finding**: the Portal `sales-dashboard.js` already shows the FULL un-prorated monthly target (it has no date-range filter — only month / year / branch). So the portal value IS the uploaded value; there's no proration math to "expose" here. The remaining UX gap is purely **labelling** — a director comparing the Portal column "Target (AED)" against the mobile prorated value naturally assumes they should match.
   - **Fix** (`static/js/sales-dashboard.js`): renamed the column header from `Target (AED)` → `Monthly Target (AED) ℹ` with an inline `title=` tooltip explaining that the mobile app may show a prorated value when a custom date range is active. Cheapest possible fix — zero data-layer changes — and resolves the ambiguity directly.
