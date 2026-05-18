@@ -5460,7 +5460,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             if top5:
                 elements.append(Paragraph("Top 5 Performers (Overall)", section_style))
                 name_cell_cover = ParagraphStyle("EmpNameCellCover", parent=styles["Normal"], fontName="Helvetica", fontSize=9, leading=11, textColor=colors.HexColor("#111827"))
-                top_data = [["Rank", "Employee", "Code", "Branch", "Profit", "Sales"]]
+                top_data = [["Rank", "Employee", "Code", "Branch", "Gross Profit", "Sales"]]
                 for i, sp in enumerate(top5, 1):
                     nm = sp.get('sales_person', '')
                     top_data.append([
@@ -5850,7 +5850,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # All Employees per branch (ranked by profit)
         if salespeople:
             elements.append(Spacer(1, 8))
-            elements.append(Paragraph("Employee Rankings by Profit", section_style))
+            elements.append(Paragraph("Employee Rankings by Gross Profit", section_style))
             name_cell_style = ParagraphStyle(
                 "EmpNameCell",
                 parent=styles["Normal"],
@@ -5876,7 +5876,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
                 if not branch_sp:
                     continue
-                sp_data = [[f"{branch_name}", "Code", "Profit", "Sales", "Weight", "Bills"]]
+                sp_data = [[f"{branch_name}", "Code", "Gross Profit", "Sales", "Weight", "Bills"]]
                 for idx, sp in enumerate(branch_sp, 1):
                     sp_name = sp.get('sales_person', '')
                     name_text = f"#{idx} {sp_name}"

@@ -22,7 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-16 (v212.0 — 🆕 Gold Making Discount metric across Backend + PDF + Mobile)
+- 2026-05-18 (v212.1 — Renamed PDF "Profit" → "Gross Profit" in employee tables for clarity)
+  - **User request** (screenshots, 18/05/2026): rename the "Profit" column header to "Gross Profit" in the Top 5 Performers (Overall) table and the per-branch Employee Rankings tables, plus update the section heading.
+  - **Fix** (`routes/sales_dashboard.py`, 3 lines): 
+    - Top 5 Performers header row: `["Rank", "Employee", "Code", "Branch", "Gross Profit", "Sales"]`
+    - Section heading: `"Employee Rankings by Profit"` → `"Employee Rankings by Gross Profit"`
+    - Per-branch ranking header row: `[branch, "Code", "Gross Profit", "Sales", "Weight", "Bills"]`
+  - **Verified**: Fresh PDF confirms 8 "Gross Profit" header occurrences (Top 5 + 4 branches + 3 other places), 0 occurrences of the old "Employee Rankings by Profit" heading. 17/17 v211.8-v212.0 regression suite PASS.
+
+
   - **User-defined formula** (16/05/2026): `Discount (AED) = Making Amt. − Collected Making Amount`, `Discount % = Discount / Making Amt.`. Applies to **GJW + GCGB only** (gold).
   - **Surfaces** (user-approved scope, ask_human 16/05/2026):
     - 📱 **Mobile dashboard tile** (`sales.tsx`) — new full-width KPI card "Gold Making Discount" with tier colour (green ≤30% / amber 30-50% / red ≥50%). Tap → drill-down showing GJW vs GCGB split + per-branch breakdown with the same tier colour scheme.
