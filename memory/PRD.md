@@ -22,7 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.4 — 🔴 P0 fix: Gold Weight Breakdown buttons now download Stock Detail, not the generic Sales PDF)
+- 2026-05-18 (v212.5 — Fix: Upload History now shows the real uploader, not "SUPERADMIN")
+  - **User-reported bug** (18/05/2026 screenshot): "AS ALL THE FILES IS UPLOADED BY EMP 107 EMPLOYEE, WHY ITS SHOWING SUPERADMIN".
+  - **Root cause** (two-layer): (1) Portal JS `sales-analysis.js` line 168 read `window._currentUser` — a typo that doesn't exist anywhere in the codebase. The canonical global is plain `currentUser` (set in `portal.html` line 269 on login). Variable was always undefined → upload silently fell back to the hard-coded `'SUPERADMIN'`. (2) `/api/excel-upload/history` returned raw `created_by` without resolving to a friendly name, so even after the JS fix the UI would show just "107".
+  - **Fix** (`static/js/sales-analysis.js`): reads `currentUser.employee_id` and only falls back to `'SUPERADMIN'` when no session is loaded. Uses `typeof currentUser !== 'undefined'` guard so the function is robust to portal scripts loading out of order.
+  - **Fix** (`routes/excel_upload.py::get_upload_history`): batches all distinct `created_by` ids in the page, looks up each in the `users` collection, and ships a new `uploaded_by_display` field of the form `"Name (id) — Role"` (e.g. `"Pratheesh (107) — Director"`). Falls back to the raw value when the id isn't found or is `SUPERADMIN`/`SYSTEM`. Portal JS preferentially uses this field.
+  - **Behaviour for legacy records**: existing rows with `created_by: "SUPERADMIN"` still display as "SUPERADMIN" — we have no way to retroactively know who really uploaded them. All NEW uploads from now on capture the real employee_id and resolve to the friendly display.
+  - **Tests**: 2 new in `test_v212_5_uploaded_by_attribution.py` — history endpoint shape (every record carries `uploaded_by_display` with the right fallback semantics) and a literal-grep test that locks in the JS fix (file MUST NOT reference `window._currentUser` and MUST reference `currentUser.employee_id`). **All 2/2 v212.5 + 34/34 v212.x regression PASS**.
+
+
   - **User-reported bug** (18/05/2026 screenshots): "WHEN I CLICK ON PARTICULAR GOLD WIEGHT BREAKDOWN THE SAME PDF OF SALE IS OPENING, IN THIS I WANT PURELY DETAILS OF STOCK SALES — purity, products, and all the details."
   - **Root cause**: `handleDownload(format)` in `BreakdownModal` unconditionally pointed at `/v2/export-report-direct` (the generic Sales PDF builder). Every breakdown — gold weight, studded, GP, profit, etc. — got the same full report regardless of which tile the user opened the modal from.
   - **Fix** (`sales.tsx`): `handleDownload` now detects `active === 'gold'` and routes to `/v2/stock-detail-export?article_type=GJW,GCGB` (no `purity` param → all 4 purities merged) for both PDF and Excel. Other breakdowns continue to hit the legacy sales export.

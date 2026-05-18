@@ -1017,11 +1017,35 @@ async def get_monthly_trends(
 
 @router.get("/history")
 async def get_upload_history(limit: int = 10):
-    """Get recent Excel upload history."""
+    """Get recent Excel upload history with resolved uploader name."""
     uploads = []
     async for doc in db[UPLOAD_HISTORY].find({}).sort("created_at", -1).limit(limit):
         doc["id"] = str(doc.pop("_id"))
         uploads.append(doc)
+
+    # v212.5 (18/05/2026): resolve `created_by` (employee_id) to the friendly
+    # display "Name (id)" — historical records that stored "SUPERADMIN" still
+    # render as "SUPERADMIN" but any new upload with a real employee_id gets
+    # a proper name. Batched in one query for efficiency.
+    emp_ids = sorted({
+        (d.get("created_by") or "")
+        for d in uploads
+        if (d.get("created_by") or "").strip()
+        and (d.get("created_by") or "").upper() not in ("SUPERADMIN", "SYSTEM")
+    })
+    name_map: dict = {}
+    if emp_ids:
+        async for u in db.users.find(
+            {"employee_id": {"$in": list(emp_ids)}},
+            {"_id": 0, "employee_id": 1, "name": 1, "role": 1},
+        ):
+            eid = u.get("employee_id")
+            nm = u.get("name") or eid
+            role = (u.get("role") or "").title()
+            name_map[eid] = f"{nm} ({eid})" + (f" — {role}" if role else "")
+    for d in uploads:
+        cb = d.get("created_by") or ""
+        d["uploaded_by_display"] = name_map.get(cb, cb or "—")
     return {"uploads": uploads}
 
 

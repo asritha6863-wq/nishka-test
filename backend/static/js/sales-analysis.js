@@ -165,7 +165,15 @@ async function handleSalesUpload(type) {
   formData.append('file', file);
 
   try {
-    const user = window._currentUser || 'SUPERADMIN';
+    // v212.5 (18/05/2026): historic bug — the line used a typo'd global
+    // which was never set anywhere in the portal, so every upload silently
+    // fell back to 'SUPERADMIN' regardless of who was logged in. Use the
+    // canonical `currentUser` global (defined in portal.html line 269)
+    // and fall back to the employee_id only when a real session is
+    // unavailable.
+    const user = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id)
+      ? currentUser.employee_id
+      : 'SUPERADMIN';
     const res = await fetch(API + '/excel-upload/upload?created_by=' + encodeURIComponent(user), {
       method: 'POST',
       body: formData
@@ -673,7 +681,10 @@ async function loadSalesUploadHistory() {
       // v208 (15/05/2026): surface the uploader's employee_id (or
       // "SUPERADMIN") alongside the timestamp so directors can audit who
       // pushed each file. Renders as "15/05/2026, 10:55 · by 050".
-      const uploader = u.created_by || u.uploaded_by || '';
+      // v212.5 (18/05/2026): prefer the backend-resolved `uploaded_by_display`
+      // ("Name (id) — Role") for new uploads; falls back to raw created_by
+      // for legacy rows that pre-date the v212.5 history endpoint change.
+      const uploader = u.uploaded_by_display || u.created_by || u.uploaded_by || '';
       const uploaderChip = uploader ? `<div style="font-size:10px;color:#888;margin-top:2px">by <strong style="color:#555">${uploader}</strong></div>` : '';
       const uploadId = u.upload_id || u.id || '';
       const safeFileName = (u.file_name || '').replace(/'/g, "\\'");
