@@ -131,6 +131,21 @@ export default function SalesTab() {
   }, []);
 
   const [activeBreakdown, setActiveBreakdown] = useState<string|null>(null);
+  // v212.3 (18/05/2026): Stock Velocity Radar — 3-tab modal (fading/slow/gem).
+  // Data fetched lazily on first open so the dashboard load isn't slowed
+  // by an extra aggregation when the user never asks for it.
+  const [showVelocityRadar, setShowVelocityRadar] = useState(false);
+  const [radarTab, setRadarTab] = useState<'fading'|'slow'|'gem'>('fading');
+  const [radarData, setRadarData] = useState<any>(null);
+  const [radarLoading, setRadarLoading] = useState(false);
+  useEffect(() => {
+    if (!showVelocityRadar || radarData || radarLoading) return;
+    setRadarLoading(true);
+    api.get(`/sales-dashboard/v2/stock-velocity-radar?employee_id=${user?.employee_id || ''}&months=6`)
+      .then(r => setRadarData(r.data))
+      .catch(() => setRadarData({error: 'Failed to load radar'}))
+      .finally(() => setRadarLoading(false));
+  }, [showVelocityRadar]);
 
   const loadData = useCallback(async () => {
     if (!initialized) return;
@@ -390,6 +405,26 @@ export default function SalesTab() {
           </View>
         )}
 
+        {/* v212.3 (18/05/2026): Stock Velocity Radar entry-point tile.
+            Tap → opens a 3-tab modal (Fading / Slow / Gems). Built without
+            inventory data — pure sales-velocity analysis per supplier ×
+            sub-brand × collection over the last 6 months. */}
+        <View style={s.section}>
+          <TouchableOpacity
+            onPress={() => setShowVelocityRadar(true)}
+            activeOpacity={0.85}
+            style={{backgroundColor:'#1A1A2E',borderRadius:14,padding:16,flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}
+            data-testid="open-velocity-radar"
+          >
+            <View style={{flex:1}}>
+              <Text style={{color:'#F4E5A1',fontSize:11,fontWeight:'700',letterSpacing:0.8}}>STOCK VELOCITY RADAR</Text>
+              <Text style={{color:'#FFFFFF',fontSize:14,fontWeight:'700',marginTop:4}}>Fading · Slow · Gems</Text>
+              <Text style={{color:'#94A3B8',fontSize:11,marginTop:4}}>Supplier × Sub-Brand × Collection · 6-month trend</Text>
+            </View>
+            <Text style={{color:'#F4E5A1',fontSize:22,fontWeight:'700'}}>›</Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Target vs Actual */}
         {targets?.items?.length > 0 && (
           <View style={s.section}>
@@ -642,6 +677,116 @@ export default function SalesTab() {
           />
         );
       })()}
+
+      {/* v212.3 (18/05/2026): Stock Velocity Radar modal — 3 tabs powered
+          by /v2/stock-velocity-radar. Renders zero-state when a tier is
+          empty so empty months don't read as "broken". */}
+      <Modal visible={showVelocityRadar} animationType="slide" onRequestClose={() => setShowVelocityRadar(false)}>
+        <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="velocity-radar-modal">
+          <View style={{paddingTop:Platform.OS==='ios'?50:24,paddingHorizontal:16,paddingBottom:10,borderBottomWidth:1,borderBottomColor:'#F1F5F9'}}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <View style={{flex:1}}>
+                <Text style={{color:'#F4E5A1',fontSize:11,fontWeight:'700',letterSpacing:0.8,color:'#7E1B27'}}>STOCK VELOCITY RADAR</Text>
+                <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700',marginTop:2}}>
+                  {radarData?.window?.from || ''} → {radarData?.window?.to || ''}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowVelocityRadar(false)} data-testid="velocity-radar-close">
+                <Text style={{color:'#7E1B27',fontSize:14,fontWeight:'700'}}>Close</Text>
+              </TouchableOpacity>
+            </View>
+            {/* Tab strip */}
+            <View style={{flexDirection:'row',marginTop:12,gap:8}}>
+              {(['fading','slow','gem'] as const).map(t => {
+                const active = radarTab === t;
+                const count = radarData?.[t]?.length || 0;
+                const colors = {fading:'#B91C1C',slow:'#B45309',gem:'#15803D'};
+                const labels = {fading:'🔴 Fading',slow:'🟡 Slow',gem:'🟢 Gems'};
+                return (
+                  <TouchableOpacity
+                    key={t}
+                    onPress={() => setRadarTab(t)}
+                    style={{
+                      flex:1, paddingVertical:10, alignItems:'center',
+                      borderRadius:8,
+                      backgroundColor: active ? colors[t] : '#F1F5F9',
+                    }}
+                    data-testid={`velocity-tab-${t}`}
+                  >
+                    <Text style={{fontSize:12,fontWeight:'700',color: active ? '#FFFFFF' : '#475569'}}>{labels[t]} ({count})</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {/* Tier explainer — one line under the tabs */}
+            <Text style={{fontSize:11,color:'#6B7280',marginTop:8,lineHeight:14}}>
+              {radarTab === 'fading'  && '🔴 Was selling well (≥20 pcs/mo) but recent 3-mo dropped to <50% of prior avg — possible re-order pause candidate.'}
+              {radarTab === 'slow'    && '🟡 Never broke through (max single-month pcs <10) — return / exchange negotiation candidates.'}
+              {radarTab === 'gem'     && '🟢 Rising star — recent 3-mo avg ≥1.5× prior avg — worth re-ordering more aggressively.'}
+            </Text>
+          </View>
+          {radarLoading ? (
+            <View style={{flex:1,justifyContent:'center',alignItems:'center'}}>
+              <ActivityIndicator size="large" color="#7E1B27" />
+              <Text style={{marginTop:10,color:'#64748B'}}>Computing velocity…</Text>
+            </View>
+          ) : radarData?.error ? (
+            <Text style={{textAlign:'center',color:'#B91C1C',marginTop:20}}>{radarData.error}</Text>
+          ) : (
+            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:10}}>
+              {(radarData?.[radarTab] || []).map((r: any, i: number) => {
+                const tierColor = radarTab === 'fading' ? '#B91C1C' : radarTab === 'slow' ? '#B45309' : '#15803D';
+                const arrow = radarTab === 'fading' ? '▼' : radarTab === 'gem' ? '▲' : '·';
+                return (
+                  <View key={i} style={{backgroundColor:'#FFFFFF',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6',borderLeftWidth:4,borderLeftColor:tierColor}} data-testid={`velocity-row-${radarTab}-${i}`}>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
+                      <View style={{flex:1}}>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}} numberOfLines={2}>{r.supplier}</Text>
+                        <Text style={{fontSize:11,color:'#64748B',marginTop:2}}>
+                          {r.sub_brand} · {r.collection}
+                        </Text>
+                      </View>
+                      <View style={{alignItems:'flex-end',marginLeft:10}}>
+                        <Text style={{fontSize:13,fontWeight:'700',color:tierColor}}>
+                          {arrow} {r.trend_pct >= 0 ? '+' : ''}{r.trend_pct.toFixed(0)}%
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:'#F1F5F9'}}>
+                      <View>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>Prior 3-mo avg</Text>
+                        <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E',marginTop:1}}>{r.prior_avg_pcs.toFixed(1)} pcs/mo</Text>
+                      </View>
+                      <View style={{alignItems:'center'}}>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>Recent 3-mo avg</Text>
+                        <Text style={{fontSize:12,fontWeight:'700',color:tierColor,marginTop:1}}>{r.recent_avg_pcs.toFixed(1)} pcs/mo</Text>
+                      </View>
+                      <View style={{alignItems:'flex-end'}}>
+                        <Text style={{fontSize:10,color:'#94A3B8'}}>6-mo total</Text>
+                        <DhValue value={`${r.total_pcs} pcs · AED ${formatNum(r.total_amount)}`} style={{fontSize:11,fontWeight:'700',color:'#1565C0',marginTop:1}} />
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+              {(radarData?.[radarTab] || []).length === 0 && (
+                <View style={{padding:30,alignItems:'center'}}>
+                  <Text style={{fontSize:36,marginBottom:10}}>🔍</Text>
+                  <Text style={{fontSize:13,fontWeight:'700',color:'#475569',textAlign:'center'}}>
+                    No {radarTab === 'fading' ? 'fading combos' : radarTab === 'gem' ? 'rising stars' : 'slow movers'} found.
+                  </Text>
+                  <Text style={{fontSize:11,color:'#94A3B8',marginTop:6,textAlign:'center',lineHeight:16}}>
+                    {radarTab !== 'slow'
+                      ? "Needs ≥3 months of supplier-tagged sales history.\nRun the backfill script for older months to populate trend data."
+                      : "No combinations matched the slow-mover criteria for this period."}
+                  </Text>
+                </View>
+              )}
+              <View style={{height:30}}/>
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
 
       {/* Multi-Select Branch Picker */}
       <MultiPicker

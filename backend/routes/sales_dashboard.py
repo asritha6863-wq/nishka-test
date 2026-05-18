@@ -4331,6 +4331,182 @@ async def get_stock_detail(
     }
 
 
+@router.get("/v2/stock-velocity-radar")
+async def stock_velocity_radar(
+    employee_id: str = Query(...),
+    months: int = Query(6, ge=3, le=12, description="History window (months) — last N months including current"),
+    article_type: Optional[str] = Query(None, description="Restrict to gold (GJW,GCGB), studded (DJW,PRJW,UDJW,PTJW), or one specific code"),
+    min_total_pcs: int = Query(5, ge=1, description="Hide tiny combos with fewer total pieces in the window"),
+    limit: int = Query(15, ge=1, le=50, description="Top N rows returned per tier"),
+):
+    """v212.3 (18/05/2026) — Sales-velocity radar for buyers.
+
+    User-asked for "Fading Stars / Slow Movers / Hidden Gems" without
+    inventory data (we don't track stock-on-hand). The radar derives all
+    three insights from PURELY the monthly sales velocity per
+    `(supplier_name × sub_brand × collection)` combination over the last N
+    months. Each combo is classified into ONE of:
+
+      • **fading**  — was selling (prior-3-month avg ≥ 20 pcs) but the
+                      most recent 3 months collapsed to < 50% of that avg.
+                      Buyer ammunition: "We bought from X, it stopped moving."
+      • **slow**    — never broke through (max single-month pcs < 10) but
+                      we have at least `min_total_pcs` in the window.
+                      Candidates for return/exchange negotiations.
+      • **gem**     — rising star (recent-3 avg ≥ 1.5× prior-3 avg AND
+                      prior baseline ≥ 5 pcs/month so we're not flagging
+                      noise). Worth re-ordering aggressively.
+
+    Branch-scope privacy applies through the standard `get_user_allowed_branches`
+    filter — directors only see combos sold in branches they're allowed to view.
+
+    Returns per-tier lists sorted by impact (biggest drop for fading,
+    biggest absolute volume for slow, biggest absolute gain for gems).
+    """
+    import calendar
+    from datetime import date as _date, timedelta
+    from helpers.branch_scope import get_user_allowed_branches
+
+    # Build the month window — last `months` calendar months including today
+    today = _date.today()
+    month_starts: list[str] = []
+    y, m = today.year, today.month
+    for _ in range(months):
+        month_starts.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    month_starts.reverse()  # oldest → newest, e.g. ["2025-12", "2026-01", ..., "2026-05"]
+    date_from = f"{month_starts[0]}-01"
+    last_year, last_month = map(int, month_starts[-1].split("-"))
+    last_day = calendar.monthrange(last_year, last_month)[1]
+    date_to = f"{month_starts[-1]}-{last_day:02d}"
+
+    # Article-type scope. Default = gold + studded (the only article types
+    # whose rows carry the stock attribute fields).
+    if article_type:
+        at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+    else:
+        at_list = list(GOLD_WEIGHT_TYPES) + list(STUDDED_TYPES)
+
+    match_filter: dict = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "article_type": {"$in": at_list},
+        # Combos with no supplier/collection/sub_brand are noise — exclude
+        # them from the radar entirely so buyers see actionable rows.
+        "supplier_name": {"$nin": [None, ""]},
+    }
+
+    # Branch scope — same rule as the rest of the dashboard.
+    allowed = await get_user_allowed_branches(db, employee_id)
+    allowed_upper = {(b or "").strip().upper() for b in (allowed or [])}
+    if allowed_upper:
+        expanded: set = set()
+        for cn in allowed_upper:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    # Aggregate monthly pieces & amount per combo. Use $substrBytes on the
+    # ISO date string (cheap — index-friendly) to bucket by month.
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {
+                "supplier": "$supplier_name",
+                "sub_brand": {"$ifNull": ["$sub_brand", ""]},
+                "collection": {"$ifNull": ["$collection", ""]},
+                "month": {"$substrBytes": ["$date", 0, 7]},
+            },
+            "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
+            "net_amount": {"$sum": "$net_amount"},
+        }},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline, allowDiskUse=True).to_list(None)
+
+    # Reshape: combo_key -> {month -> {pcs, net_amount}}
+    combos: dict[tuple, dict] = {}
+    for r in rows:
+        k = r["_id"]
+        combo_key = (k.get("supplier") or "", k.get("sub_brand") or "", k.get("collection") or "")
+        c = combos.setdefault(combo_key, {})
+        c[k["month"]] = {"pcs": r.get("pcs", 0), "net_amount": r.get("net_amount", 0)}
+
+    # Classify each combo. Split window into prior half (oldest months) vs
+    # recent half (newest months). For 6 months: prior = first 3, recent = last 3.
+    half = months // 2
+    prior_months = month_starts[:half]
+    recent_months = month_starts[half:]
+
+    def _avg(monthly, keys, field):
+        vals = [(monthly.get(k) or {}).get(field, 0) for k in keys]
+        return (sum(vals) / len(vals)) if vals else 0.0
+
+    fading, slow, gem = [], [], []
+    for combo_key, monthly in combos.items():
+        supplier, sub_brand, collection = combo_key
+        total_pcs = sum((m or {}).get("pcs", 0) for m in monthly.values())
+        if total_pcs < min_total_pcs:
+            continue
+        total_amount = sum((m or {}).get("net_amount", 0) for m in monthly.values())
+        max_monthly_pcs = max(((m or {}).get("pcs", 0) for m in monthly.values()), default=0)
+        prior_avg_pcs = _avg(monthly, prior_months, "pcs")
+        recent_avg_pcs = _avg(monthly, recent_months, "pcs")
+        prior_avg_amt = _avg(monthly, prior_months, "net_amount")
+        recent_avg_amt = _avg(monthly, recent_months, "net_amount")
+        drop_pct = ((recent_avg_pcs - prior_avg_pcs) / prior_avg_pcs * 100) if prior_avg_pcs > 0 else 0.0
+
+        row = {
+            "supplier": supplier,
+            "sub_brand": sub_brand or "—",
+            "collection": collection or "—",
+            "total_pcs": int(total_pcs),
+            "total_amount": round(total_amount, 2),
+            "max_monthly_pcs": int(max_monthly_pcs),
+            "prior_avg_pcs": round(prior_avg_pcs, 1),
+            "recent_avg_pcs": round(recent_avg_pcs, 1),
+            "prior_avg_amount": round(prior_avg_amt, 2),
+            "recent_avg_amount": round(recent_avg_amt, 2),
+            "trend_pct": round(drop_pct, 1),
+            # Sparkline-friendly monthly series (oldest → newest)
+            "monthly": [
+                {"month": mo, "pcs": (monthly.get(mo) or {}).get("pcs", 0),
+                 "amount": round((monthly.get(mo) or {}).get("net_amount", 0), 2)}
+                for mo in month_starts
+            ],
+        }
+
+        # Classification — exclusive: a combo can sit in at most ONE tier.
+        if prior_avg_pcs >= 20 and recent_avg_pcs < prior_avg_pcs * 0.5:
+            row["tier"] = "fading"
+            fading.append(row)
+        elif max_monthly_pcs < 10:
+            row["tier"] = "slow"
+            slow.append(row)
+        elif prior_avg_pcs >= 5 and recent_avg_pcs >= prior_avg_pcs * 1.5:
+            row["tier"] = "gem"
+            gem.append(row)
+
+    # Sort each tier by its most relevant impact metric:
+    #  • fading → biggest absolute pcs drop (prior_avg − recent_avg)
+    #  • slow   → biggest leaked AED (total_amount) — most "money sitting still"
+    #  • gem    → biggest absolute pcs gain (recent_avg − prior_avg)
+    fading.sort(key=lambda r: (r["prior_avg_pcs"] - r["recent_avg_pcs"]), reverse=True)
+    slow.sort(key=lambda r: r["total_amount"], reverse=True)
+    gem.sort(key=lambda r: (r["recent_avg_pcs"] - r["prior_avg_pcs"]), reverse=True)
+
+    return {
+        "window": {"months": months, "from": date_from, "to": date_to,
+                   "prior_months": prior_months, "recent_months": recent_months},
+        "article_types": at_list,
+        "fading": fading[:limit],
+        "slow": slow[:limit],
+        "gem": gem[:limit],
+        "counts": {"fading": len(fading), "slow": len(slow), "gem": len(gem)},
+    }
+
+
 @router.get("/v2/stock-detail-export")
 async def export_stock_detail(
     employee_id: str = Query(...),

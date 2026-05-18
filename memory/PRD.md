@@ -22,7 +22,26 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.2 — 🆕 Level-4 Stock-Detail Drill-Down for Gold Weight Breakdown)
+- 2026-05-18 (v212.3 — 🆕 Stock Velocity Radar: Fading / Slow / Gems from sales data)
+  - **User request** (18/05/2026): "a+b+c+d" — Fading Stars / Slow Movers / Hidden Gems / Inventory feed. Built **a/b/c** in this iteration (pure-sales-velocity engine; no stock-on-hand feed needed). **(d)** awaiting a sample inventory file from the user.
+  - **Backend endpoint** `GET /v2/stock-velocity-radar?employee_id=&months=6&min_total_pcs=5&limit=15`:
+    - Aggregates monthly pieces + amount per `(supplier × sub_brand × collection)` over the last N months (default 6).
+    - Classifies each combo into EXACTLY ONE tier:
+      - **fading** 🔴 — prior-3-mo avg ≥ 20 pcs/mo AND recent-3-mo avg < prior × 0.5 (was selling, now collapsed)
+      - **slow** 🟡 — max single-month pcs < 10 AND total pcs ≥ min_total_pcs (never broke through)
+      - **gem** 🟢 — prior-3-mo avg ≥ 5 AND recent-3-mo avg ≥ prior × 1.5 (rising star)
+    - Each row returns 6-point monthly series for future sparkline rendering.
+    - Branch-scope privacy applies through standard `get_user_allowed_branches`.
+    - Sort order per tier: fading by biggest pcs drop, slow by biggest leaked AED, gem by biggest pcs gain.
+  - **Mobile UI** (`app/(tabs)/sales.tsx`): new "📡 Stock Velocity Radar" tile under the Daily Trend section. Tap → full-screen modal with:
+    - 3-tab strip (Fading / Slow / Gems) — counts shown per tab, active tab tinted with its tier colour
+    - One-line explainer under tabs (what triggers the tier + what action to take)
+    - Tier-coloured 4-pt left border on each row · "▼ %" / "▲ %" trend indicator · prior-vs-recent pcs/mo breakdown · 6-mo total pcs + AED
+    - Empty-state with friendly guidance to backfill older months when fading/gem tiers are sparse (current state — only May has supplier-tagged data; older months need re-upload to surface trend insights).
+  - **Live numbers (May 2026)**: 27 slow-movers surfaced · 0 fading / 0 gem (because prior 3 months lack supplier-tagged history — will populate as user re-uploads earlier months).
+  - **Tests**: 9 new in `test_v212_3_stock_velocity_radar.py` — window/tiers/required fields shape · tier classification exclusivity · per-tier rule correctness (fading/slow/gem) · branch-scope privacy on counts · min_total_pcs filter monotonicity · per-tier sort order. **All 9/9 v212.3 + 35/35 v211.5-v212.3 regression PASS**.
+
+
   - **User request** (Excel + screenshots, 18/05/2026): "from this sheet analysis of gold jewellery, when I click on gold gross wt breakdown, I want stock details — what is sold, which category, supplier name, sub-brand, gender, sub-category, metal color, collection wise."
   - **Scope** (user-approved via ask_human): UX = flat itemized table with chips to Group by Supplier/Sub-Brand/Collection/Gender/Category/Sub-Category/Metal Color · same in Excel download (gold only — does NOT bleed into the main Sales Report PDF) · applies to Studded too (Diamond/Precious/Uncut/Platinum via `article_type` param).
   - **Importer** (`routes/excel_upload.py`): now persists 10 new stock-attribute fields per `sales_invoices` row — `category`, `sub_category`, `supplier_name`, `sub_brand`, `gender`, `metal_color`, `collection`, `product`, `barcode`, `pcs`. Pre-v212.2 the importer read these columns but immediately discarded them.
