@@ -1153,6 +1153,21 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // the user gets the file dropped into their inbox the moment it's ready.
   const handleEmailMe = async (format: 'pdf' | 'excel') => {
     if (!filterParams?.employee_id || !kpi) return;
+    // v212.4 (18/05/2026): the email-async job runner is wired to the
+    // legacy /export-report-async endpoint which builds the full Sales
+    // Report — not the itemised stock detail. Until we add an async
+    // stock-detail builder (v213 backlog), explain the limitation and
+    // point the user to Download Excel which is instant for this view.
+    if (active === 'gold') {
+      if (typeof window !== 'undefined') {
+        window.alert(
+          'Email of itemised Stock Detail is on the way (v213).\n\n' +
+          'For now, please use "Download Excel" — the same itemised stock report ' +
+          'downloads instantly and you can attach it to an email yourself.'
+        );
+      }
+      return;
+    }
     setDownloading(('email-' + format) as any);
     try {
       const res = await api.post(
@@ -1196,29 +1211,45 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
     const yr = filterParams.year || new Date().getFullYear();
     const mo = filterParams.month || 0;
-    // CRITICAL FIX (13/05/2026): pass the user's date range / branch filter
-    // through so the backend only loads invoices for that slice. Without
-    // this, the backend pulled the FULL month (1.4M+ invoices) and the
-    // PDF generator OOM-killed the 512MB Render free-tier instance → 502
-    // Bad Gateway on every download. Filtered slice = ≤30x less RAM.
     const dateQs =
       (filterParams.period === 'custom' && filterParams.from_date && filterParams.to_date)
         ? `&from_date=${filterParams.from_date}&to_date=${filterParams.to_date}`
         : '';
-    const url =
-      `${baseUrl}/sales-dashboard/v2/export-report-direct` +
-      `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
-      `&format=${format}` +
-      `&year=${yr}` +
-      `&month=${mo}` +
-      dateQs +
-      (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
-      // v211.6 (16/05/2026): forward the article-type filter so the PDF
-      // honours the same filter the user applied on the dashboard. Was
-      // previously dropped silently — user reported that selecting an
-      // article narrowed the on-screen report but the PDF still showed
-      // ALL articles.
-      (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+
+    // v212.4 (18/05/2026): When the user is in the GOLD WEIGHT BREAKDOWN
+    // modal and hits Download PDF / Excel, route to the stock-detail
+    // endpoint (purity + all stock attributes) instead of the generic
+    // Sales Report. User-reported bug 18/05/2026: "WHEN I CLICK ON
+    // PARTICULAR GOLD WIEGHT BREAKDOWN THE SAME PDF OF SALE IS OPENING".
+    const isGoldStockExport = active === 'gold';
+    let url: string;
+    if (isGoldStockExport) {
+      const fmtParam = format === 'pdf' ? 'pdf' : 'xlsx';
+      url =
+        `${baseUrl}/sales-dashboard/v2/stock-detail-export` +
+        `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
+        `&format=${fmtParam}` +
+        `&period=${filterParams.period}` +
+        `&year=${yr}` +
+        (filterParams.month ? `&month=${filterParams.month}` : '') +
+        dateQs +
+        (filterParams.branch && filterParams.branch !== 'all' ? `&branch=${encodeURIComponent(filterParams.branch)}` : '') +
+        // Constrain to gold-bearing article types so Studded rows don't
+        // pollute the Gold Weight Breakdown export.
+        `&article_type=GJW,GCGB`;
+    } else {
+      url =
+        `${baseUrl}/sales-dashboard/v2/export-report-direct` +
+        `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
+        `&format=${format}` +
+        `&year=${yr}` +
+        `&month=${mo}` +
+        dateQs +
+        (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
+        // v211.6 (16/05/2026): forward the article-type filter so the PDF
+        // honours the same filter the user applied on the dashboard.
+        (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+    }
 
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {

@@ -4510,7 +4510,7 @@ async def stock_velocity_radar(
 @router.get("/v2/stock-detail-export")
 async def export_stock_detail(
     employee_id: str = Query(...),
-    purity: str = Query(...),
+    purity: Optional[str] = Query(None, description="Optional — when omitted exports ALL purities (22K / 24K / 18K / 14K combined). Required only when a single purity slice is wanted."),
     product: Optional[str] = Query(None),
     article_type: Optional[str] = Query(None),
     period: str = Query("month"),
@@ -4519,7 +4519,7 @@ async def export_stock_detail(
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
     branch: Optional[str] = Query(None),
-    format: str = Query("xlsx", description="xlsx only (PDF stock detail is in v213 backlog)"),
+    format: str = Query("xlsx", description="xlsx | pdf"),
 ):
     """Excel export of the Level-4 stock-detail drill — every line item with
     all attributes (Supplier, Sub-Brand, Gender, Sub-Category, Metal Color,
@@ -4531,33 +4531,141 @@ async def export_stock_detail(
     privacy guarantees apply. Returns up to 5000 rows per export which is
     enough for ~6 months of UAE retail volume.
     """
-    if format.lower() != "xlsx":
+    if format.lower() not in ("xlsx", "pdf"):
         from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Only xlsx supported in this release.")
+        raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
 
-    # Reuse the JSON endpoint internally so privacy + filtering + projection
-    # all stay in one place. We bypass FastAPI and call the function directly
-    # for zero serialization overhead.
-    detail = await get_stock_detail(
-        employee_id=employee_id, purity=purity, product=product,
-        article_type=article_type, period=period, year=year, month=month,
-        from_date=from_date, to_date=to_date, branch=branch,
-        group_by=None, limit=5000,
-    )
+    # v212.4 (18/05/2026): when `purity` is omitted (Level-1 Gold Weight
+    # Breakdown "Download" buttons), fan-out to ALL 4 purities so the
+    # resulting file is a single complete stock dump. The internal
+    # /v2/stock-detail requires a purity, so we either call it once with
+    # explicit purity or call it once per slice and merge.
+    purities = [p.strip().upper() for p in (purity or "").split(",") if p.strip()] \
+               or ["22K", "24K", "18K", "14K"]
+    merged_items: list = []
+    merged_totals = {"items": 0, "pcs": 0, "gross_wt": 0.0, "net_amount": 0.0}
+    for p in purities:
+        slice_detail = await get_stock_detail(
+            employee_id=employee_id, purity=p, product=product,
+            article_type=article_type, period=period, year=year, month=month,
+            from_date=from_date, to_date=to_date, branch=branch,
+            group_by=None, limit=2000,
+        )
+        merged_items.extend(slice_detail.get("items") or [])
+        slice_totals = slice_detail.get("totals") or {}
+        merged_totals["items"] += slice_totals.get("items", 0)
+        merged_totals["pcs"] += slice_totals.get("pcs", 0)
+        merged_totals["gross_wt"] += slice_totals.get("gross_wt", 0)
+        merged_totals["net_amount"] += slice_totals.get("net_amount", 0)
+    merged_totals["gross_wt"] = round(merged_totals["gross_wt"], 3)
+    merged_totals["net_amount"] = round(merged_totals["net_amount"], 2)
+    # Sort the merged list by net_amount desc so heavier-value items lead
+    merged_items.sort(key=lambda it: it.get("net_amount", 0) or 0, reverse=True)
+    detail = {"totals": merged_totals, "items": merged_items, "purities": purities}
 
+    scope_label = (",".join(purities) if len(purities) <= 4 else f"{len(purities)} purities")
+    period_label = f"{period}" + (f" {year}" if year else "") + (f"-{str(month).zfill(2)}" if month else "")
+
+    if format.lower() == "pdf":
+        # PDF stock-detail format — single-table layout with header band,
+        # totals strip, and all 14 columns. Designed for landscape A4 so
+        # the wide row fits without horizontal scroll.
+        from reportlab.lib.pagesizes import landscape, A4
+        from reportlab.lib import colors as _c
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        import io as _io
+
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle("StkTitle", parent=styles["Title"], fontSize=14, alignment=0)
+        note_style = ParagraphStyle("StkNote", parent=styles["Normal"], fontSize=9,
+                                    textColor=_c.HexColor("#6B7280"), spaceAfter=8)
+        cell = ParagraphStyle("StkCell", parent=styles["Normal"], fontSize=7, leading=8)
+        cell_r = ParagraphStyle("StkCellR", parent=styles["Normal"], fontSize=7, leading=8, alignment=2)
+
+        buf = _io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A4),
+                                leftMargin=18, rightMargin=18,
+                                topMargin=22, bottomMargin=22, title=f"Stock Detail {scope_label}")
+        story: list = []
+        story.append(Paragraph(f"Nishka Jewellery — Stock Detail ({scope_label})", title_style))
+        story.append(Paragraph(
+            f"Period: {period_label} &nbsp; · &nbsp; "
+            f"<b>Items:</b> {merged_totals['items']} &nbsp; · &nbsp; "
+            f"<b>Pieces:</b> {merged_totals['pcs']} &nbsp; · &nbsp; "
+            f"<b>Gross Wt:</b> {merged_totals['gross_wt']:.3f} g &nbsp; · &nbsp; "
+            f"<b>Amount:</b> AED {merged_totals['net_amount']:,.2f}",
+            note_style,
+        ))
+        headers = ["Date", "Branch", "Product", "Category", "Sub Cat", "Supplier",
+                   "Sub-Brand", "Gender", "Metal", "Collection", "Pcs", "Wt (g)", "Amount"]
+        rows: list = [headers]
+        # Cap at 1500 rows in PDF (otherwise file balloons + page count is unusable)
+        cap = 1500
+        for it in merged_items[:cap]:
+            rows.append([
+                Paragraph(str(it.get("date") or ""), cell),
+                Paragraph(str(it.get("branch") or "")[:10], cell),
+                Paragraph(str(it.get("product") or "")[:26], cell),
+                Paragraph(str(it.get("category") or "")[:14], cell),
+                Paragraph(str(it.get("sub_category") or "")[:14], cell),
+                Paragraph(str(it.get("supplier_name") or "")[:22], cell),
+                Paragraph(str(it.get("sub_brand") or "")[:12], cell),
+                Paragraph(str(it.get("gender") or "")[:8], cell),
+                Paragraph(str(it.get("metal_color") or "")[:10], cell),
+                Paragraph(str(it.get("collection") or "")[:14], cell),
+                Paragraph(str(int(it.get("pcs", 1) or 1)), cell_r),
+                Paragraph(f"{(it.get('gross_wt') or 0):.3f}", cell_r),
+                Paragraph(f"{(it.get('net_amount') or 0):,.2f}", cell_r),
+            ])
+        # Landscape A4 inner width ≈ 805pt. Sum below = 805pt.
+        col_widths = [50, 48, 95, 60, 60, 95, 55, 38, 50, 60, 30, 45, 60]
+        tbl = Table(rows, colWidths=col_widths, repeatRows=1)
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), _c.HexColor("#1A1A2E")),
+            ("TEXTCOLOR",  (0, 0), (-1, 0), _c.white),
+            ("FONTNAME",   (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE",   (0, 0), (-1, 0), 7),
+            ("ALIGN",      (0, 0), (-1, 0), "CENTER"),
+            ("ALIGN",      (10, 1), (-1, -1), "RIGHT"),
+            ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID",       (0, 0), (-1, -1), 0.3, _c.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [_c.white, _c.HexColor("#F9FAFB")]),
+            ("LEFTPADDING",   (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING",  (0, 0), (-1, -1), 3),
+            ("TOPPADDING",    (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+        story.append(tbl)
+        if len(merged_items) > cap:
+            story.append(Spacer(1, 6))
+            story.append(Paragraph(
+                f"<i>Showing first {cap} of {len(merged_items)} items — download Excel for the full list.</i>",
+                note_style,
+            ))
+        doc.build(story)
+        buf.seek(0)
+        fname = f"stock_detail_{scope_label.replace(',', '_')}_{period_label.replace(' ', '_')}.pdf"
+        from fastapi.responses import StreamingResponse
+        return StreamingResponse(
+            buf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+
+    # --- XLSX ---
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
 
     wb = Workbook()
     ws = wb.active
-    ws.title = f"{purity.upper()} Stock Detail"
+    ws.title = f"Stock Detail {scope_label}"[:31]
 
     # Title block
-    ws["A1"] = f"Nishka Jewellery — {purity.upper()} Stock Detail"
+    ws["A1"] = f"Nishka Jewellery — Stock Detail ({scope_label})"
     ws["A1"].font = Font(size=14, bold=True, color="1A1A2E")
-    ws["A2"] = (f"Product: {product or 'All products'}"
-                f" · Period: {period} {year or ''}{('-'+str(month).zfill(2)) if month else ''}")
+    ws["A2"] = f"Product: {product or 'All products'} · Period: {period_label}"
     ws["A2"].font = Font(size=10, italic=True, color="6B7280")
 
     # Summary row
@@ -4617,7 +4725,7 @@ async def export_stock_detail(
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    fname = f"stock_detail_{purity.upper()}_{year or ''}{('-' + str(month).zfill(2)) if month else ''}.xlsx"
+    fname = f"stock_detail_{scope_label.replace(',', '_')}_{period_label.replace(' ', '_')}.xlsx"
     from fastapi.responses import StreamingResponse
     return StreamingResponse(
         buf,

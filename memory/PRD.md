@@ -22,7 +22,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.3 — 🆕 Stock Velocity Radar: Fading / Slow / Gems from sales data)
+- 2026-05-18 (v212.4 — 🔴 P0 fix: Gold Weight Breakdown buttons now download Stock Detail, not the generic Sales PDF)
+  - **User-reported bug** (18/05/2026 screenshots): "WHEN I CLICK ON PARTICULAR GOLD WIEGHT BREAKDOWN THE SAME PDF OF SALE IS OPENING, IN THIS I WANT PURELY DETAILS OF STOCK SALES — purity, products, and all the details."
+  - **Root cause**: `handleDownload(format)` in `BreakdownModal` unconditionally pointed at `/v2/export-report-direct` (the generic Sales PDF builder). Every breakdown — gold weight, studded, GP, profit, etc. — got the same full report regardless of which tile the user opened the modal from.
+  - **Fix** (`sales.tsx`): `handleDownload` now detects `active === 'gold'` and routes to `/v2/stock-detail-export?article_type=GJW,GCGB` (no `purity` param → all 4 purities merged) for both PDF and Excel. Other breakdowns continue to hit the legacy sales export.
+  - **Backend changes** (`routes/sales_dashboard.py`):
+    - `purity` is now OPTIONAL on `/v2/stock-detail-export`. When omitted the endpoint fans-out to all 4 purities (22K/24K/18K/14K) and merges the items + totals server-side so the file is a single complete dump.
+    - Added **PDF format** to the same endpoint — landscape A4, 13-column table, repeating header band, alternating row tints, totals strip at the top, friendly "Showing first 1500 of N — download Excel for the full list" footer when the count exceeds the PDF cap. Backwards-compatible: existing single-purity callers continue to work.
+  - **Email Me button** (gold mode): friendly alert points the user to "Download Excel" — async stock-detail builder is a v213 backlog item (would need a parallel queue worker).
+  - **Tests**: 6 new in `test_v212_4_gold_breakdown_export.py` — XLSX works without `purity`, PDF format renders, invalid format → 400, branch-scope privacy enforced for limited user, single-purity backwards-compat, all-purities total == sum of individual purity exports (no row leak / double-count). **All 6/6 v212.4 + 36/36 v211.5-v212.4 regression PASS**. Live test: 58-page 228 KB PDF and 155 KB Excel for May 2026 GJW+GCGB.
+
+
   - **User request** (18/05/2026): "a+b+c+d" — Fading Stars / Slow Movers / Hidden Gems / Inventory feed. Built **a/b/c** in this iteration (pure-sales-velocity engine; no stock-on-hand feed needed). **(d)** awaiting a sample inventory file from the user.
   - **Backend endpoint** `GET /v2/stock-velocity-radar?employee_id=&months=6&min_total_pcs=5&limit=15`:
     - Aggregates monthly pieces + amount per `(supplier × sub_brand × collection)` over the last N months (default 6).
