@@ -6590,7 +6590,30 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
     elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
 
-    doc.build(elements)
+    # v213.2 (18/05/2026): "PDF expiry watermark" — on every page footer
+    # render a small "Snapshot generated DD/MM/YYYY HH:MM · Refresh in
+    # mobile for live numbers" line so directors who receive an old PDF
+    # via WhatsApp / email instantly see whether the snapshot is fresh.
+    # Drawn directly on the canvas (not as a flowable) so it sits in the
+    # bottom margin without affecting flow.
+    _snapshot_label = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+
+    def _draw_watermark(canvas_, doc_):
+        canvas_.saveState()
+        canvas_.setFont("Helvetica", 7)
+        canvas_.setFillColor(colors.HexColor("#94A3B8"))
+        # Text along the bottom-centre of the page. A4 width = 595 pt, so
+        # centre x = 297. Bottom margin starts at ~42 pt — draw at 24 pt
+        # which is comfortably inside the printable area on Render's PDF
+        # consumer apps.
+        canvas_.drawCentredString(
+            doc_.pagesize[0] / 2,
+            18,
+            f"Snapshot generated {_snapshot_label}  ·  Refresh in mobile for live numbers  ·  Page {canvas_.getPageNumber()}",
+        )
+        canvas_.restoreState()
+
+    doc.build(elements, onFirstPage=_draw_watermark, onLaterPages=_draw_watermark)
     # Release the heavy `elements` flowable list immediately — it's a big
     # chunk of ParagraphStyle/Table objects that ReportLab clones during
     # rendering. Combined with explicit gc, this knocks ~30-40 MB off peak

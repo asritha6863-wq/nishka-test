@@ -22,7 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v213.1 — QR code embedded on PDF cover)
+- 2026-05-18 (v213.2 — PDF expiry watermark on every page footer)
+  - **User-approved enhancement**: every page of every generated PDF now carries a small grey watermark at the bottom reading `Snapshot generated DD/MM/YYYY HH:MM UTC · Refresh in mobile for live numbers · Page N`. Stops directors from circulating week-old PDFs as if they were current — a real risk now that PDFs travel through WhatsApp + email forwards.
+  - **Implementation** (`routes/sales_dashboard.py::_generate_pdf`, ~15 LOC): a `_draw_watermark(canvas, doc)` closure is wired into both `onFirstPage` and `onLaterPages` callbacks on `doc.build()`. Drawn directly on the canvas (NOT as a flowable) so it sits in the bottom margin without disturbing content flow. Font 7pt Helvetica, `#94A3B8` slate-grey, centred at y=18pt. Page number pulled from `canvas.getPageNumber()` so it auto-increments.
+  - **Visually verified** (Gemini 2.5 at 100% confidence): watermark present on pages 1 and 3 (sample), discreet small grey font, horizontally centred, sitting in the bottom margin without overlapping content. Live test page-count = 9; all 9 carry the watermark per the regression test.
+  - **Tests**: 3 new in `test_v213_2_pdf_expiry_watermark.py` — watermark on every page (loops over all pypdf-extracted page texts) · timestamp is within ±10 min of now (closure isn't capturing stale time) · watermark line stays ≤130 chars and doesn't contain any section heading (proves canvas y-coord is 18pt, not overlapping flowables). **All 3/3 v213.2 + 31/31 v211.5-v213.2 regression PASS**.
+
+
   - **User-approved enhancement**: every generated PDF now carries a small "Scan to view live" QR code in the top-right corner of the cover page. Lets recipients of an emailed/printed report jump straight to the live mobile dashboard for the latest numbers instead of being stuck with the stale snapshot they were sent.
   - **Implementation** (`routes/sales_dashboard.py::_generate_pdf`, ~50 LOC):
     - Uses the `qrcode` Python library (installed via `pip install qrcode[pil]` → `qrcode==8.2`). Library is offline (no external HTTP) so PDF gen stays fast and works even when the Render outbound network is rate-limited.
