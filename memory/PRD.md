@@ -22,7 +22,17 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-18 (v212.6 — PDF/Excel Download speed-up: cache pre-warm + live progress UX)
+- 2026-05-18 (v212.7 — Keep-alive ping endpoint + setup guide to eliminate Render cold-starts)
+  - **User-approved enhancement**: prevent Render free-tier from suspending the backend after 15 min idle. Combined with the v212.6 pre-warm, downloads should feel sub-second even on the first click.
+  - **New endpoint** `GET /api/health/ping` (`server.py`): returns 200 OK in ~2 ms with `{"alive": true, "ts": <ISO>}`. Deliberately does NOT touch MongoDB so external pingers keep working even during a DB outage (otherwise a DB issue would cascade into the instance being suspended). Local benchmark: 1.7-2.7 ms median latency.
+  - **Setup guide** `/app/memory/KEEP_ALIVE_SETUP.md`: 3 free options for the external pinger:
+    1. **UptimeRobot** (recommended) — 5-min interval, alert emails included
+    2. **cron-job.org** — 1-min interval allowed
+    3. **GitHub Actions** — YAML drop-in for users already on GitHub
+  - All three are free and stay within Render's 750-hour/month free tier (8,640 pings/month at 2 ms = 26 CPU-seconds out of 750 hours = 99%+ free headroom).
+  - **Tests**: 3 new in `test_v212_7_keepalive_ping.py` — endpoint returns 200 with valid `{alive, ts}` shape and fresh timestamp · code-level guarantee that the handler doesn't reference any DB primitive (forbidden-string assertion: `client.admin`, `db.`, `collection.`, `await client`) · median latency over 5 samples < 500 ms (robust to occasional busy-worker noise). **All 3/3 v212.7 PASS in 60 ms**.
+
+
   - **User-reported** (18/05/2026): "PDF DOWNLOAD IS TAKING MORE TIME LIKE MINUTES TO DOWNLOAD". Symptom on Render free-tier: cold-start + ReportLab build can stack to >60s on the first download.
   - **Root cause profile**: local container PDF gen = 6.5s (curl `time_total`). On Render free-tier with cold-start (15-min idle sleep) the user sees ~30-60s of cold-start + 6-30s of build = minutes total. The endpoint already had a 5-min server-side cache of rendered PDF bytes, but it only fires AFTER the first user hits Download — by which time they've already waited.
   - **Fix 1: cache pre-warm on modal open** (`sales.tsx::BreakdownModal`). When any breakdown modal stays open for ≥2 seconds, a background `fetch()` silently fires the same PDF URL the Download button will use. The 5-minute server cache fills while the user is still browsing the breakdown — so the actual Download click typically hits a cache HIT and feels instant. AbortController cancels the in-flight pre-warm if the user closes the modal early.

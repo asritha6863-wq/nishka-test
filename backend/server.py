@@ -125,6 +125,22 @@ async def health_check():
     except Exception as e:
         return {"status": "unhealthy", "database": "disconnected", "error": str(e)}
 
+
+# v212.7 (18/05/2026): Lightweight keep-alive ping — for external uptime
+# pingers (UptimeRobot / cron-job.org / etc) hitting us every 5-14 min so
+# Render's free-tier doesn't spin the instance down. Deliberately does
+# NOT touch Mongo so the round-trip stays under ~3 ms — keep-alive
+# traffic should never push compute usage above free-tier limits even
+# at a 5-minute cadence (≈8,640 hits/month at 3 ms = ~26 CPU-seconds).
+@app.get("/api/health/ping", tags=["Health"])
+async def keepalive_ping():
+    """Tiny no-DB ping for external uptime services. Returns 200 instantly
+    so Render keeps the instance warm. NOT a substitute for /api/health
+    which validates MongoDB connectivity — use this ONLY for keep-alive
+    pingers, dashboards should still hit /api/health."""
+    from datetime import datetime as _dt, timezone as _tz
+    return {"alive": True, "ts": _dt.now(_tz.utc).isoformat()}
+
 # Global exception handler — ensures ALL unhandled errors return JSON (not plain text)
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
