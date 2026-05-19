@@ -1,4 +1,24 @@
 # Nishka One - Changelog
+## 2026-05-19 — 6-Month Trend Anchor Bug Fix (v213.18)
+
+### Symptom
+User reported: When selecting a custom date range "1 Jan 2026 → 18 May 2026", the PDF's "6-Month Achievement Trend" table showed months ending in **January 2026** (`Aug 25, Sep 25, Oct 25, Nov 25, Dec 25, Jan 26`) instead of the **May 2026** end the user expected (`Dec 25, Jan 26, Feb 26, Mar 26, Apr 26, May 26`).
+
+### Root cause
+Line 5566 of `/app/backend/routes/sales_dashboard.py` was anchoring the trend's "end month" on `period_info.date_from` (the FIRST month of the selected range) instead of `period_info.date_to` (the LAST month). The backwards-5-months loop then produced months prior to the start of the report — exactly the opposite of what every director intuitively reads "6-month trend ending at the report's end" to mean.
+
+### Fix
+Switched the anchor from `date_from` → `date_to`. Now the trend always ends at the LAST month of the reporting period, with the 5 prior months stretching back chronologically.
+
+### Verified end-to-end via AI document text extraction
+- Custom range `from_date=2026-01-01&to_date=2026-05-18`:
+  - Before: `Aug 25, Sep 25, Oct 25, Nov 25, Dec 25, Jan 26` ❌
+  - After: `Dec 25, Jan 26, Feb 26, Mar 26, Apr 26, May 26` ✅
+- Confidence: 100% (text directly extracted from PDF binary).
+
+### Self-inflicted detour worth noting
+First attempt at the fix used `//` (JavaScript) comments inside Python code → SyntaxError on backend boot → backend served `Internal Server Error` until I caught it in the supervisor logs. **Lesson**: never copy-paste comments between languages without checking the syntax. Backend hot-reload caught it in 6 seconds once I re-fixed.
+
 ## 2026-05-19 — Dashboard-Level Pivot View (v213.17)
 
 A new full-screen "📊 Pivot" modal accessible from the Sales dashboard header. Re-aggregates ALL sales matching the dashboard's filters (period + branch + article-type) into ONE table grouped by any of 12 dimensions: **Supplier / Collection / Sub-Brand / Category / Sub-Category / Gender / Metal Color / Purity / Branch / Article Type / Employee / Product**.

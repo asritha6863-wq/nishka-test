@@ -5562,9 +5562,19 @@ async def export_sales_report(
     target_history: list = []
     try:
         from routes.reports import branch_targets_comprehensive as _btc
-        df = period_info.get("date_from") or ""
-        if len(df) >= 7:
-            ty, tm = int(df[:4]), int(df[5:7])
+        # v213.18 (19/05/2026): BUG FIX — 6-Month Achievement Trend table was
+        # building the trend ending at `date_from` (the FIRST month of the
+        # selected range) instead of `date_to` (the LAST month). For a
+        # custom range 2026-01-01 → 2026-05-18, the user expected the
+        # trend to show "Dec 25 → May 26" (5 prior months + current),
+        # but it was showing "Aug 25 → Jan 26" because `df` resolved to
+        # January (the start) and the backwards-step loop landed on August.
+        # Switching anchor to `date_to` makes the trend chronologically
+        # align with the reporting period's end, which is what every
+        # director intuitively expects.
+        dt = period_info.get("date_to") or period_info.get("date_from") or ""
+        if len(dt) >= 7:
+            ty, tm = int(dt[:4]), int(dt[5:7])
         else:
             from datetime import date as _date
             today = _date.today()
