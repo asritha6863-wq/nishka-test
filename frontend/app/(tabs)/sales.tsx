@@ -1145,6 +1145,99 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     }
   }, [downloading, pushRecent]);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
+  // v213.10 (19/05/2026): client-side sort + search + top-movers filter for
+  // the Purity Products screen. Backend sort is also wired (via the new
+  // /v2/purity-products-export endpoint) but the in-app list filters
+  // locally for instant feedback — only the Download buttons pass the
+  // chosen sort/filter to the server so the exported file matches what
+  // the user is currently looking at on screen.
+  const [productSort, setProductSort] = useState<'amount'|'weight'|'items'|'name'>('amount');
+  const [productSortDir, setProductSortDir] = useState<'asc'|'desc'>('desc');
+  const [productSearch, setProductSearch] = useState('');
+  const [productTopMoversOnly, setProductTopMoversOnly] = useState(false);
+  // v213.10 (19/05/2026): Download handler for the Purity Products page.
+  // Mirrors the same robust fetch+blob+toast flow used by the main Sales
+  // PDF download (see `handleDownload` above) — passes the current sort,
+  // search and top-movers state to the backend so the exported file
+  // matches exactly what the user sees on screen. Re-uses the same
+  // `downloading` state so the button shows the same elapsed spinner.
+  const handleProductsDownload = async (format: 'pdf' | 'excel') => {
+    if (!productDrill || !filterParams?.employee_id) return;
+    setDownloading(format);
+    const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
+      ? 'https://nishka-backend.onrender.com/api'
+      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '').replace(/\/api$/, '') + '/api';
+    const yr = filterParams.year || new Date().getFullYear();
+    const mo = filterParams.month || 0;
+    const dateQs = (filterParams.period === 'custom' && filterParams.from_date && filterParams.to_date)
+      ? `&from_date=${filterParams.from_date}&to_date=${filterParams.to_date}`
+      : '';
+    const fmt = format === 'pdf' ? 'pdf' : 'xlsx';
+    const url =
+      `${baseUrl}/sales-dashboard/v2/purity-products-export` +
+      `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
+      `&purity=${encodeURIComponent(productDrill.purity)}` +
+      `&format=${fmt}&period=${filterParams.period}&year=${yr}` +
+      (mo ? `&month=${mo}` : '') + dateQs +
+      (filterParams.branch && filterParams.branch !== 'all' ? `&branch=${encodeURIComponent(filterParams.branch)}` : '') +
+      (productDrill.articleType ? `&article_type=${encodeURIComponent(productDrill.articleType)}` : '') +
+      `&sort=${productSort}&sort_dir=${productSortDir}` +
+      (productSearch.trim() ? `&search=${encodeURIComponent(productSearch.trim())}` : '') +
+      (productTopMoversOnly ? '&top_movers_only=true' : '');
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const ctrl = new AbortController();
+        const hardTimeout = setTimeout(() => ctrl.abort(), 90 * 1000);
+        try {
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (!res.ok) {
+            const detailText = await res.text().catch(() => '');
+            throw new Error(`HTTP ${res.status}${detailText ? ` — ${detailText.slice(0, 200)}` : ''}`);
+          }
+          const blob = await res.blob();
+          const cd = res.headers.get('content-disposition') || '';
+          const fnameMatch = cd.match(/filename="([^"]+)"/);
+          const fname = fnameMatch?.[1] || `${productDrill.purity}_Products.${fmt}`;
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+          const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+          setDownloadToast({ filename: fname, sizeKb, fmt: format });
+          pushRecent({ filename: fname, sizeKb, fmt: format, url, at: Date.now() });
+        } finally {
+          clearTimeout(hardTimeout);
+        }
+      } else {
+        const { Linking } = require('react-native');
+        await Linking.openURL(url);
+      }
+    } catch (e: any) {
+      console.error('[ProductsExport] failed', e);
+      const isAbort = e?.name === 'AbortError';
+      const msg = isAbort
+        ? `${format.toUpperCase()} timed out after 90s.`
+        : `${format.toUpperCase()} failed: ${e?.message || 'unknown error'}.`;
+      if (typeof window !== 'undefined') window.alert(msg);
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  // Reset these filters whenever a new purity drill is opened — otherwise
+  // a stale search term from the previous purity confuses the user.
+  React.useEffect(() => {
+    if (productDrill) {
+      setProductSort('amount');
+      setProductSortDir('desc');
+      setProductSearch('');
+      setProductTopMoversOnly(false);
+    }
+  }, [productDrill?.purity, productDrill?.articleType]);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
   const [categoryDrill, setCategoryDrill] = useState<{product: string, purity: string, categories: any[], articleType?: string} | null>(null);
   // v212.2 (18/05/2026): Level-4 stock-item drill — itemized rows with all
@@ -1286,18 +1379,19 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         } else {
           // v213.4 (18/05/2026): MUST mirror the exact querystring used by
           // handleDownload (line ~1308) so the server cache key matches.
-          // Before this fix, pre-warm built the FULL PDF (no `lite=true`)
-          // but the Download button asked for the LITE PDF (`lite=true`) —
-          // resulting in two distinct cache entries and a guaranteed cache
-          // MISS on every download. This made the pre-warm useless and the
-          // 2nd download of the same report just as slow as the 1st.
+          // v213.9 (19/05/2026): Removed `&lite=true`. User is now on Render
+          // Standard tier so the 30s edge timeout no longer applies, and
+          // the user explicitly asked for the Employee Performance section
+          // back in the PDF (which lite mode skipped). Both pre-warm and
+          // Download now build the FULL PDF, restoring Top-5 Employees,
+          // per-branch ranking tables, Gold Making Discount per-branch
+          // breakdowns, and the 6-month historical graph.
           warmUrl =
             `${baseUrl}/sales-dashboard/v2/export-report-direct` +
             `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
             `&format=pdf&year=${yr}&month=${mo}` + dateQs +
             (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
-            (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '') +
-            `&lite=true`;
+            (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
         }
         // HEAD would be cleanest but the endpoint streams the bytes —
         // fire-and-forget GET, ignore the response (cached server-side).
@@ -1464,14 +1558,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
         // v211.6 (16/05/2026): forward the article-type filter so the PDF
         // honours the same filter the user applied on the dashboard.
-        (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '') +
-        // v213.3 (18/05/2026): default to lite mode for the Download path
-        // — drops per-branch employee rankings + Gold Making Discount
-        // section + Top-5 Performers. ~25% smaller PDF, ~25% faster build,
-        // critically important on Render free-tier where the full report
-        // can stack to multiple minutes due to cold-start + per-branch
-        // table builds. Users who want the full report can use Email Me.
-        `&lite=true`;
+        (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+        // v213.9 (19/05/2026): Removed `&lite=true` default. User is on
+        // Render Standard tier ($25/mo, 300s timeout, always-on) so the
+        // free-tier 30s wall no longer applies. They explicitly asked for
+        // the Employee Performance section back in the PDF — which lite
+        // mode skipped along with per-branch rankings, Gold Making
+        // Discount per-branch breakdowns, and 5 of the 6 months in the
+        // historical graph. Default download now builds the FULL report.
     }
 
     try {
@@ -2060,9 +2154,133 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           {loadingProducts ? (
             <ActivityIndicator size="large" color={Colors.primary} style={{marginTop:40}}/>
           ) : (
-            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
+            <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}} keyboardShouldPersistTaps="handled">
+              {/* v213.10 (19/05/2026): Sort + Search + Top-Movers + Download
+                  controls. All three filters are applied client-side for
+                  instant feedback; the same state is passed to the backend
+                  when the user taps Download PDF / Excel so the exported
+                  file matches what they see. */}
+              <View style={{backgroundColor:'#F8FAFC',borderRadius:10,padding:10,marginBottom:10,gap:8}} data-testid="products-controls">
+                {/* Download row */}
+                <View style={{flexDirection:'row',gap:8}}>
+                  <TouchableOpacity
+                    onPress={() => handleProductsDownload('pdf')}
+                    disabled={!!downloading}
+                    style={{flex:1,backgroundColor:downloading==='pdf'?'#94A3B8':'#C04365',paddingVertical:10,borderRadius:8,alignItems:'center'}}
+                    data-testid="products-export-pdf-btn"
+                  >
+                    <Text style={{color:'#fff',fontWeight:'700',fontSize:12}}>
+                      {downloading==='pdf' ? `Generating... ${downloadElapsed}s` : '↓ Download PDF'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleProductsDownload('excel')}
+                    disabled={!!downloading}
+                    style={{flex:1,backgroundColor:downloading==='excel'?'#94A3B8':'#2E7D32',paddingVertical:10,borderRadius:8,alignItems:'center'}}
+                    data-testid="products-export-excel-btn"
+                  >
+                    <Text style={{color:'#fff',fontWeight:'700',fontSize:12}}>
+                      {downloading==='excel' ? `Generating... ${downloadElapsed}s` : '↓ Download Excel'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                {/* Search row */}
+                <TextInput
+                  value={productSearch}
+                  onChangeText={setProductSearch}
+                  placeholder="🔍 Filter products by name…"
+                  placeholderTextColor="#94A3B8"
+                  style={{backgroundColor:'#fff',borderWidth:1,borderColor:'#E5E7EB',borderRadius:8,paddingHorizontal:10,paddingVertical:8,fontSize:13,color:'#1A1A2E'}}
+                  data-testid="products-search-input"
+                  autoCorrect={false}
+                  autoCapitalize="characters"
+                />
+                {/* Sort + top-movers row */}
+                <View style={{flexDirection:'row',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+                  <Text style={{fontSize:10,fontWeight:'700',color:'#64748B',marginRight:2}}>SORT:</Text>
+                  {([
+                    ['amount', 'Amount'],
+                    ['weight', 'Weight'],
+                    ['items', 'Items'],
+                    ['name', 'Name'],
+                  ] as const).map(([key, label]) => {
+                    const isActive = productSort === key;
+                    return (
+                      <TouchableOpacity
+                        key={key}
+                        onPress={() => {
+                          if (isActive) {
+                            setProductSortDir(d => d === 'desc' ? 'asc' : 'desc');
+                          } else {
+                            setProductSort(key);
+                            // Smart default: items/amount/weight default desc (biggest first);
+                            // name defaults asc (A→Z).
+                            setProductSortDir(key === 'name' ? 'asc' : 'desc');
+                          }
+                        }}
+                        style={{
+                          paddingHorizontal:8,paddingVertical:5,borderRadius:6,
+                          backgroundColor:isActive?'#1A1A2E':'#fff',
+                          borderWidth:1,borderColor:isActive?'#1A1A2E':'#E5E7EB',
+                        }}
+                        data-testid={`products-sort-${key}`}
+                      >
+                        <Text style={{fontSize:10,fontWeight:'700',color:isActive?'#fff':'#475569'}}>
+                          {label}{isActive ? (productSortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity
+                    onPress={() => setProductTopMoversOnly(v => !v)}
+                    style={{
+                      marginLeft:'auto',paddingHorizontal:8,paddingVertical:5,borderRadius:6,
+                      backgroundColor:productTopMoversOnly?'#0EA5E9':'#fff',
+                      borderWidth:1,borderColor:productTopMoversOnly?'#0EA5E9':'#E5E7EB',
+                    }}
+                    data-testid="products-top-movers-toggle"
+                  >
+                    <Text style={{fontSize:10,fontWeight:'700',color:productTopMoversOnly?'#fff':'#475569'}}>
+                      ⚡ Top 80%{productTopMoversOnly?' ✓':''}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
               <Text style={{fontSize:12,color:'#94A3B8',marginBottom:8,textAlign:'center'}}>Tap a product to see categories</Text>
-              {productDrill.products.map((p: any, i: number) => {
+              {(() => {
+                // v213.10: Compute the filtered + sorted product list.
+                // Apply same logic as the backend export so the on-screen
+                // list and the downloaded file are guaranteed identical.
+                let list = [...productDrill.products];
+                if (productSearch.trim()) {
+                  const q = productSearch.trim().toUpperCase();
+                  list = list.filter(p => (p.product || '').toUpperCase().includes(q));
+                }
+                const sortKey = {amount:'net_amount', weight:'gross_wt', items:'count', name:'product'}[productSort] || 'net_amount';
+                list.sort((a, b) => {
+                  const va = a[sortKey], vb = b[sortKey];
+                  if (typeof va === 'string' || typeof vb === 'string') {
+                    return (productSortDir === 'asc' ? 1 : -1) * String(va || '').localeCompare(String(vb || ''));
+                  }
+                  return (productSortDir === 'asc' ? 1 : -1) * (((vb || 0) - (va || 0)));
+                });
+                if (productTopMoversOnly && list.length) {
+                  const allTotal = list.reduce((s, p) => s + (p.net_amount || 0), 0);
+                  if (allTotal > 0) {
+                    let cum = 0;
+                    const kept: any[] = [];
+                    for (const p of list) {
+                      cum += (p.net_amount || 0);
+                      kept.push(p);
+                      if ((cum / allTotal) * 100 >= 80) break;
+                    }
+                    list = kept;
+                  }
+                }
+                if (list.length === 0) {
+                  return <Text style={s.tapHint}>{productSearch ? `No products match "${productSearch}"` : 'No products found'}</Text>;
+                }
+                return list.map((p: any, i: number) => {
                 const wtPct = totalWt > 0 ? ((p.gross_wt / totalWt) * 100).toFixed(1) : '0';
                 const amtPct = totalAmt > 0 ? ((p.net_amount / totalAmt) * 100).toFixed(1) : '0';
                 const itemPct = totalItems > 0 ? ((p.count / totalItems) * 100).toFixed(1) : '0';
@@ -2094,8 +2312,8 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     </View>
                   </TouchableOpacity>
                 );
-              })}
-              {productDrill.products.length === 0 && <Text style={s.tapHint}>No products found</Text>}
+                });
+              })()}
               <View style={{height:30}}/>
             </ScrollView>
           )}

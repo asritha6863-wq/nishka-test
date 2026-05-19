@@ -4084,6 +4084,256 @@ async def get_purity_products(
 
     return {"purity": purity.upper(), "products": products}
 
+@router.get("/v2/purity-products-export")
+async def export_purity_products(
+    employee_id: str = Query(...),
+    purity: str = Query(..., description="e.g. 22K, 24K, 18K"),
+    article_type: Optional[str] = Query(None),
+    period: str = Query("year"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+    format: str = Query("xlsx", description="xlsx | pdf"),
+    sort: str = Query("amount", description="amount | weight | items"),
+    sort_dir: str = Query("desc", description="asc | desc"),
+    search: Optional[str] = Query(None, description="Substring filter on product name"),
+    top_movers_only: bool = Query(False, description="If true, keep only the top 80% by amount (fast movers)"),
+):
+    """v213.10 (19/05/2026): Excel/PDF export of the purity-products SUMMARY
+    (e.g., the "22K Products" page in the mobile app). Aggregates by product
+    name and returns one row per category (22 KARAT CHAIN / 22 KARAT NECKLACE
+    / ...) with: items count, weight, amount, % shares.
+
+    Honours the same Sort + Search + Fast-Movers filters the user selected
+    on the mobile screen so the file matches what they see. Distinct from
+    `/v2/stock-detail-export` which dumps individual line items (SKUs).
+    """
+    if format.lower() not in ("xlsx", "pdf"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
+
+    # Reuse the existing aggregation by calling get_purity_products directly.
+    summary = await get_purity_products(
+        employee_id=employee_id, purity=purity, article_type=article_type,
+        period=period, year=year, month=month, from_date=from_date,
+        to_date=to_date, branch=branch,
+    )
+    products = list(summary.get("products") or [])
+
+    # Apply search filter (case-insensitive substring on product name).
+    if search:
+        q = search.strip().upper()
+        products = [p for p in products if q in (p.get("product") or "").upper()]
+
+    # Apply sort.
+    sort_key_map = {
+        "amount": lambda p: p.get("net_amount", 0) or 0,
+        "weight": lambda p: p.get("gross_wt", 0) or 0,
+        "items":  lambda p: p.get("count", 0) or 0,
+        "name":   lambda p: (p.get("product") or "").upper(),
+    }
+    key_fn = sort_key_map.get(sort.lower(), sort_key_map["amount"])
+    products.sort(key=key_fn, reverse=(sort_dir.lower() != "asc"))
+
+    # Fast-movers: keep rows whose cumulative amount % stays under 80.
+    if top_movers_only and products:
+        total_amt = sum((p.get("net_amount", 0) or 0) for p in products)
+        if total_amt > 0:
+            cum = 0.0
+            cut = []
+            for p in products:
+                cum += (p.get("net_amount", 0) or 0)
+                cut.append(p)
+                if (cum / total_amt) * 100 >= 80:
+                    break
+            products = cut
+
+    total_wt = sum((p.get("gross_wt", 0) or 0) for p in products)
+    total_amt = sum((p.get("net_amount", 0) or 0) for p in products)
+    total_items = sum((p.get("count", 0) or 0) for p in products)
+
+    period_label = f"{period}" + (f" {year}" if year else "") + (f"-{str(month).zfill(2)}" if month else "")
+    if period == "custom" and from_date and to_date:
+        period_label = f"{from_date} → {to_date}"
+
+    # Pretty filename slug: "22K_Products_May_2026.xlsx".
+    import calendar as _cal, re as _re
+    _safe_purity = _re.sub(r'[^A-Za-z0-9]+', '', (purity or 'ALL').upper())
+    if month and year:
+        _label = f"{_cal.month_name[month][:3]}_{year}"
+    elif year:
+        _label = str(year)
+    else:
+        _label = "report"
+    base_fname = f"{_safe_purity}_Products_{_label}"
+
+    if format.lower() == "xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+        import io as _io
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = f"{purity.upper()} Products"
+
+        # Header
+        ws['A1'] = f"Nishka Jewellery — {purity.upper()} Products Summary"
+        ws['A1'].font = Font(size=14, bold=True, color='1A1A2E')
+        ws.merge_cells('A1:F1')
+        ws['A2'] = f"Period: {period_label}"
+        ws['A2'].font = Font(size=10, color='6B7280', italic=True)
+        ws.merge_cells('A2:F2')
+
+        # Totals strip
+        ws['A4'] = "TOTAL ITEMS"
+        ws['A4'].font = Font(size=9, bold=True, color='2E7D32')
+        ws['B4'] = total_items
+        ws['C4'] = "TOTAL WEIGHT"
+        ws['C4'].font = Font(size=9, bold=True, color='D4A017')
+        ws['D4'] = f"{total_wt:.3f} g"
+        ws['E4'] = "TOTAL AMOUNT"
+        ws['E4'].font = Font(size=9, bold=True, color='1565C0')
+        ws['F4'] = f"AED {total_amt:,.2f}"
+
+        # Column headers
+        headers = ["#", "Product", "Items", "Weight (g)", "Amount (AED)", "% Amount"]
+        for col_idx, h in enumerate(headers, 1):
+            c = ws.cell(row=6, column=col_idx, value=h)
+            c.font = Font(size=10, bold=True, color='FFFFFF')
+            c.fill = PatternFill(start_color='1A1A2E', end_color='1A1A2E', fill_type='solid')
+            c.alignment = Alignment(horizontal='center', vertical='center')
+
+        thin = Side(border_style="thin", color="E5E7EB")
+        for i, p in enumerate(products, 1):
+            r = 6 + i
+            pct = (p.get("net_amount", 0) / total_amt * 100) if total_amt > 0 else 0
+            ws.cell(row=r, column=1, value=i)
+            ws.cell(row=r, column=2, value=p.get("product") or "UNKNOWN")
+            ws.cell(row=r, column=3, value=int(p.get("count") or 0))
+            ws.cell(row=r, column=4, value=round(p.get("gross_wt") or 0, 3))
+            ws.cell(row=r, column=5, value=round(p.get("net_amount") or 0, 2))
+            ws.cell(row=r, column=6, value=f"{pct:.1f}%")
+            for col in range(1, 7):
+                cell = ws.cell(row=r, column=col)
+                cell.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+                cell.alignment = Alignment(horizontal='left' if col == 2 else 'right')
+
+        # Column widths
+        widths = [5, 38, 10, 14, 18, 12]
+        for i, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+
+        # Footer — Asia/Dubai timestamp (see v213.8)
+        _dubai_label = (datetime.utcnow() + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')
+        footer_r = 6 + len(products) + 2
+        ws.cell(row=footer_r, column=1, value=f"Generated on {_dubai_label} | Nishka One · sort={sort}/{sort_dir}" + (f" · search='{search}'" if search else "") + (" · top-movers-only" if top_movers_only else "")).font = Font(size=8, color='94A3B8')
+
+        out = _io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return StreamingResponse(
+            out,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{base_fname}.xlsx"'},
+        )
+
+    # PDF format
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as _c
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    import io as _io
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("Title", parent=styles["Title"], fontSize=15, alignment=0)
+    sub_style = ParagraphStyle("Sub", parent=styles["Normal"], fontSize=10, textColor=_c.HexColor("#6B7280"), spaceAfter=10)
+    cell = ParagraphStyle("Cell", parent=styles["Normal"], fontSize=9, leading=11)
+    cell_r = ParagraphStyle("CellR", parent=styles["Normal"], fontSize=9, leading=11, alignment=2)
+
+    buf = _io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=28, rightMargin=28,
+                            topMargin=28, bottomMargin=28, title=f"{purity.upper()} Products")
+    story: list = []
+    story.append(Paragraph(f"Nishka Jewellery — {purity.upper()} Products", title_style))
+    sub_bits = [f"Period: {period_label}"]
+    if branch: sub_bits.append(f"Branch: {branch}")
+    if search: sub_bits.append(f"Search: '{search}'")
+    if top_movers_only: sub_bits.append("Top movers (80%) only")
+    sub_bits.append(f"Sort: {sort} / {sort_dir}")
+    story.append(Paragraph(" &nbsp; · &nbsp; ".join(sub_bits), sub_style))
+
+    # Totals strip
+    totals_data = [[
+        Paragraph(f"<b>Items</b><br/><font color='#2E7D32' size='12'>{total_items}</font>", cell),
+        Paragraph(f"<b>Weight</b><br/><font color='#D4A017' size='12'>{total_wt:.3f} g</font>", cell),
+        Paragraph(f"<b>Amount</b><br/><font color='#1565C0' size='12'>AED {total_amt:,.2f}</font>", cell),
+    ]]
+    t_totals = Table(totals_data, colWidths=[170, 170, 200])
+    t_totals.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), _c.HexColor("#F8FAFC")),
+        ("BOX", (0, 0), (-1, -1), 0.5, _c.HexColor("#E5E7EB")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.25, _c.HexColor("#E5E7EB")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 12),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    story.append(t_totals)
+    story.append(Spacer(1, 12))
+
+    # Main table
+    head = [Paragraph(f"<b>#</b>", cell),
+            Paragraph(f"<b>Product</b>", cell),
+            Paragraph(f"<b>Items</b>", cell_r),
+            Paragraph(f"<b>Weight (g)</b>", cell_r),
+            Paragraph(f"<b>Amount (AED)</b>", cell_r),
+            Paragraph(f"<b>% Amt</b>", cell_r)]
+    rows_data = [head]
+    for i, p in enumerate(products, 1):
+        pct = (p.get("net_amount", 0) / total_amt * 100) if total_amt > 0 else 0
+        rows_data.append([
+            Paragraph(str(i), cell),
+            Paragraph((p.get("product") or "UNKNOWN")[:48], cell),
+            Paragraph(f"{int(p.get('count') or 0):,}", cell_r),
+            Paragraph(f"{(p.get('gross_wt') or 0):.3f}", cell_r),
+            Paragraph(f"{(p.get('net_amount') or 0):,.2f}", cell_r),
+            Paragraph(f"{pct:.1f}%", cell_r),
+        ])
+    t = Table(rows_data, colWidths=[28, 220, 55, 75, 90, 55], repeatRows=1)
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), _c.HexColor("#1A1A2E")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), _c.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.4, _c.HexColor("#E5E7EB")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [_c.white, _c.HexColor("#F8FAFC")]),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(t)
+
+    # Footer
+    _dubai_label = (datetime.utcnow() + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')
+    story.append(Spacer(1, 14))
+    footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=_c.HexColor("#94A3B8"))
+    story.append(Paragraph(f"Generated on {_dubai_label} | Nishka One · {len(products)} rows · sort={sort}/{sort_dir}", footer_style))
+
+    doc.build(story)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{base_fname}.pdf"'},
+    )
+
+
+
 
 
 @router.get("/v2/product-categories")

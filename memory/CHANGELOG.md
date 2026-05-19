@@ -1,4 +1,36 @@
 # Nishka One - Changelog
+## 2026-05-19 — Restored Full PDF + Purity Products Page Toolkit (v213.9 + v213.10)
+
+### v213.9: Restored Employee Performance in PDF
+User reported the Employee Performance section was missing from the Sales PDF. Root cause: the v213.3 `lite=true` "speed mode" added to bypass Render's 30s edge timeout was now default for downloads — and that mode skips Top-5 Performers, per-branch ranking tables, Gold Making Discount per-branch breakdowns, and 5/6 months of the historical graph. With the user now on Render Standard tier (300s timeout, always-on), `lite=true` is unnecessary.
+
+**Fix**: Removed `&lite=true` from BOTH the pre-warm and the Download URL builders in `/app/frontend/app/(tabs)/sales.tsx`. Downloads now build the FULL report — Employee Performance restored along with every other section.
+
+### v213.10: Purity Products page — Sort + Search + Top-Movers + Download PDF/Excel
+User wanted feature parity with the Sales modal on the "22K Products" / "18K Products" / etc. drilldown page (the `productDrill` modal).
+
+**Backend** (`/app/backend/routes/sales_dashboard.py`):
+- New endpoint `GET /v2/purity-products-export` (lines 4088–4257) — accepts `format=xlsx|pdf`, `sort=amount|weight|items|name`, `sort_dir=asc|desc`, `search=<substring>`, `top_movers_only=true`. Reuses the existing `/v2/purity-products` aggregation for the data, then applies the requested filters/sort. Honours the same period (year/month/custom-range), branch, and article-type filters as the parent dashboard.
+- Excel output: title strip + totals strip (items/weight/amount) + 6-column data grid with row numbers and % share, plus footer with sort/filter context and Asia/Dubai timestamp.
+- PDF output: matching layout in ReportLab with brand colors, repeated headers, alternating row backgrounds.
+
+**Frontend** (`/app/frontend/app/(tabs)/sales.tsx`):
+- New state: `productSort`, `productSortDir`, `productSearch`, `productTopMoversOnly`. Auto-reset whenever a new purity drill is opened.
+- New helper: `handleProductsDownload(format)` — uses the same robust fetch+blob+90s-timeout+toast+Recent-Downloads flow as the main Sales download.
+- New UI controls block above the product list:
+  - **Download PDF** + **Download Excel** buttons (full-width row, brand colors, elapsed spinner).
+  - **🔍 Search** input that filters the product list in real time.
+  - **Sort tabs**: Amount / Weight / Items / Name — tap once to sort, tap again to toggle asc/desc; arrow indicator `↓`/`↑`.
+  - **⚡ Top 80%** toggle — keeps only the fast movers (products contributing the first 80% of amount).
+- Client-side filtering+sorting applied to the on-screen list so the user sees the same result that gets downloaded.
+- Test IDs added: `products-export-pdf-btn`, `products-export-excel-btn`, `products-search-input`, `products-sort-{amount|weight|items|name}`, `products-top-movers-toggle`.
+
+### Verified end-to-end
+- Backend: `curl -o /tmp/p.xlsx ".../v2/purity-products-export?...&format=xlsx&sort=amount&sort_dir=desc"` → HTTP 200, 6.4KB Excel with `1911 items, 14889.118 g, AED 8,044,012.70` headline totals.
+- Backend: same with `format=pdf` → HTTP 200, 4KB PDF.
+- Backend: with `top_movers_only=true&sort=weight` → HTTP 200, 2.8KB PDF (truncated to top 80%).
+- Frontend: App boots cleanly, no error overlay, all bundles compile in <50ms (TS2304 guard passes).
+
 ## 2026-05-19 — UTC → Asia/Dubai (GST) timestamps (v213.8)
 
 ### Symptom
