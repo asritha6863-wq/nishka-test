@@ -1053,6 +1053,17 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canExport = hasPermission('sales_dashboard', 'export');
   const [downloading, setDownloading] = useState<string|null>(null);
+  // v213.5 (19/05/2026): Download-complete toast — gives directors clear
+  // visual confirmation that the file actually saved to their Downloads
+  // folder. Without this they were anxiously refreshing thinking nothing
+  // happened (anchor-click downloads happen silently in the browser tray,
+  // not in-page). Auto-clears after 5s.
+  const [downloadToast, setDownloadToast] = useState<{filename: string, sizeKb: number, fmt: 'pdf'|'excel'} | null>(null);
+  React.useEffect(() => {
+    if (!downloadToast) return;
+    const t = setTimeout(() => setDownloadToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [downloadToast]);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
   const [categoryDrill, setCategoryDrill] = useState<{product: string, purity: string, categories: any[], articleType?: string} | null>(null);
@@ -1398,6 +1409,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           document.body.removeChild(a);
           // Defer revoke so the browser has time to start the save.
           setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+          // v213.5: success toast — confirms to the user the file
+          // actually saved (browser downloads happen silently in the
+          // tray; without this they'd refresh the page anxiously).
+          setDownloadToast({
+            filename: fname,
+            sizeKb: Math.max(1, Math.round(blob.size / 1024)),
+            fmt: format,
+          });
         } finally {
           clearTimeout(hardTimeout);
         }
@@ -2089,6 +2108,47 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     ? `Generating... ${downloadElapsed}s`
                     : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}
                 </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {/* v213.5 (19/05/2026): Download-complete success toast — appears
+              inline below the export buttons for 5s after a successful
+              download. Gives directors clear confirmation the file actually
+              saved (browser downloads are silent by default → without this
+              the user couldn't tell if anything happened). */}
+          {downloadToast && (
+            <View
+              style={{
+                marginBottom: 12,
+                padding: 12,
+                backgroundColor: '#ECFDF5',
+                borderLeftWidth: 3,
+                borderLeftColor: '#059669',
+                borderRadius: 6,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+              data-testid="download-success-toast"
+            >
+              <Text style={{fontSize: 18}}>{downloadToast.fmt === 'pdf' ? '📄' : '📊'}</Text>
+              <View style={{flex: 1}}>
+                <Text style={{fontSize: 12, fontWeight: '700', color: '#065F46'}}>
+                  ✓ Saved to Downloads
+                </Text>
+                <Text
+                  style={{fontSize: 11, color: '#047857', marginTop: 2}}
+                  numberOfLines={1}
+                >
+                  {downloadToast.filename} · {downloadToast.sizeKb} KB
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setDownloadToast(null)}
+                data-testid="download-toast-dismiss"
+                hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+              >
+                <Text style={{fontSize: 16, color: '#047857', fontWeight: '700'}}>×</Text>
               </TouchableOpacity>
             </View>
           )}

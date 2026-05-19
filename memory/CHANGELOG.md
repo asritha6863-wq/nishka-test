@@ -26,6 +26,9 @@ Backend was always fine — direct curl test on production Standard tier: PDF ge
 - Click Download PDF → 5–60s spinner → PDF saves to Downloads folder → spinner clears.
 - On failure → real error dialog, never a stuck spinner.
 
+### Enhancement also shipped (v213.5)
+- **Download-complete toast banner** under the export buttons (`/app/frontend/app/(tabs)/sales.tsx` line ~2119). Shows `✓ Saved to Downloads · <filename> · <size> KB` for 5 seconds after a successful download. Gives directors clear visual confirmation the file actually saved (browser downloads happen silently in the tray — without this they refresh anxiously thinking nothing happened).
+
 ## 2026-05-19 — PDF Download Stuck on Render Free Tier (v213.4 — partial fix, superseded)
 
 ### Symptom (partial)
