@@ -45,6 +45,40 @@ function DhValue({value, style}:{value:string; style?:any}) {
     </View>
   );
 }
+
+/* v213.32 (19/05/2026): single source-of-truth for the summary-card design.
+ * Used across BreakdownModal headline (L1), purityDrill (L2), categoryDrill
+ * (L3), productDrill (L3 alt) and stockDrill totals (L4). Before this
+ * extraction the same ~3-line JSX was inlined 16+ times; tweaking the
+ * design meant editing 16 places.
+ *
+ * Props:
+ *   - color: tint for the left border + value text (e.g. #1565C0)
+ *   - label: uppercased card title (e.g. "Total Weight")
+ *   - value: simple string (renders inside a styled Text). For richer
+ *     content (e.g. <DhValue/> for AED amounts) pass `valueElement`.
+ *   - size: value fontSize. 15 = L3/L4 default, 16 = L2, 18 = L1 headline.
+ *   - valueElement: full JSX override (used for AED amounts via DhValue
+ *     since DhValue manages its own typography).
+ */
+function SummaryCard({color, label, value, size = 15, valueElement}: {
+  color: string;
+  label: string;
+  value?: string;
+  size?: number;
+  valueElement?: React.ReactNode;
+}) {
+  return (
+    <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:color}}>
+      <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>{label}</Text>
+      {valueElement ?? (
+        <Text style={{fontSize:size,fontWeight:'800',color,marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+          {value}
+        </Text>
+      )}
+    </View>
+  );
+}
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
@@ -2457,27 +2491,13 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             </View>
           </View>
 
-          {/* Totals strip — v213.30: harmonised with the categoryDrill /
-              productDrill summary cards (border-left + soft-card style)
-              so the visual rhythm is consistent across all 4 drilldown
-              levels. Same colour mapping as the cards above. */}
+          {/* Totals strip — v213.30 + v213.32: harmonised + extracted to <SummaryCard/>. */}
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Items</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t.items.toLocaleString()}</Text>
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1A1A2E'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Pieces</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#1A1A2E',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t.pcs.toLocaleString()}</Text>
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Weight</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{(t.gross_wt||0).toFixed(1)} g</Text>
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Amount</Text>
-              <DhValue value={`AED ${formatNum(t.net_amount||0)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
-            </View>
+            <SummaryCard color="#2E7D32" label="Items"  value={t.items.toLocaleString()} />
+            <SummaryCard color="#1A1A2E" label="Pieces" value={t.pcs.toLocaleString()} />
+            <SummaryCard color="#D4A017" label="Weight" value={`${(t.gross_wt||0).toFixed(1)} g`} />
+            <SummaryCard color="#1565C0" label="Amount"
+              valueElement={<DhValue value={`AED ${formatNum(t.net_amount||0)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />} />
           </View>
 
           {/* Group-by chips */}
@@ -2605,23 +2625,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             </View>
           </View>
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalWt.toFixed(3)} gm</Text>
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
-              <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalItems.toLocaleString()}</Text>
-            </View>
+            <SummaryCard color="#D4A017" label="Total Weight" value={`${totalWt.toFixed(3)} gm`} />
+            <SummaryCard color="#1565C0" label="Total Amount"
+              valueElement={<DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />} />
+            <SummaryCard color="#2E7D32" label="Total Items" value={totalItems.toLocaleString()} />
             {totalDmCarat > 0 && (
-              <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
-                <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Diamond Carat</Text>
-                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalDmCarat.toFixed(3)} ct</Text>
-              </View>
+              <SummaryCard color="#7C3AED" label="Diamond Carat" value={`${totalDmCarat.toFixed(3)} ct`} />
             )}
           </View>
           {loadingCategories ? (
@@ -2730,23 +2739,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 
           {/* Summary Cards */}
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalWt.toFixed(3)} gm</Text>
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
-              <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
-            </View>
-            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
-              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalItems.toLocaleString()}</Text>
-            </View>
+            <SummaryCard color="#D4A017" label="Total Weight" value={`${totalWt.toFixed(3)} gm`} />
+            <SummaryCard color="#1565C0" label="Total Amount"
+              valueElement={<DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />} />
+            <SummaryCard color="#2E7D32" label="Total Items" value={totalItems.toLocaleString()} />
             {totalDmCarat > 0 && (
-              <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
-                <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Diamond Carat</Text>
-                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalDmCarat.toFixed(3)} ct</Text>
-              </View>
+              <SummaryCard color="#7C3AED" label="Diamond Carat" value={`${totalDmCarat.toFixed(3)} ct`} />
             )}
           </View>
 

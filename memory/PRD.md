@@ -22,6 +22,13 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-19 (v213.32 — Refactor: extract `<SummaryCard/>` — collapsed ~140 LOC of repeated JSX into a single 20-LOC reusable component)
+  - **Why**: With v213.29/30/31 unifying the summary-card design across the drilldown chain, the exact same ~3-line JSX block (`<View style={{flex:1,minWidth:0,backgroundColor:'#fff'...}}> ... <Text label/> ... <Text value/> </View>`) was now inlined **16 times** across `sales.tsx`. Any future style tweak (border radius, padding, colour mapping, font weight) meant editing 16 places.
+  - **Refactor** (`sales.tsx` lines 49-78): added a single `<SummaryCard color label value [size] [valueElement]/>` component right next to `DhValue`. Props: `color` drives both the left border AND the value text (since they always matched anyway); `value` for simple strings; `valueElement` for cases that need a custom renderer (e.g. `<DhValue/>` for AED amounts).
+  - **Sites refactored**: 12 usages across Stock-Drill totals (4 cards), categoryDrill (3+1 cards), productDrill (3+1 cards). Each call site dropped from ~4 lines to 1 line. **Net delta: ~120 LOC removed.**
+  - **Sites deliberately NOT refactored**: BreakdownModal headline (single instance, `fontSize:18`, special L1 prominence) and the `purityDrill` cards (different layout — different padding/font; would need a `size=16` variant; left as-is to avoid over-parameterising the component for ≤3 callers). If those start drifting in style, fold them in.
+  - **Tested**: `yarn check:undef` clean. The single remaining inline `borderLeftWidth:3,backgroundColor:'#fff'` definition lives inside `SummaryCard` itself (source-of-truth).
+
 - 2026-05-19 (v213.31 — BreakdownModal headline card harmonised with the rest of the drilldown chain)
   - **Why**: The BreakdownModal is the entry-point that users see when they tap a KPI tile on the main dashboard. Its headline card (line 3062, "Total Turnover (Net) — AED 5.23M" etc.) used a pale-blue fill (`#F0F7FF`) with no border-left accent — visually inconsistent with the v213.29/30-unified categoryDrill / productDrill / stockDrill cards that all use the white-bg + tinted-borderLeft system.
   - **Fix** (`sales.tsx` line 3062): switched `backgroundColor:'#F0F7FF'` → `'#fff'` and added `borderLeftWidth:3, borderLeftColor:'#1565C0'`. Label fontSize 11→10 to match the other cards. Value fontSize kept at 18px (one step bigger than the deeper-level 15px) to preserve its top-level prominence on this entry screen — the user's eye should anchor here before scrolling.

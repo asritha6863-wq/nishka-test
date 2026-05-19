@@ -1,4 +1,28 @@
 # Nishka One - Changelog
+## 2026-05-19 — Refactor: extract `<SummaryCard/>` (v213.32)
+
+After v213.29/30/31 unified the summary-card design across the drilldown chain, the same ~3-line JSX block was inlined **16 times** in `sales.tsx`. Any future tweak meant editing 16 places. Extracted to a single component.
+
+### Change (`sales.tsx`)
+- New `<SummaryCard color label value [size] [valueElement]/>` declared next to `DhValue` (line 49-78, 20 LOC).
+  - `color`: drives left border AND value text colour (they always matched anyway).
+  - `value`: simple string path.
+  - `valueElement`: full JSX override for AED amounts (uses `DhValue`).
+  - `size`: optional, defaults to 15px.
+- 12 call sites refactored — Stock-Drill totals (4 cards), categoryDrill (3+1 conditional), productDrill (3+1 conditional). Each dropped from ~4 lines to 1 line.
+
+### Net delta
+- ~140 LOC of duplicated JSX → 20 LOC of component + 12 one-line calls = **~120 LOC removed**.
+- Single source of truth for the design — next time we tweak the card aesthetic, one place to edit.
+
+### Deliberately NOT refactored
+- BreakdownModal headline (single instance, special L1 prominence at `fontSize:18`) — would dilute the component's `size` defaults for one caller.
+- purityDrill cards (different padding/layout) — would need a `variant` prop for ≤3 callers, not worth it. Fold in later if they start drifting.
+
+### Tested
+- `yarn check:undef` clean.
+- Single remaining `borderLeftWidth:3,backgroundColor:'#fff'` inline definition is inside `SummaryCard` itself (line 72) — the source-of-truth.
+
 ## 2026-05-19 — BreakdownModal headline harmonised (v213.31)
 
 The BreakdownModal is the entry-point that users see when they tap a KPI tile on the main dashboard. Its headline card ("Total Turnover (Net) — AED 5.23M" etc.) used a pale-blue fill with no border accent — the last visual outlier in the drilldown chain. Harmonised.
