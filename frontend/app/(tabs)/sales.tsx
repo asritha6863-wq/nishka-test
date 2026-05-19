@@ -1155,6 +1155,39 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   const [productSortDir, setProductSortDir] = useState<'asc'|'desc'>('desc');
   const [productSearch, setProductSearch] = useState('');
   const [productTopMoversOnly, setProductTopMoversOnly] = useState(false);
+  // v213.15 (19/05/2026): Group-by tabs on the Products page — same
+  // pivot options as the Stock Drill modal (Supplier / Sub-Brand /
+  // Collection / Gender / Category / Sub-Category / Metal Color). When
+  // anything other than 'product' is selected the productDrill data is
+  // re-fetched from the backend with `group_by=<key>` and the rows
+  // are now per-supplier (or whatever the user picked) instead of
+  // per-product. Reset to 'product' on every new purity drill.
+  const [productGroupBy, setProductGroupBy] = useState<'product'|'supplier_name'|'sub_brand'|'collection'|'gender'|'category'|'sub_category'|'metal_color'>('product');
+  // v213.15: refetch the products list when the group_by tab changes
+  // (only when a drill is already open — initial drill from
+  // handlePurityTap fetches with group_by=product).
+  React.useEffect(() => {
+    if (!productDrill || !filterParams) return;
+    if (productGroupBy === 'product') return; // initial state, no refetch
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoadingProducts(true);
+        let url = `/sales-dashboard/v2/purity-products?employee_id=${filterParams.employee_id}&purity=${productDrill.purity}&period=${filterParams.period}&year=${filterParams.year}&group_by=${productGroupBy}`;
+        if (productDrill.articleType) url += `&article_type=${productDrill.articleType}`;
+        if (filterParams.month) url += `&month=${filterParams.month}`;
+        if (filterParams.from_date) url += `&from_date=${filterParams.from_date}`;
+        if (filterParams.to_date) url += `&to_date=${filterParams.to_date}`;
+        if (filterParams.branch) url += `&branch=${encodeURIComponent(filterParams.branch)}`;
+        const res = await api.get(url);
+        if (!cancelled) {
+          setProductDrill(prev => prev ? {...prev, products: res.data.products || []} : prev);
+        }
+      } catch {}
+      if (!cancelled) setLoadingProducts(false);
+    })();
+    return () => { cancelled = true; };
+  }, [productGroupBy]);
   // v213.10 (19/05/2026): Download handler for the Purity Products page.
   // Mirrors the same robust fetch+blob+toast flow used by the main Sales
   // PDF download (see `handleDownload` above) — passes the current sort,
@@ -1183,7 +1216,8 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       (productDrill.articleType ? `&article_type=${encodeURIComponent(productDrill.articleType)}` : '') +
       `&sort=${productSort}&sort_dir=${productSortDir}` +
       (productSearch.trim() ? `&search=${encodeURIComponent(productSearch.trim())}` : '') +
-      (productTopMoversOnly ? '&top_movers_only=true' : '');
+      (productTopMoversOnly ? '&top_movers_only=true' : '') +
+      `&group_by=${productGroupBy}`;
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         const ctrl = new AbortController();
@@ -1236,6 +1270,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       setProductSortDir('desc');
       setProductSearch('');
       setProductTopMoversOnly(false);
+      setProductGroupBy('product');  // v213.15
     }
   }, [productDrill?.purity, productDrill?.articleType]);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
@@ -2373,6 +2408,41 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     </Text>
                   </TouchableOpacity>
                 </View>
+                {/* v213.15 (19/05/2026): Group-By tabs — same pivot options
+                    as the Stock Drill modal. Switches the on-screen list
+                    between per-product / per-supplier / per-collection /
+                    etc., and forwards the choice to the backend on
+                    download so the exported file matches. */}
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:6,paddingVertical:2}} data-testid="products-group-by-row">
+                  {([
+                    ['product', 'By Product'],
+                    ['supplier_name', 'By Supplier'],
+                    ['sub_brand', 'By Sub-Brand'],
+                    ['collection', 'By Collection'],
+                    ['gender', 'By Gender'],
+                    ['category', 'By Category'],
+                    ['sub_category', 'By Sub-Category'],
+                    ['metal_color', 'By Metal Color'],
+                  ] as const).map(([key, label]) => {
+                    const isActive = productGroupBy === key;
+                    return (
+                      <TouchableOpacity
+                        key={key}
+                        onPress={() => setProductGroupBy(key)}
+                        style={{
+                          paddingHorizontal:10,paddingVertical:6,borderRadius:14,
+                          backgroundColor:isActive?'#C04365':'#fff',
+                          borderWidth:1,borderColor:isActive?'#C04365':'#E5E7EB',
+                        }}
+                        data-testid={`products-group-by-${key}`}
+                      >
+                        <Text style={{fontSize:10,fontWeight:'700',color:isActive?'#fff':'#475569'}}>
+                          {label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
                 {/* Search row */}
                 <TextInput
                   value={productSearch}

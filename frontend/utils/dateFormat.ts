@@ -130,7 +130,7 @@ export default {
   getTodayDDMMYYYY,
 };
 
-// Short aliases matching the backend `helpers/date_fmt.py` / portal
+// Short aliases matching the backend `helpers/date_format.py` / portal
 // `util-datefmt.js` API so all three layers use the same vocabulary.
 export const fmtDate = formatDateDDMMYYYY;
 export const fmtDateTime = formatDateTimeDDMMYYYY;
@@ -143,4 +143,27 @@ export function fmtDateRange(
   if (a && b && a === b) return a;
   if (a && b) return `${a} — ${b}`;
   return a || b;
+}
+
+// v213.16 (19/05/2026): Long form for titles / cover pages.
+// `19 May 2026` — preferred when the date is the headline.
+const _MONTHS_LONG = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+export function fmtDateLong(dateInput?: string | Date | null): string {
+  if (!dateInput) return '';
+  try {
+    const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+    if (isNaN(d.getTime())) return '';
+    return `${d.getDate().toString().padStart(2, '0')} ${_MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+  } catch {
+    return '';
+  }
+}
+
+// `May 2026` — for monthly report headings (day-less).
+export function fmtMonth(year: number, month: number): string {
+  if (!(month >= 1 && month <= 12)) return String(year);
+  return `${_MONTHS_LONG[month - 1]} ${year}`;
 }

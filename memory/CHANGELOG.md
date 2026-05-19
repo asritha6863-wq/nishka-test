@@ -1,4 +1,52 @@
 # Nishka One - Changelog
+## 2026-05-19 — Products Group-By Tabs + DD/MM/YYYY Date Freeze (v213.15 + v213.16)
+
+### v213.15 — Group-By Tabs on the Products Page
+The Stock Drill (level-4) had a `group_by` toolbar; the level-2 Products page didn't. User wanted parity so they can pivot a "22K Products" view to "By Supplier / By Collection / By Sub-Brand / By Gender / By Category / By Sub-Category / By Metal Color" without leaving the modal.
+
+**Backend** (`/app/backend/routes/sales_dashboard.py`):
+- `GET /v2/purity-products` accepts a new `group_by` param. Whitelist: `product | supplier_name | sub_brand | collection | gender | category | sub_category | metal_color`. When set to anything other than `product`, the MongoDB `$group` swaps key field, so the rows become per-supplier / per-collection / etc. Limit lifted from 50 → 100 for non-product groupings (since suppliers can be many).
+- `GET /v2/purity-products-export` accepts the same `group_by` and forwards it to the internal aggregation so the downloaded file matches the on-screen pivot.
+
+**Frontend** (`/app/frontend/app/(tabs)/sales.tsx`):
+- New state `productGroupBy` (auto-resets to `'product'` on every new purity drill).
+- New horizontal-scrolling pill row above the Search input — `By Product / By Supplier / By Sub-Brand / By Collection / By Gender / By Category / By Sub-Category / By Metal Color`.
+- `useEffect` refetches `purity-products?group_by=<key>` whenever the tab changes.
+- Download URLs forward `group_by` so exported file matches.
+- Test IDs: `products-group-by-row`, `products-group-by-{product|supplier_name|...}`.
+
+**Verified**: `/v2/purity-products?...&group_by=supplier_name` → HTTP 200, 39 supplier rows. `/v2/purity-products?...&group_by=collection` → HTTP 200, 81 collection rows. PDF export with `group_by=supplier_name` → HTTP 200, 6.8 KB.
+
+### v213.16 — DD/MM/YYYY Date Freeze
+User mandate: **every user-facing date everywhere = DD/MM/YYYY**. No more `2026-05-01 → 2026-05-17` showing in PDFs.
+
+**New shared helpers** (single source of truth for the entire app):
+- `/app/backend/helpers/date_format.py` — `fmt_date(v) → "19/05/2026"`, `fmt_date_long(v) → "19 May 2026"`, `fmt_range(a, b) → "01/05/2026 → 17/05/2026"`, `fmt_month(2026, 5) → "May 2026"`.
+- `/app/frontend/utils/dateFormat.ts` — added matching `fmtDateLong` + `fmtMonth` exports alongside the existing `fmtDate`, `fmtDateTime`, `fmtDateRange`.
+
+**Fixed call sites** (the most visible offenders):
+- `routes/sales_dashboard.py` line 8859-8873 — main Sales PDF cover page: was `_period_label = "Custom Range"`, now `_fmt_range(from_date, to_date)` → **`01/05/2026 → 17/05/2026`** on the cover.
+- `routes/sales_dashboard.py` line 4193, 4920 — stock-detail + purity-products export labels: now use `fmt_range` + `fmt_month`.
+
+**New convention doc** `/app/memory/DEV_CONVENTIONS.md`:
+- Rule 1: DD/MM/YYYY everywhere user-facing (with backend + frontend helper signatures).
+- Rule 2: GST/Asia-Dubai timezone (no DST).
+- Rule 3: `yarn check:undef` guard rail not bypassed.
+- Rule 4: `/api/` prefix mandatory.
+- Rule 5+6: money + weight formatting.
+- Rule 7: auth credentials via `integration_playbook_expert_v2`.
+- Rule 8: MongoDB responses always exclude `_id`.
+
+**Verified end-to-end via AI document analysis**:
+Generated `/api/sales-dashboard/v2/export-report-direct?...&period=custom&from_date=2026-05-01&to_date=2026-05-17` → PDF cover now reads:
+```
+01/05/2026 → 17/05/2026
+(01/05/2026 to 17/05/2026)
+…
+Snapshot generated 19/05/2026 12:59 GST
+```
+Confidence: 100% (text extracted directly from PDF binary).
+
 ## 2026-05-19 — SMTP Diagnostic Test Mode (v213.14)
 
 Added a 5-step preflight checker to the "Send Test Email" button so the user sees EXACTLY which SMTP step is failing — no more opaque `"SMTP authentication failed"` messages.

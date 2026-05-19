@@ -4020,8 +4020,22 @@ async def get_purity_products(
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
     branch: Optional[str] = Query(None),
+    # v213.15 (19/05/2026): same group_by toolkit as the leaf-level
+    # `/v2/stock-detail` endpoint. Lets the user pivot the "22K Products"
+    # screen by Supplier / Sub-Brand / Collection / Gender / Category /
+    # Sub-Category / Metal Color, instead of being locked to product name.
+    group_by: Optional[str] = Query(
+        None,
+        description="One of: product (default) | supplier_name | sub_brand | collection | gender | category | sub_category | metal_color. When set to anything other than 'product', the rows are aggregated by that field instead.",
+    ),
 ):
-    """Return product-level breakdown for a given purity (drill-down level 2). Supports gold and studded types."""
+    """Return product-level breakdown for a given purity (drill-down level 2).
+
+    v213.15: When `group_by` is supplied (and not 'product'), the same
+    aggregation is pivoted onto that field instead — so the "22K Products"
+    screen can show Supplier-rollups, Collection-rollups, etc. without
+    leaving the modal.
+    """
     import calendar
 
     now = datetime.now(timezone.utc)
@@ -4057,17 +4071,34 @@ async def get_purity_products(
         if expanded:
             match_filter["branch"] = {"$in": list(expanded)}
 
+    # v213.15: resolve the group key. Whitelist for safety.
+    GROUP_FIELDS = {
+        "product": "$product",
+        "supplier_name": "$supplier_name",
+        "sub_brand": "$sub_brand",
+        "collection": "$collection",
+        "gender": "$gender",
+        "category": "$category",
+        "sub_category": "$sub_category",
+        "metal_color": "$metal_color",
+    }
+    gb_key = (group_by or "product").strip().lower()
+    if gb_key not in GROUP_FIELDS:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=f"group_by must be one of {sorted(GROUP_FIELDS)}")
+    group_field = GROUP_FIELDS[gb_key]
+
     pipeline = [
         {"$match": match_filter},
         {"$group": {
-            "_id": "$product",
+            "_id": group_field,
             "gross_wt": {"$sum": "$gross_wt"},
             "net_amount": {"$sum": "$net_amount"},
             "diamond_carat": {"$sum": {"$ifNull": ["$diamond_carat", 0]}},
             "count": {"$sum": 1},
         }},
         {"$sort": {"net_amount": -1}},
-        {"$limit": 50},
+        {"$limit": 100 if gb_key != "product" else 50},
     ]
 
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
@@ -4075,14 +4106,14 @@ async def get_purity_products(
     for r in rows:
         name = r["_id"] or "UNKNOWN"
         products.append({
-            "product": name,
+            "product": name,  # client always reads `product` — even when grouped by something else, the label sits here.
             "gross_wt": round(r["gross_wt"], 3),
             "net_amount": round(r["net_amount"], 2),
             "diamond_carat": round(r.get("diamond_carat", 0), 3),
             "count": r["count"],
         })
 
-    return {"purity": purity.upper(), "products": products}
+    return {"purity": purity.upper(), "group_by": gb_key, "products": products}
 
 @router.get("/v2/purity-products-export")
 async def export_purity_products(
@@ -4100,6 +4131,9 @@ async def export_purity_products(
     sort_dir: str = Query("desc", description="asc | desc"),
     search: Optional[str] = Query(None, description="Substring filter on product name"),
     top_movers_only: bool = Query(False, description="If true, keep only the top 80% by amount (fast movers)"),
+    # v213.15 (19/05/2026): forward `group_by` so the exported file matches
+    # the on-screen pivot (Supplier / Sub-Brand / Collection / etc.).
+    group_by: Optional[str] = Query("product", description="product (default) | supplier_name | sub_brand | collection | gender | category | sub_category | metal_color"),
 ):
     """v213.10 (19/05/2026): Excel/PDF export of the purity-products SUMMARY
     (e.g., the "22K Products" page in the mobile app). Aggregates by product
@@ -4118,7 +4152,7 @@ async def export_purity_products(
     summary = await get_purity_products(
         employee_id=employee_id, purity=purity, article_type=article_type,
         period=period, year=year, month=month, from_date=from_date,
-        to_date=to_date, branch=branch,
+        to_date=to_date, branch=branch, group_by=group_by,
     )
     products = list(summary.get("products") or [])
 
@@ -4154,9 +4188,18 @@ async def export_purity_products(
     total_amt = sum((p.get("net_amount", 0) or 0) for p in products)
     total_items = sum((p.get("count", 0) or 0) for p in products)
 
-    period_label = f"{period}" + (f" {year}" if year else "") + (f"-{str(month).zfill(2)}" if month else "")
+    # v213.16 (19/05/2026): Use shared `fmt_*` helpers for user-facing
+    # dates — see /app/memory/DEV_CONVENTIONS.md rule #1. Internal ISO
+    # representation stays untouched.
+    from helpers.date_format import fmt_range, fmt_month
     if period == "custom" and from_date and to_date:
-        period_label = f"{from_date} → {to_date}"
+        period_label = fmt_range(from_date, to_date)        # "01/05/2026 → 17/05/2026"
+    elif month and year:
+        period_label = fmt_month(year, month)               # "May 2026"
+    elif year:
+        period_label = str(year)
+    else:
+        period_label = period
 
     # Pretty filename slug: "22K_Products_May_2026.xlsx".
     import calendar as _cal, re as _re
@@ -4874,7 +4917,17 @@ async def export_stock_detail(
     detail = {"totals": merged_totals, "items": merged_items, "purities": purities}
 
     scope_label = (",".join(purities) if len(purities) <= 4 else f"{len(purities)} purities")
-    period_label = f"{period}" + (f" {year}" if year else "") + (f"-{str(month).zfill(2)}" if month else "")
+    # v213.16 (19/05/2026): user-facing period label uses shared helper
+    # → DD/MM/YYYY for custom ranges. See /app/memory/DEV_CONVENTIONS.md.
+    from helpers.date_format import fmt_range as _fmt_range, fmt_month as _fmt_month
+    if period == "custom" and from_date and to_date:
+        period_label = _fmt_range(from_date, to_date)   # "01/05/2026 → 17/05/2026"
+    elif month and year:
+        period_label = _fmt_month(year, month)          # "May 2026"
+    elif year:
+        period_label = str(year)
+    else:
+        period_label = period
 
     if format.lower() == "pdf":
         # PDF stock-detail format — single-table layout with header band,
@@ -8800,13 +8853,16 @@ async def export_sales_report_direct(
         except Exception:
             return default_iso
 
+    # v213.16 (19/05/2026): user-facing period labels use shared
+    # DD/MM/YYYY helpers — see /app/memory/DEV_CONVENTIONS.md rule #1.
+    from helpers.date_format import fmt_range as _fmt_range
     _period_label = ""
     _period_from = ""
     _period_to = ""
     if period == "custom" and from_date and to_date:
         _period_from = from_date
         _period_to = to_date
-        _period_label = "Custom Range"
+        _period_label = _fmt_range(from_date, to_date)   # "01/05/2026 → 17/05/2026"
     elif period == "month" and month and 1 <= month <= 12:
         _last_day = _cal.monthrange(year, month)[1]
         _period_from = f"{year:04d}-{month:02d}-01"
