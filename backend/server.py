@@ -371,7 +371,19 @@ async def startup_db_client():
             init_storage()
         except Exception as _se:
             logger.warning(f"Object storage init skipped: {_se}")
-        
+
+        # Ensure DB-level data integrity indexes (v213.22).
+        # Currently only `employee_sales_targets({employee_name, branch,
+        # month, year})` — see helpers/db_indexes.py for the canonical
+        # spec. Idempotent: dedups any pre-existing duplicates before
+        # creating the unique index.
+        try:
+            from helpers.db_indexes import ensure_all_indexes
+            from database import db as _db
+            await ensure_all_indexes(_db)
+        except Exception as _ie:
+            logger.warning(f"Index ensure skipped: {_ie}")
+
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
 

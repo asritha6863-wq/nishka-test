@@ -9,6 +9,7 @@ from typing import Optional, List
 from datetime import datetime, timezone, timedelta
 from database import db
 from bson import ObjectId
+from helpers.date_format import fmt_range
 import math
 import os
 import logging
@@ -2041,12 +2042,12 @@ Return ONLY the JSON array, no other text."""
             insights = json.loads(response_text)
         except json.JSONDecodeError:
             # If JSON parsing fails, return as raw text
-            insights = [{"category": "ANALYSIS", "priority": "HIGH", "recommendation": response, "time_context": f"{date_from} to {date_to}"}]
+            insights = [{"category": "ANALYSIS", "priority": "HIGH", "recommendation": response, "time_context": fmt_range(date_from, date_to)}]
 
         return {
             "insights": insights,
             "branch": branch or "All Branches",
-            "period": f"{date_from} to {date_to}",
+            "period": fmt_range(date_from, date_to),
             "data_points": len(results),
         }
 
@@ -2082,7 +2083,7 @@ Return ONLY the JSON array, no other text."""
         return {
             "insights": insights,
             "branch": branch or "All Branches",
-            "period": f"{date_from} to {date_to}",
+            "period": fmt_range(date_from, date_to),
             "data_points": len(results),
             "ai_powered": False,
             "note": "Rule-based insights (AI unavailable)"

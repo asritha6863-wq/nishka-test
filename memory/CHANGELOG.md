@@ -1,4 +1,37 @@
 # Nishka One - Changelog
+## 2026-05-19 — Build-pipeline date guard wired + DB-level unique index on `employee_sales_targets` (v213.22)
+
+Resumed the last open task from the previous fork (wiring the `check-dates.py` pre-build guard) and shipped the P2 backlog item to physically prevent duplicate target rows.
+
+### Task 1 — `scripts/check-dates.py` is now a hard pre-build gate
+- The script existed at `/app/scripts/check-dates.py` from the previous fork but was orphaned (never invoked anywhere).
+- Wired into `frontend/package.json`:
+  ```json
+  "check:dates": "python3 ../scripts/check-dates.py",
+  "prebuild":    "yarn check:undef && yarn check:dates",
+  ```
+- First run caught 4 real leaks:
+  - `backend/routes/walk_ins.py:2044/2049/2085` — `f"{date_from} to {date_to}"` in user-facing API responses → fixed by using `fmt_range(date_from, date_to)` (added `from helpers.date_format import fmt_range`).
+  - `backend/static/js/walkins-admin.js:74` — an internal API query string `?date=${_wiFilters.date}` → marked with the `date-fmt-ok` bypass comment (false positive; ISO required by the server).
+- Verified clean: `yarn check:dates` → `[check-dates] OK — no suspect date interpolations found.` exit 0.
+
+### Task 2 — Unique index `uniq_emp_branch_month_year` on `employee_sales_targets`
+- Six historical bugs (v206/v207/v208) all traced back to the same root cause: the in-app manual editor and the Excel upload flow each created their own document with an identical canonical key, and MongoDB had no unique constraint to reject the duplicate. The v206 dedup logic was a hot-patch — physically preventing the issue is the right fix.
+- New file `/app/backend/helpers/db_indexes.py::ensure_all_indexes()` runs on backend startup. It:
+  1. Detects duplicate groups via aggregation on `(employee_name, branch, month, year)`.
+  2. For each group, keeps the row with the largest `gp_target_amount + target_amount` (real upload wins over zero stubs); breaks ties by newest `updated_at`.
+  3. Deletes the rest in one `delete_many({"_id": {"$in": ...}})`.
+  4. Creates `uniq_emp_branch_month_year` as a `unique=True` index.
+- **Live run on this startup**: collapsed **7 duplicate groups**, deleted 7 rows (164 → 157), index active.
+- Wired into `server.py::startup_db_client()` right after object-storage init.
+
+### Verification
+- ✅ `yarn check:dates` exit 0, prebuild script chain works.
+- ✅ Index visible in `db.employee_sales_targets.index_information()`.
+- ✅ Direct `insert_one(<duplicate>)` raises `DuplicateKeyError` → constraint enforced.
+- ✅ Existing v206 `find_one_and_update(..., upsert=True)` flow remains idempotent: 3 sequential upserts with the same key all hit the same `_id` and update `gp_target_amount` in place.
+- ✅ `/api/sales-dashboard/v2/targets?employee_id=001&year=2026&month=5` returns 200 with full payload (smoke test).
+
 ## 2026-05-19 — DD/MM/YYYY Sweep #2 + Chairman PDF cancelled (v213.20)
 
 User flagged that the "Sales Analysis" upload-success banner in the Admin Portal still rendered the ingested date range in ISO format (`2026-01-01 to 2026-05-18`) instead of DD/MM/YYYY — even though the main dashboard area was already converted in v213.16. Per their direct mandate: "I can't ask you every time to change the date format" — this should just be the default, sitewide.

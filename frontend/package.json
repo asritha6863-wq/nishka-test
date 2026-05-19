@@ -5,7 +5,8 @@
   "scripts": {
     "start": "expo start",
     "check:undef": "bash scripts/check-undef.sh",
-    "prebuild": "yarn check:undef",
+    "check:dates": "python3 ../scripts/check-dates.py",
+    "prebuild": "yarn check:undef && yarn check:dates",
     "build": "expo export --platform web",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",

@@ -71,7 +71,7 @@ async function wiRefresh() {
 
 async function wiLoadStats() {
   try {
-    const qs = `?date=${_wiFilters.date}${_wiFilters.branch !== 'ALL' ? '&branch=' + _wiFilters.branch : ''}`;
+    const qs = `?date=${_wiFilters.date}${_wiFilters.branch !== 'ALL' ? '&branch=' + _wiFilters.branch : ''}`;  // date-fmt-ok: API query param (ISO required)
     const r = await fetch(API + '/walk-ins/entries' + qs);
     const entries = r.ok ? await r.json() : [];
     const total = entries.reduce((a, e) => a + (e.group_size || 0), 0);
