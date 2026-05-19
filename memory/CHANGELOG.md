@@ -1,4 +1,15 @@
 # Nishka One - Changelog
+## 2026-05-19 — "View All Stock Items" button de-emphasised on multi-category pages (v213.26)
+
+Continuation of v213.25 — now that the categoryDrill page only renders when there are ≥2 real sub-categories, the giant full-width solid-maroon "View All Stock Items (N) — Supplier · Sub-Brand · Gender · Collection" button at the top of that page was a visual distraction. The CATEGORY LIST is the reason the user is on that screen; the "show everything" escape hatch is secondary.
+
+### Change
+- `sales.tsx` categoryDrill render: replaced the full-width maroon button with a right-aligned slim outline chip — `"All N items ›"` in 11px maroon text inside a white pill with a 1px maroon border. ~70px wide vs ~full-screen previously. Eye lands on the category list first.
+
+### Tested
+- `yarn check:undef` clean.
+- Behaviour preserved: tapping the chip still fires `fetchStockDetail(purity, {product, articleType, groupBy: null})` exactly as before.
+
 ## 2026-05-19 — Generalised skip-when-trivial to all article types + 22 KARAT CHUTTY UX bug fix (v213.25)
 
 User reported the same redundant intermediate page on 22 KARAT CHUTTY (2 items, 1 row "GOLD JEWELLERY 100%"). Backend `product-categories` API confirms every article type (`GJW / GCGB / DJW / PRJW / UDJW / PTJW`) returns exactly one echo-label category row — there is no real sub-category data at this level. Generalised the v213.24 fix.

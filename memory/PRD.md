@@ -22,6 +22,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-19 (v213.26 — De-emphasise "View All Stock Items" button on multi-category pages)
+  - **Visual hierarchy fix**: on the still-needed multi-category intermediate page (now only shown when there are ≥2 real sub-categories), the "View All Stock Items (N) — Supplier · Sub-Brand · Gender · Collection" button was a full-width solid maroon block that visually dominated the screen and competed with the actual category list for the user's attention.
+  - **Fix** (`sales.tsx` categoryDrill render): converted to a slim right-aligned outline chip (`"All N items ›"`). White background, maroon border, 11px font, 5px vertical padding. The category list is now the visual centre of mass; the "all items" escape hatch is still there, just no longer hijacking the eye.
+  - **Tested**: `yarn check:undef` clean. Bundler accepts the change.
+
 - 2026-05-19 (v213.25 — generalised the skip-when-trivial fix to ALL article types: Gold + Diamond + Precious + Uncut + Platinum + Coins/Bars)
   - **User-reported recurrence**: same redundant intermediate page hit on 22 KARAT CHUTTY (2 items, only "GOLD JEWELLERY 100.0%" row). Backend confirms — for EVERY article type (`GJW / GCGB / DJW / PRJW / UDJW / PTJW`) the `product-categories` endpoint returns exactly ONE category row that is just the article-type label echoed back (`GOLD JEWELLERY` / `GOLD COINS & BARS` / `DIAMOND JEWELLERY` / `PRECIOUS STONES` / `UNCUT DIAMOND` / `PLATINUM`). There's no real sub-category breakdown at this level in the data, so the intermediate page is ALWAYS pure friction.
   - **Fix** (`sales.tsx::handleProductTap`): removed the gold-specific guard and the unused `category` forwarding — when `cats.length <= 1` we simply call `fetchStockDetail(purity, {product, articleType, groupBy: null})` and the user lands directly on the stock-detail screen. The `articleType` param already narrows the underlying stock query correctly, so no filter information is lost.

@@ -2568,20 +2568,29 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
               {/* v212.2 (18/05/2026): "Show All Stock Items" entry to Level-4.
                   Lets the user skip the per-category step and jump straight to
-                  the itemised stock detail for the whole product. */}
-              <TouchableOpacity
-                onPress={() => fetchStockDetail(categoryDrill.purity, {
-                  product: categoryDrill.product,
-                  articleType: categoryDrill.articleType,
-                  groupBy: null,
-                })}
-                style={{backgroundColor:'#7E1B27',borderRadius:10,paddingVertical:12,marginBottom:12,alignItems:'center'}}
-                data-testid="show-all-stock-items-btn"
-              >
-                <Text style={{color:'#FFFFFF',fontSize:13,fontWeight:'700'}}>
-                  View All Stock Items ({totalItems}) — Supplier · Sub-Brand · Gender · Collection
-                </Text>
-              </TouchableOpacity>
+                  the itemised stock detail for the whole product.
+                  v213.26 (19/05/2026): de-emphasised — was a full-width solid
+                  maroon button that dominated the page and competed with the
+                  category list (the actual reason to be on this screen).
+                  Now a slim right-aligned outline chip so the eye lands on
+                  the categories first. */}
+              <View style={{flexDirection:'row',justifyContent:'flex-end',marginBottom:8}}>
+                <TouchableOpacity
+                  onPress={() => fetchStockDetail(categoryDrill.purity, {
+                    product: categoryDrill.product,
+                    articleType: categoryDrill.articleType,
+                    groupBy: null,
+                  })}
+                  style={{backgroundColor:'#FFFFFF',borderRadius:14,paddingVertical:5,paddingHorizontal:11,borderWidth:1,borderColor:'#7E1B27',flexDirection:'row',alignItems:'center',gap:4}}
+                  data-testid="show-all-stock-items-btn"
+                  activeOpacity={0.7}
+                >
+                  <Text style={{color:'#7E1B27',fontSize:11,fontWeight:'700'}}>
+                    All {totalItems} items
+                  </Text>
+                  <Text style={{color:'#7E1B27',fontSize:11,fontWeight:'700'}}>›</Text>
+                </TouchableOpacity>
+              </View>
               {categoryDrill.categories.map((c: any, i: number) => {
                 const wtPct = totalWt > 0 ? ((c.gross_wt / totalWt) * 100).toFixed(1) : '0';
                 const amtPct = totalAmt > 0 ? ((c.net_amount / totalAmt) * 100).toFixed(1) : '0';
