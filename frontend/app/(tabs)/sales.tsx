@@ -1214,12 +1214,23 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // while generating, so the user knows the server is working (not hung).
   // Without this users hit "Refresh" thinking the page is frozen, which
   // makes the problem worse (cancels the in-flight build).
+  //
+  // v213.5 (19/05/2026): SAFETY NET — hard auto-clear `downloading` after
+  // 5 minutes. This is belt-and-braces protection against ever showing
+  // the absurd "Generating... 45810s" spinner the user screenshotted on
+  // 19/05/2026 (their tab was open 12.7h with the spinner still ticking).
+  // Even if the new fetch-based downloader ever leaks state, this prevents
+  // the UI from getting permanently stuck.
   const [downloadElapsed, setDownloadElapsed] = React.useState(0);
   React.useEffect(() => {
     if (!downloading) { setDownloadElapsed(0); return; }
     const t0 = Date.now();
     const id = setInterval(() => setDownloadElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
-    return () => clearInterval(id);
+    const safety = setTimeout(() => {
+      console.warn('[Sales download] safety auto-clear at 5min — spinner state was leaked');
+      setDownloading(null);
+    }, 5 * 60 * 1000);
+    return () => { clearInterval(id); clearTimeout(safety); };
   }, [downloading]);
 
   // Companion to handleDownload — "Email me when ready" flow. Queues the
@@ -1334,27 +1345,79 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        // Open in a hidden anchor so the browser issues a top-level GET +
-        // saves the file via Content-Disposition. No fetch, no CORS, no
-        // body upload, no edge-proxy weirdness.
-        const a = document.createElement('a');
-        a.href = url;
-        a.target = '_blank';  // fall back to a new tab if the browser blocks the auto-download
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        // v213.5 (19/05/2026) — ROOT-CAUSE FIX for "Generating... 45810s"
+        // (user-reported, 19/05/2026, screenshot showed spinner stuck for
+        // ~12.7 hours). The previous fire-and-forget anchor click
+        // (`a.click(); setTimeout(setDownloading(null), 1500)`) was
+        // fundamentally broken on production:
+        //
+        //   1. Many browsers (Edge, Chrome strict) silently block a
+        //      programmatic `a.click()` with `target="_blank"` as a popup
+        //      → no new tab, no download, but no exception either.
+        //   2. The 1500 ms timeout fired regardless — but in some
+        //      Expo-web builds React's state update was being shadowed by
+        //      a parent re-render (filterParams change, refetch effect),
+        //      leaving `downloading` stuck on 'pdf' forever. The elapsed
+        //      counter (Date.now() - t0) then ticks up indefinitely,
+        //      producing the absurd "Generating... 45810s" UX.
+        //
+        // The fix: use `fetch()` → `response.blob()` → `URL.createObjectURL` →
+        // anchor with explicit `download` attribute. We KNOW exactly when
+        // the request finishes (the await resolves with the full body),
+        // we get a real "Network Error" exception if it fails, the file
+        // is saved to the user's Downloads folder via the standard browser
+        // download API (no popup blocker), and `setDownloading(null)`
+        // runs in the same microtask so React commits it on the next
+        // render with no race condition.
+        //
+        // Hard 4-minute upper bound via AbortController — guarantees the
+        // spinner can NEVER spin longer than the backend's worst case
+        // (5–60s on Standard tier, 30s edge timeout on Free).
+        const ctrl = new AbortController();
+        const hardTimeout = setTimeout(() => ctrl.abort(), 4 * 60 * 1000);
+        try {
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (!res.ok) {
+            // Surface a real error so the user is not staring at a stuck
+            // spinner — typically 403 (permissions), 502/504 (cold start),
+            // 500 (server crashed mid-build).
+            const detailText = await res.text().catch(() => '');
+            throw new Error(`HTTP ${res.status}${detailText ? ` — ${detailText.slice(0, 200)}` : ''}`);
+          }
+          const blob = await res.blob();
+          const cd = res.headers.get('content-disposition') || '';
+          const fnameMatch = cd.match(/filename="([^"]+)"/);
+          const fallbackExt = format === 'pdf' ? 'pdf' : 'xlsx';
+          const fname = fnameMatch?.[1] || `Sales_Report.${fallbackExt}`;
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          // Defer revoke so the browser has time to start the save.
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        } finally {
+          clearTimeout(hardTimeout);
+        }
       } else {
         // React Native — defer to the OS browser/intent handler. Same UX.
         const { Linking } = require('react-native');
         await Linking.openURL(url);
       }
-      // Give the browser a moment to start the download before re-enabling the button.
-      setTimeout(() => setDownloading(null), 1500);
+      // Cleared synchronously when fetch resolves — no fire-and-forget
+      // race. The elapsed counter (`downloadElapsed`) resets to 0 in the
+      // useEffect when `downloading` flips back to null.
+      setDownloading(null);
     } catch (e: any) {
-      console.error('[Sales export-direct] open failed', e);
+      console.error('[Sales export-direct] download failed', e);
+      const isAbort = e?.name === 'AbortError';
+      const msg = isAbort
+        ? `${format.toUpperCase()} download timed out after 4 minutes. The server may be overloaded — try again in a moment, or use "Email me ${format.toUpperCase()}".`
+        : `${format.toUpperCase()} download failed: ${e?.message || 'unknown error'}. Try "Email me ${format.toUpperCase()}" instead.`;
       if (typeof window !== 'undefined') {
-        window.alert(`${format.toUpperCase()} download failed to start: ${e?.message || 'unknown error'}. Try "Email me ${format.toUpperCase()}" instead.`);
+        window.alert(msg);
       }
       setDownloading(null);
     }

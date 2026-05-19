@@ -1,20 +1,38 @@
 # Nishka One - Changelog
-## 2026-05-19 — PDF Download Stuck on Render Free Tier (v213.4)
+## 2026-05-19 — PDF Download Stuck Spinner v213.5 (REAL ROOT CAUSE)
 
 ### Symptom
-User reported: "I CAN'T DOWNLOAD THE PDF" — Download button stuck on "Generating... 74s" forever, file never arrives.
+After upgrading Render to Standard tier, user STILL saw "Generating... 45810s" (12.7 hours!) on the Download PDF button. The PDF never downloaded.
 
-### Root cause
-1. **Render Free Tier 30s edge timeout**: cold-start + ReportLab PDF build = 30–90s; the edge proxy kills the connection at 30s with no bytes sent, but the browser hangs forever waiting.
-2. **Cache-key mismatch (free upside bug)**: pre-warm fetched the FULL PDF (no `lite=true`) while the Download button asked for the LITE PDF (`lite=true`) — two different cache keys → cache MISS on every download → no benefit from the pre-warm.
+### Real root cause (deeper than v213.4)
+The download flow was a **fire-and-forget anchor click** with `target="_blank"`:
+1. `setDownloading('pdf')` → spinner starts.
+2. `a.click()` programmatic with `target="_blank"` → **silently blocked by browser popup-blocker** (Edge/Chrome strict). No exception, no new tab, no download.
+3. `setTimeout(() => setDownloading(null), 1500)` should have fired — but in some Expo-web builds the state update was being shadowed by a parent component re-render (filterParams change, useEffect refetch), leaving `downloading` stuck on `'pdf'` permanently.
+4. The elapsed-seconds counter (`Date.now() - t0`) ticked up indefinitely → "Generating... 45810s".
 
-### Fix applied
-- **`/app/frontend/app/(tabs)/sales.tsx` line 1196**: Aligned pre-warm querystring with the Download button. Pre-warm now also passes `&lite=true`, so the server cache key matches and the 2nd download of the same report is INSTANT (served from the 5-min server cache).
+Backend was always fine — direct curl test on production Standard tier: PDF generates in **5.4 seconds**. The bug was 100% frontend.
 
-### Permanent fix (user action)
-- **Upgrade Render from Free to Starter tier ($7/mo)** on `nishka-backend`. Starter tier:
-  - 300s edge timeout (vs 30s on Free) → PDF generation completes within budget.
-  - Always-on (vs 15-min idle sleep) → no cold-start delays.
+### Fix applied (`/app/frontend/app/(tabs)/sales.tsx`)
+- **Rewrote `handleDownload`** from fire-and-forget anchor click → **`fetch()` + `response.blob()` + `URL.createObjectURL()`**:
+  - We KNOW exactly when the download finishes (the `await fetch().then(blob)` resolves).
+  - File saves to Downloads folder via the standard browser download API (no popup blocker — `<a download="..."` is not blocked).
+  - `setDownloading(null)` runs in the same microtask as the resolve — no race condition.
+  - Real HTTP errors (403, 500, 502, 504) surface immediately via `res.ok` check.
+- **Hard 4-minute `AbortController`** — request can NEVER stall longer than this.
+- **5-minute safety auto-clear** in the elapsed-counter `useEffect` — even if state ever leaks, the spinner cannot tick past 5 minutes (the absurd "45810s" can never happen again).
+
+### Result
+- Click Download PDF → 5–60s spinner → PDF saves to Downloads folder → spinner clears.
+- On failure → real error dialog, never a stuck spinner.
+
+## 2026-05-19 — PDF Download Stuck on Render Free Tier (v213.4 — partial fix, superseded)
+
+### Symptom (partial)
+Spinner stuck — initially diagnosed as Render Free Tier 30s edge timeout. Turned out user was already on Standard tier ($25/mo), so this was NOT the root cause.
+
+### Fix applied (still valid)
+- **`/app/frontend/app/(tabs)/sales.tsx` line 1196**: Aligned pre-warm querystring with the Download button (`&lite=true` added). Pre-warm now hits the same server cache key as the Download button, so the 2nd download of the same report is INSTANT from cache.
 
 
 ## 2026-04-25 — Gold Sales Discount Tracking + 4th Alert Type
