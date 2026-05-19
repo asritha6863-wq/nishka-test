@@ -27,7 +27,14 @@ Backend was always fine — direct curl test on production Standard tier: PDF ge
 - On failure → real error dialog, never a stuck spinner.
 
 ### Enhancement also shipped (v213.5)
-- **Download-complete toast banner** under the export buttons (`/app/frontend/app/(tabs)/sales.tsx` line ~2119). Shows `✓ Saved to Downloads · <filename> · <size> KB` for 5 seconds after a successful download. Gives directors clear visual confirmation the file actually saved (browser downloads happen silently in the tray — without this they refresh anxiously thinking nothing happened).
+- **Download-complete toast banner** under the export buttons (`/app/frontend/app/(tabs)/sales.tsx` line ~2119). Shows `✓ Saved to Downloads · <filename> · <size> KB` for 5 seconds after a successful download. Gives directors clear visual confirmation the file actually saved (browser downloads happen silently in the tray — without this the user couldn't tell if anything happened).
+
+### Enhancement v213.6 — Recent Downloads tray (19/05/2026)
+- **Collapsible "📥 Recent Downloads (N)"** section above the toast banner. Persists the last 5 reports downloaded by the user to `localStorage` (key: `nishka_recent_downloads_v1`), so the list survives reloads.
+- Each row shows: PDF/Excel icon · filename · size · relative age (`just now` / `5m ago` / `2h ago`).
+- **One-click re-download** (`↻` button) re-fetches the EXACT same URL → hits the 5-min server cache for an instant repeat download, no PDF rebuild required. Perfect for directors who export the same monthly report many times per day without re-picking filters.
+- Per-row dismiss (`×`) lets the user prune individual entries.
+- Deduped by URL (re-downloading the same report bumps it to the top, doesn't duplicate the list).
 
 ## 2026-05-19 — PDF Download Stuck on Render Free Tier (v213.4 — partial fix, superseded)
 

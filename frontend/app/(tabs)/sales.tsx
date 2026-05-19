@@ -1064,6 +1064,86 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     const t = setTimeout(() => setDownloadToast(null), 5000);
     return () => clearTimeout(t);
   }, [downloadToast]);
+  // v213.6 (19/05/2026): Recent Downloads tray — keeps the last 5 reports
+  // the user downloaded (across sessions, persisted to localStorage). One
+  // click re-downloads via the SAME `url` — within 5 min that hits the
+  // server cache and downloads instantly, with no PDF rebuild required.
+  // Helps directors who export the same monthly report repeatedly without
+  // having to re-pick filters every time.
+  type RecentDownload = { filename: string; sizeKb: number; fmt: 'pdf'|'excel'; url: string; at: number };
+  const [recents, setRecents] = useState<RecentDownload[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem('nishka_recent_downloads_v1');
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.slice(0, 5) : [];
+    } catch { return []; }
+  });
+  const [recentsOpen, setRecentsOpen] = useState(false);
+  const pushRecent = React.useCallback((item: RecentDownload) => {
+    setRecents((prev) => {
+      // Dedupe by URL (same report should not appear twice — bump it to top).
+      const filtered = prev.filter((r) => r.url !== item.url);
+      const next = [item, ...filtered].slice(0, 5);
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('nishka_recent_downloads_v1', JSON.stringify(next));
+        }
+      } catch {}
+      return next;
+    });
+  }, []);
+  const removeRecent = React.useCallback((url: string) => {
+    setRecents((prev) => {
+      const next = prev.filter((r) => r.url !== url);
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('nishka_recent_downloads_v1', JSON.stringify(next));
+        }
+      } catch {}
+      return next;
+    });
+  }, []);
+  // Re-download a remembered report. Uses the exact stored URL so the
+  // server cache key matches and the response is instant when the cache
+  // is still warm (5-min TTL). Falls back to a fresh build if expired.
+  const redownload = React.useCallback(async (item: RecentDownload) => {
+    if (downloading || typeof window === 'undefined') return;
+    setDownloading(item.fmt);
+    const ctrl = new AbortController();
+    const hardTimeout = setTimeout(() => ctrl.abort(), 4 * 60 * 1000);
+    try {
+      const res = await fetch(item.url, { signal: ctrl.signal });
+      if (!res.ok) {
+        const detailText = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}${detailText ? ` — ${detailText.slice(0, 200)}` : ''}`);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get('content-disposition') || '';
+      const fnameMatch = cd.match(/filename="([^"]+)"/);
+      const fname = fnameMatch?.[1] || item.filename;
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+      setDownloadToast({ filename: fname, sizeKb, fmt: item.fmt });
+      pushRecent({ ...item, filename: fname, sizeKb, at: Date.now() });
+    } catch (e: any) {
+      const isAbort = e?.name === 'AbortError';
+      window.alert(isAbort
+        ? `Re-download timed out after 4 minutes.`
+        : `Re-download failed: ${e?.message || 'unknown error'}`);
+    } finally {
+      clearTimeout(hardTimeout);
+      setDownloading(null);
+      setRecentsOpen(false);
+    }
+  }, [downloading, pushRecent]);
   const [productDrill, setProductDrill] = useState<{purity: string, products: any[], articleType?: string, articleLabel?: string} | null>(null);
   const [purityDrill, setPurityDrill] = useState<{articleType: string, label: string, purities: any[]} | null>(null);
   const [categoryDrill, setCategoryDrill] = useState<{product: string, purity: string, categories: any[], articleType?: string} | null>(null);
@@ -1412,10 +1492,21 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           // v213.5: success toast — confirms to the user the file
           // actually saved (browser downloads happen silently in the
           // tray; without this they'd refresh the page anxiously).
+          const sizeKb = Math.max(1, Math.round(blob.size / 1024));
           setDownloadToast({
             filename: fname,
-            sizeKb: Math.max(1, Math.round(blob.size / 1024)),
+            sizeKb,
             fmt: format,
+          });
+          // v213.6: persist to the Recent Downloads tray (top 5, deduped
+          // by URL). Tapping a recent item re-fetches the same URL which
+          // hits the 5-min server cache for an instant re-download.
+          pushRecent({
+            filename: fname,
+            sizeKb,
+            fmt: format,
+            url,
+            at: Date.now(),
           });
         } finally {
           clearTimeout(hardTimeout);
@@ -2109,6 +2200,106 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     : (!kpi || !dashboardData ? 'Loading data…' : 'Download Excel')}
                 </Text>
               </TouchableOpacity>
+            </View>
+          )}
+          {/* v213.6 (19/05/2026): Recent Downloads tray — click "📥 Recent (N)"
+              to expand a list of the last 5 reports the user downloaded.
+              Each row click re-fetches the EXACT same URL (hits the 5-min
+              server cache for instant re-download) and saves the file
+              again. Persisted to localStorage so the list survives reloads.
+              Directors typically export the same monthly report many
+              times per day — this turns those re-exports into 1-click
+              operations instead of having to re-pick filters every time. */}
+          {canExport && recents.length > 0 && (
+            <View style={{marginBottom: 12}} data-testid="recent-downloads-section">
+              <TouchableOpacity
+                onPress={() => setRecentsOpen((v) => !v)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  backgroundColor: '#F1F5F9',
+                  borderRadius: 6,
+                }}
+                data-testid="recent-downloads-toggle"
+              >
+                <Text style={{fontSize: 11, fontWeight: '700', color: '#475569'}}>
+                  📥 Recent Downloads ({recents.length})
+                </Text>
+                <Text style={{fontSize: 11, color: '#64748B'}}>{recentsOpen ? '▾' : '▸'}</Text>
+              </TouchableOpacity>
+              {recentsOpen && (
+                <View
+                  style={{
+                    marginTop: 6,
+                    borderWidth: 1,
+                    borderColor: '#E2E8F0',
+                    borderRadius: 6,
+                    overflow: 'hidden',
+                  }}
+                  data-testid="recent-downloads-list"
+                >
+                  {recents.map((r, idx) => {
+                    const ageMin = Math.floor((Date.now() - r.at) / 60000);
+                    const ageStr = ageMin < 1 ? 'just now' : ageMin < 60 ? `${ageMin}m ago` : `${Math.floor(ageMin / 60)}h ago`;
+                    return (
+                      <View
+                        key={r.url}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          borderBottomWidth: idx < recents.length - 1 ? 1 : 0,
+                          borderBottomColor: '#F1F5F9',
+                          backgroundColor: '#FFFFFF',
+                          gap: 8,
+                        }}
+                      >
+                        <Text style={{fontSize: 14}}>{r.fmt === 'pdf' ? '📄' : '📊'}</Text>
+                        <TouchableOpacity
+                          onPress={() => redownload(r)}
+                          disabled={!!downloading}
+                          style={{flex: 1}}
+                          data-testid={`recent-download-${idx}`}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{fontSize: 11, fontWeight: '600', color: '#1E293B'}}
+                          >
+                            {r.filename}
+                          </Text>
+                          <Text style={{fontSize: 10, color: '#64748B', marginTop: 1}}>
+                            {r.sizeKb} KB · {ageStr}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => redownload(r)}
+                          disabled={!!downloading}
+                          style={{
+                            paddingVertical: 4,
+                            paddingHorizontal: 8,
+                            backgroundColor: downloading ? '#94A3B8' : '#0EA5E9',
+                            borderRadius: 4,
+                          }}
+                          data-testid={`recent-download-btn-${idx}`}
+                        >
+                          <Text style={{fontSize: 10, color: '#fff', fontWeight: '700'}}>↻</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => removeRecent(r.url)}
+                          hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+                          data-testid={`recent-remove-${idx}`}
+                        >
+                          <Text style={{fontSize: 14, color: '#94A3B8', fontWeight: '700'}}>×</Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
             </View>
           )}
           {/* v213.5 (19/05/2026): Download-complete success toast — appears
