@@ -1183,12 +1183,20 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             (filterParams.branch && filterParams.branch !== 'all' ? `&branch=${encodeURIComponent(filterParams.branch)}` : '') +
             `&article_type=GJW,GCGB`;
         } else {
+          // v213.4 (18/05/2026): MUST mirror the exact querystring used by
+          // handleDownload (line ~1308) so the server cache key matches.
+          // Before this fix, pre-warm built the FULL PDF (no `lite=true`)
+          // but the Download button asked for the LITE PDF (`lite=true`) —
+          // resulting in two distinct cache entries and a guaranteed cache
+          // MISS on every download. This made the pre-warm useless and the
+          // 2nd download of the same report just as slow as the 1st.
           warmUrl =
             `${baseUrl}/sales-dashboard/v2/export-report-direct` +
             `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
             `&format=pdf&year=${yr}&month=${mo}` + dateQs +
             (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
-            (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+            (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '') +
+            `&lite=true`;
         }
         // HEAD would be cleanest but the endpoint streams the bytes —
         // fire-and-forget GET, ignore the response (cached server-side).

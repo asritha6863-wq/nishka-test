@@ -1,4 +1,22 @@
 # Nishka One - Changelog
+## 2026-05-19 — PDF Download Stuck on Render Free Tier (v213.4)
+
+### Symptom
+User reported: "I CAN'T DOWNLOAD THE PDF" — Download button stuck on "Generating... 74s" forever, file never arrives.
+
+### Root cause
+1. **Render Free Tier 30s edge timeout**: cold-start + ReportLab PDF build = 30–90s; the edge proxy kills the connection at 30s with no bytes sent, but the browser hangs forever waiting.
+2. **Cache-key mismatch (free upside bug)**: pre-warm fetched the FULL PDF (no `lite=true`) while the Download button asked for the LITE PDF (`lite=true`) — two different cache keys → cache MISS on every download → no benefit from the pre-warm.
+
+### Fix applied
+- **`/app/frontend/app/(tabs)/sales.tsx` line 1196**: Aligned pre-warm querystring with the Download button. Pre-warm now also passes `&lite=true`, so the server cache key matches and the 2nd download of the same report is INSTANT (served from the 5-min server cache).
+
+### Permanent fix (user action)
+- **Upgrade Render from Free to Starter tier ($7/mo)** on `nishka-backend`. Starter tier:
+  - 300s edge timeout (vs 30s on Free) → PDF generation completes within budget.
+  - Always-on (vs 15-min idle sleep) → no cold-start delays.
+
+
 ## 2026-04-25 — Gold Sales Discount Tracking + 4th Alert Type
 
 ### Real Excel uploaded
