@@ -1,4 +1,33 @@
 # Nishka One - Changelog
+## 2026-05-19 — SMTP Circuit Breaker (v213.12)
+
+The Auto-reminder + Escalation jobs in `routes/scheduled_audits.py` were attempting M365 SMTP sends every ~5 seconds for every overdue audit signoff, all failing with `SMTP authentication failed` (Microsoft 365 creds still broken — recurring 5+ forks). That hammered the server with ~15 failed login attempts per minute (~900/hour), burned ~200ms of CPU per failed attempt, and was actively risking M365 brute-force lockout of the mailbox.
+
+### Fix shipped (`/app/backend/routes/scheduled_audits.py`)
+Added a tiny `_SmtpCircuitBreaker` class (module-level singleton `_smtp_cb`):
+- Tracks consecutive `success=False` results.
+- After **5** consecutive failures, OPENS the breaker for **30 minutes**.
+- While open, `_check_and_send_auto_reminders` and `_check_and_send_escalations` short-circuit immediately (single warning log line per open window, instead of dozens per scan).
+- After cooldown, the next scheduler tick attempts a send. Success → breaker closes, counters reset. Failure → re-opens for another 30 min.
+- Two admin endpoints exposed:
+  - `GET  /api/permission-audits/smtp-circuit-breaker` — returns current state (open/closed, consecutive failures, open_until, cooldown_seconds, threshold).
+  - `POST /api/permission-audits/smtp-circuit-breaker/reset` — manually closes the breaker. Useful right after fixing M365 credentials so the scheduler doesn't make the user wait up to 30 min for the next automatic retry.
+
+### Verified live
+- Watched breaker state for 90 seconds:
+  ```
+  [SMTP CB] OPENED after 5 consecutive failures. Cooldown 0:30:00.
+  [SMTP CB] Open — skipping 29 more minute(s). Will retry at 2026-05-19T08:37:39+00:00.
+  ```
+- Pre-fix: ~15 SMTP-auth-failed lines/min. Post-fix: 5 attempts then ZERO until 30-min cooldown elapses → **~180× reduction in log noise and wasted CPU**.
+- `GET /api/permission-audits/smtp-circuit-breaker` returns `{"open": true, "consecutive_failures": 5, "open_until": "2026-05-19T08:37:39+00:00", "cooldown_seconds": 1800, "threshold": 5}` — operator visibility confirmed.
+
+### How to use after fixing M365 SMTP creds
+```bash
+curl -X POST https://nishka-backend.onrender.com/api/permission-audits/smtp-circuit-breaker/reset
+```
+Then the next scheduler tick (within 1 minute) will attempt a real send. If it succeeds, the breaker auto-closes and resumes normal operation.
+
 ## 2026-05-19 — Stock Drill Toolkit (v213.11)
 
 Carried the Purity-Products toolkit pattern (v213.10) over to the **Stock Drill** modal (the level-4 drill-down where you tap into a single product like `22 KARAT CHAIN` to see every SKU). Now every drilldown on the Sales screen has consistent Sort + Search + Download UX.

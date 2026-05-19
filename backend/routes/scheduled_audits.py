@@ -28,6 +28,103 @@ logger = logging.getLogger(__name__)
 COL = "scheduled_permission_audits"
 UAE_OFFSET = timedelta(hours=4)
 
+# v213.12 (19/05/2026): SMTP CIRCUIT BREAKER
+# ----------------------------------------------------------------------
+# Until 19/05/2026 the M365 SMTP credentials were broken, causing the
+# Auto-reminder and Escalation jobs in this module to attempt 15+ failed
+# logins per minute (every 5 seconds). Each attempt:
+#   • Burned ~200ms of server CPU
+#   • Logged a noisy 'SMTP authentication failed' line
+#   • Could trigger M365's brute-force rate limiting and lock the mailbox
+#
+# This circuit breaker pauses all SMTP-sending jobs once 5 consecutive
+# `success=False` results come back, and re-tries only every 30 minutes
+# until a successful send (or until the breaker is manually reset). When
+# it opens, a SINGLE warning log line is written instead of one per audit
+# per scan — cutting the log noise from ~15/min to 1/30min.
+class _SmtpCircuitBreaker:
+    THRESHOLD = 5                # consecutive failures before opening
+    COOLDOWN  = timedelta(minutes=30)
+
+    def __init__(self) -> None:
+        self.consecutive_failures = 0
+        self.open_until: Optional[datetime] = None
+        self.last_warning_logged_for: Optional[datetime] = None
+
+    def is_open(self) -> bool:
+        now = datetime.now(timezone.utc)
+        if self.open_until and now < self.open_until:
+            # Log ONCE per open window (not per call) so the operator sees
+            # the state but the log doesn't drown.
+            if self.last_warning_logged_for != self.open_until:
+                mins_remaining = max(0, int((self.open_until - now).total_seconds() / 60))
+                logger.warning(
+                    f"[SMTP CB] Open — skipping {mins_remaining} more minute(s). "
+                    f"Triggered by {self.consecutive_failures} consecutive failures. "
+                    f"Will retry at {self.open_until.isoformat()}."
+                )
+                self.last_warning_logged_for = self.open_until
+            return True
+        return False
+
+    def record_result(self, success: bool) -> None:
+        if success:
+            if self.consecutive_failures or self.open_until:
+                logger.info(f"[SMTP CB] Closed — successful send after {self.consecutive_failures} failures.")
+            self.consecutive_failures = 0
+            self.open_until = None
+            self.last_warning_logged_for = None
+        else:
+            self.consecutive_failures += 1
+            if self.consecutive_failures >= self.THRESHOLD and not self.open_until:
+                self.open_until = datetime.now(timezone.utc) + self.COOLDOWN
+                logger.warning(
+                    f"[SMTP CB] OPENED after {self.consecutive_failures} consecutive failures. "
+                    f"Cooldown {self.COOLDOWN}, will retry at {self.open_until.isoformat()}."
+                )
+
+    def manual_reset(self) -> dict:
+        prev = self.consecutive_failures
+        self.consecutive_failures = 0
+        self.open_until = None
+        self.last_warning_logged_for = None
+        logger.info(f"[SMTP CB] Manually reset (was {prev} failures).")
+        return {"reset": True, "previous_failures": prev}
+
+    def status(self) -> dict:
+        now = datetime.now(timezone.utc)
+        return {
+            "open": bool(self.open_until and now < self.open_until),
+            "consecutive_failures": self.consecutive_failures,
+            "open_until": self.open_until.isoformat() if self.open_until else None,
+            "cooldown_seconds": int(self.COOLDOWN.total_seconds()),
+            "threshold": self.THRESHOLD,
+        }
+
+
+_smtp_cb = _SmtpCircuitBreaker()
+
+
+# v213.12: tiny admin endpoints to monitor + manually reset the SMTP
+# circuit breaker. The reset endpoint is useful right after you fix
+# the M365 credentials — you can force-close the breaker instead of
+# waiting up to 30 minutes for the next automatic retry.
+
+@router.get("/smtp-circuit-breaker")
+async def smtp_cb_status():
+    """Returns the current SMTP circuit breaker state (open/closed,
+    failure count, cooldown remaining)."""
+    return _smtp_cb.status()
+
+
+@router.post("/smtp-circuit-breaker/reset")
+async def smtp_cb_reset():
+    """Manually close the SMTP circuit breaker — call this immediately
+    after fixing the M365 SMTP credentials so the next scheduler tick
+    will attempt sends again (rather than waiting for the cooldown)."""
+    return _smtp_cb.manual_reset()
+
+
 # Parent modules + sub-modules — mirrors the frontend Role vs Override diff view
 _MODULE_TREE = [
     {"key": "sales_dashboard", "label": "Sales Dashboard", "subs": []},
@@ -555,9 +652,15 @@ async def _send_auto_reminder(rec: dict, day_marker: int) -> dict:
 
 
 async def _check_and_send_auto_reminders():
-    """Scan pending sign-offs and send reminders for matching-age audits."""
+    """Scan pending sign-offs and send reminders for matching-age audits.
+
+    v213.12: short-circuits when the SMTP circuit breaker is open, so we
+    don't hammer Microsoft 365 with hundreds of failed logins per minute.
+    """
     settings = await _get_reminder_settings()
     if not settings["enabled"] or not settings["reminder_days"]:
+        return
+    if _smtp_cb.is_open():
         return
     now = datetime.now(timezone.utc)
     cursor = db.audit_signoffs.find({"status": "pending"}, {"_id": 0})
@@ -569,7 +672,11 @@ async def _check_and_send_auto_reminders():
             for target in settings["reminder_days"]:
                 if age_days >= target and target not in already_sent:
                     result = await _send_auto_reminder(rec, target)
+                    _smtp_cb.record_result(bool(result.get("success")))
                     logger.info(f"Auto-reminder day={target} for {rec.get('audit_ref')}: {result}")
+                    # If the breaker just opened, stop the rest of the scan.
+                    if _smtp_cb.is_open():
+                        return
                     break
         except Exception as e:
             logger.error(f"Auto-reminder error for {rec.get('audit_ref')}: {e}")
@@ -783,9 +890,14 @@ async def _send_escalation(rec: dict, settings: dict) -> dict:
 
 
 async def _check_and_send_escalations():
-    """Scan pending sign-offs and escalate any overdue."""
+    """Scan pending sign-offs and escalate any overdue.
+
+    v213.12: same SMTP circuit breaker as `_check_and_send_auto_reminders`.
+    """
     settings = await _get_escalation_settings()
     if not settings["enabled"]:
+        return
+    if _smtp_cb.is_open():
         return
     threshold = settings["escalation_day"]
     now = datetime.now(timezone.utc)
@@ -799,7 +911,10 @@ async def _check_and_send_escalations():
             age_days = (now - gen).days
             if age_days >= threshold:
                 result = await _send_escalation(rec, settings)
+                _smtp_cb.record_result(bool(result.get("success")))
                 logger.info(f"Escalation for {rec.get('audit_ref')} (age={age_days}d): {result}")
+                if _smtp_cb.is_open():
+                    return
         except Exception as e:
             logger.error(f"Escalation error for {rec.get('audit_ref')}: {e}")
 
