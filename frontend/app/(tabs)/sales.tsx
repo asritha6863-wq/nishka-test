@@ -3059,9 +3059,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <Text style={s.modalTitle}>{config.title}</Text>
             <TouchableOpacity onPress={onClose} data-testid="breakdown-close"><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Close</Text></TouchableOpacity>
           </View>
-          <View style={{backgroundColor:'#F0F7FF',borderRadius:10,padding:14,marginBottom:12}}>
-            <Text style={{fontSize:11,fontWeight:'600',color:'#64748B',textTransform:'uppercase',letterSpacing:0.5}}>{config.totalLabel}</Text>
-            <DhValue value={config.totalDisplay} style={{fontSize:20,fontWeight:'800',color:'#1565C0',marginTop:4}} />
+          {/* v213.31 (19/05/2026): harmonised the BreakdownModal headline
+              card with the rest of the drilldown chain — same border-left
+              + soft-card style as categoryDrill / productDrill / stockDrill.
+              Slightly larger fontSize (18px) to preserve its top-level
+              prominence as the headline figure on this entry screen. */}
+          <View style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+            <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>{config.totalLabel}</Text>
+            <DhValue value={config.totalDisplay} style={{fontSize:18,fontWeight:'800',color:'#1565C0',marginTop:2}} />
           </View>
           {canExport && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">

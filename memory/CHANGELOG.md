@@ -1,4 +1,26 @@
 # Nishka One - Changelog
+## 2026-05-19 — BreakdownModal headline harmonised (v213.31)
+
+The BreakdownModal is the entry-point that users see when they tap a KPI tile on the main dashboard. Its headline card ("Total Turnover (Net) — AED 5.23M" etc.) used a pale-blue fill with no border accent — the last visual outlier in the drilldown chain. Harmonised.
+
+### Change (`sales.tsx` line 3062)
+- `backgroundColor: '#F0F7FF'` → `'#fff'`
+- Added `borderLeftWidth: 3`, `borderLeftColor: '#1565C0'`
+- Label fontSize 11 → 10 to match the other cards
+- Value fontSize kept at 18px (one step bigger than the deeper-level 15px) so the entry-screen headline remains visually anchored
+
+### Outcome
+The drilldown chain now shares one visual language end-to-end:
+- BreakdownModal (L1 headline, 18px)
+- purityDrill (L2, 16px)
+- categoryDrill / productDrill (L3, 15px)
+- stockDrill totals strip (L4, 15px)
+
+Four-tier hierarchy via fontSize alone; same card design throughout.
+
+### Tested
+- `yarn check:undef` clean.
+
 ## 2026-05-19 — Stock-Drill totals strip harmonised (v213.30)
 
 The deeper Stock-Drill modal's "Totals strip" (ITEMS · PIECES · WEIGHT · AMOUNT) used a flat grey background with centred text and no border accents — visually inconsistent with the v213.29-updated categoryDrill / productDrill summary cards above it. Harmonised to the same border-left + soft-card style.

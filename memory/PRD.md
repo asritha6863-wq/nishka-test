@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-19 (v213.31 — BreakdownModal headline card harmonised with the rest of the drilldown chain)
+  - **Why**: The BreakdownModal is the entry-point that users see when they tap a KPI tile on the main dashboard. Its headline card (line 3062, "Total Turnover (Net) — AED 5.23M" etc.) used a pale-blue fill (`#F0F7FF`) with no border-left accent — visually inconsistent with the v213.29/30-unified categoryDrill / productDrill / stockDrill cards that all use the white-bg + tinted-borderLeft system.
+  - **Fix** (`sales.tsx` line 3062): switched `backgroundColor:'#F0F7FF'` → `'#fff'` and added `borderLeftWidth:3, borderLeftColor:'#1565C0'`. Label fontSize 11→10 to match the other cards. Value fontSize kept at 18px (one step bigger than the deeper-level 15px) to preserve its top-level prominence on this entry screen — the user's eye should anchor here before scrolling.
+  - **Visual chain now complete**: BreakdownModal (L1 headline) → purityDrill (L2) → categoryDrill (L3) → productDrill (L3 alt) → stockDrill (L4) all share the border-left + soft-card design language. The 4 layers feel like one coherent experience instead of 4 separately-styled screens.
+  - **Tested**: `yarn check:undef` clean.
+
 - 2026-05-19 (v213.30 — Stock-Drill totals strip harmonised with categoryDrill/productDrill summary cards)
   - **Why**: now that v213.29 unified the categoryDrill + productDrill summary cards onto one row with the border-left + soft-card design, the deeper Stock-Drill modal's "Totals strip" (ITEMS · PIECES · WEIGHT · AMOUNT at line 2461) was the visual outlier — it used a flat grey `#F8FAFC` background with centred text and no border accents. Different rhythm at every drilldown level made the UI feel inconsistent.
   - **Fix** (`sales.tsx` Stock-Drill totals strip): switched from the `space-around` grey pill to the same `flex:1` cards with `borderLeftWidth:3` + tinted colour per metric: ITEMS→#2E7D32 (green), PIECES→#1A1A2E (navy), WEIGHT→#D4A017 (gold), AMOUNT→#1565C0 (blue). Labels normalised to title-case via `textTransform:'uppercase'` (matches the other cards). Values bumped from 14px to 15px font + 800 weight + `numberOfLines={1}` + `adjustsFontSizeToFit` so large counts (e.g. `13,480` items) don't wrap. ITEMS and PIECES now formatted with `.toLocaleString()` (was raw int).
