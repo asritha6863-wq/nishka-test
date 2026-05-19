@@ -1,4 +1,41 @@
 # Nishka One - Changelog
+## 2026-05-19 — Email Config Form: UX Fix + Server-side Validation (v213.13)
+
+### Why SMTP has been failing all this time
+Inspected the saved `email_config` document in MongoDB and found:
+```
+sender_email:    "Nishka One"   ← This is the DISPLAY name, not an email!
+sender_password: "***1"         ← Only ONE character long.
+```
+The user thought he had configured M365 correctly, but the Admin Portal form labeled the email field as `"User Name (Sender Email)"` — easy to misread as "username". He entered the display name into it. The password field also accepted a 1-character value with zero feedback.
+
+So the root cause of the 5-fork "M365 SMTP credentials failing" saga wasn't a missing M365 App Password — it was a **broken form** that silently accepted garbage and the **backend that silently saved it**.
+
+### Frontend fix (`/app/backend/static/js/notification-center.js` line 88-129)
+- Renamed `"User Name (Sender Email)"` → `"📧 Sender Email Address *"` with red asterisk for required.
+- Added hint text under the input: `e.g. nishkaone@nishkajewellery.com — must be a real M365 mailbox`.
+- Added yellow warning callout above the form explaining that **M365 requires a 16-character App Password (NOT the regular mailbox password) when MFA is enabled** — direct link to `mysignins.microsoft.com/security-info`.
+- Password input now has `minlength="6"` so the browser refuses 1-char passwords client-side.
+- Renamed `Password / App Password` label to `🔑 Password / App Password *` with hint about expected length.
+
+### Backend fix (`/app/backend/routes/notification_center.py` PUT `/channels/{channel}`)
+- Server-side validation (`v213.13`):
+  - `sender_email` must contain `@` AND have a `.` in the domain → otherwise `400 Sender Email must be a valid email address (got: 'X'). It should look like 'nishkaone@nishkajewellery.com', not the display name.`
+  - `sender_password` length ≥ 6 (unless it's the masked `********` placeholder) → otherwise `400 Password is too short (1 characters). M365 App Passwords are 16 characters. Generate one at mysignins.microsoft.com → Security info → App passwords.`
+
+### Verified
+- `PUT /channels/email {sender_email:"Nishka One", sender_password:"1"}` → `400` with the exact error from above. ✓ Garbage cannot reach MongoDB anymore.
+- `PUT /channels/email {sender_email:"nishkaone@nishkajewellery.com", sender_password:"abcdefghijklmnop"}` → `{"success":true,"message":"Email credentials saved"}`. ✓ Valid configs still work.
+
+### What the user has to do now
+1. Open the Admin Portal → Notification Center → Email channel.
+2. Re-enter:
+   - **Sender Email Address**: `nishkaone@nishkajewellery.com` (the actual mailbox)
+   - **Password / App Password**: the **16-character M365 App Password** (NOT the mailbox password). Generate at https://mysignins.microsoft.com/security-info → App passwords → Create.
+3. Click Save → form will now refuse the save if either field is wrong.
+4. Click **Send Test Email** → if it succeeds, the SMTP circuit breaker auto-closes and all the scheduled email jobs resume.
+5. If the test still fails (M365 may reject the App Password if the mailbox doesn't have MFA enabled), the error message will be specific.
+
 ## 2026-05-19 — SMTP Circuit Breaker (v213.12)
 
 The Auto-reminder + Escalation jobs in `routes/scheduled_audits.py` were attempting M365 SMTP sends every ~5 seconds for every overdue audit signoff, all failing with `SMTP authentication failed` (Microsoft 365 creds still broken — recurring 5+ forks). That hammered the server with ~15 failed login attempts per minute (~900/hour), burned ~200ms of CPU per failed attempt, and was actively risking M365 brute-force lockout of the mailbox.

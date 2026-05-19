@@ -92,14 +92,28 @@ function renderChannelForm(channel, config) {
         <h3 style="margin:0;color:#C04365;font-size:16px">Email (Microsoft SMTP)</h3>
         <button class="btn btn-info btn-sm" data-testid="test-email-btn" onclick="testNotifChannel('email')">Send Test Email</button>
       </div>
+      <!-- v213.13 (19/05/2026): Form-label clarity fixes. Original label
+           "User Name (Sender Email)" caused the user to enter the display
+           name ("Nishka One") into the email field, breaking SMTP auth.
+           Made it crystal clear which field expects the actual email. -->
+      <div style="background:#FEF3C7;border-left:3px solid #F59E0B;padding:10px 12px;border-radius:4px;margin-bottom:14px;font-size:12px;color:#78350F">
+        <strong>⚠ Microsoft 365 note:</strong> the "Password" field below requires
+        a <strong>16-character App Password</strong>, NOT your regular mailbox password.
+        Generate one at
+        <a href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noopener" style="color:#92400E;text-decoration:underline">mysignins.microsoft.com/security-info</a>
+        → "App passwords" → "Create". Regular passwords are rejected by M365
+        when MFA is enabled (the standard config).
+      </div>
       <div class="form-row">
         <div class="form-group">
-          <label>User Name (Sender Email)</label>
-          <input type="email" id="notif-email-user" data-testid="notif-email-user" value="${config.sender_email || ''}" placeholder="nishkaone@nishkajewellery.com" style="text-transform:none!important">
+          <label>📧 Sender Email Address <span style="color:#DC2626">*</span></label>
+          <input type="email" id="notif-email-user" data-testid="notif-email-user" value="${config.sender_email || ''}" placeholder="nishkaone@nishkajewellery.com" style="text-transform:none!important" autocomplete="off">
+          <small style="color:#6B7280;font-size:11px">e.g. <strong>nishkaone@nishkajewellery.com</strong> — must be a real M365 mailbox</small>
         </div>
         <div class="form-group">
-          <label>Password / App Password</label>
-          <input type="password" id="notif-email-pass" data-testid="notif-email-pass" value="${config.sender_password || ''}" placeholder="Enter app password">
+          <label>🔑 Password / App Password <span style="color:#DC2626">*</span></label>
+          <input type="password" id="notif-email-pass" data-testid="notif-email-pass" value="${config.sender_password || ''}" placeholder="16-character App Password" minlength="6" autocomplete="new-password">
+          <small style="color:#6B7280;font-size:11px">M365 App Password is 16 chars (no spaces). Regular passwords fail when MFA is enabled.</small>
         </div>
       </div>
       <div class="form-row">

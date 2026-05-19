@@ -525,6 +525,26 @@ async def update_channel(channel: str, config: Dict[str, Any] = Body(...)):
     if channel == "sms" and config.get("api_key") == "********" and existing:
         config["api_key"] = existing.get("api_key", "")
 
+    # v213.13 (19/05/2026): Server-side validation — REJECT obviously
+    # invalid configs before they make it into MongoDB. Before this guard,
+    # the form silently accepted "Nishka One" as the sender_email and a
+    # 1-character password, then the scheduler hammered M365 with auth
+    # failures for weeks. With this check the user gets an immediate,
+    # actionable error message instead of a silent runtime failure.
+    if channel == "email":
+        se = (config.get("sender_email") or "").strip()
+        sp = config.get("sender_password") or ""
+        if "@" not in se or "." not in se.split("@")[-1]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sender Email must be a valid email address (got: '{se}'). It should look like 'nishkaone@nishkajewellery.com', not the display name."
+            )
+        if len(sp) < 6 and sp != "********":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Password is too short ({len(sp)} characters). M365 App Passwords are 16 characters. Generate one at mysignins.microsoft.com → Security info → App passwords."
+            )
+
     config["channel"] = channel
     config["updated_at"] = datetime.now(timezone.utc).isoformat()
 
