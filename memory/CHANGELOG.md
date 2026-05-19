@@ -1,4 +1,32 @@
 # Nishka One - Changelog
+## 2026-05-19 — Stock Drill Toolkit (v213.11)
+
+Carried the Purity-Products toolkit pattern (v213.10) over to the **Stock Drill** modal (the level-4 drill-down where you tap into a single product like `22 KARAT CHAIN` to see every SKU). Now every drilldown on the Sales screen has consistent Sort + Search + Download UX.
+
+### Backend (`/app/backend/routes/sales_dashboard.py`)
+Extended `GET /v2/stock-detail-export` with 3 new query params:
+- `sort` — `amount | weight | pcs | date | product | supplier` (default `amount`).
+- `sort_dir` — `asc | desc` (default `desc`).
+- `search` — case-insensitive substring filter applied across `product`, `supplier_name`, `sub_brand`, `collection`, `category`, `sub_category`, `branch`, `barcode`, `article_code`.
+
+The search filter is applied BEFORE totals are recomputed, so the totals strip on the exported file reflects only the filtered rows — directors don't get a misleading "1,911 items / 14,889 g" total when their filter narrowed it down to 50 items.
+
+### Frontend (`/app/frontend/app/(tabs)/sales.tsx`)
+- New state: `stockSort`, `stockSortDir`, `stockSearch` (auto-reset on every new drill).
+- Replaced the single "⬇ Download Stock Detail (Excel)" button with a **toolkit**:
+  - **⬇ Download Stock Detail (PDF)** (rose) + **⬇ Download Stock Detail (Excel)** (green) in a 50/50 row — both use the robust fetch+blob+90s-timeout flow.
+  - **🔍 Search** input (filters across product / supplier / sub-brand / collection / category).
+  - **Sort tabs**: Amount / Weight / Pcs / Date / Product / Supplier — tap to sort, tap again to toggle `↓`/`↑`.
+- Client-side filtering+sorting applied to both the **grouped view** (when group-by tab is active) and the **flat items view**, so on-screen matches downloaded file exactly.
+- All filters passed to backend via query params on download.
+- Test IDs: `stock-detail-pdf-btn`, `stock-detail-xlsx-btn`, `stock-detail-search-input`, `stock-detail-sort-{amount|weight|pcs|date|product|supplier}`, `stock-drill-toolkit`.
+
+### Verified
+- Backend: `search=CHAIN` → HTTP 200, 36.7 KB Excel (filtered).
+- Backend: `sort=weight&sort_dir=desc` → HTTP 200 (sorted by weight, heaviest first).
+- Backend: `format=pdf` → HTTP 200, 226 KB.
+- Frontend: TS2304 guard passes (no undefined-variable typos), Python AST valid.
+
 ## 2026-05-19 — Restored Full PDF + Purity Products Page Toolkit (v213.9 + v213.10)
 
 ### v213.9: Restored Employee Performance in PDF

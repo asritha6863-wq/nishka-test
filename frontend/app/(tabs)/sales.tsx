@@ -1248,6 +1248,19 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     purity: string, product?: string, articleType?: string, category?: string,
     groupBy: string | null, data: any, loading: boolean,
   } | null>(null);
+  // v213.11 (19/05/2026): Stock-Drill toolkit state — Search + Sort
+  // (mirrors the Purity Products page state shape so the UX is
+  // consistent across drilldowns). Auto-resets when a new drill opens.
+  const [stockSort, setStockSort] = useState<'amount'|'weight'|'pcs'|'date'|'product'|'supplier'>('amount');
+  const [stockSortDir, setStockSortDir] = useState<'asc'|'desc'>('desc');
+  const [stockSearch, setStockSearch] = useState('');
+  React.useEffect(() => {
+    if (stockDrill) {
+      setStockSort('amount');
+      setStockSortDir('desc');
+      setStockSearch('');
+    }
+  }, [stockDrill?.purity, stockDrill?.product, stockDrill?.articleType]);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingPurity, setLoadingPurity] = useState(false);
   const [loadingCategories, setLoadingCategories] = useState(false);
@@ -1822,6 +1835,37 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     ];
     const t = stockDrill.data?.totals || {items: 0, pcs: 0, gross_wt: 0, net_amount: 0};
     const isGrouped = stockDrill.data?.mode === 'grouped';
+    // v213.11 (19/05/2026): Apply same search/sort to the on-screen list
+    // so what the user sees IS what they download. Search hits across the
+    // common item attributes. Grouped mode (supplier/sub-brand/etc.) has
+    // its own server-side aggregation so we only apply search to the
+    // group key + sort by amount/weight/pcs.
+    const _q = (stockSearch || '').trim().toUpperCase();
+    const _sortKey: Record<string, (x: any) => any> = {
+      amount: (x) => x.net_amount || 0,
+      weight: (x) => x.gross_wt || 0,
+      pcs:    (x) => x.pcs || x.items || 0,
+      date:   (x) => x.date || '',
+      product:(x) => (x.product || x.key || '').toUpperCase(),
+      supplier:(x) => (x.supplier_name || x.key || '').toUpperCase(),
+    };
+    const _keyFn = _sortKey[stockSort] || _sortKey.amount;
+    const _sortMul = stockSortDir === 'asc' ? 1 : -1;
+    const _items = (stockDrill.data?.items || []).filter((it: any) => {
+      if (!_q) return true;
+      const fields = ['product','supplier_name','sub_brand','collection','category','sub_category','branch','barcode','article_code'];
+      return fields.some(f => (it[f] && String(it[f]).toUpperCase().includes(_q)));
+    }).slice().sort((a: any, b: any) => {
+      const va = _keyFn(a), vb = _keyFn(b);
+      if (typeof va === 'string' || typeof vb === 'string') return _sortMul * String(va || '').localeCompare(String(vb || ''));
+      return _sortMul * (((vb || 0) - (va || 0)));
+    });
+    const _groups = (stockDrill.data?.groups || []).filter((g: any) => !_q || String(g.key || '').toUpperCase().includes(_q))
+      .slice().sort((a: any, b: any) => {
+        const va = _keyFn(a), vb = _keyFn(b);
+        if (typeof va === 'string' || typeof vb === 'string') return _sortMul * String(va || '').localeCompare(String(vb || ''));
+        return _sortMul * (((vb || 0) - (va || 0)));
+      });
     const headerTitle = stockDrill.product
       ? `${stockDrill.purity} · ${stockDrill.product}`
       : `${stockDrill.purity} Products`;
@@ -1838,42 +1882,187 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 <Text style={{color:'#7E1B27',fontSize:14,fontWeight:'700'}}>Close</Text>
               </TouchableOpacity>
             </View>
-            {/* v212.2 (18/05/2026): Excel export button — fetches the
-                stock-detail-export endpoint with the same filter set as
-                the modal so what the user sees is exactly what they
-                download. Only surfaces from this drill (per user-approved
-                scope: "only when I click gold weight breakdown"). */}
-            <TouchableOpacity
-              onPress={() => {
-                if (!filterParams) return;
-                const params = new URLSearchParams({
-                  employee_id: filterParams.employee_id,
-                  purity: stockDrill.purity,
-                  period: filterParams.period,
-                  year: String(filterParams.year),
-                });
-                if (stockDrill.articleType) params.set('article_type', stockDrill.articleType);
-                if (stockDrill.product)     params.set('product', stockDrill.product);
-                if (filterParams.month)     params.set('month', String(filterParams.month));
-                if (filterParams.from_date) params.set('from_date', filterParams.from_date);
-                if (filterParams.to_date)   params.set('to_date', filterParams.to_date);
-                if (filterParams.branch)    params.set('branch', filterParams.branch);
-                const base = (process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
-                const url = `${base}/api/sales-dashboard/v2/stock-detail-export?${params.toString()}`;
-                if (Platform.OS === 'web') {
-                  if (typeof window !== 'undefined') window.open(url, '_blank');
-                } else {
-                  // RN runtime: fall back to Linking. (web build covers desktop usage today.)
-                  // eslint-disable-next-line @typescript-eslint/no-var-requires
-                  const { Linking } = require('react-native');
-                  Linking.openURL(url);
-                }
-              }}
-              style={{marginTop:10,backgroundColor:'#15803D',borderRadius:8,paddingVertical:9,alignItems:'center'}}
-              data-testid="stock-detail-xlsx-btn"
-            >
-              <Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'700'}}>⬇ Download Stock Detail (Excel)</Text>
-            </TouchableOpacity>
+            {/* v213.11 (19/05/2026): Stock-Drill Toolkit — Download PDF/Excel,
+                Search input, and Sort tabs. Same UX pattern as the Purity
+                Products page. All filters apply both client-side (for the
+                on-screen list below) AND get passed to the backend so the
+                downloaded file matches what the user sees. */}
+            <View style={{marginTop:10,gap:8}} data-testid="stock-drill-toolkit">
+              <View style={{flexDirection:'row',gap:8}}>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (!filterParams) return;
+                    setDownloading('pdf');
+                    const params = new URLSearchParams({
+                      employee_id: filterParams.employee_id,
+                      purity: stockDrill.purity,
+                      period: filterParams.period,
+                      year: String(filterParams.year),
+                      format: 'pdf',
+                      sort: stockSort,
+                      sort_dir: stockSortDir,
+                    });
+                    if (stockDrill.articleType) params.set('article_type', stockDrill.articleType);
+                    if (stockDrill.product)     params.set('product', stockDrill.product);
+                    if (filterParams.month)     params.set('month', String(filterParams.month));
+                    if (filterParams.from_date) params.set('from_date', filterParams.from_date);
+                    if (filterParams.to_date)   params.set('to_date', filterParams.to_date);
+                    if (filterParams.branch)    params.set('branch', filterParams.branch);
+                    if (stockSearch.trim())     params.set('search', stockSearch.trim());
+                    const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
+                      ? 'https://nishka-backend.onrender.com/api'
+                      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '').replace(/\/api$/, '') + '/api';
+                    const url = `${baseUrl}/sales-dashboard/v2/stock-detail-export?${params.toString()}`;
+                    (async () => {
+                      try {
+                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                          const ctrl = new AbortController();
+                          const ht = setTimeout(() => ctrl.abort(), 90 * 1000);
+                          try {
+                            const res = await fetch(url, { signal: ctrl.signal });
+                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                            const blob = await res.blob();
+                            const cd = res.headers.get('content-disposition') || '';
+                            const fn = cd.match(/filename="([^"]+)"/)?.[1] || `Stock_Detail.pdf`;
+                            const bu = URL.createObjectURL(blob);
+                            const a = document.createElement('a'); a.href = bu; a.download = fn;
+                            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+                            setTimeout(() => URL.revokeObjectURL(bu), 5000);
+                            const sk = Math.max(1, Math.round(blob.size / 1024));
+                            setDownloadToast({filename: fn, sizeKb: sk, fmt: 'pdf'});
+                            pushRecent({filename: fn, sizeKb: sk, fmt: 'pdf', url, at: Date.now()});
+                          } finally { clearTimeout(ht); }
+                        } else {
+                          const { Linking } = require('react-native');
+                          await Linking.openURL(url);
+                        }
+                      } catch (e: any) {
+                        if (typeof window !== 'undefined') window.alert(`PDF failed: ${e?.message || 'unknown'}`);
+                      } finally {
+                        setDownloading(null);
+                      }
+                    })();
+                  }}
+                  disabled={!!downloading}
+                  style={{flex:1,backgroundColor:downloading==='pdf'?'#94A3B8':'#C04365',borderRadius:8,paddingVertical:9,alignItems:'center'}}
+                  data-testid="stock-detail-pdf-btn"
+                >
+                  <Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'700'}}>
+                    {downloading==='pdf' ? `Generating... ${downloadElapsed}s` : '⬇ Download Stock Detail (PDF)'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (!filterParams) return;
+                    setDownloading('excel');
+                    const params = new URLSearchParams({
+                      employee_id: filterParams.employee_id,
+                      purity: stockDrill.purity,
+                      period: filterParams.period,
+                      year: String(filterParams.year),
+                      format: 'xlsx',
+                      sort: stockSort,
+                      sort_dir: stockSortDir,
+                    });
+                    if (stockDrill.articleType) params.set('article_type', stockDrill.articleType);
+                    if (stockDrill.product)     params.set('product', stockDrill.product);
+                    if (filterParams.month)     params.set('month', String(filterParams.month));
+                    if (filterParams.from_date) params.set('from_date', filterParams.from_date);
+                    if (filterParams.to_date)   params.set('to_date', filterParams.to_date);
+                    if (filterParams.branch)    params.set('branch', filterParams.branch);
+                    if (stockSearch.trim())     params.set('search', stockSearch.trim());
+                    const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
+                      ? 'https://nishka-backend.onrender.com/api'
+                      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '').replace(/\/api$/, '') + '/api';
+                    const url = `${baseUrl}/sales-dashboard/v2/stock-detail-export?${params.toString()}`;
+                    (async () => {
+                      try {
+                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                          const ctrl = new AbortController();
+                          const ht = setTimeout(() => ctrl.abort(), 90 * 1000);
+                          try {
+                            const res = await fetch(url, { signal: ctrl.signal });
+                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                            const blob = await res.blob();
+                            const cd = res.headers.get('content-disposition') || '';
+                            const fn = cd.match(/filename="([^"]+)"/)?.[1] || `Stock_Detail.xlsx`;
+                            const bu = URL.createObjectURL(blob);
+                            const a = document.createElement('a'); a.href = bu; a.download = fn;
+                            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+                            setTimeout(() => URL.revokeObjectURL(bu), 5000);
+                            const sk = Math.max(1, Math.round(blob.size / 1024));
+                            setDownloadToast({filename: fn, sizeKb: sk, fmt: 'excel'});
+                            pushRecent({filename: fn, sizeKb: sk, fmt: 'excel', url, at: Date.now()});
+                          } finally { clearTimeout(ht); }
+                        } else {
+                          const { Linking } = require('react-native');
+                          await Linking.openURL(url);
+                        }
+                      } catch (e: any) {
+                        if (typeof window !== 'undefined') window.alert(`Excel failed: ${e?.message || 'unknown'}`);
+                      } finally {
+                        setDownloading(null);
+                      }
+                    })();
+                  }}
+                  disabled={!!downloading}
+                  style={{flex:1,backgroundColor:downloading==='excel'?'#94A3B8':'#15803D',borderRadius:8,paddingVertical:9,alignItems:'center'}}
+                  data-testid="stock-detail-xlsx-btn"
+                >
+                  <Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'700'}}>
+                    {downloading==='excel' ? `Generating... ${downloadElapsed}s` : '⬇ Download Stock Detail (Excel)'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              {/* Search */}
+              <TextInput
+                value={stockSearch}
+                onChangeText={setStockSearch}
+                placeholder="🔍 Filter by product, supplier, sub-brand…"
+                placeholderTextColor="#94A3B8"
+                style={{backgroundColor:'#fff',borderWidth:1,borderColor:'#E5E7EB',borderRadius:8,paddingHorizontal:10,paddingVertical:8,fontSize:13,color:'#1A1A2E'}}
+                data-testid="stock-detail-search-input"
+                autoCorrect={false}
+                autoCapitalize="characters"
+              />
+              {/* Sort tabs */}
+              <View style={{flexDirection:'row',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+                <Text style={{fontSize:10,fontWeight:'700',color:'#64748B',marginRight:2}}>SORT:</Text>
+                {([
+                  ['amount', 'Amount'],
+                  ['weight', 'Weight'],
+                  ['pcs', 'Pcs'],
+                  ['date', 'Date'],
+                  ['product', 'Product'],
+                  ['supplier', 'Supplier'],
+                ] as const).map(([key, label]) => {
+                  const isActive = stockSort === key;
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      onPress={() => {
+                        if (isActive) {
+                          setStockSortDir(d => d === 'desc' ? 'asc' : 'desc');
+                        } else {
+                          setStockSort(key);
+                          setStockSortDir(['product','supplier','date'].includes(key) ? 'asc' : 'desc');
+                        }
+                      }}
+                      style={{
+                        paddingHorizontal:8,paddingVertical:4,borderRadius:6,
+                        backgroundColor:isActive?'#1A1A2E':'#fff',
+                        borderWidth:1,borderColor:isActive?'#1A1A2E':'#E5E7EB',
+                      }}
+                      data-testid={`stock-detail-sort-${key}`}
+                    >
+                      <Text style={{fontSize:10,fontWeight:'700',color:isActive?'#fff':'#475569'}}>
+                        {label}{isActive ? (stockSortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
           </View>
 
           {/* Totals strip */}
@@ -1933,7 +2122,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <ScrollView style={{flex:1,paddingHorizontal:12,paddingTop:8}}>
               {isGrouped ? (
                 /* Grouped buckets — one card per supplier/sub-brand/etc. */
-                (stockDrill.data?.groups || []).map((g: any, i: number) => {
+                _groups.map((g: any, i: number) => {
                   const pctAmt = t.net_amount > 0 ? (g.net_amount / t.net_amount * 100).toFixed(1) : '0';
                   return (
                     <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`stock-group-row-${i}`}>
@@ -1950,7 +2139,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 })
               ) : (
                 /* Flat items — each row shows every stock attribute */
-                (stockDrill.data?.items || []).map((it: any, i: number) => (
+                _items.map((it: any, i: number) => (
                   <View key={i} style={{backgroundColor:'#fff',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`stock-item-row-${i}`}>
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start',marginBottom:6}}>
                       <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={2}>
@@ -1982,8 +2171,8 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                   Showing first {stockDrill.data.returned} of {t.items} items — use Group by chips to summarise instead.
                 </Text>
               )}
-              {((isGrouped ? stockDrill.data?.groups : stockDrill.data?.items) || []).length === 0 && (
-                <Text style={s.tapHint}>No stock items match this filter.</Text>
+              {((isGrouped ? _groups : _items) || []).length === 0 && (
+                <Text style={s.tapHint}>{stockSearch ? `No items match "${stockSearch}"` : 'No stock items match this filter.'}</Text>
               )}
               <View style={{height:30}}/>
             </ScrollView>

@@ -4796,6 +4796,12 @@ async def export_stock_detail(
     to_date: Optional[str] = Query(None),
     branch: Optional[str] = Query(None),
     format: str = Query("xlsx", description="xlsx | pdf"),
+    # v213.11 (19/05/2026): mirror the same filters available on the
+    # Purity Products page so what the user sees on the Stock Drill
+    # modal matches the exported file exactly.
+    sort: str = Query("amount", description="amount | weight | pcs | date | product | supplier"),
+    sort_dir: str = Query("desc", description="asc | desc"),
+    search: Optional[str] = Query(None, description="Case-insensitive substring filter applied across product, supplier_name, sub_brand, collection, category, sub_category fields"),
 ):
     """Excel export of the Level-4 stock-detail drill — every line item with
     all attributes (Supplier, Sub-Brand, Gender, Sub-Category, Metal Color,
@@ -4835,8 +4841,36 @@ async def export_stock_detail(
         merged_totals["net_amount"] += slice_totals.get("net_amount", 0)
     merged_totals["gross_wt"] = round(merged_totals["gross_wt"], 3)
     merged_totals["net_amount"] = round(merged_totals["net_amount"], 2)
-    # Sort the merged list by net_amount desc so heavier-value items lead
-    merged_items.sort(key=lambda it: it.get("net_amount", 0) or 0, reverse=True)
+    # v213.11 (19/05/2026): apply optional search filter (substring across the
+    # most common fields the user might filter by) BEFORE sort + totals
+    # recalc, so the totals strip reflects only the filtered rows.
+    if search and search.strip():
+        q = search.strip().upper()
+        def _hit(it: dict) -> bool:
+            for f in ("product", "supplier_name", "sub_brand", "collection", "category", "sub_category", "branch", "barcode", "article_code"):
+                v = it.get(f)
+                if v and q in str(v).upper():
+                    return True
+            return False
+        merged_items = [it for it in merged_items if _hit(it)]
+        # Recompute totals after filter so the header strip matches the rows.
+        merged_totals = {
+            "items": len(merged_items),
+            "pcs": sum(int(it.get("pcs") or 1) for it in merged_items),
+            "gross_wt": round(sum((it.get("gross_wt") or 0) for it in merged_items), 3),
+            "net_amount": round(sum((it.get("net_amount") or 0) for it in merged_items), 2),
+        }
+    # v213.11 (19/05/2026): apply sort (default = amount desc, which is what
+    # the dashboard shows on screen).
+    _sort_key = {
+        "amount":   lambda it: (it.get("net_amount") or 0),
+        "weight":   lambda it: (it.get("gross_wt") or 0),
+        "pcs":      lambda it: int(it.get("pcs") or 1),
+        "date":     lambda it: str(it.get("date") or ""),
+        "product":  lambda it: (it.get("product") or "").upper(),
+        "supplier": lambda it: (it.get("supplier_name") or "").upper(),
+    }.get((sort or "amount").lower(), lambda it: (it.get("net_amount") or 0))
+    merged_items.sort(key=_sort_key, reverse=(str(sort_dir or "desc").lower() != "asc"))
     detail = {"totals": merged_totals, "items": merged_items, "purities": purities}
 
     scope_label = (",".join(purities) if len(purities) <= 4 else f"{len(purities)} purities")
