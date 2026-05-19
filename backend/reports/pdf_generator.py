@@ -1,0 +1,1625 @@
+"""
+PDF Generator — builds the Sales Report PDF.
+
+Extracted (verbatim) from `routes/sales_dashboard.py` lines 5743-7338
+in the v213.34 refactor. The function is otherwise untouched, with
+just two changes:
+  1. `ARTICLE_LABELS` is lazy-imported inside the function (avoids a
+     circular import between `routes.sales_dashboard` and this module).
+  2. The module owns its own `logger` (was previously sharing the
+     `routes.sales_dashboard` logger). Both write into the same
+     supervisor stream so behaviour is identical.
+
+The matching `_fmt(n)` helper lives in this module too so the
+report-building code is self-contained.
+"""
+import io
+import logging
+from datetime import datetime, timezone, timedelta
+from fastapi.responses import StreamingResponse
+
+logger = logging.getLogger(__name__)
+
+
+def _fmt(n):
+    """Format number for reports - full comma-separated numbers for clarity"""
+    if not n and n != 0:
+        return "0"
+    if abs(n) >= 1:
+        return f"{n:,.2f}"
+    return f"{n:,.2f}"
+
+
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False):
+    # v213.34 refactor: ARTICLE_LABELS lives in routes.sales_dashboard alongside
+    # the rest of the article-type domain logic. A deferred (function-local)
+    # import keeps `reports.pdf_generator` free of any top-level dependency on
+    # `routes.sales_dashboard`, breaking what would otherwise be a circular
+    # import (`sales_dashboard` imports `_generate_pdf` from this module).
+    from routes.sales_dashboard import ARTICLE_LABELS
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether, PageBreak
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    import os as _os
+
+    # Path to the official Dirham symbol (extracted from CBUAE guideline).
+    # v211.1 (16/05/2026): Switched from `dirham.png` (1497x1310 RGBA — ~7.8MB
+    # uncompressed per `<img>` parse in a Paragraph) to a 64x56 downscaled
+    # `dirham_inline.png` (~14KB uncompressed). With ~200+ monetary cells per
+    # all-branches PDF, the original size was OOM'ing the Render free tier
+    # (502 Bad Gateway after v211 added inline glyphs to every cell). The
+    # tiny inline version renders identically at fontSize 8-13 but uses
+    # ~500x less RAM per parse.
+    _DIRHAM_PATH = _os.path.join(_os.path.dirname(__file__), "..", "static", "img", "dirham_inline.png")
+    _DIRHAM_PATH = _os.path.abspath(_DIRHAM_PATH)
+    if not _os.path.exists(_DIRHAM_PATH):
+        # Fallback to the high-res asset if the inline copy is missing
+        _DIRHAM_PATH = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..", "static", "img", "dirham.png"))
+    _HAS_DIRHAM = _os.path.exists(_DIRHAM_PATH)
+
+    def _dh(amount_str: str, size: int = 10) -> str:
+        """Inline-image the dirham glyph before an amount for use inside Paragraph flowables."""
+        if _HAS_DIRHAM:
+            # width ~= size * 1.1 for the glyph proportions, vertical align slightly below baseline
+            return f'<img src="{_DIRHAM_PATH}" width="{int(size*1.15)}" height="{size}" valign="-1"/>&nbsp;{amount_str}'
+        return f"AED {amount_str}"
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+    styles = getSampleStyleSheet()
+    elements = []
+
+    # v211 (15/05/2026): Helpers for using the Dirham glyph inside Table cells.
+    # ReportLab Tables accept Paragraph objects as cells — by wrapping the
+    # `_dh(...)` markup in a Paragraph we can render the official Dirham
+    # symbol (instead of plain "AED" text) consistently across every table:
+    # KPI Summary, Purity Breakdowns, Branch-wise Performance, Employee
+    # Rankings, etc. The narrower glyph also frees ~14pt per cell, fixing
+    # the cramped Staff/Avg-Day overlap reported on the Branch-wise table.
+    _dh_cell_style_8 = ParagraphStyle("DhCell8", parent=styles["Normal"], fontSize=8, alignment=2, leading=10, textColor=colors.HexColor("#111827"))
+    _dh_cell_style_9 = ParagraphStyle("DhCell9", parent=styles["Normal"], fontSize=9, alignment=2, leading=11, textColor=colors.HexColor("#111827"))
+    _dh_cell_style_9b = ParagraphStyle("DhCell9b", parent=styles["Normal"], fontSize=9, alignment=2, leading=11, textColor=colors.HexColor("#111827"), fontName="Helvetica-Bold")
+
+    def _dh_cell(amount_val, size: int = 9, bold: bool = False):
+        """Return a Paragraph with the Dirham glyph + formatted amount for use inside Tables."""
+        amt = _fmt(amount_val) if not isinstance(amount_val, str) else amount_val
+        style = _dh_cell_style_8 if size == 8 else (_dh_cell_style_9b if bold else _dh_cell_style_9)
+        return Paragraph(_dh(amt, size=size), style)
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+    styles = getSampleStyleSheet()
+    elements = []
+
+    # Title
+    title_style = ParagraphStyle("ReportTitle", parent=styles["Heading1"], fontSize=16, spaceAfter=4, textColor=colors.HexColor("#8B1A3A"))
+    sub_style = ParagraphStyle("ReportSub", parent=styles["Normal"], fontSize=10, textColor=colors.HexColor("#64748B"), spaceAfter=2)
+    branch_style = ParagraphStyle("BranchInfo", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#8B1A3A"), spaceAfter=10)
+    section_style = ParagraphStyle("SectionTitle", parent=styles["Heading2"], fontSize=12, spaceBefore=14, spaceAfter=6, textColor=colors.HexColor("#1A1A2E"), keepWithNext=True)
+
+    # v213.1 (18/05/2026): embed a "Scan to view live" QR on the cover.
+    # User-approved enhancement — lets recipients of an emailed/printed
+    # PDF jump straight to the live mobile dashboard for the latest
+    # numbers, instead of being stuck with the stale snapshot they were
+    # sent. Falls back to plain title-only if qrcode is missing or fails.
+    qr_flowable = None
+    try:
+        import qrcode as _qrlib
+        import os as _os
+        from reportlab.platypus import Image as _RLImage
+        _mobile_url = _os.environ.get("NISHKA_MOBILE_URL", "https://nishka-frontend.onrender.com")
+        _qr = _qrlib.QRCode(
+            version=1, error_correction=_qrlib.constants.ERROR_CORRECT_L,
+            box_size=4, border=1,
+        )
+        _qr.add_data(_mobile_url)
+        _qr.make(fit=True)
+        _qr_img = _qr.make_image(fill_color="#1A1A2E", back_color="white")
+        _qr_buf = io.BytesIO()
+        _qr_img.save(_qr_buf, format="PNG")
+        _qr_buf.seek(0)
+        qr_flowable = _RLImage(_qr_buf, width=58, height=58)
+    except Exception as _qe:
+        logger.warning(f"QR generation skipped: {_qe!r}")
+
+    if qr_flowable is not None:
+        # Render the title on the left, QR + caption on the right. Table
+        # column widths must sum to A4 usable width (180 mm @ 15 mm side
+        # margins → ~510 pt).
+        qr_caption_style = ParagraphStyle(
+            "QrCaption", parent=styles["Normal"], fontSize=7,
+            textColor=colors.HexColor("#64748B"), alignment=1, leading=8,
+        )
+        qr_stack = [
+            qr_flowable,
+            Paragraph("Scan to view live", qr_caption_style),
+        ]
+        header_tbl = Table(
+            [[Paragraph("Nishka Jewellery - Sales Report", title_style), qr_stack]],
+            colWidths=[440, 70],
+        )
+        header_tbl.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (0, 0), "MIDDLE"),
+            ("VALIGN", (1, 0), (1, 0), "TOP"),
+            ("LEFTPADDING",   (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING",  (0, 0), (-1, -1), 0),
+            ("TOPPADDING",    (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        elements.append(header_tbl)
+    else:
+        elements.append(Paragraph("Nishka Jewellery - Sales Report", title_style))
+    period_text = period_info.get("label", "")
+    if period_info.get("date_from") and period_info.get("date_to"):
+        def _to_ddmmyyyy(d):
+            try:
+                parts = d.split("-")
+                return f"{parts[2]}/{parts[1]}/{parts[0]}"
+            except Exception:
+                return d
+        date_to_display = period_info.get("date_to")
+        # Caller (export endpoint / scheduled reports) is responsible for clamping date_to
+        # based on period rules (past-year → 31/12, current-year → last_data_date, etc.)
+        period_text += f" ({_to_ddmmyyyy(period_info['date_from'])} to {_to_ddmmyyyy(date_to_display)})"
+    elements.append(Paragraph(period_text, sub_style))
+
+    # Branch info line
+    branches_selected = period_info.get("branches_selected", [])
+    if not branches_selected and branches:
+        branches_selected = [b.get("branch", "") for b in branches]
+    if branches_selected:
+        if len(branches_selected) <= 3:
+            branch_text = "Branches: " + ", ".join(branches_selected)
+        else:
+            branch_text = f"Branches: All ({len(branches_selected)} branches)"
+    else:
+        branch_text = "Branches: All"
+    elements.append(Paragraph(branch_text, branch_style))
+
+    # v211.6 (16/05/2026): show selected article-type filter right under the
+    # Branches line so directors can confirm at-a-glance that the PDF
+    # respects the same filter they applied on the dashboard. Without this
+    # the user had no way to tell from the PDF itself whether the article
+    # picker on mobile had taken effect — the numbers just changed and they
+    # had to compare against the screen.
+    articles_selected = period_info.get("articles_selected", []) if isinstance(period_info, dict) else []
+    if articles_selected:
+        _labels = [ARTICLE_LABELS.get(a, a) for a in articles_selected]
+        if len(_labels) <= 3:
+            articles_text = "Articles: " + ", ".join(_labels)
+        else:
+            articles_text = f"Articles: {len(_labels)} types selected"
+        elements.append(Paragraph(articles_text, branch_style))
+    elements.append(Spacer(1, 4))
+
+    # ============ QUICK INSIGHTS CHIPS ============
+    # v211.1 (16/05/2026): A row of "at-a-glance" chips just under the period
+    # header so directors can scan the headline narrative in one second
+    # without reading any tables. Each chip has a soft tinted background
+    # and a short icon-less label (we deliberately avoid emoji per the
+    # design guidelines — colour + bold label do the visual lifting).
+    try:
+        _qi_total_sales = kpi.get('turnover_net', 0) or kpi.get('total_sales', 0)
+        _qi_total_gp = kpi.get('gross_profit', 0)
+        _qi_total_bills = kpi.get('total_bills', 0)
+        _qi_studded = kpi.get('diamond_silver_value', 0)
+        _qi_margin = (_qi_total_gp / _qi_total_sales * 100) if _qi_total_sales else 0
+        _qi_avg_ticket = (_qi_total_sales / _qi_total_bills) if _qi_total_bills else 0
+        _qi_studded_mix = (_qi_studded / _qi_total_sales * 100) if _qi_total_sales else 0
+
+        # Top branch by net sales (only meaningful when >1 branches in scope)
+        _qi_top_branch = None
+        _qi_top_branch_share = 0
+        if branches and len(branches) > 1:
+            _by_sales = sorted(
+                branches,
+                key=lambda x: -(x.get('net_amount', x.get('sales_amount', 0)) or 0),
+            )
+            if _by_sales:
+                top = _by_sales[0]
+                top_sales = top.get('net_amount', top.get('sales_amount', 0)) or 0
+                if _qi_total_sales:
+                    _qi_top_branch_share = (top_sales / _qi_total_sales * 100)
+                _qi_top_branch = top.get('branch', '')
+
+        # Top employee by profit (only when we have salespeople data)
+        _qi_top_emp = None
+        if salespeople:
+            _emp_sorted = sorted(salespeople, key=lambda x: -(x.get('total_profit', 0) or 0))
+            if _emp_sorted and (_emp_sorted[0].get('total_profit') or 0) > 0:
+                _qi_top_emp = _emp_sorted[0].get('sales_person', '')
+
+        chip_label_style = ParagraphStyle("ChipLabel", parent=styles["Normal"], fontSize=7, textColor=colors.HexColor("#6B7280"), alignment=1, leading=8)
+        chip_value_style_purple = ParagraphStyle("ChipValueP", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#7C3AED"), alignment=1, leading=11)
+        chip_value_style_green = ParagraphStyle("ChipValueG", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#15803D"), alignment=1, leading=11)
+        chip_value_style_blue = ParagraphStyle("ChipValueB", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#1565C0"), alignment=1, leading=11)
+        chip_value_style_amber = ParagraphStyle("ChipValueA", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#B45309"), alignment=1, leading=11)
+
+        def _chip(label, value_text, value_style):
+            return [Paragraph(label, chip_label_style), Spacer(1, 1), Paragraph(value_text, value_style)]
+
+        # Margin chip — colour by health (red <5%, amber 5-8%, green ≥8%)
+        if _qi_margin >= 8:
+            margin_style = chip_value_style_green
+        elif _qi_margin >= 5:
+            margin_style = chip_value_style_amber
+        else:
+            margin_style = ParagraphStyle("ChipValueR", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#B91C1C"), alignment=1, leading=11)
+
+        chips = []
+        # Always-present chips
+        chips.append(_chip("MARGIN", f"{_qi_margin:.1f}%", margin_style))
+        chips.append(_chip("AVG TICKET", _dh(f"{_fmt(_qi_avg_ticket)}", 9), chip_value_style_blue))
+        chips.append(_chip("STUDDED MIX", f"{_qi_studded_mix:.1f}%", chip_value_style_purple))
+        # Conditional chips (only when meaningful)
+        if _qi_top_branch:
+            chips.append(_chip("TOP BRANCH", f"{_qi_top_branch} · {_qi_top_branch_share:.0f}%", chip_value_style_green))
+        if _qi_top_emp:
+            # Truncate long names so the chip doesn't push others off the row
+            _emp_short = _qi_top_emp if len(_qi_top_emp) <= 18 else (_qi_top_emp[:15] + "…")
+            chips.append(_chip("TOP EARNER", _emp_short, chip_value_style_amber))
+
+        # v212.0 (16/05/2026): Gold Making Discount chip — only when the
+        # metric is computable for this period. Tier-coloured (green/amber/red)
+        # so the cover page tells directors at-a-glance whether discounting
+        # is healthy, watch, or in alert territory. User explicitly asked
+        # for an alert when the figure crosses 50% so the chip turns red.
+        gmd = (kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}
+        if gmd.get("available"):
+            combined = gmd.get("combined") or {}
+            pct = combined.get("discount_pct")
+            tier = combined.get("tier", "amber")
+            if tier == "green":
+                gmd_style = chip_value_style_green
+            elif tier == "amber":
+                gmd_style = chip_value_style_amber
+            else:  # red — alert
+                gmd_style = ParagraphStyle(
+                    "ChipValueGmdR", parent=styles["Normal"], fontSize=9,
+                    fontName="Helvetica-Bold", textColor=colors.HexColor("#B91C1C"),
+                    alignment=1, leading=11,
+                )
+            if pct is not None:
+                chips.append(_chip("GOLD DISC %", f"{pct:.1f}%", gmd_style))
+
+        # Lay out chips on a single row with equal widths
+        if chips:
+            page_width = 180  # rough mm of usable A4 width
+            col_w = int((180 * 2.834) / len(chips))  # mm → points
+            chip_table = Table([chips], colWidths=[col_w] * len(chips), rowHeights=[30])
+            chip_table.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8F9FB")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                ("LINEAFTER", (0, 0), (-2, -1), 0.5, colors.HexColor("#E5E7EB")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]))
+            elements.append(chip_table)
+            elements.append(Spacer(1, 6))
+    except Exception as _qi_err:
+        logger.warning(f"Quick Insights chips build failed, continuing: {_qi_err}")
+    # ============ END QUICK INSIGHTS CHIPS ============
+
+    # ============ HIGHLIGHTS COVER PAGE ============
+    # Top KPI tiles + Top-5 Performers across all branches, on page 1 for leadership at-a-glance
+    try:
+        # BUG FIX (v209 — 15/05/2026): Use `turnover_net` (post-discount Net
+        # amount) for the header tile labelled "TURNOVER (NET)" — the previous
+        # code preferred `total_sales` (pre-discount Sales) which made the
+        # header tile show AED 1,575,229.06 while the KPI Summary table
+        # (which already used turnover_net) showed AED 1,509,470.63 for the
+        # SAME period. The label says "TURNOVER (NET)" so the NET value wins.
+        # Profit margin and the Branch-wise Performance "Sales" column are
+        # also recomputed against the same net figure for consistency.
+        total_sales_val = kpi.get('turnover_net', 0) or kpi.get('total_sales', 0)
+        gross_profit_val = kpi.get('gross_profit', 0)
+        margin_val = ((gross_profit_val / total_sales_val) * 100) if total_sales_val else 0
+        gold_wt_val = kpi.get('total_gold_weight', 0)
+        studded_val = kpi.get('diamond_silver_value', 0)
+        total_bills_val = kpi.get('total_bills', 0)
+
+        tile_label_style = ParagraphStyle("TileLabel", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"), alignment=1)
+        tile_value_style = ParagraphStyle("TileValue", parent=styles["Normal"], fontSize=13, fontName="Helvetica-Bold", textColor=colors.HexColor("#8B1A3A"), alignment=1, leading=16)
+
+        def _tile(label, value):
+            return [Paragraph(label.upper(), tile_label_style), Spacer(1, 4), Paragraph(value, tile_value_style)]
+
+        tile_row1 = [
+            _tile("Turnover (Net)", _dh(f"{_fmt(total_sales_val)}", 13)),
+            _tile("Gross Profit", _dh(f"{_fmt(gross_profit_val)}", 13)),
+            _tile("Profit Margin", f"{margin_val:.1f}%"),
+        ]
+        tile_row2 = [
+            _tile("Gold Weight", f"{gold_wt_val:,.1f} gm"),
+            _tile("Studded Value", _dh(f"{_fmt(studded_val)}", 13)),
+            _tile("Total Bills", f"{total_bills_val:,}"),
+        ]
+        tiles_table = Table([tile_row1, tile_row2], colWidths=[180, 180, 180], rowHeights=[55, 55])
+        tiles_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5D4DA")),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFBFC")),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]))
+        elements.append(Spacer(1, 6))
+        elements.append(tiles_table)
+        elements.append(Spacer(1, 14))
+
+        # ============ TARGETS — MTD & YTD ============
+        # User explicitly asked for the target/achievement section to be
+        # included in PDF/Excel. Pulled from /branch-targets/comprehensive
+        # via the export endpoint. Coloured tier (red/amber/green) so
+        # leadership can scan in one glance.
+        try:
+            t_totals = (targets_data or {}).get("totals") or {}
+            t_mtd = t_totals.get("mtd") or {}
+            t_ytd = t_totals.get("ytd") or {}
+            if t_mtd or t_ytd:
+                _tier_bg = {
+                    "green": colors.HexColor("#D1FAE5"),
+                    "amber": colors.HexColor("#FEF3C7"),
+                    "red": colors.HexColor("#FEE2E2"),
+                }
+                _tier_fg = {
+                    "green": colors.HexColor("#065F46"),
+                    "amber": colors.HexColor("#92400E"),
+                    "red": colors.HexColor("#991B1B"),
+                }
+                tgt_head_style = ParagraphStyle("TgtHead", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                tgt_label_style = ParagraphStyle("TgtLabel", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"), alignment=0)
+                tgt_value_style = ParagraphStyle("TgtVal", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=2)
+                # v211.8 (16/05/2026): smaller variant for the 4 money cells in the
+                # Targets table. 8-digit values like "Đ 43,578,431.35" wouldn't fit
+                # at fontSize 9 in the available column width without wrapping the
+                # `.35` decimal onto a 2nd line — user reported the misalignment.
+                tgt_value_style_sm = ParagraphStyle("TgtValSm", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=2, leading=10)
+                tgt_delta_style = ParagraphStyle("TgtDelta", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=1, leading=10)
+
+                def _tgt_pct_cell(metric: dict) -> str:
+                    pct = metric.get("achievement_pct") or 0
+                    return f"{pct:.1f}%"
+
+                # v211.3 (16/05/2026): "vs Pace" delta — answers the user
+                # question "who is furthest behind right now?". For MTD we
+                # compute the elapsed-days pace inside the report month
+                # (e.g. day 13 of May → pace = 13/31 ≈ 41.9%). YTD pace =
+                # day-of-year / total days in year. Delta = achievement_pct
+                # - pace_pct: positive = ahead of schedule (green), 0..-5 =
+                # on track (amber), <-5 = behind (red). Worst of Sales/GP
+                # used so the laggard column dominates — exactly what the
+                # daily 5-min leadership review wants to see.
+                import datetime as _dt
+                _pi_from = (period_info or {}).get("date_from") or ""
+                _pi_to = (period_info or {}).get("date_to") or ""
+                _pi_lastdd = (period_info or {}).get("last_data_date") or ""
+
+                def _parse_ymd(s: str):
+                    try:
+                        parts = s.split("-")
+                        if len(parts) < 3:
+                            return None
+                        return _dt.date(int(parts[0]), int(parts[1]), int(parts[2]))
+                    except Exception:
+                        return None
+                # Fall back to last_data_date if explicit date_to wasn't
+                # provided (e.g. /v2/export-report-direct?year=&month= passes
+                # an empty date_to but populates last_data_date from the
+                # dashboard payload).
+                _date_to = _parse_ymd(_pi_to) or _parse_ymd(_pi_lastdd)
+                _date_from = _parse_ymd(_pi_from)
+                # If only num_data_days is available (no usable date_to),
+                # infer date_to as today and date_from as today - num_days.
+                if _date_to is None:
+                    _nd = int(kpi.get("num_data_days") or 0)
+                    if _nd > 0:
+                        _date_to = _dt.date.today()
+                        _date_from = _date_to - _dt.timedelta(days=_nd - 1)
+
+                def _days_in_month(y: int, m: int) -> int:
+                    if m == 12:
+                        return 31
+                    return (_dt.date(y, m + 1, 1) - _dt.date(y, m, 1)).days
+
+                def _pace_pct(period_key: str) -> float:
+                    """Return the expected pace (0..100) based on elapsed
+                    days inside the reporting period. Falls back to 100 if
+                    we cannot infer dates (which makes the delta = achievement
+                    - 100, i.e. "gap to target")."""
+                    if not _date_to:
+                        return 100.0
+                    if period_key == "mtd":
+                        y, m = _date_to.year, _date_to.month
+                        month_total = _days_in_month(y, m)
+                        # If date_from is in the same month use that, else
+                        # assume MTD starts at day 1 of date_to's month.
+                        if _date_from and _date_from.year == y and _date_from.month == m:
+                            start = _date_from
+                        else:
+                            start = _dt.date(y, m, 1)
+                        elapsed = (_date_to - start).days + 1
+                        return min(100.0, max(0.0, (elapsed / month_total) * 100))
+                    # ytd
+                    y = _date_to.year
+                    year_start = _dt.date(y, 1, 1)
+                    year_total = (_dt.date(y, 12, 31) - year_start).days + 1
+                    elapsed = (_date_to - year_start).days + 1
+                    return min(100.0, max(0.0, (elapsed / year_total) * 100))
+
+                def _delta_paragraph(sales: dict, gp: dict, period_key: str):
+                    """Build the 'vs Pace' cell: take the worse of (sales
+                    delta, gp delta) so underperformers visually pop, with
+                    a tier-tinted background."""
+                    pace = _pace_pct(period_key)
+                    s_pct = float(sales.get("achievement_pct") or 0)
+                    g_pct = float(gp.get("achievement_pct") or 0)
+                    s_delta = s_pct - pace
+                    g_delta = g_pct - pace
+                    worst_delta = s_delta if s_delta <= g_delta else g_delta
+                    arrow = "▲" if worst_delta >= 0 else "▼"
+                    sign = "+" if worst_delta >= 0 else ""
+                    if worst_delta >= 0:
+                        tier = "green"
+                    elif worst_delta >= -5:
+                        tier = "amber"
+                    else:
+                        tier = "red"
+                    txt = f"<b>{arrow} {sign}{worst_delta:.1f}%</b>"
+                    return Paragraph(txt, tgt_delta_style), tier
+
+                rows_data = [
+                    [
+                        Paragraph("Period", tgt_head_style),
+                        Paragraph("Sales Actual", tgt_head_style),
+                        Paragraph("Sales Target", tgt_head_style),
+                        Paragraph("Sales %", tgt_head_style),
+                        Paragraph("GP Actual", tgt_head_style),
+                        Paragraph("GP Target", tgt_head_style),
+                        Paragraph("GP %", tgt_head_style),
+                        Paragraph("vs Pace", tgt_head_style),
+                    ],
+                ]
+                tier_meta: list = []  # (row_idx, sales_tier, gp_tier, delta_tier)
+                for label, m in (("MTD", t_mtd), ("YTD", t_ytd)):
+                    if not m:
+                        continue
+                    s = m.get("sales") or {}
+                    g = m.get("gp") or {}
+                    _delta_para, _delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
+                    rows_data.append([
+                        Paragraph(f"<b>{label}</b>", tgt_label_style),
+                        # v211.8 (16/05/2026): money cells dropped from fontSize=9 → 8 so
+                        # 8-digit values like "Đ 43,578,431.35" fit on ONE line at the
+                        # wider 80pt column. Pre-fix the .35/.44/.51 decimals were
+                        # wrapping to a second line which broke vertical alignment with
+                        # the % and Period cells.
+                        Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_dh(_fmt(s.get('target') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_tgt_pct_cell(s), tgt_value_style),
+                        Paragraph(_dh(_fmt(g.get('actual') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_dh(_fmt(g.get('target') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_tgt_pct_cell(g), tgt_value_style),
+                        _delta_para,
+                    ])
+                    tier_meta.append((len(rows_data) - 1, s.get("tier") or "red", g.get("tier") or "red", _delta_tier))
+
+                # v211.8 (16/05/2026): rebalanced column widths to fix the
+                # user-reported wrap bug — "Perio/d", "Sales/%", and money
+                # decimals (.35/.44) were dropping to a second line.
+                # Total = 44+80+80+46+80+80+42+58 = 510pt (A4 usable @ 15mm margins).
+                # Period: 38→44 (fits "Period" + side padding on one line)
+                # Money cols: 72→80 (fits 8-digit values like 43,578,431.35)
+                # Sales %: 45→46 (fits "Sales %" on one line at fontSize 9 bold)
+                # GP %: 45→42 ("GP %" is shorter — frees 3pt for money cols)
+                tgt_table = Table(rows_data, colWidths=[44, 80, 80, 46, 80, 80, 42, 58])
+                tgt_style_cmds = [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+                    ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]
+                # Tint the % cells by tier so the user can scan in one
+                # second which line is healthy / borderline / behind.
+                for r_idx, s_tier, g_tier, d_tier in tier_meta:
+                    tgt_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _tier_bg.get(s_tier, colors.white)))
+                    tgt_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _tier_fg.get(s_tier, colors.black)))
+                    tgt_style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg.get(g_tier, colors.white)))
+                    tgt_style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg.get(g_tier, colors.black)))
+                    # vs Pace cell — independent tier (computed from elapsed-days delta)
+                    tgt_style_cmds.append(("BACKGROUND", (7, r_idx), (7, r_idx), _tier_bg.get(d_tier, colors.white)))
+                    tgt_style_cmds.append(("TEXTCOLOR", (7, r_idx), (7, r_idx), _tier_fg.get(d_tier, colors.black)))
+                tgt_table.setStyle(TableStyle(tgt_style_cmds))
+                elements.append(Paragraph("Targets — Sales & GP Achievement", section_style))
+
+                # v211.9 (16/05/2026) — "Best / Worst MTD" highlighter bar.
+                # User-approved enhancement: above the Targets table, render a
+                # one-line callout showing the leader + laggard branch this
+                # month so directors get the headline narrative in one glance
+                # before they read any rows. Only meaningful when 2+ branches
+                # are in scope (single-branch reports = nothing to compare).
+                try:
+                    _br_t = (targets_data or {}).get("branches") or []
+                    _candidates = []
+                    for _br in _br_t:
+                        _bm = (_br.get("mtd") or {})
+                        _s = (_bm.get("sales") or {})
+                        _g = (_bm.get("gp") or {})
+                        _name = _br.get("branch") or _br.get("name") or ""
+                        _s_pct = _s.get("achievement_pct")
+                        _g_pct = _g.get("achievement_pct")
+                        # GP-only or Sales-only branches: use whichever pct
+                        # exists; "worst of" otherwise so the laggard surfaces
+                        # honestly (matches the vs-Pace classifier).
+                        _pcts = [p for p in (_s_pct, _g_pct) if isinstance(p, (int, float)) and p > 0]
+                        if not _pcts or not _name:
+                            continue
+                        _candidates.append((_name, min(_pcts), _s_pct or 0, _g_pct or 0))
+                    if len(_candidates) >= 2:
+                        _candidates.sort(key=lambda x: x[1])
+                        _worst = _candidates[0]
+                        _best = _candidates[-1]
+                        # Build a soft-tinted call-out. "▲" + green for leader,
+                        # "▼" + red for laggard. Truncate long branch names so
+                        # the line never overflows the page.
+                        def _fmt_cand(prefix, glyph, color, cand):
+                            n = (cand[0] or "").upper()[:18]
+                            return (f'<font color="{color}"><b>{glyph} {prefix}: {n}</b></font> '
+                                    f'<font color="#374151">(Sales {cand[2]:.1f}% · GP {cand[3]:.1f}%)</font>')
+                        callout = (
+                            _fmt_cand("Leader", "▲", "#0F766E", _best)
+                            + '  &nbsp; · &nbsp;  '
+                            + _fmt_cand("Trailing", "▼", "#B91C1C", _worst)
+                        )
+                        elements.append(Paragraph(
+                            callout,
+                            ParagraphStyle("BestWorstBar", parent=styles["Normal"],
+                                           fontSize=9, alignment=0, leading=12,
+                                           backColor=colors.HexColor("#FEF9F0"),
+                                           borderColor=colors.HexColor("#E5E7EB"),
+                                           borderWidth=0.5, borderPadding=6,
+                                           spaceBefore=2, spaceAfter=6),
+                        ))
+                except Exception as _bwerr:
+                    logger.warning(f"export-report: best/worst bar failed: {_bwerr}")
+
+                elements.append(tgt_table)
+                # Footnote explaining what "vs Pace" means so the report
+                # remains self-contained when forwarded by email.
+                elements.append(Paragraph(
+                    "<i>vs Pace = worst of (Sales %, GP %) − elapsed-days pace. "
+                    "▲ green = ahead, amber = on track, ▼ red = behind schedule.</i>",
+                    ParagraphStyle("PaceFoot", parent=styles["Normal"], fontSize=7,
+                                   textColor=colors.HexColor("#6B7280"),
+                                   spaceBefore=2, spaceAfter=4)
+                ))
+                elements.append(Spacer(1, 8))
+
+                # 6-Month Achievement % sparklines — user explicitly asked
+                # for these to show "trending up or down" at a glance.
+                # Six months exposes seasonality (Ramadan / DSF / DSS).
+                # Each row is one metric (MTD Sales, MTD GP, YTD Sales,
+                # YTD GP); each row has N % cells + an inline sparkline.
+                hist = target_history or []
+                if len(hist) >= 2:
+                    from reportlab.graphics.shapes import Drawing, Line, Circle, String, Rect
+                    # hist[0] = current, hist[-1] = oldest. Reverse so
+                    # left→right is oldest→newest.
+                    hist_ordered = list(reversed(hist))
+                    n_months = len(hist_ordered)
+                    month_labels_short = [
+                        f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][h['month']-1]} {str(h['year'])[-2:]}"
+                        for h in hist_ordered
+                    ]
+
+                    def _pct_of(h_entry, period_key, metric_key):
+                        totals = ((h_entry.get("data") or {}).get("totals") or {})
+                        m = (totals.get(period_key) or {})
+                        v = (m.get(metric_key) or {})
+                        return float(v.get("achievement_pct") or 0)
+
+                    def _spark(values: list[float]) -> Drawing:
+                        """Variable-length sparkline. Wider (120px) to
+                        keep 6 monthly data points readable. Last point
+                        drawn larger so current value visually pops; line
+                        colour reflects overall direction (first→last)."""
+                        w, h = 120.0, 22.0
+                        d = Drawing(w, h)
+                        n = len(values)
+                        if n < 2:
+                            return d
+                        max_v = max(values) or 1
+                        pts = []
+                        for i, v in enumerate(values):
+                            px = (i / (n - 1)) * (w - 4) + 2
+                            py = (v / max_v) * (h - 4) + 2 if max_v > 0 else 2
+                            pts.append((px, py))
+                        delta = values[-1] - values[0]
+                        if delta > 0.5:
+                            line_color = colors.HexColor("#16A34A")
+                        elif delta < -0.5:
+                            line_color = colors.HexColor("#DC2626")
+                        else:
+                            line_color = colors.HexColor("#6B7280")
+                        for i in range(n - 1):
+                            x1, y1 = pts[i]
+                            x2, y2 = pts[i + 1]
+                            d.add(Line(x1, y1, x2, y2, strokeColor=line_color, strokeWidth=1.5))
+                        for i, (px, py) in enumerate(pts):
+                            r = 2.6 if i == n - 1 else 1.4
+                            d.add(Circle(px, py, r, fillColor=line_color, strokeColor=colors.white, strokeWidth=0.5))
+                        return d
+
+                    spark_head = ParagraphStyle("SparkHead", parent=styles["Normal"], fontSize=7, fontName="Helvetica-Bold", textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                    spark_label = ParagraphStyle("SparkLabel", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=0)
+                    spark_value = ParagraphStyle("SparkValue", parent=styles["Normal"], fontSize=7, textColor=colors.HexColor("#1A1A2E"), alignment=2)
+
+                    spark_rows = [
+                        [Paragraph("Metric", spark_head)] +
+                        [Paragraph(lbl, spark_head) for lbl in month_labels_short] +
+                        [Paragraph("Trend", spark_head)]
+                    ]
+                    spark_combos = [
+                        ("MTD Sales", "mtd", "sales"),
+                        ("MTD GP", "mtd", "gp"),
+                        ("YTD Sales", "ytd", "sales"),
+                        ("YTD GP", "ytd", "gp"),
+                    ]
+                    for label, pk, mk in spark_combos:
+                        vals = [_pct_of(h, pk, mk) for h in hist_ordered]
+                        if not any(v > 0 for v in vals):
+                            continue
+                        row = [Paragraph(label, spark_label)]
+                        for v in vals:
+                            row.append(Paragraph(f"{v:.1f}%", spark_value))
+                        row.append(_spark(vals))
+                        spark_rows.append(row)
+
+                    if len(spark_rows) > 1:
+                        # Dynamic column widths — split the available width
+                        # across N month cells + 1 label + 1 sparkline.
+                        label_w = 60.0
+                        spark_w = 120.0
+                        per_month = max(28.0, (430.0 - label_w - spark_w) / n_months)
+                        col_widths = [label_w] + [per_month] * n_months + [spark_w]
+                        spark_table = Table(spark_rows, colWidths=col_widths)
+                        spark_table.setStyle(TableStyle([
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
+                            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#374151")),
+                            ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#E5E7EB")),
+                            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ]))
+                        elements.append(Paragraph(f"{n_months}-Month Achievement Trend", ParagraphStyle("Sub", parent=styles["Normal"], fontSize=10, fontName="Helvetica-Bold", spaceBefore=4, spaceAfter=4, textColor=colors.HexColor("#374151"))))
+                        elements.append(spark_table)
+                        elements.append(Spacer(1, 8))
+
+                # Per-branch Targets — Sales & GP Achievement (mirrors the
+                # consolidated layout above so the user sees, for each branch,
+                # the same Sales Actual / Sales Target / Sales % / GP Actual /
+                # GP Target / GP % breakdown — not just the 4 percentages.
+                # v211.2 (16/05/2026): User explicitly asked "if select all
+                # branches or only 2 or 3 branches, i need to know the
+                # targets - sales and achievement" — they want absolute
+                # values per branch, not only percentages.
+                br_targets = (targets_data or {}).get("branches") or []
+                if len(br_targets) > 1:
+                    elements.append(Paragraph(
+                        "Branch-wise Targets — Sales & GP Achievement",
+                        ParagraphStyle("BrTgtHead", parent=styles["Normal"],
+                                       fontSize=10, fontName="Helvetica-Bold",
+                                       spaceBefore=4, spaceAfter=4,
+                                       textColor=colors.HexColor("#8B1A3A"))
+                    ))
+                    br_name_style = ParagraphStyle(
+                        "BrTgtName", parent=styles["Normal"], fontSize=9,
+                        fontName="Helvetica-Bold",
+                        textColor=colors.HexColor("#FFFFFF"), alignment=0,
+                    )
+                    for br in br_targets:
+                        bm = br.get("mtd") or {}
+                        by = br.get("ytd") or {}
+                        bms = bm.get("sales") or {}
+                        bmg = bm.get("gp") or {}
+                        bys = by.get("sales") or {}
+                        byg = by.get("gp") or {}
+                        # Skip rendering a branch that has no targets and no
+                        # actuals — keeps the report compact.
+                        _has_data = any([
+                            (bms.get('target') or 0) > 0, (bms.get('actual') or 0) > 0,
+                            (bmg.get('target') or 0) > 0, (bmg.get('actual') or 0) > 0,
+                            (bys.get('target') or 0) > 0, (bys.get('actual') or 0) > 0,
+                            (byg.get('target') or 0) > 0, (byg.get('actual') or 0) > 0,
+                        ])
+                        if not _has_data:
+                            continue
+                        # Build an 8-column table per branch with a branch-name
+                        # banner row + header row + MTD + YTD.
+                        br_name = (br.get('branch') or '').title() or 'Branch'
+                        per_rows = [
+                            # Branch banner — spans all 8 columns
+                            [Paragraph(br_name, br_name_style)] + [""] * 7,
+                            # Column header row (reuses the consolidated styles)
+                            [
+                                Paragraph("Period", tgt_head_style),
+                                Paragraph("Sales Actual", tgt_head_style),
+                                Paragraph("Sales Target", tgt_head_style),
+                                Paragraph("Sales %", tgt_head_style),
+                                Paragraph("GP Actual", tgt_head_style),
+                                Paragraph("GP Target", tgt_head_style),
+                                Paragraph("GP %", tgt_head_style),
+                                Paragraph("vs Pace", tgt_head_style),
+                            ],
+                        ]
+                        br_tier_meta_rows: list = []  # (row_idx, sales_tier, gp_tier, delta_tier)
+                        for label, s, g in (("MTD", bms, bmg), ("YTD", bys, byg)):
+                            # Skip empty halves (e.g. brand-new branch w/o YTD)
+                            if not (s or g):
+                                continue
+                            _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
+                            per_rows.append([
+                                Paragraph(f"<b>{label}</b>", tgt_label_style),
+                                Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_dh(_fmt(s.get('target') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_tgt_pct_cell(s), tgt_value_style),
+                                Paragraph(_dh(_fmt(g.get('actual') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_dh(_fmt(g.get('target') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_tgt_pct_cell(g), tgt_value_style),
+                                _per_delta_para,
+                            ])
+                            br_tier_meta_rows.append((
+                                len(per_rows) - 1,
+                                s.get("tier") or "red",
+                                g.get("tier") or "red",
+                                _per_delta_tier,
+                            ))
+                        if len(per_rows) <= 2:
+                            continue  # only header rows, nothing to render
+                        # v211.8: same column widths as the consolidated table
+                        # so headers/values line up across the report.
+                        per_table = Table(per_rows, colWidths=[44, 80, 80, 46, 80, 80, 42, 58])
+                        per_style_cmds = [
+                            # Branch banner row
+                            ("SPAN", (0, 0), (-1, 0)),
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                            ("LEFTPADDING", (0, 0), (-1, 0), 8),
+                            # Column header row
+                            ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#8B1A3A")),
+                            # Outer frame + interior
+                            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+                            ("INNERGRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ]
+                        for r_idx, s_tier, g_tier, d_tier in br_tier_meta_rows:
+                            per_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _tier_bg.get(s_tier, colors.white)))
+                            per_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _tier_fg.get(s_tier, colors.black)))
+                            per_style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg.get(g_tier, colors.white)))
+                            per_style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg.get(g_tier, colors.black)))
+                            # vs Pace cell — independent tier
+                            per_style_cmds.append(("BACKGROUND", (7, r_idx), (7, r_idx), _tier_bg.get(d_tier, colors.white)))
+                            per_style_cmds.append(("TEXTCOLOR", (7, r_idx), (7, r_idx), _tier_fg.get(d_tier, colors.black)))
+                        per_table.setStyle(TableStyle(per_style_cmds))
+                        # Keep each branch's mini-table glued together — never
+                        # split the header from its MTD/YTD rows across a page.
+                        elements.append(KeepTogether([per_table, Spacer(1, 6)]))
+                    elements.append(Spacer(1, 8))
+        except Exception as _tgte:
+            logger.warning(f"export-report: target section failed: {_tgte}")
+
+        # 6-Month Turnover Trend sparkline
+        trend = monthly_trend or []
+        if trend and any((p.get('value') or 0) > 0 for p in trend):
+            try:
+                from reportlab.graphics.shapes import Drawing, String, Line, Circle, Rect
+                from reportlab.graphics.charts.linecharts import HorizontalLineChart
+                max_val = max((p.get('value') or 0) for p in trend) or 1
+                min_val = min((p.get('value') or 0) for p in trend)
+                # Build using primitive shapes for better typographic control
+                td = Drawing(540, 120)
+                td.add(String(270, 102, "6-Month Turnover Trend", textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
+                # Plot area
+                ox, oy, ow, oh = 45, 20, 450, 65
+                # Baseline
+                td.add(Line(ox, oy, ox + ow, oy, strokeColor=colors.HexColor("#E5E7EB"), strokeWidth=0.5))
+                td.add(Line(ox, oy + oh, ox + ow, oy + oh, strokeColor=colors.HexColor("#F3F4F6"), strokeWidth=0.5, strokeDashArray=[2, 2]))
+                n = len(trend)
+                step = ow / max(n - 1, 1)
+                # Compute points
+                pts = []
+                span = (max_val - min_val) or max_val or 1
+                for i, p in enumerate(trend):
+                    v = p.get('value') or 0
+                    px = ox + i * step
+                    py = oy + ((v - min_val) / span) * oh
+                    pts.append((px, py, v))
+                # Draw connected line segments
+                for i in range(len(pts) - 1):
+                    x1, y1, _ = pts[i]
+                    x2, y2, _ = pts[i + 1]
+                    td.add(Line(x1, y1, x2, y2, strokeColor=colors.HexColor("#8B1A3A"), strokeWidth=1.8))
+                # Dots + value labels + month labels
+                for i, (px, py, v) in enumerate(pts):
+                    td.add(Circle(px, py, 2.5, fillColor=colors.HexColor("#8B1A3A"), strokeColor=colors.white, strokeWidth=1))
+                    # Value label above point (compact format)
+                    vl = f"{v/1_000_000:.1f}M" if v >= 1_000_000 else (f"{v/1_000:.0f}K" if v >= 1000 else f"{v:.0f}")
+                    td.add(String(px, py + 6, vl, textAnchor="middle", fontName="Helvetica", fontSize=7, fillColor=colors.HexColor("#6B7280")))
+                    # Month label below baseline
+                    td.add(String(px, oy - 10, trend[i].get('label', ''), textAnchor="middle", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#111827")))
+                # MoM delta badge
+                if len(trend) >= 2:
+                    prev, curr = trend[-2].get('value') or 0, trend[-1].get('value') or 0
+                    if prev > 0:
+                        delta_pct = ((curr - prev) / prev) * 100
+                        sign = "+" if delta_pct >= 0 else "-"
+                        color = colors.HexColor("#10B981") if delta_pct >= 0 else colors.HexColor("#DC2626")
+                        td.add(String(ox + ow, 102, f"MoM {sign}{abs(delta_pct):.1f}%", textAnchor="end", fontName="Helvetica-Bold", fontSize=10, fillColor=color))
+                elements.append(td)
+                elements.append(Spacer(1, 8))
+            except Exception as _se:
+                logger.warning(f"Trend sparkline build failed, continuing: {_se}")
+
+        # Branch Contribution Doughnut Chart (sales % by branch)
+        if branches and len(branches) > 0:
+            try:
+                from reportlab.graphics.shapes import Drawing, String
+                from reportlab.graphics.charts.piecharts import Pie
+                # Sort by sales desc for consistent color mapping
+                br_sorted = sorted(
+                    [b for b in branches if (b.get('total_sales') or 0) > 0],
+                    key=lambda x: -(x.get('total_sales', 0))
+                )
+                if br_sorted:
+                    total_br_sales = sum(b.get('total_sales', 0) for b in br_sorted) or 1
+                    palette = [
+                        colors.HexColor("#8B1A3A"),
+                        colors.HexColor("#D4A017"),
+                        colors.HexColor("#7C3AED"),
+                        colors.HexColor("#0EA5E9"),
+                        colors.HexColor("#10B981"),
+                        colors.HexColor("#F97316"),
+                        colors.HexColor("#64748B"),
+                    ]
+                    d = Drawing(520, 170)
+                    # Title on the drawing
+                    d.add(String(260, 155, "Branch Contribution (by Sales)", textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
+
+                    pie = Pie()
+                    pie.x = 60
+                    pie.y = 15
+                    pie.width = 125
+                    pie.height = 125
+                    pie.data = [b.get('total_sales', 0) for b in br_sorted]
+                    pie.labels = None  # we'll build a custom legend
+                    pie.simpleLabels = 1
+                    pie.sideLabels = 0
+                    pie.slices.strokeColor = colors.white
+                    pie.slices.strokeWidth = 2
+                    for i, _ in enumerate(br_sorted):
+                        pie.slices[i].fillColor = palette[i % len(palette)]
+                    # Create the doughnut hole effect with an inner circle
+                    from reportlab.graphics.shapes import Circle
+                    d.add(pie)
+                    d.add(Circle(pie.x + pie.width/2, pie.y + pie.height/2, 32, fillColor=colors.white, strokeColor=colors.white))
+
+                    # Manual legend on the right: color swatch + branch name + share %
+                    from reportlab.graphics.shapes import Rect
+                    legend_x = 220
+                    legend_y = 130
+                    for i, b in enumerate(br_sorted):
+                        share = (b.get('total_sales', 0) / total_br_sales * 100) if total_br_sales else 0
+                        yy = legend_y - i * 18
+                        d.add(Rect(legend_x, yy, 12, 12, fillColor=palette[i % len(palette)], strokeColor=palette[i % len(palette)]))
+                        label = f"{b.get('branch','')}  —  AED {_fmt(b.get('total_sales',0))}  ({share:.1f}%)"
+                        d.add(String(legend_x + 18, yy + 2, label, fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
+                    elements.append(d)
+                    elements.append(Spacer(1, 10))
+            except Exception as _ce:
+                logger.warning(f"Donut chart build failed, continuing: {_ce}")
+
+        # v212.0 (16/05/2026) — Gold Making Discount section.
+        # v213.3 (18/05/2026): skipped in lite mode — per-branch tables ~
+        # double PDF build time on Render free-tier. Headline % still
+        # on the cover chip.
+        try:
+            gmd_payload = {} if lite else ((kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {})
+            if gmd_payload.get("available"):
+                combined = gmd_payload.get("combined") or {}
+                by_article = gmd_payload.get("by_article") or {}
+                by_branch_gmd = gmd_payload.get("by_branch") or []
+
+                tier_bg = {"green": colors.HexColor("#DCFCE7"),
+                           "amber": colors.HexColor("#FEF3C7"),
+                           "red":   colors.HexColor("#FEE2E2")}
+                tier_fg = {"green": colors.HexColor("#15803D"),
+                           "amber": colors.HexColor("#B45309"),
+                           "red":   colors.HexColor("#B91C1C")}
+
+                # v212.0 (16/05/2026): the per-row tier colour MUST live on
+                # the Paragraph itself — ReportLab's TableStyle TEXTCOLOR
+                # command is overridden by a Paragraph's own textColor, so
+                # plain BACKGROUND-only highlighting leaves the % text in
+                # default black. Generate per-tier ParagraphStyles upfront.
+                def _pct_style(t):
+                    return ParagraphStyle(
+                        f"GmdPct_{t}", parent=styles["Normal"], fontSize=9,
+                        fontName="Helvetica-Bold", alignment=1,
+                        textColor=tier_fg.get(t, colors.HexColor("#1A1A2E")),
+                    )
+                pct_style_by_tier = {t: _pct_style(t) for t in ("green", "amber", "red", "unknown")}
+
+                elements.append(Paragraph("Gold Making Discount", section_style))
+                # Inline note explaining the formula so the report is self-documenting.
+                elements.append(Paragraph(
+                    "<i>Discount = Making Amt. − Collected Making Amount &nbsp; · &nbsp; "
+                    f"Discount % = Discount / Making Amt. &nbsp; · &nbsp; "
+                    f"Thresholds: <font color=\"#15803D\">≤ 30%</font> healthy, "
+                    f"<font color=\"#B45309\">30–50%</font> watch, "
+                    f"<font color=\"#B91C1C\">≥ 50%</font> alert</i>",
+                    ParagraphStyle("GmdNote", parent=styles["Normal"], fontSize=8,
+                                   textColor=colors.HexColor("#6B7280"),
+                                   spaceBefore=0, spaceAfter=4, leading=10)
+                ))
+
+                head = ParagraphStyle("GmdHead", parent=styles["Normal"], fontSize=9,
+                                      fontName="Helvetica-Bold",
+                                      textColor=colors.HexColor("#FFFFFF"), alignment=1)
+                label = ParagraphStyle("GmdLabel", parent=styles["Normal"], fontSize=9,
+                                       fontName="Helvetica-Bold",
+                                       textColor=colors.HexColor("#111827"), alignment=0)
+                val = ParagraphStyle("GmdVal", parent=styles["Normal"], fontSize=8,
+                                     fontName="Helvetica-Bold",
+                                     textColor=colors.HexColor("#1A1A2E"), alignment=2,
+                                     leading=10)
+                pct_style = ParagraphStyle("GmdPct", parent=styles["Normal"], fontSize=9,
+                                           fontName="Helvetica-Bold", alignment=1)
+
+                def _gmd_pct_cell(r: dict) -> str:
+                    p = r.get("discount_pct")
+                    return f"{p:.1f}%" if isinstance(p, (int, float)) else "—"
+
+                def _gmd_pct_para(r: dict):
+                    """Build the % cell as a Paragraph whose own textColor
+                    matches the tier — bypasses ReportLab's quirk where a
+                    Paragraph's textColor overrides TableStyle TEXTCOLOR."""
+                    return Paragraph(
+                        _gmd_pct_cell(r),
+                        pct_style_by_tier.get(r.get("tier") or "unknown", pct_style),
+                    )
+
+                # Roll-up table: Combined / GJW / GCGB
+                roll_rows = [[
+                    Paragraph("Scope", head),
+                    Paragraph("Making Amt.", head),
+                    Paragraph("Collected", head),
+                    Paragraph("Discount", head),
+                    Paragraph("Discount %", head),
+                ]]
+                roll_tier_meta = []
+                def _push(scope_label, r):
+                    if not r or not r.get("making_amount"):
+                        return
+                    roll_rows.append([
+                        Paragraph(f"<b>{scope_label}</b>", label),
+                        Paragraph(_dh(_fmt(r.get('making_amount') or 0), 8), val),
+                        Paragraph(_dh(_fmt(r.get('collected_making') or 0), 8), val),
+                        Paragraph(_dh(_fmt(r.get('discount_aed') or 0), 8), val),
+                        _gmd_pct_para(r),
+                    ])
+                    roll_tier_meta.append((len(roll_rows) - 1, r.get("tier") or "amber"))
+                _push("Combined (GJW + GCGB)", combined)
+                _push("GJW — Gold Jewellery", by_article.get("GJW") or {})
+                _push("GCGB — Coins & Bars",  by_article.get("GCGB") or {})
+
+                roll_table = Table(roll_rows, colWidths=[150, 95, 95, 95, 70])
+                roll_style = [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+                # Highlight the % column for each row based on tier.
+                for r_idx, t in roll_tier_meta:
+                    roll_style.append(("BACKGROUND", (4, r_idx), (4, r_idx), tier_bg.get(t, colors.white)))
+                    roll_style.append(("TEXTCOLOR",  (4, r_idx), (4, r_idx), tier_fg.get(t, colors.black)))
+                roll_table.setStyle(TableStyle(roll_style))
+                elements.append(roll_table)
+                elements.append(Spacer(1, 6))
+
+                # Per-branch breakdown — only when 2+ branches are in scope.
+                # Otherwise the roll-up above already tells the full story.
+                if len(by_branch_gmd) >= 2:
+                    br_head = ParagraphStyle("GmdBrHead", parent=head, alignment=1)
+                    br_rows = [[
+                        Paragraph("Branch", br_head),
+                        Paragraph("Gold Disc %", br_head),
+                        Paragraph("GJW Disc %", br_head),
+                        Paragraph("GCGB Disc %", br_head),
+                        Paragraph("Discount", br_head),
+                    ]]
+                    br_tier_rows = []
+                    for b in by_branch_gmd:
+                        nm = (b.get("branch") or "").upper()
+                        gjw = (b.get("gjw") or {})
+                        gcgb = (b.get("gcgb") or {})
+                        br_rows.append([
+                            Paragraph(f"<b>{nm}</b>", label),
+                            _gmd_pct_para(b),
+                            _gmd_pct_para(gjw),
+                            _gmd_pct_para(gcgb),
+                            Paragraph(_dh(_fmt(b.get('discount_aed') or 0), 8), val),
+                        ])
+                        br_tier_rows.append((
+                            len(br_rows) - 1,
+                            b.get("tier") or "amber",
+                            gjw.get("tier") or "amber",
+                            gcgb.get("tier") or "amber",
+                        ))
+                    br_table = Table(br_rows, colWidths=[110, 80, 80, 80, 130])
+                    br_style = [
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("ALIGN", (1, 1), (-1, -1), "CENTER"),
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
+                        ("ALIGN", (4, 1), (4, -1), "RIGHT"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                    for r_idx, t, t_gjw, t_gcgb in br_tier_rows:
+                        br_style.append(("BACKGROUND", (1, r_idx), (1, r_idx), tier_bg.get(t, colors.white)))
+                        br_style.append(("TEXTCOLOR",  (1, r_idx), (1, r_idx), tier_fg.get(t, colors.black)))
+                        br_style.append(("BACKGROUND", (2, r_idx), (2, r_idx), tier_bg.get(t_gjw, colors.white)))
+                        br_style.append(("TEXTCOLOR",  (2, r_idx), (2, r_idx), tier_fg.get(t_gjw, colors.black)))
+                        br_style.append(("BACKGROUND", (3, r_idx), (3, r_idx), tier_bg.get(t_gcgb, colors.white)))
+                        br_style.append(("TEXTCOLOR",  (3, r_idx), (3, r_idx), tier_fg.get(t_gcgb, colors.black)))
+                    br_table.setStyle(TableStyle(br_style))
+                    elements.append(br_table)
+                    elements.append(Spacer(1, 10))
+        except Exception as _gmd_err:
+            logger.warning(f"Gold Making Discount section build failed, continuing: {_gmd_err}")
+
+        # Top-5 Performers across all branches (by profit)
+        # v213.3 (18/05/2026): skipped in lite mode — heavy table + lookups.
+        if salespeople and not lite:
+            code_map_cov = name_to_code or {}
+            def _lookup_code_cov(nm: str) -> str:
+                if not nm:
+                    return "-"
+                k = nm.strip().upper()
+                if k in code_map_cov: return code_map_cov[k]
+                f = k.split(" ")[0] if k else ""
+                if f and f in code_map_cov: return code_map_cov[f]
+                return "-"
+            top5 = sorted(salespeople, key=lambda x: -(x.get("total_profit", 0)))[:5]
+            if top5:
+                elements.append(Paragraph("Top 5 Performers (Overall)", section_style))
+                name_cell_cover = ParagraphStyle("EmpNameCellCover", parent=styles["Normal"], fontName="Helvetica", fontSize=9, leading=11, textColor=colors.HexColor("#111827"))
+                top_data = [["Rank", "Employee", "Code", "Branch", "Gross Profit", "Sales"]]
+                for i, sp in enumerate(top5, 1):
+                    nm = sp.get('sales_person', '')
+                    top_data.append([
+                        f"#{i}",
+                        Paragraph(nm, name_cell_cover),
+                        _lookup_code_cov(nm),
+                        sp.get('branch', ''),
+                        Paragraph(_dh(_fmt(sp.get('total_profit', 0)), 9), name_cell_cover),
+                        Paragraph(_dh(_fmt(sp.get('total_sales', 0)), 9), name_cell_cover),
+                    ])
+                top_table = Table(top_data, colWidths=[35, 180, 40, 75, 100, 110], repeatRows=1)
+                top_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
+                    ("ALIGN", (0, 0), (0, -1), "CENTER"),
+                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                    ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FDF7F9")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]))
+                elements.append(top_table)
+        # Push the rest of the content (KPI Summary, branch tables, etc.) onto the next page
+        elements.append(PageBreak())
+    except Exception as _hx:
+        logger.warning(f"PDF cover page build failed, continuing: {_hx}")
+    # ============ END HIGHLIGHTS COVER PAGE ============
+
+    # KPI Summary Table
+    elements.append(Paragraph("KPI Summary", section_style))
+    kpi_data = [
+        ["Metric", "Value"],
+        ["Turnover (Net)", _dh_cell(kpi.get('turnover_net', 0))],
+        ["Avg Turnover/Day", _dh_cell(kpi.get('avg_turnover', 0))],
+        ["Gold Gross Weight", f"{kpi.get('total_gold_weight', 0):,.3f} gm"],
+        ["Avg Gold Weight/Day", f"{kpi.get('avg_weight', 0):,.3f} gm"],
+        ["Studded Value", _dh_cell(kpi.get('diamond_silver_value', 0))],
+        ["Avg Studded/Day", _dh_cell(kpi.get('avg_studded', 0))],
+        ["Gross Profit", _dh_cell(kpi.get('gross_profit', 0))],
+        # v209 (15/05/2026): Profit Margin must use the same denominator
+        # as the cover-page tile (= turnover_net, post-discount) so the
+        # report doesn't show "9.5% in summary" vs "9.9% in header" for the
+        # same numbers.
+        ["Profit Margin", f"{((kpi.get('gross_profit',0) / kpi.get('turnover_net',1)) * 100):.1f}%" if kpi.get('turnover_net') else "0.0%"],
+        ["Total Bills", f"{kpi.get('total_bills', 0):,}"],
+        ["Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"],
+        ["Data Days", f"{kpi.get('num_data_days', 0)}"],
+    ]
+    t = Table(kpi_data, colWidths=[140, 160], repeatRows=1)
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(t)
+    elements.append(Spacer(1, 10))
+
+    # v211 (15/05/2026): Branch-wise Performance moved up to immediately
+    # follow the consolidated KPI Summary — the user asked that "after every
+    # total summary we have branches also" so leadership scans each total
+    # then immediately sees how each branch contributes.
+    if branches:
+        elements.append(Paragraph("Branch-wise Performance", section_style))
+        # v209 (15/05/2026): use NET amount for the "Sales" column so the
+        # figure agrees with the header KPI tile ("Turnover (Net)") and
+        # the KPI Summary table.
+        _bw_num_days = kpi.get("num_data_days", 1) or 1
+        bw_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
+        for b in branches:
+            b_sales = b.get("net_amount", b.get("sales_amount", 0))
+            b_profit = b.get("profit", 0)
+            margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
+            bw_data.append([
+                b.get("branch", ""),
+                _dh_cell(b_sales, size=8),
+                _dh_cell(b_profit, size=8),
+                margin,
+                f"{b.get('gross_wt', 0):,.1f} gm",
+                str(b.get("bills", 0)),
+                str(b.get("salespeople_count", 0)),
+                _dh_cell(b_sales / _bw_num_days, size=8),
+            ])
+        # Widened Sales/Profit/Avg-Day columns (7-digit values previously
+        # spilled into the Staff column on the 30pt original width).
+        t_bw = Table(bw_data, colWidths=[60, 75, 65, 40, 55, 30, 40, 75], repeatRows=1)
+        t_bw.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        elements.append(t_bw)
+        elements.append(Spacer(1, 10))
+
+    # Gold Purity Sales Breakdown (Turnover by Karat)
+    gpb = kpi.get("gold_purity_breakdown", {})
+    if gpb:
+        elements.append(Paragraph("Gold Jewellery - Purity Breakdown", section_style))
+        total_gold_sales = sum(v.get("net_amount", 0) for k, v in gpb.items() if k != "OTHER")
+        total_gold_wt = sum(v.get("gross_wt", 0) for k, v in gpb.items() if k != "OTHER")
+        gold_sale_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "% of Gold"]]
+        for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
+            if purity == "OTHER":
+                continue
+            pct = (v.get("net_amount", 0) / total_gold_sales * 100) if total_gold_sales > 0 else 0
+            gold_sale_data.append([
+                purity,
+                _dh_cell(v.get('net_amount', 0)),
+                f"{v.get('gross_wt', 0):,.3f}",
+                str(v.get("bills", 0)),
+                f"{pct:.1f}%",
+            ])
+        gold_sale_data.append([
+            "Total", _dh_cell(total_gold_sales, bold=True), f"{total_gold_wt:,.3f}", "", "100%"
+        ])
+        t_gs = Table(gold_sale_data, colWidths=[60, 110, 90, 50, 70], repeatRows=1)
+        t_gs.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#FFFBEB")]),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#FEF3C7")),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t_gs)
+        elements.append(Spacer(1, 10))
+
+        # v211 (15/05/2026): Per-branch Gold Purity table — render below
+        # the consolidated total so the user sees each branch's contribution
+        # immediately after the rollup. Skipped for single-branch reports
+        # since the consolidated total is already that branch's number.
+        _is_single_branch_gp = len((period_info.get("branches_selected") or [])) == 1
+        if branch_gold_purity and not _is_single_branch_gp:
+            elements.append(Paragraph("Branch-wise Gold Purity Breakdown", section_style))
+            for branch_name in sorted(branch_gold_purity.keys()):
+                purities = branch_gold_purity[branch_name]
+                total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
+                branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
+                br_gold_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "%"]]
+                for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                    if purity == "OTHER" or not isinstance(v, dict):
+                        continue
+                    pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
+                    br_gold_data.append([purity, _dh_cell(v.get('net_amount', 0), size=8), f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+                if len(br_gold_data) > 1:
+                    t_bgp_top = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50], repeatRows=1)
+                    t_bgp_top.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("FONTSIZE", (0, 0), (-1, -1), 8),
+                        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFFBEB")]),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]))
+                    elements.append(KeepTogether([branch_heading, t_bgp_top, Spacer(1, 4)]))
+            elements.append(Spacer(1, 8))
+
+    # Studded Jewellery - Category Sales Breakdown
+    ab = kpi.get("article_breakdown", [])
+    studded_articles = [a for a in ab if not a.get("is_gold", False)] if ab else []
+    if not studded_articles:
+        # Fallback: use studded_breakdown from kpi
+        sb = kpi.get("studded_breakdown", {})
+        if sb:
+            studded_articles = [{"label": k, "sales_amount": v, "gross_wt": 0, "bills": 0, "is_gold": False} for k, v in sb.items()]
+    if studded_articles:
+        elements.append(Paragraph("Studded Jewellery - Category Breakdown", section_style))
+        total_studded_sales = sum(a.get("sales_amount", 0) for a in studded_articles)
+        studded_sale_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "% of Studded"]]
+        for a in sorted(studded_articles, key=lambda x: -(x.get("sales_amount", 0))):
+            pct = (a.get("sales_amount", 0) / total_studded_sales * 100) if total_studded_sales > 0 else 0
+            studded_sale_data.append([
+                a.get("label", a.get("article_type", "")),
+                _dh_cell(a.get('sales_amount', 0)),
+                f"{a.get('gross_wt', 0):,.3f}",
+                str(a.get("bills", 0)),
+                f"{pct:.1f}%",
+            ])
+        studded_sale_data.append([
+            "Total", _dh_cell(total_studded_sales, bold=True), "", "", "100%"
+        ])
+        t_ss = Table(studded_sale_data, colWidths=[100, 100, 80, 50, 70], repeatRows=1)
+        t_ss.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F5F3FF")]),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#EDE9FE")),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t_ss)
+        elements.append(Spacer(1, 10))
+
+        # v211 (15/05/2026): Per-branch Studded table — render below
+        # the consolidated total so each branch's studded mix appears
+        # right after the rollup. Skipped for single-branch reports.
+        _is_single_branch_st = len((period_info.get("branches_selected") or [])) == 1
+        if branch_studded_articles and not _is_single_branch_st:
+            elements.append(Paragraph("Branch-wise Studded Breakdown", section_style))
+            for branch_name in sorted(branch_studded_articles.keys()):
+                articles = branch_studded_articles[branch_name]
+                total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
+                branch_heading_s = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameSTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED")))
+                br_stud_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "%"]]
+                for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
+                    if not isinstance(v, dict):
+                        continue
+                    pct = (v.get("net_amount", 0) / total_br_stud * 100) if total_br_stud > 0 else 0
+                    br_stud_data.append([art, _dh_cell(v.get('net_amount', 0), size=8), f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+                if len(br_stud_data) > 1:
+                    t_bsa_top = Table(br_stud_data, colWidths=[90, 100, 70, 40, 50], repeatRows=1)
+                    t_bsa_top.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("FONTSIZE", (0, 0), (-1, -1), 8),
+                        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                        ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]))
+                    elements.append(KeepTogether([branch_heading_s, t_bsa_top, Spacer(1, 4)]))
+            elements.append(Spacer(1, 8))
+
+    # Gold Profit Breakdown
+    elements.append(Paragraph("Profit Breakdown", section_style))
+    profit_data = [
+        ["Category", "Amount", "% of Total"],
+        ["Gold Gross Profit", _dh_cell(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0))), f"{((kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
+        ["  Making Profit", _dh_cell(kpi.get('gold_making_profit', 0)), ""],
+        ["  Stone Profit", _dh_cell(kpi.get('gold_stone_profit', 0)), ""],
+        ["Studded Profit", _dh_cell(kpi.get('diamond_profit', 0)), f"{((kpi.get('diamond_profit', 0) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
+    ]
+    # Add studded sub-items
+    spb = kpi.get("studded_profit_breakdown", {})
+    for name, val in sorted(spb.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
+        profit_val = val.get("profit", 0) if isinstance(val, dict) else val
+        profit_data.append([f"  {name}", _dh_cell(profit_val), ""])
+
+    t2 = Table(profit_data, colWidths=[160, 120, 80])
+    t2.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1565C0")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F0F7FF")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(t2)
+    elements.append(Spacer(1, 10))
+
+    # Gold Purity Table
+    gpb = kpi.get("gold_purity_breakdown", {})
+    if gpb:
+        elements.append(Paragraph("Gold Profit by Karat", section_style))
+        gold_table_data = [["Purity", "Making Profit", "Making %", "Discount", "Discount %"]]
+        for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
+            if purity == "OTHER":
+                continue
+            gold_table_data.append([
+                purity,
+                _dh_cell(v.get('making_profit', 0)),
+                f"{v.get('making_profit_pct', 0):.1f}%",
+                _dh_cell(v.get('discount', 0)),
+                f"{v.get('discount_pct', 0):.1f}%",
+            ])
+        t3 = Table(gold_table_data, colWidths=[60, 100, 70, 100, 70], repeatRows=1)
+        t3.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFFBEB")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t3)
+        elements.append(Spacer(1, 10))
+
+    # Studded Article Breakdown — v210 (15/05/2026) restructured columns
+    # to user-requested layout: Article | Profit | Profit % | Discount |
+    # Discount %. The old layout had a confusing "Disc %" column that
+    # rendered values like "MC 3231.9%" (collected_making was tiny so the
+    # ratio exploded) and a duplicated "Net Disc %" — both removed.
+    spb_data = kpi.get("studded_profit_breakdown", {})
+    if spb_data and any(isinstance(v, dict) for v in spb_data.values()):
+        elements.append(Paragraph("Studded Article Breakdown", section_style))
+        article_table_data = [["Article", "Profit", "Profit %", "Discount", "Discount %"]]
+        for article, v in sorted(spb_data.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
+            if isinstance(v, dict):
+                # Profit % = profit / net (Margin on net). If net unavailable
+                # fall back to charge so we don't divide by zero.
+                _net = v.get("net_amount") or v.get("charge") or 0
+                _profit_pct = (v.get("profit", 0) / _net * 100) if _net else 0
+                article_table_data.append([
+                    article,
+                    _dh_cell(v.get('profit', 0)),
+                    f"{_profit_pct:.1f}%",
+                    _dh_cell(v.get('discount', 0)),
+                    f"{v.get('net_discount_pct', 0):.1f}%",
+                ])
+        t_art = Table(article_table_data, colWidths=[100, 80, 60, 80, 60], repeatRows=1)
+        t_art.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (0, 0), (0, -1), "LEFT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t_art)
+        elements.append(Spacer(1, 10))
+
+    # Studded Purity Table
+    spurity = kpi.get("studded_purity_breakdown", {})
+    if spurity:
+        elements.append(Paragraph("Studded Profit by Karat", section_style))
+        studded_table_data = [["Purity", "Profit", "Discount", "Discount %"]]
+        for purity, v in sorted(spurity.items(), key=lambda x: -(x[1].get("profit", 0))):
+            if purity == "OTHER":
+                continue
+            studded_table_data.append([
+                purity,
+                _dh_cell(v.get('profit', 0)),
+                _dh_cell(v.get('discount', 0)),
+                f"{v.get('discount_pct', 0):.1f}%",
+            ])
+        t4 = Table(studded_table_data, colWidths=[60, 120, 120, 80], repeatRows=1)
+        t4.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#90CAF9")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F0F7FF")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t4)
+
+    # Branch Breakdown — Employee Rankings only
+    # (Branch-wise Performance summary moved up to follow the KPI Summary —
+    # see v211 (15/05/2026) restructure: "after every total summary we have
+    # branches also". Employee Rankings stays at the end as a leaderboard.)
+    if branches:
+        # All Employees per branch (ranked by profit)
+        # v213.3 (18/05/2026): the heaviest section — iterates N branches
+        # and renders a full ranking table per branch. Skipping it in lite
+        # mode is the single biggest contributor to the speedup that
+        # unblocks the user's 8-minute hang on Render free-tier.
+        if salespeople and not lite:
+            elements.append(Spacer(1, 8))
+            elements.append(Paragraph("Employee Rankings by Gross Profit", section_style))
+            name_cell_style = ParagraphStyle(
+                "EmpNameCell",
+                parent=styles["Normal"],
+                fontName="Helvetica",
+                fontSize=8,
+                leading=10,
+                textColor=colors.HexColor("#111827"),
+            )
+            code_map = name_to_code or {}
+            def _lookup_code(sp_name: str) -> str:
+                if not sp_name:
+                    return "-"
+                key = sp_name.strip().upper()
+                if key in code_map:
+                    return code_map[key]
+                # Fallback: try first token (first name)
+                first = key.split(" ")[0] if key else ""
+                if first and first in code_map:
+                    return code_map[first]
+                return "-"
+            for b in branches:
+                branch_name = b.get("branch", "")
+                branch_sp = sorted([sp for sp in salespeople if sp.get("branch") == branch_name], key=lambda x: -(x.get("total_profit", 0)))
+                if not branch_sp:
+                    continue
+                sp_data = [[f"{branch_name}", "Code", "Gross Profit", "Sales", "Weight", "Bills"]]
+                for idx, sp in enumerate(branch_sp, 1):
+                    sp_name = sp.get('sales_person', '')
+                    name_text = f"#{idx} {sp_name}"
+                    sp_data.append([
+                        Paragraph(name_text, name_cell_style),
+                        _lookup_code(sp_name),
+                        _dh_cell(sp.get('total_profit', 0), size=8),
+                        _dh_cell(sp.get('total_sales', 0), size=8),
+                        f"{sp.get('total_gross_wt', 0):,.1f}",
+                        str(sp.get("total_bills", 0)),
+                    ])
+                t6 = Table(sp_data, colWidths=[160, 40, 80, 85, 50, 30], repeatRows=1)
+                t6.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B7280")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                    ("ALIGN", (1, 0), (1, -1), "CENTER"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF9F0")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]))
+                # Keep the whole branch sub-table together so it doesn't split across pages with just 1-2 rows
+                elements.append(KeepTogether([t6, Spacer(1, 4)]))
+    elements.append(Spacer(1, 16))
+
+    # v211 (15/05/2026): Branch-wise Gold Purity and Studded Breakdowns
+    # moved up directly under their consolidated total tables (per user
+    # request "after every total summary we have branches also"). The old
+    # standalone sections that used to render at the very end of the report
+    # have been removed — they would have duplicated the content.
+
+    # v213.8 (19/05/2026): Switched user-facing timestamps from UTC to
+    # Asia/Dubai (UTC+04:00, no DST). Nishka operates only in UAE; the
+    # directors reading these PDFs are always in Dubai local time. UTC
+    # labels caused confusion ("Snapshot generated 07:13 UTC" while the
+    # user's clock said 11:13 AM — they thought the PDF was 4 hours old).
+    _dubai_now = datetime.now(timezone.utc) + timedelta(hours=4)
+    _dubai_label = _dubai_now.strftime('%d/%m/%Y %H:%M GST')
+
+    footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
+    elements.append(Paragraph(f"Generated on {_dubai_label} | Nishka One", footer_style))
+
+    # v213.2 (18/05/2026): "PDF expiry watermark" — on every page footer
+    # render a small "Snapshot generated DD/MM/YYYY HH:MM · Refresh in
+    # mobile for live numbers" line so directors who receive an old PDF
+    # via WhatsApp / email instantly see whether the snapshot is fresh.
+    # Drawn directly on the canvas (not as a flowable) so it sits in the
+    # bottom margin without affecting flow.
+    _snapshot_label = _dubai_label
+
+    def _draw_watermark(canvas_, doc_):
+        canvas_.saveState()
+        canvas_.setFont("Helvetica", 7)
+        canvas_.setFillColor(colors.HexColor("#94A3B8"))
+        # Text along the bottom-centre of the page. A4 width = 595 pt, so
+        # centre x = 297. Bottom margin starts at ~42 pt — draw at 24 pt
+        # which is comfortably inside the printable area on Render's PDF
+        # consumer apps.
+        canvas_.drawCentredString(
+            doc_.pagesize[0] / 2,
+            18,
+            f"Snapshot generated {_snapshot_label}  ·  Refresh in mobile for live numbers  ·  Page {canvas_.getPageNumber()}",
+        )
+        canvas_.restoreState()
+
+    doc.build(elements, onFirstPage=_draw_watermark, onLaterPages=_draw_watermark)
+    # Release the heavy `elements` flowable list immediately — it's a big
+    # chunk of ParagraphStyle/Table objects that ReportLab clones during
+    # rendering. Combined with explicit gc, this knocks ~30-40 MB off peak
+    # RAM on the Render free tier (the user reported 502s every time).
+    elements = None
+    import gc as _gc_pdf
+    _gc_pdf.collect()
+    buf.seek(0)
+
+    filename_raw = f"Sales_Report_{period_info.get('label', 'report').replace(' ', '_')}.pdf"
+    # Strip non-ASCII characters so HTTP Content-Disposition header stays Latin-1 safe
+    filename = filename_raw.encode("ascii", "ignore").decode("ascii")
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
