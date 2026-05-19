@@ -1,4 +1,26 @@
 # Nishka One - Changelog
+## 2026-05-19 — Admin Portal "Build Status" pill (v213.23)
+
+A tiny coloured pill above the sidebar Logout button reports the live health of the 3 guard rails (`check-undef`, `check-dates`, `db-indexes`). Clicking opens a detailed alert per guard.
+
+### Backend
+- New `GET /api/system/build-status` in `routes/system_status.py`:
+  - **check-undef** (cached on first call): `bash frontend/scripts/check-undef.sh` — exit 0 means no TS2304 errors anywhere.
+  - **check-dates** (cached on first call): `python3 scripts/check-dates.py` — exit 0 means no ISO-date interpolation leaks.
+  - **db-indexes** (live): looks for `uniq_emp_branch_month_year` in `employee_sales_targets.index_information()`.
+- Response shape: `{all_green, cached_at, guards: [{name, ok, msg, live}, ...]}`.
+- Wired into `server.py::include_router(system_status.router)`.
+
+### Frontend (portal.html)
+- New `<div id="build-status-pill" data-testid="build-status-pill">` inside the sidebar above the Logout button.
+- Async `loadBuildStatus()` fires after every `renderSidebar()` — colours the pill green / red and updates the text.
+- `showBuildStatusDetail()` (click handler) opens a multi-line alert listing each guard's status.
+
+### Verification
+- `curl /api/system/build-status` → `all_green: true`, all 3 guards `ok: true`.
+- Fault-injected by dropping the unique index → endpoint flipped to `all_green: false, db-indexes: ok=false, msg="missing"`. Restored cleanly.
+- JS syntax: 0 errors across the 2 inline `<script>` blocks in `portal.html`.
+
 ## 2026-05-19 — Build-pipeline date guard wired + DB-level unique index on `employee_sales_targets` (v213.22)
 
 Resumed the last open task from the previous fork (wiring the `check-dates.py` pre-build guard) and shipped the P2 backlog item to physically prevent duplicate target rows.

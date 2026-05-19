@@ -187,6 +187,13 @@ textarea:not([id*="email"]) {
   </div>
   <!-- Nav items rendered dynamically by renderSidebar() after login -->
   <div id="sidebar-items"></div>
+  <!-- v213.23: Build Status pill — at-a-glance health of the data-integrity guards. -->
+  <div id="build-status-pill" data-testid="build-status-pill" onclick="showBuildStatusDetail()" title="Click for details" style="display:none;margin:0 12px 8px;padding:6px 10px;border-radius:6px;font-size:11px;cursor:pointer;border:1px solid transparent;line-height:1.35;font-family:'SF Mono','Monaco','Cascadia Code',monospace">
+    <div id="build-status-pill-summary" style="display:flex;align-items:center;gap:6px">
+      <span id="build-status-dot" style="width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0;background:#9CA3AF"></span>
+      <span id="build-status-text" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Build status…</span>
+    </div>
+  </div>
   <div style="margin-top:auto;padding:16px;border-top:1px solid #F0D4DB">
     <button class="btn btn-outline" style="width:100%" onclick="logout()">Logout</button>
   </div>
@@ -446,6 +453,54 @@ function renderSidebar() {
     _add('data-migration', 'Data Migration', {style: 'font-weight:600;color:#DC2626'});
   }
   document.getElementById('sidebar-items').innerHTML = html;
+  // v213.23: load the build-status pill once the sidebar is rendered.
+  if (typeof loadBuildStatus === 'function') { try { loadBuildStatus(); } catch (e) {} }
+}
+
+// v213.23: Build-Status pill — fetches /api/system/build-status and
+// paints the small mono-font chip at the bottom of the sidebar.
+let _buildStatusCache = null;
+async function loadBuildStatus() {
+  const pill = document.getElementById('build-status-pill');
+  const dot  = document.getElementById('build-status-dot');
+  const text = document.getElementById('build-status-text');
+  if (!pill || !dot || !text) return;
+  try {
+    const r = await fetch(API + '/system/build-status');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    _buildStatusCache = d;
+    const green = d.all_green;
+    const failing = (d.guards || []).filter(g => !g.ok).map(g => g.name).join(', ');
+    pill.style.display = 'block';
+    pill.style.background = green ? '#F0FDF4' : '#FEF2F2';
+    pill.style.color      = green ? '#166534' : '#991B1B';
+    pill.style.borderColor = green ? '#BBF7D0' : '#FECACA';
+    dot.style.background  = green ? '#10B981' : '#DC2626';
+    text.textContent = green
+      ? `✓ Guards green · ${d.cached_at}`
+      : `✗ Guards failing: ${failing}`;
+  } catch (e) {
+    pill.style.display = 'block';
+    pill.style.background = '#F3F4F6';
+    pill.style.color = '#6B7280';
+    pill.style.borderColor = '#E5E7EB';
+    dot.style.background = '#9CA3AF';
+    text.textContent = '? Build status unavailable';
+  }
+}
+
+function showBuildStatusDetail() {
+  if (!_buildStatusCache) return;
+  const d = _buildStatusCache;
+  const lines = (d.guards || []).map(g =>
+    `${g.ok ? '✓' : '✗'} ${g.name.padEnd(12)} · ${g.live ? '(live)' : '(cached)'}\n   ${g.msg}`
+  ).join('\n\n');
+  alert(
+    `Build-time + Runtime Guard Rails — ${d.cached_at}\n`
+    + `Status: ${d.all_green ? 'ALL GREEN' : 'FAILING'}\n`
+    + `${'─'.repeat(40)}\n${lines}`
+  );
 }
 
 // Filter sidebar items based on search query
