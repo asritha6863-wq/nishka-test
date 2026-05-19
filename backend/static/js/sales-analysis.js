@@ -192,7 +192,10 @@ async function handleSalesUpload(type) {
       msg += ` &bull; ${data.duplicates_skipped} duplicates skipped`;
     }
     if (data.date_range.from && data.date_range.to) {
-      msg += `<br><span style="font-weight:400;font-size:11px">Date range: ${data.date_range.from} to ${data.date_range.to}</span>`;
+      // v213.20 (19/05/2026): Use shared fmtDate helper — DD/MM/YYYY
+      // everywhere (DEV_CONVENTIONS.md rule #1). Was rendering ISO
+      // (`2026-01-01 to 2026-05-18`) on the upload success message.
+      msg += `<br><span style="font-weight:400;font-size:11px">Date range: ${fmtDate(data.date_range.from)} to ${fmtDate(data.date_range.to)}</span>`;
     }
     msg += '</span>';
     statusDiv.innerHTML = msg;

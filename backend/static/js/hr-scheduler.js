@@ -1,4 +1,12 @@
 /* HR Scheduler Management Page — Admin Portal */
+// v213.20 (19/05/2026): Local DD/MM/YYYY formatter — DEV_CONVENTIONS.md
+// rule #1. Inlined so this file works whether util-datefmt.js loaded or not.
+const _fmtDDMM = (window.fmtDate || ((s) => {
+  if (!s) return '';
+  const p = String(s).split('-');
+  return p.length >= 3 ? `${p[2].slice(0,2)}/${p[1]}/${p[0]}` : s;
+}));
+
 async function renderHrScheduler(container) {
   container.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading HR Scheduler...</p>';
   try {
@@ -28,7 +36,7 @@ async function renderHrScheduler(container) {
         <span style="color:#64748b;font-size:13px">Next check: ${status.next_check}</span>
       </div>
       ${status.last_run ? `<div style="background:#f8fafc;padding:12px;border-radius:8px;font-size:13px;color:#475569">
-        <strong>Last run:</strong> ${status.last_run.run_date} &mdash;
+        <strong>Last run:</strong> ${_fmtDDMM(status.last_run.run_date)} &mdash;
         ${status.last_run.birthdays_found} birthdays, ${status.last_run.anniversaries_found} anniversaries,
         ${status.last_run.emails_sent} emails sent
         ${status.last_run.errors && status.last_run.errors.length ? '<br><span style="color:#ef4444">Errors: ' + status.last_run.errors.join(', ') + '</span>' : ''}
@@ -48,7 +56,7 @@ async function renderHrScheduler(container) {
 
     // Today's Celebrations Preview
     html += `<div style="background:#fff;border-radius:12px;padding:24px;margin-bottom:20px;box-shadow:0 1px 3px rgba(0,0,0,0.1)">
-      <h3 style="margin:0 0 16px;color:#1e293b;font-size:18px">Today's Celebrations (${preview.date})</h3>`;
+      <h3 style="margin:0 0 16px;color:#1e293b;font-size:18px">Today's Celebrations (${_fmtDDMM(preview.date)})</h3>`;
     if (preview.total === 0) {
       html += '<p style="color:#94a3b8;font-size:14px">No birthdays or anniversaries today.</p>';
     } else {
@@ -91,7 +99,7 @@ async function renderHrScheduler(container) {
       logs.forEach(log => {
         const statusColor = log.status === 'completed' ? '#22c55e' : (log.status === 'completed_no_celebrations' ? '#94a3b8' : '#ef4444');
         html += `<tr>
-          <td style="padding:10px;border-bottom:1px solid #f1f5f9">${log.run_date}</td>
+          <td style="padding:10px;border-bottom:1px solid #f1f5f9">${_fmtDDMM(log.run_date)}</td>
           <td style="padding:10px;border-bottom:1px solid #f1f5f9">${log.birthdays_found || 0}</td>
           <td style="padding:10px;border-bottom:1px solid #f1f5f9">${log.anniversaries_found || 0}</td>
           <td style="padding:10px;border-bottom:1px solid #f1f5f9">${log.emails_sent || 0}</td>
@@ -126,7 +134,7 @@ async function runSchedulerNow(dryRun) {
     const res = await fetch(API + `/hr-scheduler/run-now?dry_run=${dryRun}`, { method: 'POST' });
     const data = await res.json();
     if (dryRun) {
-      let msg = `Preview for ${data.date}:\n`;
+      let msg = `Preview for ${_fmtDDMM(data.date)}:\n`;
       msg += `Birthdays: ${data.birthdays?.length || 0}\n`;
       data.birthdays?.forEach(b => { msg += `  - ${b.name} (${b.email})\n`; });
       msg += `Anniversaries: ${data.work_anniversaries?.length || 0}\n`;

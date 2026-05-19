@@ -461,7 +461,7 @@ async function openDigestSettings() {
         <div>
           <div style="font-size:10px;font-weight:800;color:#C04365;letter-spacing:1px">NISHKA DIGEST</div>
           <div style="font-size:17px;font-weight:700;color:#111827">Daily Target Achievement Digest</div>
-          <div style="font-size:11px;color:#6B7280;margin-top:3px">Sends the branch-wise sales vs target heatmap every day to the chosen recipients.${s.last_sent_date ? ` Last sent: <b>${s.last_sent_date}</b>.` : ''}</div>
+          <div style="font-size:11px;color:#6B7280;margin-top:3px">Sends the branch-wise sales vs target heatmap every day to the chosen recipients.${s.last_sent_date ? ` Last sent: <b>${(window.fmtDate || ((x) => { if(!x) return ''; const p=String(x).split('-'); return p.length>=3?p[2].slice(0,2)+'/'+p[1]+'/'+p[0]:x;}))(s.last_sent_date)}</b>.` : ''}</div>
         </div>
         <button onclick="document.getElementById('digest-settings-modal').remove()" style="background:none;border:none;color:#6B7280;font-size:18px;cursor:pointer"><i class="fa fa-times"></i></button>
       </div>
@@ -710,7 +710,9 @@ function _ntcRender(data, month, year) {
   // Header
   html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">`;
   html += `<div><div style="font-size:11px;color:#C04365;letter-spacing:1px;font-weight:700;text-transform:uppercase">Branch Targets · YTD + Category Breakdown</div>`;
-  html += `<div style="font-size:14px;font-weight:700;color:#1a1a2e">${monthLabel} (MTD) · YTD ${data.ytd_range.from} → ${data.ytd_range.to}</div></div>`;
+  // v213.20: DD/MM/YYYY everywhere (DEV_CONVENTIONS.md rule #1).
+  const _fd = (window.fmtDate || ((s) => { if (!s) return ''; const p = String(s).split('-'); return p.length===3 ? `${p[2].slice(0,2)}/${p[1]}/${p[0]}` : s; }));
+  html += `<div style="font-size:14px;font-weight:700;color:#1a1a2e">${monthLabel} (MTD) · YTD ${_fd(data.ytd_range.from)} → ${_fd(data.ytd_range.to)}</div></div>`;
   html += `</div>`;
 
   // Top KPI strip — Org-wide MTD + YTD for Sales & GP
@@ -1213,7 +1215,9 @@ function renderLastUploadCard(data) {
   html += '<div style="font-size:11px;color:'+tierStyle.fg+';opacity:0.85;margin-top:2px">';
   html += 'by <b>'+(o.uploaded_by_display || o.created_by || 'Unknown')+'</b> · '+(o.file_name || '').replace(/</g,'&lt;')+' · '+((o.new_rows_inserted || o.total_rows || 0).toLocaleString())+' rows';
   if (o.date_range && o.date_range.from && o.date_range.to) {
-    html += ' · data: '+o.date_range.from+' → '+o.date_range.to;
+    // v213.20 (19/05/2026): DD/MM/YYYY everywhere — DEV_CONVENTIONS.md rule #1.
+    const _f = (window.fmtDate || ((s) => { if (!s) return ''; const p = String(s).split('-'); return p.length===3 ? `${p[2].slice(0,2)}/${p[1]}/${p[0]}` : s; }));
+    html += ' · data: '+_f(o.date_range.from)+' → '+_f(o.date_range.to);
   }
   html += '</div></div>';
   html += '<div style="display:flex;gap:6px;flex-wrap:wrap">';

@@ -1,4 +1,31 @@
 # Nishka One - Changelog
+## 2026-05-19 — DD/MM/YYYY Sweep #2 + Chairman PDF cancelled (v213.20)
+
+User flagged that the "Sales Analysis" upload-success banner in the Admin Portal still rendered the ingested date range in ISO format (`2026-01-01 to 2026-05-18`) instead of DD/MM/YYYY — even though the main dashboard area was already converted in v213.16. Per their direct mandate: "I can't ask you every time to change the date format" — this should just be the default, sitewide.
+
+### Scope of this sweep (Admin Portal vanilla JS files)
+| File | Lines | What it was rendering |
+|---|---|---|
+| `static/js/sales-analysis.js` | 64 | Upload-success "Date range" banner. |
+| `static/js/sales-dashboard.js` | 1214 | History-card "data: from → to" subtext. |
+| `static/js/sales-dashboard.js` | 716 | YTD range under the period heading. |
+| `static/js/sales-dashboard.js` | 464 | "Last sent" date on Daily Sales Heatmap card. |
+| `static/js/hr-scheduler.js` | 31, 51, 94, 129 | Last-run / preview / log table / preview alert. |
+
+### Implementation pattern
+Each file got a local fallback formatter at the top:
+```js
+const _fmtDDMM = (window.fmtDate || ((s) => {
+  if (!s) return '';
+  const p = String(s).split('-');
+  return p.length >= 3 ? `${p[2].slice(0,2)}/${p[1]}/${p[0]}` : s;
+}));
+```
+Then every `${someDateField}` interpolation that shows up in HTML was wrapped with `_fmtDDMM(...)`. This works whether the shared `util-datefmt.js` helper is loaded or not.
+
+### Cancelled: Chairman-specific PDF restriction
+User said "001 gets whatever everyone gets". Cancelled the planned `employee_id === '001'` PDF-content filter — Nishin Thaslim continues to receive the full report like every other director.
+
 ## 2026-05-19 — Adaptive Achievement Trend Window (v213.19)
 
 The "N-Month Achievement Trend" table on the Sales PDF now scales its window based on the report's date-range length, instead of always being exactly 6 months.
