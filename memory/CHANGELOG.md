@@ -1,4 +1,18 @@
 # Nishka One - Changelog
+## 2026-05-19 — Summary cards in one row (v213.29)
+
+User-reported visual bug: on the categoryDrill page (and productDrill), the `TOTAL WEIGHT` / `TOTAL AMOUNT` / `TOTAL ITEMS` cards were wrapping to two rows because each card had `minWidth: '45%'` inside a `flexWrap: 'wrap'` parent. Wasted vertical real estate above the actual content.
+
+### Change (`sales.tsx`, two grids)
+- Removed `flexWrap: 'wrap'` from both summary-card parent Views.
+- Replaced `minWidth: '45%'` → `minWidth: 0` so flex actually shrinks each card to fit one row.
+- Added `numberOfLines={1}`, `adjustsFontSizeToFit`, `minimumFontScale={0.6}` to long-value Text (Weight, Items, Diamond Carat). Long values like `1001169.753 gm` now auto-scale down on narrow screens instead of wrapping.
+- `purityDrill` grid was already single-row — used as the reference design.
+
+### Tested
+- `yarn check:undef` clean.
+- Diamond Carat (optional 4th card) still conditionally rendered when `totalDmCarat > 0` and joins the same row.
+
 ## 2026-05-19 — Persist Stock-Drill sort + sort-direction (v213.28)
 
 Same pattern as v213.27, applied to the sort toolkit at the top of the Stock-Drill modal. Directors who always sort by Weight Desc (or whatever) no longer have to re-tap the chip every drill.

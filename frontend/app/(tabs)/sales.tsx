@@ -2601,23 +2601,23 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               </TouchableOpacity>
             </View>
           </View>
-          <View style={{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:12,paddingTop:12,gap:8}}>
-            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+          <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalWt.toFixed(3)} gm</Text>
             </View>
-            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
               <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
             </View>
-            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalItems.toLocaleString()}</Text>
             </View>
             {totalDmCarat > 0 && (
-              <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
+              <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
                 <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Diamond Carat</Text>
-                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}}>{totalDmCarat.toFixed(3)} ct</Text>
+                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalDmCarat.toFixed(3)} ct</Text>
               </View>
             )}
           </View>
@@ -2726,23 +2726,23 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           </View>
 
           {/* Summary Cards */}
-          <View style={{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:12,paddingTop:12,gap:8}}>
-            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+          <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Weight</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}}>{totalWt.toFixed(3)} gm</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalWt.toFixed(3)} gm</Text>
             </View>
-            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Amount</Text>
               <DhValue value={`AED ${formatNum(totalAmt)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
             </View>
-            <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
               <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Total Items</Text>
-              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}}>{totalItems.toLocaleString()}</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalItems.toLocaleString()}</Text>
             </View>
             {totalDmCarat > 0 && (
-              <View style={{flex:1,minWidth:'45%',backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
+              <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#7C3AED'}}>
                 <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Diamond Carat</Text>
-                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}}>{totalDmCarat.toFixed(3)} ct</Text>
+                <Text style={{fontSize:15,fontWeight:'800',color:'#7C3AED',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{totalDmCarat.toFixed(3)} ct</Text>
               </View>
             )}
           </View>

@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-19 (v213.29 — Summary cards (Weight / Amount / Items / [Diamond Carat]) now stay on ONE row)
+  - **User report**: screenshot showed `TOTAL WEIGHT` + `TOTAL AMOUNT` on row 1 and `TOTAL ITEMS` wrapped to row 2 on the categoryDrill page — wasted vertical real estate above the actual content.
+  - **Root cause**: both `categoryDrill` (line 2604) and `productDrill` (line 2729) summary card grids used `flexWrap:'wrap'` with `minWidth:'45%'` per card. Two cards consumed 90% width, leaving the third to wrap. `purityDrill` (line 2979) was already in a single row — used as the reference.
+  - **Fix**: removed `flexWrap:'wrap'` from the parent View and `minWidth:'45%'` from each card; replaced with `minWidth:0` (lets flex shrink each card so they actually share the row). Added `numberOfLines={1}` + `adjustsFontSizeToFit` + `minimumFontScale={0.6}` to the value Text so long values like `1001169.753 gm` scale down on narrow screens instead of wrapping or overflowing. Applies to both grids in a single `replace_all` edit.
+  - **Tested**: `yarn check:undef` clean. Bundler rebuilds without errors. Diamond Carat (the optional 4th card) still appears only when `totalDmCarat > 0` and joins the same row.
+
 - 2026-05-19 (v213.28 — Persist Stock-Drill sort + sort-direction per-device)
   - **Why**: Same friction as v213.27 — directors who always view drilldowns sorted by Weight Desc (or Amount Asc, etc.) had to re-tap the sort chips on every new drill because the auto-reset effect clobbered them to `amount` / `desc`.
   - **Implementation** (`sales.tsx`): single AsyncStorage key `nishka.stockDrill.sort.v1` storing `"<sort>|<dir>"` (e.g. `"weight|desc"`). Loaded once on mount with input validation against the allowed sort/dir enums. Persisted automatically via a `useEffect` that watches `stockSort` + `stockSortDir` (skips the initial load tick via `stockSortPrefLoaded` flag to avoid an immediate redundant write). The per-drill reset effect now only clears `stockSearch` (search is per-drill state, not a preference).
