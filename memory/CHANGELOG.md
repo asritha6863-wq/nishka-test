@@ -1,4 +1,24 @@
 # Nishka One - Changelog
+## 2026-05-19 — Stock-Drill totals strip harmonised (v213.30)
+
+The deeper Stock-Drill modal's "Totals strip" (ITEMS · PIECES · WEIGHT · AMOUNT) used a flat grey background with centred text and no border accents — visually inconsistent with the v213.29-updated categoryDrill / productDrill summary cards above it. Harmonised to the same border-left + soft-card style.
+
+### Change (`sales.tsx` line 2461)
+- Container: removed grey `#F8FAFC` pill and `justifyContent:'space-around'`; switched to `flex:1` cards with `gap:8`.
+- Per card: `backgroundColor:#fff`, `borderRadius:10`, `padding:12`, `borderLeftWidth:3`, tinted left border:
+  - ITEMS → `#2E7D32` (green)
+  - PIECES → `#1A1A2E` (navy)
+  - WEIGHT → `#D4A017` (gold)
+  - AMOUNT → `#1565C0` (blue)
+- Labels: title-case + `textTransform:'uppercase'` to match the other cards.
+- Values: `fontSize:15`, `fontWeight:'800'`, `numberOfLines={1}` + `adjustsFontSizeToFit` + `minimumFontScale={0.6}` for narrow-screen safety. ITEMS + PIECES now formatted with `.toLocaleString()` so 13480 reads as 13,480.
+
+### Outcome
+- Same card design across categoryDrill (L3) → productDrill (L3 from purity) → stockDrill (L4). Only `purityDrill` (L2) keeps its slightly larger 16px font.
+
+### Tested
+- `yarn check:undef` clean.
+
 ## 2026-05-19 — Summary cards in one row (v213.29)
 
 User-reported visual bug: on the categoryDrill page (and productDrill), the `TOTAL WEIGHT` / `TOTAL AMOUNT` / `TOTAL ITEMS` cards were wrapping to two rows because each card had `minWidth: '45%'` inside a `flexWrap: 'wrap'` parent. Wasted vertical real estate above the actual content.

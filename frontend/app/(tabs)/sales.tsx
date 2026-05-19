@@ -2457,23 +2457,26 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             </View>
           </View>
 
-          {/* Totals strip */}
-          <View style={{flexDirection:'row',justifyContent:'space-around',backgroundColor:'#F8FAFC',paddingVertical:12,marginHorizontal:12,marginTop:12,borderRadius:10}}>
-            <View style={{alignItems:'center'}}>
-              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>ITEMS</Text>
-              <Text style={{fontSize:14,color:'#15803D',fontWeight:'700',marginTop:2}}>{t.items}</Text>
+          {/* Totals strip — v213.30: harmonised with the categoryDrill /
+              productDrill summary cards (border-left + soft-card style)
+              so the visual rhythm is consistent across all 4 drilldown
+              levels. Same colour mapping as the cards above. */}
+          <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#2E7D32'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Items</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#2E7D32',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t.items.toLocaleString()}</Text>
             </View>
-            <View style={{alignItems:'center'}}>
-              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>PIECES</Text>
-              <Text style={{fontSize:14,color:'#1A1A2E',fontWeight:'700',marginTop:2}}>{t.pcs}</Text>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1A1A2E'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Pieces</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#1A1A2E',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t.pcs.toLocaleString()}</Text>
             </View>
-            <View style={{alignItems:'center'}}>
-              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>WEIGHT</Text>
-              <Text style={{fontSize:14,color:'#D4A017',fontWeight:'700',marginTop:2}}>{(t.gross_wt||0).toFixed(1)} g</Text>
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#D4A017'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Weight</Text>
+              <Text style={{fontSize:15,fontWeight:'800',color:'#D4A017',marginTop:2}} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{(t.gross_wt||0).toFixed(1)} g</Text>
             </View>
-            <View style={{alignItems:'center'}}>
-              <Text style={{fontSize:10,color:'#6B7280',fontWeight:'700'}}>AMOUNT</Text>
-              <DhValue value={`AED ${formatNum(t.net_amount||0)}`} style={{fontSize:14,color:'#1565C0',fontWeight:'700',marginTop:2}} />
+            <View style={{flex:1,minWidth:0,backgroundColor:'#fff',borderRadius:10,padding:12,borderLeftWidth:3,borderLeftColor:'#1565C0'}}>
+              <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>Amount</Text>
+              <DhValue value={`AED ${formatNum(t.net_amount||0)}`} style={{fontSize:15,fontWeight:'800',color:'#1565C0',marginTop:2}} />
             </View>
           </View>
 

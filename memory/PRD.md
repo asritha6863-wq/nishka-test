@@ -22,6 +22,12 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-19 (v213.30 — Stock-Drill totals strip harmonised with categoryDrill/productDrill summary cards)
+  - **Why**: now that v213.29 unified the categoryDrill + productDrill summary cards onto one row with the border-left + soft-card design, the deeper Stock-Drill modal's "Totals strip" (ITEMS · PIECES · WEIGHT · AMOUNT at line 2461) was the visual outlier — it used a flat grey `#F8FAFC` background with centred text and no border accents. Different rhythm at every drilldown level made the UI feel inconsistent.
+  - **Fix** (`sales.tsx` Stock-Drill totals strip): switched from the `space-around` grey pill to the same `flex:1` cards with `borderLeftWidth:3` + tinted colour per metric: ITEMS→#2E7D32 (green), PIECES→#1A1A2E (navy), WEIGHT→#D4A017 (gold), AMOUNT→#1565C0 (blue). Labels normalised to title-case via `textTransform:'uppercase'` (matches the other cards). Values bumped from 14px to 15px font + 800 weight + `numberOfLines={1}` + `adjustsFontSizeToFit` so large counts (e.g. `13,480` items) don't wrap. ITEMS and PIECES now formatted with `.toLocaleString()` (was raw int).
+  - **Visual consistency**: the same card design is now used across categoryDrill (Level 3), productDrill (Level 3 from purity), and stockDrill (Level 4). Only `purityDrill` (Level 2) uses a slightly larger 16px font which is appropriate for its earlier position in the funnel.
+  - **Tested**: `yarn check:undef` clean. Bundler rebuilds without errors.
+
 - 2026-05-19 (v213.29 — Summary cards (Weight / Amount / Items / [Diamond Carat]) now stay on ONE row)
   - **User report**: screenshot showed `TOTAL WEIGHT` + `TOTAL AMOUNT` on row 1 and `TOTAL ITEMS` wrapped to row 2 on the categoryDrill page — wasted vertical real estate above the actual content.
   - **Root cause**: both `categoryDrill` (line 2604) and `productDrill` (line 2729) summary card grids used `flexWrap:'wrap'` with `minWidth:'45%'` per card. Two cards consumed 90% width, leaving the third to wrap. `purityDrill` (line 2979) was already in a single row — used as the reference.
