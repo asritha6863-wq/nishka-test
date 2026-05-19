@@ -1624,7 +1624,33 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       if (filterParams.to_date) url += `&to_date=${filterParams.to_date}`;
       if (filterParams.branch) url += `&branch=${encodeURIComponent(filterParams.branch)}`;
       const res = await api.get(url);
-      setCategoryDrill({product, purity, categories: res.data.categories || [], articleType});
+      const cats = res.data.categories || [];
+      // v213.24 (19/05/2026): when there's only ONE (or zero) meaningful
+      // category the intermediate "categoryDrill" page is pure friction —
+      // for gold purities the only row is literally "GOLD JEWELLERY 100.0%"
+      // (article_type, not a sub-category) because the data has no further
+      // breakdown at this level. User reported it as an unnecessary extra
+      // tap. Auto-skip straight to the stock detail in that case.
+      if (cats.length <= 1) {
+        setLoadingCategories(false);
+        fetchStockDetail(purity, {
+          product,
+          articleType,
+          // Forward the single category as a hint if it looks like a real
+          // sub-category (i.e., NOT the article_type name like "GOLD
+          // JEWELLERY" — those should not be set as the category param,
+          // which the backend uses for narrowing).
+          category: (cats.length === 1
+            && cats[0].category
+            && cats[0].category.toUpperCase() !== 'GOLD JEWELLERY'
+            && cats[0].category.toUpperCase() !== (articleType || '').toUpperCase())
+            ? cats[0].category
+            : undefined,
+          groupBy: null,
+        });
+        return;
+      }
+      setCategoryDrill({product, purity, categories: cats, articleType});
     } catch { }
     setLoadingCategories(false);
   };
