@@ -1,4 +1,24 @@
 # Nishka One - Changelog
+## 2026-05-19 — Refactor: extract `<DrillModalHeader/>` (v213.33)
+
+After v213.32 dedup'd the summary cards, the next biggest copy-paste was the modal header — `categoryDrill / productDrill / purityDrill` all rendered identical headers (blue back chevron + bold title + pink Close link), differing only in title `fontSize` (14/16/18) and `numberOfLines` (2/1/1).
+
+### Change (`sales.tsx`)
+- New `<DrillModalHeader title titleFontSize titleNumberOfLines onBack onClose backTestId/>` component (28 LOC) right next to `SummaryCard`.
+- 3 call sites refactored — each 13-line inline header block dropped to a 7-line component invocation.
+
+### stockDrill NOT refactored
+- Different paddings (`Platform.OS==='ios'?50:24` vs `48`), different colors (dark `‹` + maroon Close vs blue `<` + pink Close), toolkit attached underneath, back handler differs (`setStockDrill(null)` vs parent `onClose`). Cost of parameterising > benefit for one outlier.
+
+### Outcome
+- **~10 LOC net savings**. The deeper win is design centralisation — future header tweaks (e.g. iOS swipe-back gesture, Android hardware-back override) land in one place.
+- `breakdown-close` test-id hard-coded inside the component (all 3 levels used the same id anyway).
+
+### Tested
+- `yarn check:undef` clean.
+- 3 × `<DrillModalHeader>` usages confirmed via grep.
+- All testids preserved (`category-drill-back`, `drill-back`, `purity-drill-back`, `breakdown-close`).
+
 ## 2026-05-19 — Refactor: extract `<SummaryCard/>` (v213.32)
 
 After v213.29/30/31 unified the summary-card design across the drilldown chain, the same ~3-line JSX block was inlined **16 times** in `sales.tsx`. Any future tweak meant editing 16 places. Extracted to a single component.

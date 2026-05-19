@@ -22,7 +22,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
-- 2026-05-19 (v213.32 — Refactor: extract `<SummaryCard/>` — collapsed ~140 LOC of repeated JSX into a single 20-LOC reusable component)
+- 2026-05-19 (v213.33 — Refactor: extract `<DrillModalHeader/>` — collapsed 39 LOC of duplicated header JSX into a single 28-LOC component)
+  - **Why**: After v213.32 cleaned up the summary-card duplication, the next biggest concentration of copy-paste was the modal header (blue back chevron + bold title + pink Close link) shared verbatim by `categoryDrill` / `productDrill` / `purityDrill`. Only the title's `fontSize` (14/16/18) and `numberOfLines` (2/1/1) actually varied between them.
+  - **Refactor** (`sales.tsx` next to `SummaryCard`): new `<DrillModalHeader title titleFontSize titleNumberOfLines onBack onClose backTestId/>` component (28 LOC). Replaces 13-line inline header blocks in three call sites.
+  - **stockDrill deliberately NOT covered**: its header has different paddings (`Platform.OS==='ios'?50:24` vs `48`), different colors (dark `‹` + maroon Close vs blue `<` + pink Close), a toolkit attached underneath, and its back goes to `setStockDrill(null)` rather than the parent's `onClose`. Adding 4-5 props just for one outlier would defeat the simplification goal.
+  - **Net delta**: 3 × 13 LOC (39) replaced by 3 × 7-line call sites + 28 LOC component = **~10 LOC net saving** + design-rule centralisation. The deeper win is consistency: any future header tweak (e.g. swiping back gesture, an Android hardware-back override) now lands in one component instead of three.
+  - **Tested**: `yarn check:undef` clean. All 3 testids preserved (`category-drill-back`, `drill-back`, `purity-drill-back`). `breakdown-close` is hard-coded inside the component since all 3 levels use it.
+
+- 2026-05-19 (v213.32 — Refactor: extract `<SummaryCard/>`)
   - **Why**: With v213.29/30/31 unifying the summary-card design across the drilldown chain, the exact same ~3-line JSX block (`<View style={{flex:1,minWidth:0,backgroundColor:'#fff'...}}> ... <Text label/> ... <Text value/> </View>`) was now inlined **16 times** across `sales.tsx`. Any future style tweak (border radius, padding, colour mapping, font weight) meant editing 16 places.
   - **Refactor** (`sales.tsx` lines 49-78): added a single `<SummaryCard color label value [size] [valueElement]/>` component right next to `DhValue`. Props: `color` drives both the left border AND the value text (since they always matched anyway); `value` for simple strings; `valueElement` for cases that need a custom renderer (e.g. `<DhValue/>` for AED amounts).
   - **Sites refactored**: 12 usages across Stock-Drill totals (4 cards), categoryDrill (3+1 cards), productDrill (3+1 cards). Each call site dropped from ~4 lines to 1 line. **Net delta: ~120 LOC removed.**

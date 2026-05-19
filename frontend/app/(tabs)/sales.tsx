@@ -79,6 +79,47 @@ function SummaryCard({color, label, value, size = 15, valueElement}: {
     </View>
   );
 }
+
+/* v213.33 (19/05/2026): shared header for the categoryDrill / productDrill /
+ * purityDrill modals. Same structure: blue back chevron + bold title (left,
+ * flex), pink "Close" link (right). Only title typography varies between
+ * the 3 levels. stockDrill is intentionally NOT covered here — its header
+ * has different paddings, dark colours, and a toolkit attached below; the
+ * cost of parameterising for one outlier would defeat the dedup goal.
+ *
+ * Note: the back chevron goes to the level's own dismiss handler (one level
+ * up the funnel), while the Close link short-circuits the whole modal stack
+ * to the parent's `onClose` (back to the main dashboard).
+ */
+function DrillModalHeader({
+  title,
+  titleFontSize = 14,
+  titleNumberOfLines = 2,
+  onBack,
+  onClose,
+  backTestId,
+}: {
+  title: string;
+  titleFontSize?: number;
+  titleNumberOfLines?: number;
+  onBack: () => void;
+  onClose: () => void;
+  backTestId: string;
+}) {
+  return (
+    <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
+      <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+        <TouchableOpacity onPress={onBack} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid={backTestId}>
+          <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
+          <Text style={{color:'#1A1A2E',fontSize:titleFontSize,fontWeight:'700'}} numberOfLines={titleNumberOfLines}>{title}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
+          <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
@@ -2613,17 +2654,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     return (
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setCategoryDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="category-drill-fullscreen">
-          <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
-            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
-              <TouchableOpacity onPress={() => setCategoryDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="category-drill-back">
-                <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
-                <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700'}} numberOfLines={2}>{categoryDrill.product}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
-                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <DrillModalHeader
+            title={categoryDrill.product}
+            titleFontSize={14}
+            titleNumberOfLines={2}
+            onBack={() => setCategoryDrill(null)}
+            onClose={onClose}
+            backTestId="category-drill-back"
+          />
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
             <SummaryCard color="#D4A017" label="Total Weight" value={`${totalWt.toFixed(3)} gm`} />
             <SummaryCard color="#1565C0" label="Total Amount"
@@ -2725,17 +2763,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setProductDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="product-drill-fullscreen">
           {/* Header */}
-          <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
-            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
-              <TouchableOpacity onPress={() => setProductDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="drill-back">
-                <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
-                <Text style={{color:'#1A1A2E',fontSize:16,fontWeight:'700'}} numberOfLines={1}>{headerTitle}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
-                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <DrillModalHeader
+            title={headerTitle}
+            titleFontSize={16}
+            titleNumberOfLines={1}
+            onBack={() => setProductDrill(null)}
+            onClose={onClose}
+            backTestId="drill-back"
+          />
 
           {/* Summary Cards */}
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
@@ -2964,17 +2999,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setPurityDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="purity-drill-fullscreen">
           {/* Header */}
-          <View style={{backgroundColor:'#FFFFFF',paddingTop:48,paddingBottom:16,paddingHorizontal:16,borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
-            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
-              <TouchableOpacity onPress={() => setPurityDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="purity-drill-back">
-                <Text style={{color:'#1565C0',fontSize:18,fontWeight:'700',marginRight:8}}>{'<'}</Text>
-                <Text style={{color:'#1A1A2E',fontSize:18,fontWeight:'700'}}>{purityDrill.label}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onClose} data-testid="breakdown-close">
-                <Text style={{color:'#C04365',fontSize:14,fontWeight:'600',marginLeft:12}}>Close</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <DrillModalHeader
+            title={purityDrill.label}
+            titleFontSize={18}
+            titleNumberOfLines={1}
+            onBack={() => setPurityDrill(null)}
+            onClose={onClose}
+            backTestId="purity-drill-back"
+          />
 
           {/* Summary Cards */}
           <View style={{flexDirection:'row',paddingHorizontal:12,paddingTop:12,gap:8}}>
