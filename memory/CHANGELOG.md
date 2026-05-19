@@ -1,4 +1,20 @@
 # Nishka One - Changelog
+## 2026-05-19 — UTC → Asia/Dubai (GST) timestamps (v213.8)
+
+### Symptom
+User screenshot: PDF footer said `Snapshot generated 19/05/2026 07:13 UTC` but the Windows clock said `11:15 AM` UAE time. Same instant, just two different timezones — but confusing for directors who think the PDF is 4 hours older than it actually is.
+
+### Fix applied
+Nishka operates only in UAE; UAE has no DST so the offset is always **UTC+04:00 (Gulf Standard Time / GST)**. Converted all user-facing PDF/Excel/Email timestamps from UTC to Dubai-local time:
+
+- **`/app/backend/routes/sales_dashboard.py`** lines 6594–6603, 7218 — PDF first-page footer + every-page watermark + Excel footer.
+- **`/app/backend/routes/email_service.py`**, **`performance_reports.py`**, **`reports.py`**, **`notification_center.py`** — 5 additional email/report timestamps (relevant once SMTP is unblocked).
+
+Implementation: `(datetime.utcnow() + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')` — no DST math needed (UAE has no DST), no `zoneinfo` dependency, and label explicitly says `GST` so the timezone is unambiguous.
+
+### Verified
+Generated fresh PDF (`/api/sales-dashboard/v2/export-report-direct?lite=true`) and ran AI document analysis on the binary → footer now reads exactly: **`Snapshot generated 19/05/2026 11:20 GST`** — matches the user's local clock.
+
 ## 2026-05-19 — TRUE ROOT CAUSE FIX (v213.7)
 
 ### TL;DR

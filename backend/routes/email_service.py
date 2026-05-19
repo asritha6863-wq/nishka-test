@@ -5,7 +5,7 @@ Configuration stored in DB and managed via Admin Portal.
 """
 from fastapi import APIRouter, HTTPException, Query, Body
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field
 import smtplib
 import ssl
@@ -217,7 +217,7 @@ async def send_test_email(to_email: str = Query(...)):
         <div style="background:#fff;padding:24px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 10px 10px">
             <p>This is a test email from <strong>Nishka One</strong> platform.</p>
             <p>If you received this email, your SMTP configuration is working correctly.</p>
-            <p style="color:#888;font-size:12px;margin-top:20px">Sent at: """ + datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC") + """</p>
+            <p style="color:#888;font-size:12px;margin-top:20px">Sent at: """ + (datetime.utcnow() + timedelta(hours=4)).strftime("%Y-%m-%d %H:%M:%S GST") + """</p>
         </div>
     </div>"""
 

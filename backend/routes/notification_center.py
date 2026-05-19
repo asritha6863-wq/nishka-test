@@ -5,7 +5,7 @@ event-based enable/disable matrix, message templates, and notification log.
 """
 from fastapi import APIRouter, HTTPException, Query, Body
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field
 import logging
 
@@ -566,7 +566,7 @@ async def test_channel(channel: str, recipient: str = Query(...)):
             <div style="background:#fff;padding:24px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 10px 10px">
                 <p>This is a test email from <strong>Nishka One Notification Center</strong>.</p>
                 <p>If you received this, your Email SMTP configuration is working correctly.</p>
-                <p style="color:#888;font-size:12px;margin-top:20px">Sent at: """ + datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC") + """</p>
+                <p style="color:#888;font-size:12px;margin-top:20px">Sent at: """ + (datetime.utcnow() + timedelta(hours=4)).strftime("%Y-%m-%d %H:%M:%S GST") + """</p>
             </div>
         </div>"""
         result = await send_email([recipient], "Nishka One - Test Email", html)

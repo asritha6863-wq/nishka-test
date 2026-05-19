@@ -6591,8 +6591,16 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # standalone sections that used to render at the very end of the report
     # have been removed — they would have duplicated the content.
 
+    # v213.8 (19/05/2026): Switched user-facing timestamps from UTC to
+    # Asia/Dubai (UTC+04:00, no DST). Nishka operates only in UAE; the
+    # directors reading these PDFs are always in Dubai local time. UTC
+    # labels caused confusion ("Snapshot generated 07:13 UTC" while the
+    # user's clock said 11:13 AM — they thought the PDF was 4 hours old).
+    _dubai_now = datetime.now(timezone.utc) + timedelta(hours=4)
+    _dubai_label = _dubai_now.strftime('%d/%m/%Y %H:%M GST')
+
     footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#94A3B8"))
-    elements.append(Paragraph(f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One", footer_style))
+    elements.append(Paragraph(f"Generated on {_dubai_label} | Nishka One", footer_style))
 
     # v213.2 (18/05/2026): "PDF expiry watermark" — on every page footer
     # render a small "Snapshot generated DD/MM/YYYY HH:MM · Refresh in
@@ -6600,7 +6608,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # via WhatsApp / email instantly see whether the snapshot is fresh.
     # Drawn directly on the canvas (not as a flowable) so it sits in the
     # bottom margin without affecting flow.
-    _snapshot_label = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    _snapshot_label = _dubai_label
 
     def _draw_watermark(canvas_, doc_):
         canvas_.saveState()
@@ -7214,8 +7222,10 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 row += 1
             row += 1
 
-    # Footer
-    ws.cell(row=row + 1, column=1, value=f"Generated on {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')} | Nishka One").font = Font(size=8, color="94A3B8")
+    # Footer — v213.8 (19/05/2026): Asia/Dubai (UTC+04:00) instead of UTC
+    # so timestamps match the directors' local clock in UAE.
+    _dubai_label = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')
+    ws.cell(row=row + 1, column=1, value=f"Generated on {_dubai_label} | Nishka One").font = Font(size=8, color="94A3B8")
 
     # Auto-width columns
     for col_cells in ws.columns:
