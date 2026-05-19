@@ -5584,7 +5584,43 @@ async def export_sales_report(
         # smaller request that finishes inside Render free-tier's 30s
         # proxy timeout. Used as a "Fast PDF" fallback button when the
         # default download is failing on slow hosts.
-        history_months = 1 if lite else 6
+        #
+        # v213.19 (19/05/2026): ADAPTIVE TREND WINDOW. Previously the
+        # trend was always exactly 6 months. For short custom ranges
+        # (e.g., "1 May → 7 May") that's overkill — directors get 6
+        # historical bars where they only need the current month + a
+        # few priors for context. For long ranges (e.g., "1 Jan 2025 →
+        # 18 May 2026", 17 months) they get an under-sampled view. The
+        # window now scales with the range length:
+        #   ≤ 1 month range  → 3 months trend
+        #   ≤ 3 months range → 6 months trend (default)
+        #   ≤ 6 months range → 6 months trend (default)
+        #   > 6 months range → 12 months trend
+        # Monthly granularity stays the same — Achievement % always
+        # compares to monthly targets, so this only changes the WINDOW
+        # not the unit.
+        def _months_between(a: str, b: str) -> int:
+            """Best-effort month-span calculator on `YYYY-MM-DD` strings."""
+            try:
+                ay, am = int(a[:4]), int(a[5:7])
+                by, bm = int(b[:4]), int(b[5:7])
+                return abs((by - ay) * 12 + (bm - am)) + 1
+            except Exception:
+                return 6
+        _df_for_span = period_info.get("date_from") or ""
+        _dt_for_span = period_info.get("date_to") or ""
+        if _df_for_span and _dt_for_span:
+            span_months = _months_between(_df_for_span, _dt_for_span)
+        else:
+            span_months = 6
+        if lite:
+            history_months = 1
+        elif span_months <= 1:
+            history_months = 3
+        elif span_months <= 6:
+            history_months = 6
+        else:
+            history_months = 12
         import asyncio as _aio
         hist_months = []
         _y, _m = ty, tm

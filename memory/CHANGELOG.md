@@ -1,4 +1,29 @@
 # Nishka One - Changelog
+## 2026-05-19 — Adaptive Achievement Trend Window (v213.19)
+
+The "N-Month Achievement Trend" table on the Sales PDF now scales its window based on the report's date-range length, instead of always being exactly 6 months.
+
+### Rule
+| Date range span | Trend window |
+|---|---|
+| ≤ 1 month  | **3 months** (current + 2 prior) |
+| ≤ 6 months | **6 months** (current + 5 prior — default) |
+| > 6 months | **12 months** (current + 11 prior) |
+| Lite mode  | **1 month** (only current — speed mode) |
+
+The unit stays MONTHLY in every case (Achievement % requires monthly target comparison), only the window count changes. Table title auto-updates because it was already templated `{n_months}-Month Achievement Trend` — no extra wiring needed.
+
+### Why
+- For a **1-week range** like "1 May → 7 May", showing 6 historical bars is overkill — directors get 5 prior months they didn't ask for. Now they get 3 months of context.
+- For a **17-month range** like "Jan 25 → May 26", 6 months under-samples — they wanted a year+ but only saw half. Now they get 12 months.
+
+### Verified end-to-end via AI document text extraction
+- Short range (`from_date=2026-05-01&to_date=2026-05-07`) → `3-Month Achievement Trend` (Mar 26, Apr 26, May 26). ✅
+- Medium range (`from_date=2026-01-01&to_date=2026-05-18`) → `6-Month Achievement Trend` (Dec 25 → May 26). ✅
+- Long range  (`from_date=2025-01-01&to_date=2026-05-18`) → `12-Month Achievement Trend` (Jun 25 → May 26). ✅
+
+100% confidence on all 3 via AI text extraction from PDF binary.
+
 ## 2026-05-19 — 6-Month Trend Anchor Bug Fix (v213.18)
 
 ### Symptom
