@@ -570,10 +570,145 @@ async def update_channel(channel: str, config: Dict[str, Any] = Body(...)):
 
 
 @router.post("/channels/{channel}/test")
-async def test_channel(channel: str, recipient: str = Query(...)):
-    """Send a test message through the specified channel."""
+async def test_channel(channel: str, recipient: str = Query(...), diagnostic: bool = Query(False, description="If true, runs a 5-step SMTP preflight (DNS → TCP → TLS → AUTH → send) and returns per-step status. Default false keeps backward-compatible behavior.")):
+    """Send a test message through the specified channel.
+
+    v213.14 (19/05/2026): With `?diagnostic=true`, runs an explicit 5-step
+    SMTP preflight and returns per-step results so the operator sees
+    EXACTLY which step failed. Replaces the old opaque "SMTP authentication
+    failed" with breadcrumb-level visibility:
+      • DNS  — resolve smtp_server hostname
+      • TCP  — open socket to smtp_server:port
+      • TLS  — STARTTLS handshake
+      • AUTH — SMTP login with sender_email + sender_password
+      • SEND — MAIL FROM + RCPT TO + small DATA payload to `recipient`
+    """
     if channel not in ("email", "whatsapp", "sms"):
         raise HTTPException(status_code=400, detail="Invalid channel")
+
+    if channel == "email" and diagnostic:
+        import socket as _sock, smtplib as _smtp, ssl as _ssl, time as _time
+        from email.mime.text import MIMEText as _MT
+        from routes.email_service import get_email_config
+        cfg = await get_email_config()
+        host = cfg.get("smtp_server") or "smtp.office365.com"
+        port = int(cfg.get("smtp_port") or 587)
+        user = cfg.get("sender_email") or ""
+        pwd  = cfg.get("sender_password") or ""
+        steps = []
+        def _push(name: str, ok: bool, ms: int, detail: str = ""):
+            steps.append({"step": name, "ok": ok, "ms": ms, "detail": detail})
+
+        # Step 1 — DNS resolution.
+        t = _time.time()
+        try:
+            ip = _sock.gethostbyname(host)
+            _push("DNS", True, int((_time.time() - t) * 1000), f"{host} → {ip}")
+        except Exception as e:
+            _push("DNS", False, int((_time.time() - t) * 1000), f"DNS lookup failed for '{host}': {e}")
+            return {"diagnostic": True, "ok": False, "failed_at": "DNS", "steps": steps,
+                    "hint": "Check the SMTP server hostname. For M365 use 'smtp.office365.com'."}
+
+        # Step 2 — TCP connect.
+        t = _time.time()
+        try:
+            with _sock.create_connection((host, port), timeout=10):
+                pass
+            _push("TCP", True, int((_time.time() - t) * 1000), f"connected to {host}:{port}")
+        except Exception as e:
+            _push("TCP", False, int((_time.time() - t) * 1000), f"TCP connect failed: {e}")
+            return {"diagnostic": True, "ok": False, "failed_at": "TCP", "steps": steps,
+                    "hint": "Render may be blocking outbound port 587 or your SMTP server is down. Verify with `nc -vz smtp.office365.com 587` from a Render shell."}
+
+        # Step 3 — STARTTLS.
+        t = _time.time()
+        srv = None
+        try:
+            srv = _smtp.SMTP(host, port, timeout=20)
+            srv.starttls(context=_ssl.create_default_context())
+            srv.ehlo()
+            _push("TLS", True, int((_time.time() - t) * 1000), "STARTTLS handshake succeeded")
+        except Exception as e:
+            _push("TLS", False, int((_time.time() - t) * 1000), f"STARTTLS failed: {e}")
+            if srv:
+                try: srv.close()
+                except Exception: pass
+            return {"diagnostic": True, "ok": False, "failed_at": "TLS", "steps": steps,
+                    "hint": "TLS handshake failed. Most M365 tenants require STARTTLS on 587. If you're testing port 25 or 465 this is expected."}
+
+        # Step 4 — AUTH.
+        t = _time.time()
+        try:
+            srv.login(user, pwd)
+            _push("AUTH", True, int((_time.time() - t) * 1000), f"SMTP AUTH succeeded as {user}")
+        except _smtp.SMTPAuthenticationError as e:
+            code = getattr(e, "smtp_code", "?")
+            msg = (e.smtp_error or b"").decode("utf-8", "ignore") if isinstance(e.smtp_error, bytes) else str(e.smtp_error or "")
+            _push("AUTH", False, int((_time.time() - t) * 1000), f"M365 returned {code}: {msg.strip()}")
+            try: srv.quit()
+            except Exception: pass
+            # M365-specific error mapping.
+            hint = "M365 rejected the credentials. Most common causes:"
+            if "5.7.139" in msg or "Authentication unsuccessful" in msg.lower():
+                hint = (
+                    "M365 returned 5.7.139 — Basic Authentication is disabled for this tenant/user. "
+                    "You MUST use an App Password (NOT your regular mailbox password). "
+                    "Generate one at https://mysignins.microsoft.com/security-info → Security info → 'App passwords' → Create. "
+                    "Then paste the 16-character App Password into the Password field."
+                )
+            elif "5.7.0" in msg:
+                hint = "M365 returned 5.7.0 — the user's account is blocked or the password is wrong. Reset the App Password and try again."
+            elif "5.1.0" in msg or "Bad sender" in msg.lower():
+                hint = f"Sender Email '{user}' is not allowed to send mail through this M365 tenant. Verify it's a real licensed mailbox (not an alias)."
+            return {"diagnostic": True, "ok": False, "failed_at": "AUTH", "steps": steps, "hint": hint}
+        except Exception as e:
+            _push("AUTH", False, int((_time.time() - t) * 1000), f"Unexpected AUTH error: {e}")
+            try: srv.quit()
+            except Exception: pass
+            return {"diagnostic": True, "ok": False, "failed_at": "AUTH", "steps": steps,
+                    "hint": "Unexpected error during SMTP login. Check that sender_email and sender_password are non-empty and not whitespace."}
+
+        # Step 5 — SEND a tiny test message to `recipient`.
+        t = _time.time()
+        try:
+            mm = _MT(
+                f"<p>SMTP diagnostic test passed all 5 steps.</p><p>Sent from Nishka One.</p>",
+                "html",
+            )
+            mm["Subject"] = "Nishka One — SMTP Diagnostic Test"
+            mm["From"]    = user
+            mm["To"]      = recipient
+            srv.sendmail(user, [recipient], mm.as_string())
+            _push("SEND", True, int((_time.time() - t) * 1000), f"sent to {recipient}")
+        except _smtp.SMTPRecipientsRefused as e:
+            _push("SEND", False, int((_time.time() - t) * 1000), f"Recipient refused: {e.recipients}")
+            try: srv.quit()
+            except Exception: pass
+            return {"diagnostic": True, "ok": False, "failed_at": "SEND", "steps": steps,
+                    "hint": f"M365 rejected the recipient '{recipient}'. Most M365 tenants will not relay mail to external addresses unless the sender is licensed and the recipient domain is allowed. Try with another internal address first."}
+        except Exception as e:
+            _push("SEND", False, int((_time.time() - t) * 1000), f"Send failed: {e}")
+            try: srv.quit()
+            except Exception: pass
+            return {"diagnostic": True, "ok": False, "failed_at": "SEND", "steps": steps, "hint": "Unexpected error during sendmail."}
+
+        try: srv.quit()
+        except Exception: pass
+
+        # Successful run — also close the circuit breaker so the scheduler resumes.
+        try:
+            from routes.scheduled_audits import _smtp_cb  # type: ignore
+            _smtp_cb.manual_reset()
+        except Exception:
+            pass
+
+        await db[NOTIF_LOG_COL].insert_one({
+            "channel": "email", "to": recipient, "subject": "SMTP Diagnostic Test",
+            "status": "sent", "diagnostic": True, "ms_per_step": {s["step"]: s["ms"] for s in steps},
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return {"diagnostic": True, "ok": True, "steps": steps,
+                "hint": "All 5 SMTP steps passed. SMTP circuit breaker has been reset; scheduled email jobs will resume on the next tick (within 1 minute)."}
 
     if channel == "email":
         from routes.email_service import send_email

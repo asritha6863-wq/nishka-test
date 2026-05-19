@@ -1,4 +1,48 @@
 # Nishka One - Changelog
+## 2026-05-19 — SMTP Diagnostic Test Mode (v213.14)
+
+Added a 5-step preflight checker to the "Send Test Email" button so the user sees EXACTLY which SMTP step is failing — no more opaque `"SMTP authentication failed"` messages.
+
+### Steps verified
+1. **DNS** — resolve `smtp_server` hostname.
+2. **TCP** — open socket on `smtp_server:port` (timeout 10s).
+3. **TLS** — STARTTLS handshake.
+4. **AUTH** — SMTP login with `sender_email + sender_password`.
+5. **SEND** — MAIL FROM + RCPT TO + tiny HTML payload.
+
+### Backend (`/app/backend/routes/notification_center.py`)
+- `POST /api/notification-config/channels/email/test?recipient=X&diagnostic=true` runs the 5 steps and returns:
+  ```json
+  {
+    "diagnostic": true,
+    "ok": false,
+    "failed_at": "AUTH",
+    "steps": [
+      {"step": "DNS",  "ok": true,  "ms": 31,   "detail": "smtp.office365.com → 52.98.232.2"},
+      {"step": "TCP",  "ok": true,  "ms": 6,    "detail": "connected to smtp.office365.com:587"},
+      {"step": "TLS",  "ok": true,  "ms": 73,   "detail": "STARTTLS handshake succeeded"},
+      {"step": "AUTH", "ok": false, "ms": 8876, "detail": "M365 returned 535: 5.7.139 Authentication unsuccessful…"}
+    ],
+    "hint": "M365 returned 5.7.139 — Basic Authentication is disabled for this tenant/user. You MUST use an App Password (NOT your regular mailbox password). Generate one at https://mysignins.microsoft.com/security-info → 'App passwords' → Create."
+  }
+  ```
+- M365-specific error-code mapping: `5.7.139` → App Password required hint, `5.7.0` → account blocked / wrong password, `5.1.0` → sender not licensed.
+- On a successful run, ALSO auto-resets the SMTP circuit breaker so scheduled jobs resume on the next tick (no need to wait or call the manual reset endpoint).
+
+### Frontend (`/app/backend/static/js/notification-center.js`)
+- "Send Test Email" button now `confirm()`s whether to run the diagnostic (OK = 5-step preflight, Cancel = old simple test).
+- Result panel renders a monospaced breadcrumb list with green checkmark / red cross per step, milliseconds per step, and the actionable `hint` in a yellow callout.
+
+### Verified live
+Ran against the still-broken production-style config:
+```
+✅ DNS  (31ms)   smtp.office365.com → 52.98.232.2
+✅ TCP  (6ms)    connected to smtp.office365.com:587
+✅ TLS  (73ms)   STARTTLS handshake succeeded
+❌ AUTH (8876ms) M365 returned 535: 5.7.139 Authentication unsuccessful…
+```
+Hint surfaced cleanly with the App-Password instruction.
+
 ## 2026-05-19 — Email Config Form: UX Fix + Server-side Validation (v213.13)
 
 ### Why SMTP has been failing all this time

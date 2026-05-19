@@ -294,7 +294,19 @@ async function saveNotifChannel(channel) {
 
 async function testNotifChannel(channel) {
   let recipient = '';
+  let diagnostic = false;
   if (channel === 'email') {
+    // v213.14 (19/05/2026): Offer a Diagnostic mode that runs DNS → TCP →
+    // TLS → AUTH → SEND as 5 distinct steps and shows EXACTLY where it
+    // fails. Picked over a plain "test send" because the user has spent
+    // weeks debugging "SMTP authentication failed" without breadcrumb
+    // visibility — this surfaces the actual M365 error code + hint.
+    diagnostic = confirm(
+      'Run SMTP DIAGNOSTIC?\n\n' +
+      'OK  = Full 5-step preflight (DNS → TCP → TLS → AUTH → SEND).\n' +
+      '      Shows EXACTLY which step failed + actionable hint.\n\n' +
+      'Cancel = Simple test send (faster, less detail).'
+    );
     recipient = prompt('Enter test email address:');
   } else if (channel === 'whatsapp') {
     recipient = prompt('Enter test phone number (with country code, e.g. +971...):');
@@ -304,12 +316,26 @@ async function testNotifChannel(channel) {
   if (!recipient) return;
 
   const resultEl = document.getElementById('notif-ch-result');
-  showResult(resultEl, 'Sending test message...', 'success');
+  showResult(resultEl, diagnostic ? 'Running SMTP diagnostic (may take ~15 seconds)…' : 'Sending test message…', 'success');
 
   try {
-    const res = await fetch(API + '/notification-config/channels/' + channel + '/test?recipient=' + encodeURIComponent(recipient), { method: 'POST' });
+    const url = API + '/notification-config/channels/' + channel + '/test?recipient=' + encodeURIComponent(recipient) + (diagnostic ? '&diagnostic=true' : '');
+    const res = await fetch(url, { method: 'POST' });
     const data = await res.json();
-    if (res.ok) {
+    if (data && data.diagnostic) {
+      // Render the breadcrumb-style step result.
+      let html = `<div style="font-family:monospace;font-size:11px;line-height:1.7">`;
+      html += `<strong style="color:${data.ok ? '#15803D' : '#C04365'}">${data.ok ? '✅ ALL STEPS PASSED' : '❌ FAILED AT: ' + data.failed_at}</strong><br>`;
+      for (const s of (data.steps || [])) {
+        const icon = s.ok ? '✓' : '✗';
+        const colr = s.ok ? '#15803D' : '#C04365';
+        html += `<span style="color:${colr}">${icon}</span> <strong>${s.step}</strong> <span style="color:#64748B">(${s.ms}ms)</span> — ${s.detail}<br>`;
+      }
+      if (data.hint) html += `<div style="margin-top:8px;padding:8px;background:#FEF3C7;border-left:3px solid #F59E0B;color:#78350F;font-family:Arial;font-size:12px"><strong>Hint:</strong> ${data.hint}</div>`;
+      html += `</div>`;
+      resultEl.innerHTML = html;
+      resultEl.className = 'result show ' + (data.ok ? 'success' : 'error');
+    } else if (res.ok) {
       showResult(resultEl, data.message || 'Test sent successfully!', 'success');
     } else {
       showResult(resultEl, data.detail || 'Test failed', 'error');
