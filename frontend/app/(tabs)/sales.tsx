@@ -1625,27 +1625,24 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       if (filterParams.branch) url += `&branch=${encodeURIComponent(filterParams.branch)}`;
       const res = await api.get(url);
       const cats = res.data.categories || [];
-      // v213.24 (19/05/2026): when there's only ONE (or zero) meaningful
-      // category the intermediate "categoryDrill" page is pure friction —
-      // for gold purities the only row is literally "GOLD JEWELLERY 100.0%"
-      // (article_type, not a sub-category) because the data has no further
-      // breakdown at this level. User reported it as an unnecessary extra
-      // tap. Auto-skip straight to the stock detail in that case.
+      // v213.24 (19/05/2026) → v213.25: when there's only ONE (or zero)
+      // meaningful category the intermediate "categoryDrill" page is pure
+      // friction — for EVERY article_type the data only ever has one
+      // "category" row at this level and that row is just the article-
+      // type label echoed back (GOLD JEWELLERY / DIAMOND JEWELLERY /
+      // PRECIOUS STONES / UNCUT DIAMOND / PLATINUM / GOLD COINS & BARS).
+      // User reported it as an unnecessary extra tap on multiple
+      // products (22 KARAT BANGLE, 22 KARAT CHUTTY, …). Auto-skip
+      // straight to the stock detail in that case. We deliberately do
+      // NOT forward the lone category as a backend filter — `articleType`
+      // already narrows the query correctly, and the echo label is not
+      // a real sub-category in the underlying schema (forwarding it
+      // would just produce a 0-row stock detail).
       if (cats.length <= 1) {
         setLoadingCategories(false);
         fetchStockDetail(purity, {
           product,
           articleType,
-          // Forward the single category as a hint if it looks like a real
-          // sub-category (i.e., NOT the article_type name like "GOLD
-          // JEWELLERY" — those should not be set as the category param,
-          // which the backend uses for narrowing).
-          category: (cats.length === 1
-            && cats[0].category
-            && cats[0].category.toUpperCase() !== 'GOLD JEWELLERY'
-            && cats[0].category.toUpperCase() !== (articleType || '').toUpperCase())
-            ? cats[0].category
-            : undefined,
           groupBy: null,
         });
         return;

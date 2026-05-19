@@ -1,5 +1,18 @@
 # Nishka One - Changelog
-## 2026-05-19 — Admin Portal "Build Status" pill (v213.23)
+## 2026-05-19 — Generalised skip-when-trivial to all article types + 22 KARAT CHUTTY UX bug fix (v213.25)
+
+User reported the same redundant intermediate page on 22 KARAT CHUTTY (2 items, 1 row "GOLD JEWELLERY 100%"). Backend `product-categories` API confirms every article type (`GJW / GCGB / DJW / PRJW / UDJW / PTJW`) returns exactly one echo-label category row — there is no real sub-category data at this level. Generalised the v213.24 fix.
+
+### Change
+- `sales.tsx::handleProductTap`: when `cats.length <= 1`, call `fetchStockDetail(purity, {product, articleType, groupBy: null})` directly. Removed the unused `category` forwarding (the lone "category" was always the article-type label echo, never a real sub-category, so forwarding it as a backend filter would just produce 0-row stock detail).
+
+### Validated
+- API check across all 6 article types returns exactly 1 echo-label row → all 6 covered by the same skip.
+- `yarn check:undef` clean.
+- Multi-category products (if any ever appear) still render the intermediate page.
+- **Deploy required**: user must push to Render (via Save to Github) — `nishka-frontend.onrender.com` is the production bundle, not auto-synced with the preview env.
+
+## 2026-05-19 — Skip redundant intermediate page on product tap (v213.24)
 
 A tiny coloured pill above the sidebar Logout button reports the live health of the 3 guard rails (`check-undef`, `check-dates`, `db-indexes`). Clicking opens a detailed alert per guard.
 
