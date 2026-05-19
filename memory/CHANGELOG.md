@@ -1,4 +1,43 @@
 # Nishka One - Changelog
+## 2026-05-19 — Persist Stock-Drill sort + sort-direction (v213.28)
+
+Same pattern as v213.27, applied to the sort toolkit at the top of the Stock-Drill modal. Directors who always sort by Weight Desc (or whatever) no longer have to re-tap the chip every drill.
+
+### Change
+- New AsyncStorage key `nishka.stockDrill.sort.v1`, stored as `"<sort>|<dir>"` (e.g. `"weight|desc"`). Single round-trip, both values in one slot.
+- Loaded once on mount with strict enum validation (`amount/weight/pcs/date/product/supplier` × `asc/desc`).
+- Persisted via a `useEffect` watching `stockSort + stockSortDir`. Skips the initial load tick via a `stockSortPrefLoaded` flag — avoids an immediate redundant write on first render.
+- The previous per-drill reset effect (line 1574) was rewriting sort to `amount`/`desc` on every new drill — now only clears `stockSearch` (which is per-drill state, not a preference).
+
+### Tested
+- `yarn check:undef` clean.
+- Sort chip onPress handlers untouched — the existing setter calls fire the persist effect naturally.
+
+## 2026-05-19 — Persist last-used group-by chip in Stock-Drill modal (v213.27)
+
+Stock-Drill modal now remembers which group-by chip the user last tapped (Supplier / Sub-Brand / Collection / Gender / Sub-Category / Metal Color / Items) and auto-applies it on the next drilldown. Stored per-device in AsyncStorage. Directors who always pivot by Supplier no longer have to re-tap it every time.
+
+### Behaviour
+- First drilldown (fresh device) → flat "Items" view as before.
+- Change chip → preference saved on tap.
+- Next drilldown (same product or any other) → opens with that pivot pre-applied.
+- "Items" tap is also saved (deliberate fallback to flat is a legitimate preference).
+
+### Implementation (`sales.tsx`)
+- **Storage key**: `nishka.stockDrill.lastGroupBy.v1`.
+- **Load**: `useEffect` on mount → `AsyncStorage.getItem` → `setLastGroupByPref`.
+- **Apply**: `fetchStockDetail` treats `args.groupBy === undefined` as "use pref" (so callers can opt-in by omitting the field) and any explicit `null` / string as "user explicitly chose".
+- **Save**: in-modal chip onPress writes to AsyncStorage (fire-and-forget) + updates state.
+- **Caller updates**: 3 sites that previously passed `groupBy: null` now omit the field so the pref kicks in.
+  - `handleProductTap` skip-when-trivial path.
+  - `categoryDrill` "All N items ›" chip.
+  - `categoryDrill` per-category row tap.
+
+### Tested
+- `yarn check:undef` clean.
+- `@react-native-async-storage/async-storage` already a dependency (`^2.2.0`).
+- AsyncStorage write is fire-and-forget — a write failure never blocks the UI.
+
 ## 2026-05-19 — "View All Stock Items" button de-emphasised on multi-category pages (v213.26)
 
 Continuation of v213.25 — now that the categoryDrill page only renders when there are ≥2 real sub-categories, the giant full-width solid-maroon "View All Stock Items (N) — Supplier · Sub-Brand · Gender · Collection" button at the top of that page was a visual distraction. The CATEGORY LIST is the reason the user is on that screen; the "show everything" escape hatch is secondary.

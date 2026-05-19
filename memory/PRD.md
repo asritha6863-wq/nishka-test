@@ -22,6 +22,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-19 (v213.28 — Persist Stock-Drill sort + sort-direction per-device)
+  - **Why**: Same friction as v213.27 — directors who always view drilldowns sorted by Weight Desc (or Amount Asc, etc.) had to re-tap the sort chips on every new drill because the auto-reset effect clobbered them to `amount` / `desc`.
+  - **Implementation** (`sales.tsx`): single AsyncStorage key `nishka.stockDrill.sort.v1` storing `"<sort>|<dir>"` (e.g. `"weight|desc"`). Loaded once on mount with input validation against the allowed sort/dir enums. Persisted automatically via a `useEffect` that watches `stockSort` + `stockSortDir` (skips the initial load tick via `stockSortPrefLoaded` flag to avoid an immediate redundant write). The per-drill reset effect now only clears `stockSearch` (search is per-drill state, not a preference).
+  - **Tested**: `yarn check:undef` clean.
+
+- 2026-05-19 (v213.27 — Persist last-used Stock-Drill group-by chip per-device in AsyncStorage)
+  - **Why**: Directors who always pivot by Supplier (or Sub-Brand, Collection, Gender, Sub-Category, Metal Color) had to re-tap the chip on every drilldown. Small but real friction repeated dozens of times a day.
+  - **Behaviour**: Open a Stock-Drill modal → it auto-loads with the same group-by you used last time. Change chip → the new choice is saved on tap. Pick "Items" (flat view) → also saved as a deliberate preference. Sentinel `undefined` = pref not yet loaded; default fallback is `null` (flat).
+  - **Implementation** (`sales.tsx`):
+    1. New `lastGroupByPref` state, loaded once on mount via `AsyncStorage.getItem('nishka.stockDrill.lastGroupBy.v1')`.
+    2. `fetchStockDetail` now treats `args.groupBy === undefined` as "use pref" and `args.groupBy === null/string` as "explicit choice".
+    3. Three outside call sites (`handleProductTap` skip-when-trivial, `categoryDrill` "All N items" chip, `categoryDrill` row tap) now omit `groupBy` so the pref auto-applies.
+    4. The in-modal chip onPress saves to AsyncStorage + updates state.
+  - **Per-device, not per-user**: mobile is single-user-per-device by design; not adding a backend round-trip just for a UI preference.
+  - **Tested**: `yarn check:undef` clean. Bundler rebuilds without errors. AsyncStorage write is fire-and-forget (`.catch(()=>{})`) so a quota error never blocks the UI.
+
 - 2026-05-19 (v213.26 — De-emphasise "View All Stock Items" button on multi-category pages)
   - **Visual hierarchy fix**: on the still-needed multi-category intermediate page (now only shown when there are ≥2 real sub-categories), the "View All Stock Items (N) — Supplier · Sub-Brand · Gender · Collection" button was a full-width solid maroon block that visually dominated the screen and competed with the actual category list for the user's attention.
   - **Fix** (`sales.tsx` categoryDrill render): converted to a slim right-aligned outline chip (`"All N items ›"`). White background, maroon border, 11px font, 5px vertical padding. The category list is now the visual centre of mass; the "all items" escape hatch is still there, just no longer hijacking the eye.

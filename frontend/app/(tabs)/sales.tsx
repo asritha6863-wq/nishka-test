@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 const DIRHAM_ICON = require('../../assets/images/dirham.png');
 // Render "AED 1,234.56" style strings with the Dirham glyph instead of the "AED" text.
@@ -1568,16 +1569,59 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // v213.11 (19/05/2026): Stock-Drill toolkit state — Search + Sort
   // (mirrors the Purity Products page state shape so the UX is
   // consistent across drilldowns). Auto-resets when a new drill opens.
+  // v213.28 (19/05/2026): sort + sort-direction now persisted per-device
+  // in AsyncStorage. Search is intentionally NOT persisted — it's a
+  // stateful query, not a preference.
+  const STOCK_SORT_PREF_KEY = 'nishka.stockDrill.sort.v1';
   const [stockSort, setStockSort] = useState<'amount'|'weight'|'pcs'|'date'|'product'|'supplier'>('amount');
   const [stockSortDir, setStockSortDir] = useState<'asc'|'desc'>('desc');
   const [stockSearch, setStockSearch] = useState('');
+  const [stockSortPrefLoaded, setStockSortPrefLoaded] = useState(false);
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STOCK_SORT_PREF_KEY);
+        if (raw) {
+          const [s, d] = raw.split('|');
+          const validSort = ['amount','weight','pcs','date','product','supplier'];
+          const validDir  = ['asc','desc'];
+          if (validSort.includes(s)) setStockSort(s as any);
+          if (validDir.includes(d))  setStockSortDir(d as any);
+        }
+      } catch {}
+      setStockSortPrefLoaded(true);
+    })();
+  }, []);
   React.useEffect(() => {
     if (stockDrill) {
-      setStockSort('amount');
-      setStockSortDir('desc');
+      // v213.28: don't clobber the persisted sort on every drill open —
+      // only reset the search input (which is per-drill, not a pref).
       setStockSearch('');
     }
   }, [stockDrill?.purity, stockDrill?.product, stockDrill?.articleType]);
+  // Persist sort changes (debounced via React batching — fires once per render).
+  React.useEffect(() => {
+    if (!stockSortPrefLoaded) return; // skip the initial load tick
+    AsyncStorage.setItem(STOCK_SORT_PREF_KEY, `${stockSort}|${stockSortDir}`).catch(() => {});
+  }, [stockSort, stockSortDir, stockSortPrefLoaded]);
+  // v213.27 (19/05/2026): persist the last group-by chip choice so directors
+  // who always pivot by Supplier (or Sub-Brand, etc) don't have to re-tap
+  // every drilldown. `null` means the user explicitly chose the flat "Items"
+  // view last — that's a deliberate preference too, so we preserve it.
+  // Sentinel `undefined` = pref not loaded yet (still reading from
+  // AsyncStorage). Persists per-device, not per-user — that's fine, the
+  // mobile app is single-user-per-device.
+  const STOCK_GROUPBY_PREF_KEY = 'nishka.stockDrill.lastGroupBy.v1';
+  const [lastGroupByPref, setLastGroupByPref] = useState<string | null | undefined>(undefined);
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const v = await AsyncStorage.getItem(STOCK_GROUPBY_PREF_KEY);
+        // Stored values: 'supplier' / 'sub_brand' / 'gender' / 'collection' / ... / '' (= null/items)
+        setLastGroupByPref(v === null ? null : (v === '' ? null : v));
+      } catch { setLastGroupByPref(null); }
+    })();
+  }, []);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingPurity, setLoadingPurity] = useState(false);
   const [loadingCategories, setLoadingCategories] = useState(false);
@@ -1640,10 +1684,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       // would just produce a 0-row stock detail).
       if (cats.length <= 1) {
         setLoadingCategories(false);
+        // v213.27: groupBy intentionally omitted so the user's persisted
+        // last-used pivot (Supplier / Sub-Brand / Collection / Gender /
+        // …) is auto-applied.
         fetchStockDetail(purity, {
           product,
           articleType,
-          groupBy: null,
         });
         return;
       }
@@ -1661,7 +1707,13 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     args: {product?: string; articleType?: string; category?: string; groupBy?: string | null},
   ) => {
     if (!filterParams) return;
-    setStockDrill({purity, ...args, groupBy: args.groupBy ?? null, data: null, loading: true});
+    // v213.27: if the caller did NOT explicitly specify a groupBy (i.e.
+    // `undefined`, not `null`), apply the user's persisted preference.
+    // Explicit `null` from the chip tap = user just chose "Items" — honour it.
+    const effectiveGroupBy: string | null = (args.groupBy === undefined)
+      ? (lastGroupByPref === undefined ? null : lastGroupByPref)
+      : args.groupBy;
+    setStockDrill({purity, ...args, groupBy: effectiveGroupBy, data: null, loading: true});
     try {
       const params = new URLSearchParams({
         employee_id: filterParams.employee_id,
@@ -1675,11 +1727,11 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       if (filterParams.from_date) params.set("from_date", filterParams.from_date);
       if (filterParams.to_date)   params.set("to_date", filterParams.to_date);
       if (filterParams.branch)    params.set("branch", filterParams.branch);
-      if (args.groupBy)           params.set("group_by", args.groupBy);
+      if (effectiveGroupBy)       params.set("group_by", effectiveGroupBy);
       const res = await api.get(`/sales-dashboard/v2/stock-detail?${params.toString()}`);
-      setStockDrill({purity, ...args, groupBy: args.groupBy ?? null, data: res.data, loading: false});
+      setStockDrill({purity, ...args, groupBy: effectiveGroupBy, data: res.data, loading: false});
     } catch (e) {
-      setStockDrill({purity, ...args, groupBy: args.groupBy ?? null, data: {error: 'Failed to load stock detail'}, loading: false});
+      setStockDrill({purity, ...args, groupBy: effectiveGroupBy, data: {error: 'Failed to load stock detail'}, loading: false});
     }
   };
 
@@ -2432,10 +2484,17 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               return (
                 <TouchableOpacity
                   key={key || 'flat'}
-                  onPress={() => fetchStockDetail(stockDrill.purity, {
-                    product: stockDrill.product, articleType: stockDrill.articleType,
-                    category: stockDrill.category, groupBy: key || null,
-                  })}
+                  onPress={() => {
+                    // v213.27: persist the chip choice per-device so the
+                    // next stock drill auto-applies it.
+                    const newPref = key || null;
+                    setLastGroupByPref(newPref);
+                    AsyncStorage.setItem(STOCK_GROUPBY_PREF_KEY, newPref || '').catch(() => {});
+                    fetchStockDetail(stockDrill.purity, {
+                      product: stockDrill.product, articleType: stockDrill.articleType,
+                      category: stockDrill.category, groupBy: newPref,
+                    });
+                  }}
                   style={{
                     paddingHorizontal:14, paddingVertical:7, borderRadius:18,
                     backgroundColor: active ? '#7E1B27' : '#F1F5F9',
@@ -2577,9 +2636,9 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               <View style={{flexDirection:'row',justifyContent:'flex-end',marginBottom:8}}>
                 <TouchableOpacity
                   onPress={() => fetchStockDetail(categoryDrill.purity, {
+                    // v213.27: groupBy omitted so persisted pivot auto-applies.
                     product: categoryDrill.product,
                     articleType: categoryDrill.articleType,
-                    groupBy: null,
                   })}
                   style={{backgroundColor:'#FFFFFF',borderRadius:14,paddingVertical:5,paddingHorizontal:11,borderWidth:1,borderColor:'#7E1B27',flexDirection:'row',alignItems:'center',gap:4}}
                   data-testid="show-all-stock-items-btn"
@@ -2600,10 +2659,10 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                   <TouchableOpacity
                     key={i}
                     onPress={() => fetchStockDetail(categoryDrill.purity, {
+                      // v213.27: groupBy omitted so persisted pivot auto-applies.
                       product: categoryDrill.product,
                       articleType: categoryDrill.articleType,
                       category: c.category,
-                      groupBy: null,
                     })}
                     activeOpacity={0.7}
                     style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}}
