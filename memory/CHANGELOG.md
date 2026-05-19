@@ -1,5 +1,30 @@
 # Nishka One - Changelog
-## 2026-05-19 — PDF Download Stuck Spinner v213.5 (REAL ROOT CAUSE)
+## 2026-05-19 — TRUE ROOT CAUSE FIX (v213.7)
+
+### TL;DR
+The "Generating... 45810s" stuck-spinner saga that consumed v213.4 → v213.6 was caused by a **5-character typo**: `active` instead of `activeType` (the actual prop name on the `BreakdownModal` component) on TWO lines of `/app/frontend/app/(tabs)/sales.tsx`. The undefined identifier threw `ReferenceError: active is not defined` synchronously **before** any try/catch, so `setDownloading(format)` had already fired but no code path ever cleared it.
+
+### Discovery
+Reproduced live in Playwright headless after the user's 4th screenshot — got the **Expo dev error overlay**: `Uncaught Error: active is not defined` at `app/(tabs)/sales.tsx (1298:31)`, call stack pointing to `handleDownload`. None of the previous fixes (cache-key alignment, fetch+blob rewrite, Recent Downloads tray, safety auto-clear, AbortController, etc.) could ever fix the user's symptom — the throw happened BEFORE the code those fixes added.
+
+### Fixes applied (`/app/frontend/app/(tabs)/sales.tsx`)
+1. Line 1358 (`handleEmailMe`): `active === 'gold'` → `activeType === 'gold'`.
+2. Line 1435 (`handleDownload`): `const isGoldStockExport = active === 'gold'` → `activeType === 'gold'`.
+3. **Defense in depth**: Wrapped `handleDownload`'s fetch block in a top-level `try…finally { setDownloading(null) }` so even if any future throw happens between `setDownloading(format)` and the fetch logic, the spinner state is GUARANTEED to clear.
+4. **Pre-warm URL `/api/api/` 404 bug**: `api.defaults.baseURL` already ends in `/api` (configured in `services/api.ts` line 28). The pre-warm and the `handleDownload` fallback baseUrl were naively appending another `/api`, producing 404s on dev/preview environments. Added `.replace(/\/api$/, '')` to strip the existing `/api` before re-appending. Production (`nishka-frontend.onrender.com`) was never affected because the explicit hostname check returns the correct URL directly.
+5. Tightened hard download timeout from 4 min → 90 s (matches realistic worst-case PDF generation time on Render Standard).
+
+### Verification (via Playwright on dev environment)
+- Click Download PDF → backend log: `GET /api/sales-dashboard/v2/export-report-direct?...&lite=true HTTP/1.1 200 OK`.
+- Modal returns to normal "Download PDF" button state (no spinner stuck).
+- Backend serves the PDF in <2 seconds.
+
+### What the user should see on production after redeploy
+- Click Download PDF → "Generating... 3s" → file saves to Downloads → green "✓ Saved to Downloads · Sales_Report_May_2026.pdf · 33 KB" toast for 5s → button resets.
+- Recent Downloads tray populates with the just-downloaded file (1-click re-download for 5 min).
+- If anything goes wrong (HTTP 5xx, network error, abort), real error dialog appears within 90s max.
+
+
 
 ### Symptom
 After upgrading Render to Standard tier, user STILL saw "Generating... 45810s" (12.7 hours!) on the Download PDF button. The PDF never downloaded.

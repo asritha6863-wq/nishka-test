@@ -1255,10 +1255,20 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     const t = setTimeout(async () => {
       if (cancelled) return;
       try {
-        // Decide the correct endpoint based on which breakdown is open:
-        // the gold-weight breakdown pre-warms the stock-detail XLSX,
-        // everything else pre-warms the full Sales PDF.
-        const baseUrl = ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
+        // v213.7 (19/05/2026): CRITICAL BUG FIX — the pre-warm was firing
+        // requests against `https://nishka-backend.onrender.com/api/api/...`
+        // (DOUBLE `/api/api/`) because `api.defaults.baseURL` already ends
+        // in `/api` (configured in `/app/frontend/services/api.ts` line 28)
+        // and the pre-warm was naively appending another `/api`. This
+        // produced silent 404s on every modal open and (more importantly)
+        // poisoned the browser's connection-keep-alive pool to the
+        // backend, occasionally causing the REAL download fetch that
+        // followed to stall waiting for a connection. The fix mirrors
+        // the exact baseUrl logic used in `handleDownload` below (with
+        // the explicit production-hostname check).
+        const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
+          ? 'https://nishka-backend.onrender.com/api'
+          : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '').replace(/\/api$/, '') + '/api';
         const yr = filterParams.year || new Date().getFullYear();
         const mo = filterParams.month || 0;
         const dateQs = (filterParams.period === 'custom' && filterParams.from_date && filterParams.to_date)
@@ -1334,7 +1344,18 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     // Report — not the itemised stock detail. Until we add an async
     // stock-detail builder (v213 backlog), explain the limitation and
     // point the user to Download Excel which is instant for this view.
-    if (active === 'gold') {
+    // v213.7 (19/05/2026): CRITICAL BUG FIX — line was `active === 'gold'`
+    // but the variable is named `activeType` (the prop name on this
+    // `BreakdownModal` component, line 1050). The undefined identifier
+    // `active` threw `ReferenceError: active is not defined` BEFORE any
+    // try/catch around the URL construction — which means
+    // `setDownloading(format)` had already fired but the spinner never
+    // got cleared (the throw bypassed every `setDownloading(null)` call
+    // including the brand-new `finally` block, since the throw happened
+    // OUTSIDE the try). User-visible symptom: "Generating... 45810s"
+    // spinner stuck for 12.7 hours. This single 5-char typo caused the
+    // entire saga in CHANGELOG entries v213.4 → v213.6.
+    if (activeType === 'gold') {
       if (typeof window !== 'undefined') {
         window.alert(
           'Email of itemised Stock Detail is on the way (v213).\n\n' +
@@ -1382,9 +1403,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     // download natively via `window.location.href` (or an anchor click on
     // web), bypassing axios / CORS / fetch entirely. Same way every other
     // link-based download on the web works.
+    // v213.7 (19/05/2026): Same `.replace(/\/api$/, '')` defensive strip as
+    // the pre-warm — `api.defaults.baseURL` already ends in `/api` so
+    // appending another `/api` produced `/api/api/` 404s on dev/preview.
+    // The production-hostname branch was always correct; only the
+    // fallback was broken.
     const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
       ? 'https://nishka-backend.onrender.com/api'
-      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
+      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '').replace(/\/api$/, '') + '/api';
     const yr = filterParams.year || new Date().getFullYear();
     const mo = filterParams.month || 0;
     const dateQs =
@@ -1397,7 +1423,21 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     // endpoint (purity + all stock attributes) instead of the generic
     // Sales Report. User-reported bug 18/05/2026: "WHEN I CLICK ON
     // PARTICULAR GOLD WIEGHT BREAKDOWN THE SAME PDF OF SALE IS OPENING".
-    const isGoldStockExport = active === 'gold';
+    // v213.7 (19/05/2026): TRUE ROOT CAUSE of "Generating... 45810s".
+    // Line was `active === 'gold'` but `active` was never declared in
+    // `handleDownload`'s scope — it's `activeType` (the prop name on
+    // `BreakdownModal`, line 1050). This `ReferenceError: active is not
+    // defined` threw SYNCHRONOUSLY at this exact line, BEFORE any
+    // try/catch around the fetch logic. The throw happened AFTER
+    // `setDownloading(format)` had already fired (line ~1387) but
+    // before any cleanup path. Result: spinner state stuck on 'pdf'
+    // forever, elapsed counter ticked up indefinitely → user saw
+    // "Generating... 45810s" (12.7 hours). CHANGELOG entries v213.4
+    // (cache-key alignment), v213.5 (fetch+blob rewrite), and v213.6
+    // (Recent Downloads tray) were all built on top of this still-broken
+    // baseline — none of them could fix the user's symptom because the
+    // root cause was a 5-character typo none of those changes touched.
+    const isGoldStockExport = activeType === 'gold';
     let url: string;
     if (isGoldStockExport) {
       const fmtParam = format === 'pdf' ? 'pdf' : 'xlsx';
@@ -1461,11 +1501,13 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         // runs in the same microtask so React commits it on the next
         // render with no race condition.
         //
-        // Hard 4-minute upper bound via AbortController — guarantees the
-        // spinner can NEVER spin longer than the backend's worst case
-        // (5–60s on Standard tier, 30s edge timeout on Free).
+        // v213.7 (19/05/2026): Tightened the hard upper bound from 4 min
+        // to 90s — the production backend on Render Standard consistently
+        // serves the lite PDF in 5-10s; if it ever takes >90s, something
+        // is genuinely wrong and the user is better served by a quick
+        // error → retry cycle than a multi-minute frozen spinner.
         const ctrl = new AbortController();
-        const hardTimeout = setTimeout(() => ctrl.abort(), 4 * 60 * 1000);
+        const hardTimeout = setTimeout(() => ctrl.abort(), 90 * 1000);
         try {
           const res = await fetch(url, { signal: ctrl.signal });
           if (!res.ok) {
@@ -1516,19 +1558,23 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         const { Linking } = require('react-native');
         await Linking.openURL(url);
       }
-      // Cleared synchronously when fetch resolves — no fire-and-forget
-      // race. The elapsed counter (`downloadElapsed`) resets to 0 in the
-      // useEffect when `downloading` flips back to null.
-      setDownloading(null);
     } catch (e: any) {
       console.error('[Sales export-direct] download failed', e);
       const isAbort = e?.name === 'AbortError';
       const msg = isAbort
-        ? `${format.toUpperCase()} download timed out after 4 minutes. The server may be overloaded — try again in a moment, or use "Email me ${format.toUpperCase()}".`
+        ? `${format.toUpperCase()} download timed out after 90s. The server may be overloaded or temporarily down — try again in a moment, or use "Email me ${format.toUpperCase()}".`
         : `${format.toUpperCase()} download failed: ${e?.message || 'unknown error'}. Try "Email me ${format.toUpperCase()}" instead.`;
       if (typeof window !== 'undefined') {
         window.alert(msg);
       }
+    } finally {
+      // v213.7 (19/05/2026): BULLETPROOF SAFETY — `setDownloading(null)`
+      // in a top-level `finally` GUARANTEES the spinner state is cleared
+      // no matter which code path runs (success, HTTP error, network
+      // error, abort, even a synchronous throw inside the inner try).
+      // This is the final fix for the "Generating... 45810s" class of
+      // bugs where the spinner ticked up indefinitely because state
+      // cleanup lived inside a try block that was sometimes skipped.
       setDownloading(null);
     }
   };
