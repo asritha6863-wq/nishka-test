@@ -1,4 +1,42 @@
 # Nishka One - Changelog
+## 2026-05-19 — Dashboard-Level Pivot View (v213.17)
+
+A new full-screen "📊 Pivot" modal accessible from the Sales dashboard header. Re-aggregates ALL sales matching the dashboard's filters (period + branch + article-type) into ONE table grouped by any of 12 dimensions: **Supplier / Collection / Sub-Brand / Category / Sub-Category / Gender / Metal Color / Purity / Branch / Article Type / Employee / Product**.
+
+Lets directors answer big questions in 3 taps — without drilling into each purity:
+- "Which supplier is killing this month?"
+- "Which collection drove April growth?"
+- "Which gender skew is dominant for 18K?"
+
+### Backend (`/app/backend/routes/sales_dashboard.py`)
+- New `GET /v2/dashboard-pivot` — accepts `dimension` (12-option whitelist), `period`, `year`, `month`, `from_date`, `to_date`, `branch`, `article_type`. Returns `{dimension, totals, rows[]}` where each row has `key, items, pcs, gross_wt, net_amount, share_pct`. Limit 200 rows.
+- New `GET /v2/dashboard-pivot-export` — same params + `format` (xlsx | pdf) + `sort` (amount | weight | items | name) + `sort_dir` + `search` (substring filter). Reuses `dashboard_pivot()` internally for consistent totals. Excel + PDF both have the same totals strip + brand colors + Asia/Dubai timestamp + per-row % share column.
+
+### Frontend (`/app/frontend/app/(tabs)/sales.tsx`)
+- New "📊 Pivot" pill button in the Sales screen header (next to "Data till" badge, purple branding).
+- New full-screen Modal with:
+  - **Group-By selector** — horizontal-scrolling 12 pills (Supplier first, since that's the most-requested view).
+  - **Download row** — PDF + Excel buttons (robust fetch+blob+90s-timeout flow), with elapsed-seconds spinner.
+  - **Search input** — instant local filter (also passed to backend on download).
+  - **Sort tabs** — Amount / Weight / Items / Name with `↓`/`↑` toggle.
+  - **Totals strip** — Rows · Items · Weight · Amount.
+  - **Data list** — one card per row with rank number, key, items count, weight, amount, % share.
+- Auto-refetches when modal opens, dimension changes, or any parent filter changes.
+- All filters auto-reset on every modal open (no stale search confusion).
+- New SalesTab-scoped state: `pivotDownloading` + `pivotElapsed` (independent of `BreakdownModal`'s `downloading`/`downloadElapsed`).
+- Test IDs: `open-pivot-modal-btn`, `pivot-modal-title`, `pivot-modal-close`, `pivot-dim-{key}`, `pivot-search-input`, `pivot-sort-{amount|weight|items|name}`, `pivot-export-pdf-btn`, `pivot-export-excel-btn`, `pivot-row-{i}`.
+
+### `yarn check:undef` caught a real bug pre-deploy
+The pivot state and effect were initially placed inside `BreakdownModal` (a separate component, ~line 1350) while the JSX trigger lived in `SalesTab` (~line 240). `yarn check:undef` failed with **8 TS2304 errors** (`Cannot find name 'showPivotModal'`, `pivotDim`, `downloading`, `downloadElapsed`). Fixed by relocating state to `SalesTab` scope. **This is exactly the kind of footgun the v213.7 guard rail exists to catch — would have shipped a runtime ReferenceError otherwise.**
+
+### Verified end-to-end
+- `GET /v2/dashboard-pivot?dimension=supplier_name` → HTTP 200, 54 supplier rows.
+- `GET /v2/dashboard-pivot?dimension=branch` → HTTP 200.
+- `GET /v2/dashboard-pivot-export?...&format=xlsx` → HTTP 200, 8 KB.
+- `GET /v2/dashboard-pivot-export?...&format=pdf` → HTTP 200, 8 KB.
+- TS2304 guard PASSES.
+- Frontend bundles cleanly (Web Bundled 49ms).
+
 ## 2026-05-19 — Products Group-By Tabs + DD/MM/YYYY Date Freeze (v213.15 + v213.16)
 
 ### v213.15 — Group-By Tabs on the Products Page

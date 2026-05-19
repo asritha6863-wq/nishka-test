@@ -4115,6 +4115,316 @@ async def get_purity_products(
 
     return {"purity": purity.upper(), "group_by": gb_key, "products": products}
 
+@router.get("/v2/dashboard-pivot")
+async def dashboard_pivot(
+    employee_id: str = Query(...),
+    dimension: str = Query("supplier_name", description="Field to group by: product | supplier_name | sub_brand | collection | gender | category | sub_category | metal_color | purity | branch | article_type | employee"),
+    article_type: Optional[str] = Query(None, description="Optional pre-filter — same multi-select as the dashboard"),
+    period: str = Query("month"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+):
+    """v213.17 (19/05/2026): Dashboard-level Pivot View — collapses ALL
+    sales matching the dashboard filters down to one table grouped by ANY
+    dimension. Lets directors answer 'which supplier is killing this
+    month?' / 'which collection drove April growth?' / 'which gender
+    skew is dominant for 22K?' without drilling into individual products.
+    """
+    import calendar
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from, date_to = from_date, to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    match_filter: dict = {"date": {"$gte": date_from, "$lte": date_to}}
+    if article_type:
+        at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+        if at_list:
+            match_filter["article_type"] = {"$in": at_list}
+    if branch:
+        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        expanded = set()
+        for cn in selected:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    DIM_FIELDS = {
+        "product":       "$product",
+        "supplier_name": "$supplier_name",
+        "sub_brand":     "$sub_brand",
+        "collection":    "$collection",
+        "gender":        "$gender",
+        "category":      "$category",
+        "sub_category":  "$sub_category",
+        "metal_color":   "$metal_color",
+        "purity":        "$purity",
+        "branch":        "$branch",
+        "article_type":  "$article_type",
+        "employee":      "$employee_name",
+    }
+    key = (dimension or "supplier_name").strip().lower()
+    if key not in DIM_FIELDS:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=f"dimension must be one of {sorted(DIM_FIELDS)}")
+    group_field = DIM_FIELDS[key]
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": group_field,
+            "items":      {"$sum": 1},
+            "pcs":        {"$sum": {"$ifNull": ["$pcs", 1]}},
+            "gross_wt":   {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+        }},
+        {"$sort": {"net_amount": -1}},
+        {"$limit": 200},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    total_amt = sum(r["net_amount"] for r in rows) or 0
+    total_wt  = sum(r["gross_wt"]   for r in rows) or 0
+    total_items = sum(r["items"]    for r in rows) or 0
+
+    out = []
+    for r in rows:
+        amt = r["net_amount"] or 0
+        out.append({
+            "key":         r["_id"] or "UNKNOWN",
+            "items":       int(r["items"] or 0),
+            "pcs":         int(r["pcs"] or 0),
+            "gross_wt":    round(r["gross_wt"] or 0, 3),
+            "net_amount":  round(amt, 2),
+            "share_pct":   round((amt / total_amt * 100) if total_amt else 0, 2),
+        })
+
+    return {
+        "dimension": key,
+        "totals": {
+            "items":      total_items,
+            "gross_wt":   round(total_wt, 3),
+            "net_amount": round(total_amt, 2),
+            "rows":       len(out),
+        },
+        "rows": out,
+    }
+
+
+@router.get("/v2/dashboard-pivot-export")
+async def export_dashboard_pivot(
+    employee_id: str = Query(...),
+    dimension: str = Query("supplier_name"),
+    article_type: Optional[str] = Query(None),
+    period: str = Query("month"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+    format: str = Query("xlsx", description="xlsx | pdf"),
+    sort: str = Query("amount", description="amount | weight | items | name"),
+    sort_dir: str = Query("desc"),
+    search: Optional[str] = Query(None),
+):
+    """v213.17 — Export of the dashboard pivot view as XLSX or PDF."""
+    if format.lower() not in ("xlsx", "pdf"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
+
+    data = await dashboard_pivot(
+        employee_id=employee_id, dimension=dimension, article_type=article_type,
+        period=period, year=year, month=month, from_date=from_date,
+        to_date=to_date, branch=branch,
+    )
+    rows = list(data.get("rows") or [])
+
+    if search and search.strip():
+        q = search.strip().upper()
+        rows = [r for r in rows if q in str(r.get("key", "")).upper()]
+    sort_map = {
+        "amount": lambda r: r.get("net_amount", 0),
+        "weight": lambda r: r.get("gross_wt", 0),
+        "items":  lambda r: r.get("items", 0),
+        "name":   lambda r: str(r.get("key", "")).upper(),
+    }
+    rows.sort(key=sort_map.get(sort.lower(), sort_map["amount"]), reverse=(sort_dir.lower() != "asc"))
+
+    total_amt   = sum(r.get("net_amount", 0) for r in rows)
+    total_wt    = sum(r.get("gross_wt",   0) for r in rows)
+    total_items = sum(r.get("items",      0) for r in rows)
+
+    from helpers.date_format import fmt_range, fmt_month
+    if period == "custom" and from_date and to_date:
+        period_label = fmt_range(from_date, to_date)
+    elif month and year:
+        period_label = fmt_month(year, month)
+    else:
+        period_label = str(year)
+    dim_label = {
+        "product": "Product", "supplier_name": "Supplier", "sub_brand": "Sub-Brand",
+        "collection": "Collection", "gender": "Gender", "category": "Category",
+        "sub_category": "Sub-Category", "metal_color": "Metal Color",
+        "purity": "Purity", "branch": "Branch", "article_type": "Article Type",
+        "employee": "Employee",
+    }.get(dimension, dimension)
+
+    import re as _re
+    safe_dim = _re.sub(r"[^A-Za-z0-9]+", "", dim_label)
+    base_fname = f"Pivot_by_{safe_dim}_{period_label.replace('/', '-').replace(' → ', '_').replace(' ', '_')}"
+
+    _dubai_label = (datetime.utcnow() + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')
+
+    if format.lower() == "xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+        import io as _io
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = f"By {dim_label}"[:31]
+        ws['A1'] = f"Nishka Jewellery — Pivot by {dim_label}"
+        ws['A1'].font = Font(size=14, bold=True, color='1A1A2E')
+        ws.merge_cells('A1:F1')
+        ws['A2'] = f"Period: {period_label}"
+        ws['A2'].font = Font(size=10, color='6B7280', italic=True)
+        ws.merge_cells('A2:F2')
+
+        ws['A4'] = "TOTAL ITEMS";   ws['A4'].font = Font(size=9, bold=True, color='2E7D32')
+        ws['B4'] = int(total_items)
+        ws['C4'] = "TOTAL WEIGHT";  ws['C4'].font = Font(size=9, bold=True, color='D4A017')
+        ws['D4'] = f"{total_wt:.3f} g"
+        ws['E4'] = "TOTAL AMOUNT";  ws['E4'].font = Font(size=9, bold=True, color='1565C0')
+        ws['F4'] = f"AED {total_amt:,.2f}"
+
+        headers = ["#", dim_label, "Items", "Weight (g)", "Amount (AED)", "% Amount"]
+        for i, h in enumerate(headers, 1):
+            c = ws.cell(row=6, column=i, value=h)
+            c.font = Font(size=10, bold=True, color='FFFFFF')
+            c.fill = PatternFill(start_color='1A1A2E', end_color='1A1A2E', fill_type='solid')
+            c.alignment = Alignment(horizontal='center', vertical='center')
+
+        thin = Side(border_style="thin", color="E5E7EB")
+        for i, r in enumerate(rows, 1):
+            rownum = 6 + i
+            pct = (r.get("net_amount", 0) / total_amt * 100) if total_amt > 0 else 0
+            ws.cell(row=rownum, column=1, value=i)
+            ws.cell(row=rownum, column=2, value=str(r.get("key", "UNKNOWN")))
+            ws.cell(row=rownum, column=3, value=int(r.get("items", 0)))
+            ws.cell(row=rownum, column=4, value=round(r.get("gross_wt", 0), 3))
+            ws.cell(row=rownum, column=5, value=round(r.get("net_amount", 0), 2))
+            ws.cell(row=rownum, column=6, value=f"{pct:.1f}%")
+            for col in range(1, 7):
+                ws.cell(row=rownum, column=col).border = Border(top=thin, bottom=thin, left=thin, right=thin)
+
+        for i, w in enumerate([5, 38, 10, 14, 18, 12], 1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+
+        ws.cell(row=6 + len(rows) + 2, column=1,
+                value=f"Generated on {_dubai_label} | Nishka One · sort={sort}/{sort_dir}" + (f" · search='{search}'" if search else "")).font = Font(size=8, color='94A3B8')
+
+        out = _io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return StreamingResponse(
+            out,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{base_fname}.xlsx"'},
+        )
+
+    # PDF
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as _c
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    import io as _io
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("Title", parent=styles["Title"], fontSize=15, alignment=0)
+    sub_style = ParagraphStyle("Sub", parent=styles["Normal"], fontSize=10, textColor=_c.HexColor("#6B7280"), spaceAfter=10)
+    cell = ParagraphStyle("Cell", parent=styles["Normal"], fontSize=9, leading=11)
+    cell_r = ParagraphStyle("CellR", parent=styles["Normal"], fontSize=9, leading=11, alignment=2)
+
+    buf = _io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=28, rightMargin=28,
+                            topMargin=28, bottomMargin=28, title=f"Pivot by {dim_label}")
+    story: list = []
+    story.append(Paragraph(f"Nishka Jewellery — Pivot by {dim_label}", title_style))
+    sub_bits = [f"Period: {period_label}"]
+    if branch: sub_bits.append(f"Branch: {branch}")
+    if search: sub_bits.append(f"Search: '{search}'")
+    sub_bits.append(f"Sort: {sort} / {sort_dir}")
+    story.append(Paragraph(" &nbsp; · &nbsp; ".join(sub_bits), sub_style))
+
+    totals_data = [[
+        Paragraph(f"<b>Rows</b><br/><font color='#2E7D32' size='12'>{len(rows)}</font>", cell),
+        Paragraph(f"<b>Items</b><br/><font color='#2E7D32' size='12'>{int(total_items):,}</font>", cell),
+        Paragraph(f"<b>Weight</b><br/><font color='#D4A017' size='12'>{total_wt:,.3f} g</font>", cell),
+        Paragraph(f"<b>Amount</b><br/><font color='#1565C0' size='12'>AED {total_amt:,.2f}</font>", cell),
+    ]]
+    t_totals = Table(totals_data, colWidths=[100, 130, 150, 170])
+    t_totals.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), _c.HexColor("#F8FAFC")),
+        ("BOX", (0, 0), (-1, -1), 0.5, _c.HexColor("#E5E7EB")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.25, _c.HexColor("#E5E7EB")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.append(t_totals)
+    story.append(Spacer(1, 10))
+
+    head = [Paragraph("<b>#</b>", cell), Paragraph(f"<b>{dim_label}</b>", cell),
+            Paragraph("<b>Items</b>", cell_r), Paragraph("<b>Weight (g)</b>", cell_r),
+            Paragraph("<b>Amount (AED)</b>", cell_r), Paragraph("<b>% Amt</b>", cell_r)]
+    rows_data = [head]
+    for i, r in enumerate(rows, 1):
+        pct = (r.get("net_amount", 0) / total_amt * 100) if total_amt > 0 else 0
+        rows_data.append([
+            Paragraph(str(i), cell),
+            Paragraph(str(r.get("key", "UNKNOWN"))[:48], cell),
+            Paragraph(f"{int(r.get('items', 0)):,}", cell_r),
+            Paragraph(f"{r.get('gross_wt', 0):.3f}", cell_r),
+            Paragraph(f"{r.get('net_amount', 0):,.2f}", cell_r),
+            Paragraph(f"{pct:.1f}%", cell_r),
+        ])
+    t = Table(rows_data, colWidths=[28, 220, 55, 75, 90, 55], repeatRows=1)
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), _c.HexColor("#1A1A2E")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), _c.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.4, _c.HexColor("#E5E7EB")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [_c.white, _c.HexColor("#F8FAFC")]),
+    ]))
+    story.append(t)
+    story.append(Spacer(1, 14))
+    footer_style = ParagraphStyle("Footer", parent=styles["Normal"], fontSize=8, textColor=_c.HexColor("#94A3B8"))
+    story.append(Paragraph(f"Generated on {_dubai_label} | Nishka One · {len(rows)} rows · sort={sort}/{sort_dir}", footer_style))
+
+    doc.build(story)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{base_fname}.pdf"'},
+    )
+
+
+
 @router.get("/v2/purity-products-export")
 async def export_purity_products(
     employee_id: str = Query(...),

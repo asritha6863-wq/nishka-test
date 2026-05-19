@@ -86,6 +86,109 @@ export default function SalesTab() {
   const [showArticlePicker, setShowArticlePicker] = useState(false);
   const [targetView, setTargetView] = useState<'branch'|'salesperson'>('branch');
   const [initialized, setInitialized] = useState(false);
+  // v213.17 (19/05/2026): Dashboard Pivot Modal state — moved to SalesTab
+  // scope (originally placed in BreakdownModal scope which TS2304 caught
+  // via `yarn check:undef` before deploy. Always good to lean on guard
+  // rails). filterParams is built later in this component and passed via
+  // the `filterParams={...}` prop in JSX.
+  const [showPivotModal, setShowPivotModal] = useState(false);
+  const [pivotDim, setPivotDim] = useState<'product'|'supplier_name'|'sub_brand'|'collection'|'gender'|'category'|'sub_category'|'metal_color'|'purity'|'branch'|'article_type'|'employee'>('supplier_name');
+  const [pivotData, setPivotData] = useState<{rows:any[], totals:any} | null>(null);
+  const [pivotLoading, setPivotLoading] = useState(false);
+  const [pivotSort, setPivotSort] = useState<'amount'|'weight'|'items'|'name'>('amount');
+  const [pivotSortDir, setPivotSortDir] = useState<'asc'|'desc'>('desc');
+  const [pivotSearch, setPivotSearch] = useState('');
+  // SalesTab-scoped download state for the Pivot Modal (the
+  // BreakdownModal has its own — they're independent). Tracks the
+  // elapsed seconds in the spinner so the user sees progress while
+  // ReportLab/openpyxl builds the file (typically 1-5s on Standard tier).
+  const [pivotDownloading, setPivotDownloading] = useState<'pdf'|'excel'|null>(null);
+  const [pivotElapsed, setPivotElapsed] = useState(0);
+  React.useEffect(() => {
+    if (!pivotDownloading) { setPivotElapsed(0); return; }
+    const t0 = Date.now();
+    const id = setInterval(() => setPivotElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    const safety = setTimeout(() => setPivotDownloading(null), 5 * 60 * 1000);
+    return () => { clearInterval(id); clearTimeout(safety); };
+  }, [pivotDownloading]);
+  // Reset search/sort on each modal open.
+  React.useEffect(() => {
+    if (showPivotModal) {
+      setPivotSearch('');
+      setPivotSort('amount');
+      setPivotSortDir('desc');
+    }
+  }, [showPivotModal]);
+  // Fetch pivot data when the modal opens, dimension changes, or any
+  // filter changes. Uses SalesTab's own state directly so we don't have
+  // to recompute `filterParams` here.
+  React.useEffect(() => {
+    if (!showPivotModal || !user?.employee_id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        setPivotLoading(true);
+        let url = `/sales-dashboard/v2/dashboard-pivot?employee_id=${user.employee_id}&dimension=${pivotDim}&period=${period}&year=${year}`;
+        if (period === 'month' && month) url += `&month=${month}`;
+        if (period === 'custom' && fromDate) url += `&from_date=${fromDate}`;
+        if (period === 'custom' && toDate) url += `&to_date=${toDate}`;
+        if (selectedBranches.length) url += `&branch=${encodeURIComponent(selectedBranches.join(','))}`;
+        if (selectedArticles.length) url += `&article_type=${encodeURIComponent(selectedArticles.join(','))}`;
+        const res = await api.get(url);
+        if (!cancelled) setPivotData(res.data || {rows: [], totals: {}});
+      } catch {}
+      if (!cancelled) setPivotLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [showPivotModal, pivotDim, period, year, month, fromDate, toDate, selectedBranches.join(','), selectedArticles.join(',')]);
+  // Pivot download handler (same robust fetch+blob+toast flow used everywhere).
+  const handlePivotDownload = async (format: 'pdf' | 'excel') => {
+    if (!user?.employee_id) return;
+    setPivotDownloading(format);
+    const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
+      ? 'https://nishka-backend.onrender.com/api'
+      : ((api.defaults as any).baseURL || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '').replace(/\/api$/, '') + '/api';
+    const params = new URLSearchParams({
+      employee_id: user.employee_id,
+      dimension: pivotDim,
+      period,
+      year: String(year),
+      format: format === 'pdf' ? 'pdf' : 'xlsx',
+      sort: pivotSort,
+      sort_dir: pivotSortDir,
+    });
+    if (period === 'month' && month) params.set('month', String(month));
+    if (period === 'custom' && fromDate) params.set('from_date', fromDate);
+    if (period === 'custom' && toDate) params.set('to_date', toDate);
+    if (selectedBranches.length) params.set('branch', selectedBranches.join(','));
+    if (selectedArticles.length) params.set('article_type', selectedArticles.join(','));
+    if (pivotSearch.trim()) params.set('search', pivotSearch.trim());
+    const url = `${baseUrl}/sales-dashboard/v2/dashboard-pivot-export?${params.toString()}`;
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const ctrl = new AbortController();
+        const ht = setTimeout(() => ctrl.abort(), 90 * 1000);
+        try {
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const cd = res.headers.get('content-disposition') || '';
+          const fn = cd.match(/filename="([^"]+)"/)?.[1] || `Pivot.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
+          const bu = URL.createObjectURL(blob);
+          const a = document.createElement('a'); a.href = bu; a.download = fn;
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(bu), 5000);
+        } finally { clearTimeout(ht); }
+      } else {
+        const { Linking } = require('react-native');
+        await Linking.openURL(url);
+      }
+    } catch (e: any) {
+      if (typeof window !== 'undefined') window.alert(`${format.toUpperCase()} failed: ${e?.message || 'unknown'}`);
+    } finally {
+      setPivotDownloading(null);
+    }
+  };
   const [showFromCal, setShowFromCal] = useState(false);
   const [showToCal, setShowToCal] = useState(false);
   const [rankingsLimit, setRankingsLimit] = useState(5);
@@ -229,6 +332,19 @@ export default function SalesTab() {
               <Text style={s.headerSub}>{user?.display_name || user?.name}</Text>
             </View>
             {lastDateFmt && <View style={s.lastDateBadge}><Text style={s.lastDateText}>Data till {lastDateFmt}</Text></View>}
+            {/* v213.17 (19/05/2026): Dashboard-level Pivot View trigger.
+                Opens a modal that re-aggregates ALL sales matching the
+                current period+branch+article-type filters by any of 12
+                dimensions (supplier, collection, gender, etc.) — answers
+                'which supplier is killing this month' without the
+                director having to drill into each purity. */}
+            <TouchableOpacity
+              onPress={() => setShowPivotModal(true)}
+              style={{marginLeft:8,backgroundColor:'#7C3AED',paddingHorizontal:10,paddingVertical:6,borderRadius:14,flexDirection:'row',alignItems:'center',gap:4}}
+              data-testid="open-pivot-modal-btn"
+            >
+              <Text style={{fontSize:10,color:'#fff',fontWeight:'700'}}>📊 Pivot</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -825,6 +941,172 @@ export default function SalesTab() {
         selectedDate={toDate}
         onSelect={(d) => { setToDate(d); setShowToCal(false); }}
       />
+      {/* v213.17 (19/05/2026): Dashboard-level Pivot View modal. */}
+      <Modal visible={showPivotModal} animationType="slide" onRequestClose={() => setShowPivotModal(false)} transparent={false}>
+        <SafeAreaView style={{flex:1,backgroundColor:'#F5F5F0'}}>
+          {/* Header */}
+          <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',padding:14,backgroundColor:'#7C3AED'}}>
+            <Text style={{fontSize:16,fontWeight:'700',color:'#fff'}} data-testid="pivot-modal-title">📊 Pivot View</Text>
+            <TouchableOpacity onPress={() => setShowPivotModal(false)} data-testid="pivot-modal-close" hitSlop={{top:8,bottom:8,left:8,right:8}}>
+              <Text style={{fontSize:20,color:'#fff',fontWeight:'700'}}>×</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Toolkit row 1 — Dimension selector */}
+          <View style={{padding:12,backgroundColor:'#fff',borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
+            <Text style={{fontSize:10,fontWeight:'700',color:'#64748B',marginBottom:6}}>GROUP BY</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:6}}>
+              {([
+                ['supplier_name','Supplier'],
+                ['collection','Collection'],
+                ['sub_brand','Sub-Brand'],
+                ['category','Category'],
+                ['sub_category','Sub-Category'],
+                ['gender','Gender'],
+                ['metal_color','Metal Color'],
+                ['purity','Purity'],
+                ['branch','Branch'],
+                ['article_type','Article Type'],
+                ['employee','Employee'],
+                ['product','Product'],
+              ] as const).map(([key, label]) => {
+                const isActive = pivotDim === key;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => setPivotDim(key)}
+                    style={{
+                      paddingHorizontal:12,paddingVertical:6,borderRadius:14,
+                      backgroundColor:isActive?'#7C3AED':'#F1F5F9',
+                      borderWidth:1,borderColor:isActive?'#7C3AED':'#E5E7EB',
+                    }}
+                    data-testid={`pivot-dim-${key}`}
+                  >
+                    <Text style={{fontSize:11,fontWeight:'700',color:isActive?'#fff':'#475569'}}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          {/* Toolkit row 2 — Search + Sort + Download */}
+          <View style={{padding:10,backgroundColor:'#fff',borderBottomWidth:1,borderBottomColor:'#E5E7EB',gap:8}}>
+            <View style={{flexDirection:'row',gap:6}}>
+              <TouchableOpacity
+                onPress={() => handlePivotDownload('pdf')}
+                disabled={!!pivotDownloading}
+                style={{flex:1,backgroundColor:pivotDownloading==='pdf'?'#94A3B8':'#C04365',paddingVertical:9,borderRadius:8,alignItems:'center'}}
+                data-testid="pivot-export-pdf-btn"
+              >
+                <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>
+                  {pivotDownloading==='pdf' ? `Generating... ${pivotElapsed}s` : '↓ Download PDF'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => handlePivotDownload('excel')}
+                disabled={!!pivotDownloading}
+                style={{flex:1,backgroundColor:pivotDownloading==='excel'?'#94A3B8':'#15803D',paddingVertical:9,borderRadius:8,alignItems:'center'}}
+                data-testid="pivot-export-excel-btn"
+              >
+                <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>
+                  {pivotDownloading==='excel' ? `Generating... ${pivotElapsed}s` : '↓ Download Excel'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              value={pivotSearch}
+              onChangeText={setPivotSearch}
+              placeholder="🔍 Filter rows by name…"
+              placeholderTextColor="#94A3B8"
+              style={{backgroundColor:'#fff',borderWidth:1,borderColor:'#E5E7EB',borderRadius:8,paddingHorizontal:10,paddingVertical:8,fontSize:13,color:'#1A1A2E'}}
+              data-testid="pivot-search-input"
+              autoCorrect={false}
+              autoCapitalize="characters"
+            />
+            <View style={{flexDirection:'row',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+              <Text style={{fontSize:10,fontWeight:'700',color:'#64748B',marginRight:2}}>SORT:</Text>
+              {([
+                ['amount', 'Amount'],
+                ['weight', 'Weight'],
+                ['items', 'Items'],
+                ['name', 'Name'],
+              ] as const).map(([key, label]) => {
+                const isActive = pivotSort === key;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => {
+                      if (isActive) {
+                        setPivotSortDir(d => d === 'desc' ? 'asc' : 'desc');
+                      } else {
+                        setPivotSort(key);
+                        setPivotSortDir(key === 'name' ? 'asc' : 'desc');
+                      }
+                    }}
+                    style={{
+                      paddingHorizontal:8,paddingVertical:5,borderRadius:6,
+                      backgroundColor:isActive?'#1A1A2E':'#fff',
+                      borderWidth:1,borderColor:isActive?'#1A1A2E':'#E5E7EB',
+                    }}
+                    data-testid={`pivot-sort-${key}`}
+                  >
+                    <Text style={{fontSize:10,fontWeight:'700',color:isActive?'#fff':'#475569'}}>
+                      {label}{isActive ? (pivotSortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Pivot data list */}
+          {pivotLoading ? (
+            <ActivityIndicator size="large" color="#7C3AED" style={{marginTop:40}}/>
+          ) : (
+            <ScrollView style={{flex:1}} contentContainerStyle={{padding:12}}>
+              {(() => {
+                const rows = (pivotData?.rows || []).slice();
+                const q = pivotSearch.trim().toUpperCase();
+                let list = q ? rows.filter((r:any) => String(r.key||'').toUpperCase().includes(q)) : rows;
+                const sortKey = {amount:'net_amount', weight:'gross_wt', items:'items', name:'key'}[pivotSort] || 'net_amount';
+                list = list.sort((a:any, b:any) => {
+                  const va = a[sortKey], vb = b[sortKey];
+                  if (typeof va === 'string' || typeof vb === 'string') return (pivotSortDir==='asc'?1:-1) * String(va||'').localeCompare(String(vb||''));
+                  return (pivotSortDir==='asc'?1:-1) * (((vb||0) - (va||0)));
+                });
+                if (!list.length) return <Text style={{textAlign:'center',color:'#94A3B8',marginTop:30,fontSize:12}}>{q ? `No rows match "${pivotSearch}"` : 'No data for this pivot.'}</Text>;
+                const totals = pivotData?.totals || {};
+                return (
+                  <>
+                    {/* Totals strip */}
+                    <View style={{flexDirection:'row',justifyContent:'space-around',backgroundColor:'#fff',padding:12,borderRadius:10,marginBottom:10,borderWidth:1,borderColor:'#E5E7EB'}}>
+                      <View><Text style={{fontSize:10,color:'#64748B'}}>Rows</Text><Text style={{fontSize:14,fontWeight:'700',color:'#7C3AED'}}>{list.length}</Text></View>
+                      <View><Text style={{fontSize:10,color:'#64748B'}}>Items</Text><Text style={{fontSize:14,fontWeight:'700',color:'#2E7D32'}}>{(totals.items||0).toLocaleString()}</Text></View>
+                      <View><Text style={{fontSize:10,color:'#64748B'}}>Weight</Text><Text style={{fontSize:14,fontWeight:'700',color:'#D4A017'}}>{(totals.gross_wt||0).toLocaleString(undefined,{maximumFractionDigits:3})} g</Text></View>
+                      <View><Text style={{fontSize:10,color:'#64748B'}}>Amount</Text><Text style={{fontSize:14,fontWeight:'700',color:'#1565C0'}}>AED {(totals.net_amount||0).toLocaleString(undefined,{maximumFractionDigits:0})}</Text></View>
+                    </View>
+                    {/* Rows */}
+                    {list.map((r:any, i:number) => (
+                      <View key={i} style={{backgroundColor:'#fff',borderRadius:8,padding:12,marginBottom:6,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`pivot-row-${i}`}>
+                        <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
+                          <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{i+1}. {r.key}</Text>
+                          <Text style={{fontSize:10,color:'#64748B',marginLeft:6}}>{r.items} items</Text>
+                        </View>
+                        <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:6}}>
+                          <Text style={{fontSize:11,color:'#D4A017',fontWeight:'600'}}>{(r.gross_wt||0).toFixed(3)} g</Text>
+                          <Text style={{fontSize:11,color:'#1565C0',fontWeight:'700'}}>AED {(r.net_amount||0).toLocaleString(undefined,{maximumFractionDigits:0})}</Text>
+                          <Text style={{fontSize:10,color:'#64748B'}}>{(r.share_pct||0).toFixed(1)}%</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </>
+                );
+              })()}
+              <View style={{height:30}}/>
+            </ScrollView>
+          )}
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
