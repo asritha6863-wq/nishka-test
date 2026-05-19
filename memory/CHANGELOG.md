@@ -24,6 +24,18 @@ Reproduced live in Playwright headless after the user's 4th screenshot — got t
 - Recent Downloads tray populates with the just-downloaded file (1-click re-download for 5 min).
 - If anything goes wrong (HTTP 5xx, network error, abort), real error dialog appears within 90s max.
 
+### v213.7 follow-on: pre-deploy `TS2304` guard rail
+The reason a 5-character typo shipped to production: Expo's Metro bundler uses Babel for transpilation, which **strips TypeScript types without running the type checker**. The bad code compiled fine. Added a narrow CI/build guard so this class of bug can never ship again:
+
+- **New file**: `/app/frontend/scripts/check-undef.sh` — runs `tsc --noEmit`, filters to ONLY `error TS2304: Cannot find name '<x>'` (the exact class of undeclared-variable bug that bit us). Other pre-existing TypeScript warnings (implicit-any, shape mismatches) are tolerated for now.
+- **`package.json`**: Added `"check:undef": "bash scripts/check-undef.sh"` and `"prebuild": "yarn check:undef"`. Yarn auto-runs `prebuild` before `build`, so `yarn build` on Render now refuses to deploy if any `TS2304` exists.
+
+Verified both happy & sad paths:
+- Clean codebase → `[check-undef] OK — no undeclared-variable references found.` exit 0.
+- Re-introduce `active` typo → `[check-undef] BUILD BLOCKED — error TS2304: Cannot find name 'active'.` exit 1, `yarn build` halts.
+
+Net effect: the next time someone types `active` instead of `activeType`, Render's deploy will fail loud at build time instead of silently shipping a 12.7-hour spinner to production.
+
 
 
 ### Symptom

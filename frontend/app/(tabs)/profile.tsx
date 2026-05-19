@@ -277,7 +277,7 @@ export default function Profile() {
             >
               <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
               <Text style={styles.menuItemText}>Edit Profile</Text>
-              <Text style={styles.chevron}>></Text>
+              <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity 
@@ -287,7 +287,7 @@ export default function Profile() {
             >
               <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
               <Text style={styles.menuItemText}>Share Your Thoughts</Text>
-              <Text style={styles.chevron}>></Text>
+              <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
             
             <TouchableOpacity 
@@ -297,7 +297,7 @@ export default function Profile() {
             >
               <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
               <Text style={styles.menuItemText}>Security Settings</Text>
-              <Text style={styles.chevron}>></Text>
+              <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
             
             <TouchableOpacity 
@@ -307,7 +307,7 @@ export default function Profile() {
             >
               <View style={styles.menuIcon}><Text style={styles.menuIconText}>?</Text></View>
               <Text style={styles.menuItemText}>Help Center</Text>
-              <Text style={styles.chevron}>></Text>
+              <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -331,7 +331,7 @@ export default function Profile() {
           >
             <Text style={styles.adminButtonIcon}>*</Text>
             <Text style={styles.adminButtonText}>Admin Portal</Text>
-            <Text style={styles.adminChevron}>></Text>
+            <Text style={styles.adminChevron}>{'>'}</Text>
           </TouchableOpacity>
         )}
 
