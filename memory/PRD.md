@@ -22,6 +22,33 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.44 — Export-scope presets now sync across devices via backend)
+  - **User request**: said *"yes"* to the v213.43 finish suggestion *"A `/api/my-export-presets` backend endpoint (3 MongoDB rows per user, ~30 LOC) would let presets follow a director across web → iOS → Android"*.
+  - **Backend** (`/app/backend/routes/sales_dashboard.py`, ~80 LOC at the end of the file):
+    1. New collection `export_scope_presets`, single document per `employee_id` holding the array of preset chips + `updated_at` ISO timestamp.
+    2. `GET /api/sales-dashboard/export-presets/{employee_id}` → returns `{employee_id, presets: [...], updated_at?}`, ALWAYS as a list (empty for unknown users) so the client never has to handle a 404 → empty-state conversion.
+    3. `PUT /api/sales-dashboard/export-presets/{employee_id}` → upserts the whole list. Server-side enforces:
+       * 3-slot cap (truncates incoming payload)
+       * Per-entry validation (string `id` + non-empty string `label`; arrays of strings for `branches` + `articles`; max-60-char label)
+       * Silently drops malformed entries instead of 422-ing the whole save — so a corrupt local v213.43 entry from AsyncStorage doesn't lock the user out of the feature
+       * Returns the cleaned list so the client can update its cache to the server's view of truth
+  - **Frontend** (`/app/frontend/app/(tabs)/sales.tsx`, ~25 LOC delta inside BreakdownModal):
+    1. The `useEffect` that hydrated presets from AsyncStorage now ALSO fires a `GET` to the new endpoint right after; the network response wins on conflict, then updates the AsyncStorage cache.
+    2. `persistPresets(next)` now writes BOTH to AsyncStorage (instant fast-render cache) AND to the backend via `PUT` (fire-and-forget; on failure the next mount's GET reconciles).
+    3. Result: AsyncStorage stays as the "instant on cold boot" layer; the backend is the source of truth; a director's chips appear on the same employee_id across web / iOS / Android within one render cycle.
+  - **Verified by 7 backend pytest** (`test_v213_44_export_presets_sync.py`, all 7 PASS):
+    * empty-GET returns `presets:[]` (not 404) ✅
+    * PUT round-trip preserves every field unchanged ✅
+    * server-side 3-slot cap enforced (sent 5 → 3 returned) ✅
+    * malformed entries silently dropped (sent 4, 1 valid → 1 returned, no 422) ✅
+    * per-user isolation (user A's presets don't leak to user B) ✅
+    * empty-list PUT clears storage (wipe is honoured) ✅
+    * non-list payload → explicit 400 (not silently swallowed) ✅
+  - **Live verification (curl + backend logs)**:
+    * Frontend BreakdownModal mount triggers `GET /api/sales-dashboard/export-presets/001 → 200 OK` (visible in `backend.out.log`)
+    * Save action triggers `PUT /api/sales-dashboard/export-presets/001 → 200 OK`
+    * Backend smoke: 4-case curl panel (empty GET, save 2, verify 2, try 5→cap-3, validate malformed→drop) all green
+
 - 2026-05-20 (v213.43 — Export-scope PRESETS — 3-slot AsyncStorage-persisted tap-and-go for the Turnover modal)
   - **User request**: said *"yes"* to the v213.42 finish suggestion *"add a tiny 'Save as preset' button next to 'Edit ›'. Buyers and directors usually export the SAME few combinations week after week (e.g. 'HAMDAN + GJW only', 'All branches + DJW only'). A 3-slot preset bar at the top of the modal would let them tap-and-download instead of re-picking every time"*.
   - **UX design**: presets live inside the existing v213.42 export-scope mini-bar (not a separate strip) so the feature is discoverable in-context. Chips appear at the top of the expanded view; a contextual **+ Save as preset** button surfaces in the action row when (a) scope diverges from dashboard AND (b) not already saved AND (c) <3 slots used. LRU eviction would happen at slot 4 but the action button is automatically replaced by "Preset slots full (3/3) — delete one to save" once 3 slots are filled, forcing a deliberate cleanup rather than silently dropping older presets. When current scope matches a saved preset the chip lights up maroon and a green "✓ Using saved preset" indicator appears.

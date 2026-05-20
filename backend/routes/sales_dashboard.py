@@ -8252,3 +8252,94 @@ async def top_salespeople_pdf(
         content=pdf_bytes, media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+# ============ EXPORT-SCOPE PRESETS (v213.44 — cross-device sync) ============
+#
+# Stores up to 3 saved export-scope presets per user so the chips a
+# director created in the PDF download modal follow them across web →
+# iOS → Android. Previously the presets lived ONLY in AsyncStorage
+# (v213.43) so they were per-device.
+#
+# Storage: single document per employee in `export_scope_presets`
+# keyed by `employee_id`. Document shape:
+#   {
+#     "employee_id": "001",
+#     "presets": [
+#       {"id": "...", "label": "HAMDAN · GJW",
+#        "branches": ["HAMDAN"], "articles": ["GJW"]},
+#        ... (max 3)
+#     ],
+#     "updated_at": "<iso>"
+#   }
+#
+# The MAX 3 cap is enforced server-side so a misbehaving client can't
+# bloat the document.
+
+_EXPORT_PRESETS_COL = "export_scope_presets"
+
+
+@router.get("/export-presets/{employee_id}")
+async def get_export_presets(employee_id: str):
+    """Return the saved export-scope presets for the given user.
+    Always returns a list (possibly empty) so the client can render
+    immediately without needing to handle a missing-document case."""
+    doc = await db[_EXPORT_PRESETS_COL].find_one(
+        {"employee_id": employee_id}, {"_id": 0}
+    )
+    if not doc:
+        return {"employee_id": employee_id, "presets": []}
+    return {
+        "employee_id": employee_id,
+        "presets": doc.get("presets", []) or [],
+        "updated_at": doc.get("updated_at"),
+    }
+
+
+@router.put("/export-presets/{employee_id}")
+async def put_export_presets(employee_id: str, body: dict = Body(...)):
+    """Upsert the user's saved presets. Client sends the WHOLE list
+    (max 3); the server trims to 3, validates the shape and persists.
+
+    Validation rules (kept light — these are tiny user-defined chips):
+      • `presets` must be a list (or absent → treated as [])
+      • each entry must carry string `id`, string `label`, and list
+        `branches` + list `articles` (each entry coerced to str)
+      • silently drops any entry that fails validation rather than 422-ing
+        the whole save (so a corrupt local entry can't lock the user out
+        of the feature)
+    """
+    incoming = body.get("presets") or []
+    if not isinstance(incoming, list):
+        raise HTTPException(status_code=400, detail="`presets` must be a list")
+
+    clean: list[dict] = []
+    for p in incoming[:3]:  # server-side cap
+        if not isinstance(p, dict):
+            continue
+        try:
+            cleaned = {
+                "id": str(p.get("id") or "").strip(),
+                "label": str(p.get("label") or "").strip()[:60],
+                "branches": [str(b).strip() for b in (p.get("branches") or []) if str(b).strip()],
+                "articles": [str(a).strip() for a in (p.get("articles") or []) if str(a).strip()],
+            }
+            if not cleaned["id"] or not cleaned["label"]:
+                continue
+            clean.append(cleaned)
+        except Exception:
+            # drop the malformed entry but keep saving the rest
+            continue
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    await db[_EXPORT_PRESETS_COL].update_one(
+        {"employee_id": employee_id},
+        {"$set": {
+            "employee_id": employee_id,
+            "presets": clean,
+            "updated_at": now_iso,
+        }},
+        upsert=True,
+    )
+    return {"employee_id": employee_id, "presets": clean, "updated_at": now_iso}
+

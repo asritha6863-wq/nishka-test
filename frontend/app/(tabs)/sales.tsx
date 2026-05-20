@@ -1779,11 +1779,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     setExportScopeBranches(dashboardBranches);
     setExportScopeArticles(dashboardArticles);
   };
-  // v213.43 (20/05/2026): Export-scope presets — up to 3 slots persisted
-  // via AsyncStorage so directors who repeatedly export the same scope
-  // combination ("HAMDAN + GJW only", "All branches + DJW only") can
-  // tap-and-download instead of re-picking through the MultiPickers
-  // every week. LRU eviction when slot 4 is saved.
+  // v213.43 (20/05/2026): Export-scope presets — up to 3 slots, originally
+  // persisted ONLY via AsyncStorage so were per-device.
+  // v213.44 (20/05/2026): now also synced to the backend via
+  // /api/sales-dashboard/export-presets/{employee_id} so a director's
+  // chips follow them across web → iOS → Android. AsyncStorage stays as
+  // a fast-render cache (chips appear instantly on next mount while the
+  // backend roundtrip is in flight) — when the network response arrives
+  // it wins (single source of truth).
   type ExportPreset = {id: string; label: string; branches: string[]; articles: string[]};
   const PRESETS_KEY = 'nishka.exportScope.presets.v1';
   const [exportPresets, setExportPresets] = useState<ExportPreset[]>([]);
@@ -1797,21 +1800,46 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     const ap = a.length === 0 ? 'All articles' : a.length === 1 ? a[0] : `${a.length} articles`;
     return `${bp} · ${ap}`;
   }, [exportScopeBranches, exportScopeArticles]);
-  // Load presets once on first mount of this BreakdownModal instance.
+  // 1. Quick-render: hydrate from AsyncStorage immediately
+  // 2. Then fetch the canonical list from backend (network wins on conflict)
+  // The async sequence below tolerates either side failing — if AsyncStorage
+  // is empty and the backend is offline, the user just starts fresh (no
+  // crash, no orphan chips).
   React.useEffect(() => {
+    let mounted = true;
     AsyncStorage.getItem(PRESETS_KEY)
       .then((raw) => {
-        if (!raw) return;
+        if (!mounted || !raw) return;
         try {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) setExportPresets(parsed.slice(0, 3));
-        } catch {} // silently ignore corrupt JSON — old slots are non-critical
+        } catch {}
       })
       .catch(() => {});
-  }, []);
+    // Backend hydration
+    const eid = filterParams?.employee_id;
+    if (!eid) return () => { mounted = false; };
+    api.get(`/sales-dashboard/export-presets/${encodeURIComponent(eid)}`)
+      .then((r) => {
+        if (!mounted) return;
+        const server = (r.data?.presets || []) as ExportPreset[];
+        // Network wins — overwrite local cache.
+        setExportPresets(server.slice(0, 3));
+        AsyncStorage.setItem(PRESETS_KEY, JSON.stringify(server.slice(0, 3))).catch(() => {});
+      })
+      .catch(() => {}); // tolerate offline — UI still works via cache
+    return () => { mounted = false; };
+  }, [filterParams?.employee_id]);
   const persistPresets = (next: ExportPreset[]) => {
     setExportPresets(next);
+    // Optimistic: update cache + UI instantly, fire-and-forget the backend.
+    // On failure the next mount's backend fetch will reconcile.
     AsyncStorage.setItem(PRESETS_KEY, JSON.stringify(next)).catch(() => {});
+    const eid = filterParams?.employee_id;
+    if (eid) {
+      api.put(`/sales-dashboard/export-presets/${encodeURIComponent(eid)}`, {presets: next})
+        .catch(() => {});
+    }
   };
   const saveCurrentAsPreset = () => {
     // De-dupe: if a preset already matches this exact scope, surface it
