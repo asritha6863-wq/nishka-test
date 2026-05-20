@@ -5136,6 +5136,169 @@ async def stock_velocity_radar(
     }
 
 
+@router.get("/v2/stock-velocity-radar/detail")
+async def stock_velocity_radar_detail(
+    employee_id: str = Query(...),
+    supplier: str = Query(..., description="Supplier name (exact match — same value returned by the parent /stock-velocity-radar row)"),
+    sub_brand: Optional[str] = Query(None, description="Optional sub-brand filter. Pass '' or '—' to match the no-sub-brand bucket; omit entirely to roll up across all sub-brands of this supplier"),
+    collection: Optional[str] = Query(None, description="Optional collection filter, same semantics as sub_brand"),
+    months: int = Query(6, ge=3, le=12, description="History window (months) — last N months including current. Use the same value as the parent radar call."),
+    article_type: Optional[str] = Query(None, description="Comma-separated article-type codes — use the same scope as the parent radar call"),
+    top_products: int = Query(10, ge=1, le=50, description="Per-category, return at most this many top-selling products by pcs"),
+):
+    """v213.35 (19/05/2026) — Drill-down for the Stock Velocity Radar.
+
+    The parent radar (`/v2/stock-velocity-radar`) tells the buyer WHICH
+    supplier × sub_brand × collection combos are fading / slow / rising.
+    This endpoint answers the natural next question: **what categories
+    (and which top products inside each) make up that supplier's sales
+    in the window?**
+
+    Returns:
+      • `categories[]` — one row per `(category, sub_category)` with
+        pcs/amount/share-of-supplier-total, sorted by pcs desc
+      • `top_products[]` — flat list of best-selling individual products
+        (capped at `top_products`) so directors can see the marquee SKUs
+        without a second drill
+      • `totals` — pcs / amount / item-count for the whole supplier scope
+
+    Branch-scope privacy inherits from `get_user_allowed_branches`.
+    """
+    import calendar
+    from datetime import date as _date
+    from helpers.branch_scope import get_user_allowed_branches
+
+    # Same window math as the parent radar — keep both endpoints in lock-step
+    today = _date.today()
+    month_starts: list[str] = []
+    y, m = today.year, today.month
+    for _ in range(months):
+        month_starts.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    month_starts.reverse()
+    date_from = f"{month_starts[0]}-01"
+    last_year, last_month = map(int, month_starts[-1].split("-"))
+    last_day = calendar.monthrange(last_year, last_month)[1]
+    date_to = f"{month_starts[-1]}-{last_day:02d}"
+
+    if article_type:
+        at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+    else:
+        at_list = list(GOLD_WEIGHT_TYPES) + list(STUDDED_TYPES)
+
+    match_filter: dict = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "article_type": {"$in": at_list},
+        "supplier_name": supplier,
+    }
+    # Mirror the parent radar's handling of "no sub_brand / no collection"
+    # rows. The parent surfaces them as "—" but stores empty/missing under
+    # the hood — match either shape.
+    if sub_brand is not None:
+        if sub_brand in ("", "—"):
+            match_filter["$and"] = match_filter.get("$and", []) + [
+                {"$or": [{"sub_brand": {"$in": [None, ""]}}, {"sub_brand": {"$exists": False}}]}
+            ]
+        else:
+            match_filter["sub_brand"] = sub_brand
+    if collection is not None:
+        if collection in ("", "—"):
+            match_filter["$and"] = match_filter.get("$and", []) + [
+                {"$or": [{"collection": {"$in": [None, ""]}}, {"collection": {"$exists": False}}]}
+            ]
+        else:
+            match_filter["collection"] = collection
+
+    # Branch scope — same rule as the parent radar
+    allowed = await get_user_allowed_branches(db, employee_id)
+    allowed_upper = {(b or "").strip().upper() for b in (allowed or [])}
+    if allowed_upper:
+        expanded: set = set()
+        for cn in allowed_upper:
+            expanded.update(get_all_variants(cn))
+        if expanded:
+            match_filter["branch"] = {"$in": list(expanded)}
+
+    # Aggregate by (category, sub_category) — labels normalised to non-null strings
+    cat_pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {
+                "category": {"$ifNull": ["$category", ""]},
+                "sub_category": {"$ifNull": ["$sub_category", ""]},
+            },
+            "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
+            "net_amount": {"$sum": "$net_amount"},
+            "items": {"$sum": 1},
+        }},
+    ]
+    cat_rows = await db[SALES_COL].aggregate(cat_pipeline, allowDiskUse=True).to_list(None)
+
+    total_pcs = sum(r.get("pcs", 0) for r in cat_rows)
+    total_amount = sum(r.get("net_amount", 0) for r in cat_rows)
+    total_items = sum(r.get("items", 0) for r in cat_rows)
+
+    categories = []
+    for r in cat_rows:
+        pcs_i = int(r.get("pcs", 0))
+        amt_i = round(r.get("net_amount", 0), 2)
+        categories.append({
+            "category": r["_id"].get("category") or "—",
+            "sub_category": r["_id"].get("sub_category") or "—",
+            "pcs": pcs_i,
+            "amount": amt_i,
+            "items": int(r.get("items", 0)),
+            "share_pct": round((pcs_i / total_pcs * 100), 1) if total_pcs else 0.0,
+        })
+    categories.sort(key=lambda x: x["pcs"], reverse=True)
+
+    # Top products inside this supplier scope — flat list (not nested per
+    # category) so the UI can render them under a single "Top products"
+    # strip without forcing the user to expand each category card.
+    prod_pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {
+                "product": {"$ifNull": ["$product", ""]},
+                "category": {"$ifNull": ["$category", ""]},
+            },
+            "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
+            "net_amount": {"$sum": "$net_amount"},
+        }},
+        {"$sort": {"pcs": -1}},
+        {"$limit": top_products},
+    ]
+    prod_rows = await db[SALES_COL].aggregate(prod_pipeline, allowDiskUse=True).to_list(None)
+    products = [
+        {
+            "product": r["_id"].get("product") or "—",
+            "category": r["_id"].get("category") or "—",
+            "pcs": int(r.get("pcs", 0)),
+            "amount": round(r.get("net_amount", 0), 2),
+        }
+        for r in prod_rows
+    ]
+
+    return {
+        "window": {"months": months, "from": date_from, "to": date_to},
+        "supplier": supplier,
+        "sub_brand": sub_brand,
+        "collection": collection,
+        "article_types": at_list,
+        "totals": {
+            "pcs": int(total_pcs),
+            "amount": round(total_amount, 2),
+            "items": int(total_items),
+            "category_count": len(categories),
+        },
+        "categories": categories,
+        "top_products": products,
+    }
+
+
 @router.get("/v2/stock-detail-export")
 async def export_stock_detail(
     employee_id: str = Query(...),

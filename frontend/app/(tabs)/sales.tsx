@@ -317,6 +317,13 @@ export default function SalesTab() {
   const [radarTab, setRadarTab] = useState<'fading'|'slow'|'gem'>('fading');
   const [radarData, setRadarData] = useState<any>(null);
   const [radarLoading, setRadarLoading] = useState(false);
+  // v213.35 (19/05/2026): Velocity-radar drill — tap a supplier row to see
+  // which categories (and top products) make up that supplier's sales in
+  // the window. State holds the parent row (so the modal header echoes
+  // supplier/sub_brand/collection) plus the fetched detail payload.
+  const [radarDrill, setRadarDrill] = useState<any>(null);            // parent row
+  const [radarDrillData, setRadarDrillData] = useState<any>(null);    // detail payload
+  const [radarDrillLoading, setRadarDrillLoading] = useState(false);
   useEffect(() => {
     if (!showVelocityRadar || radarData || radarLoading) return;
     setRadarLoading(true);
@@ -325,6 +332,24 @@ export default function SalesTab() {
       .catch(() => setRadarData({error: 'Failed to load radar'}))
       .finally(() => setRadarLoading(false));
   }, [showVelocityRadar]);
+
+  // v213.35: fetch category drill-down when a radar row is tapped
+  useEffect(() => {
+    if (!radarDrill) { setRadarDrillData(null); return; }
+    setRadarDrillLoading(true);
+    setRadarDrillData(null);
+    const qs = new URLSearchParams({
+      employee_id: user?.employee_id || '',
+      supplier: radarDrill.supplier,
+      sub_brand: radarDrill.sub_brand || '',
+      collection: radarDrill.collection || '',
+      months: '6',
+    }).toString();
+    api.get(`/sales-dashboard/v2/stock-velocity-radar/detail?${qs}`)
+      .then(r => setRadarDrillData(r.data))
+      .catch(() => setRadarDrillData({error: 'Failed to load drill-down'}))
+      .finally(() => setRadarDrillLoading(false));
+  }, [radarDrill]);
 
   const loadData = useCallback(async () => {
     if (!initialized) return;
@@ -930,7 +955,13 @@ export default function SalesTab() {
                 const tierColor = radarTab === 'fading' ? '#B91C1C' : radarTab === 'slow' ? '#B45309' : '#15803D';
                 const arrow = radarTab === 'fading' ? '▼' : radarTab === 'gem' ? '▲' : '·';
                 return (
-                  <View key={i} style={{backgroundColor:'#FFFFFF',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6',borderLeftWidth:4,borderLeftColor:tierColor}} data-testid={`velocity-row-${radarTab}-${i}`}>
+                  <TouchableOpacity
+                    key={i}
+                    onPress={() => setRadarDrill(r)}
+                    activeOpacity={0.7}
+                    style={{backgroundColor:'#FFFFFF',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6',borderLeftWidth:4,borderLeftColor:tierColor}}
+                    data-testid={`velocity-row-${radarTab}-${i}`}
+                  >
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                       <View style={{flex:1}}>
                         <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}} numberOfLines={2}>{r.supplier}</Text>
@@ -942,6 +973,7 @@ export default function SalesTab() {
                         <Text style={{fontSize:13,fontWeight:'700',color:tierColor}}>
                           {arrow} {r.trend_pct >= 0 ? '+' : ''}{r.trend_pct.toFixed(0)}%
                         </Text>
+                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:2}}>Tap for categories ›</Text>
                       </View>
                     </View>
                     <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:'#F1F5F9'}}>
@@ -958,7 +990,7 @@ export default function SalesTab() {
                         <DhValue value={`${r.total_pcs} pcs · AED ${formatNum(r.total_amount)}`} style={{fontSize:11,fontWeight:'700',color:'#1565C0',marginTop:1}} />
                       </View>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
               {(radarData?.[radarTab] || []).length === 0 && (
@@ -978,6 +1010,152 @@ export default function SalesTab() {
             </ScrollView>
           )}
         </View>
+      </Modal>
+
+      {/*
+        v213.35 (19/05/2026) — Velocity Radar drill modal. Opens when a row
+        in the Fading/Slow/Gem list is tapped, fetches the category
+        breakdown for that supplier × sub_brand × collection scope, and
+        shows: tier-coloured header card with the parent row's stats, a
+        totals strip (pcs · AED · #categories), per-category list sorted
+        by pcs with share %, then a "Top products" strip listing the
+        marquee SKUs that make up the supplier's volume in the window.
+      */}
+      <Modal visible={!!radarDrill} animationType="slide" onRequestClose={() => setRadarDrill(null)} transparent={false}>
+        {(() => {
+          const r = radarDrill || {};
+          const tierColor = r.tier === 'fading' ? '#B91C1C' : r.tier === 'slow' ? '#B45309' : '#15803D';
+          const arrow = r.tier === 'fading' ? '▼' : r.tier === 'gem' ? '▲' : '·';
+          const d = radarDrillData;
+          return (
+            <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="velocity-drill-modal">
+              <View style={{paddingTop:Platform.OS==='ios'?50:24,paddingHorizontal:16,paddingBottom:12,backgroundColor:'#FAF7F2',borderBottomWidth:1,borderBottomColor:'#E5E7EB'}}>
+                <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+                  <TouchableOpacity onPress={() => setRadarDrill(null)} style={{flexDirection:'row',alignItems:'center',flex:1}} data-testid="velocity-drill-back">
+                    <Text style={{color:'#1565C0',fontSize:24,marginRight:6}}>‹</Text>
+                    <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700',flex:1}} numberOfLines={1}>{r.supplier}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => setRadarDrill(null)} data-testid="velocity-drill-close">
+                    <Text style={{color:'#7E1B27',fontSize:13,fontWeight:'700'}}>Close</Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={{fontSize:11,color:'#64748B',marginTop:4,marginLeft:30}}>
+                  {r.sub_brand} · {r.collection}
+                </Text>
+                {/* Tier strip — mirrors the row look but expanded */}
+                <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:10,paddingTop:10,borderTopWidth:1,borderTopColor:'#E5E7EB'}}>
+                  <View>
+                    <Text style={{fontSize:10,color:'#94A3B8'}}>Prior 3-mo</Text>
+                    <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E'}}>{(r.prior_avg_pcs||0).toFixed(1)} pcs/mo</Text>
+                  </View>
+                  <View style={{alignItems:'center'}}>
+                    <Text style={{fontSize:10,color:'#94A3B8'}}>Trend</Text>
+                    <Text style={{fontSize:14,fontWeight:'800',color:tierColor}}>{arrow} {(r.trend_pct||0) >= 0 ? '+' : ''}{(r.trend_pct||0).toFixed(0)}%</Text>
+                  </View>
+                  <View style={{alignItems:'flex-end'}}>
+                    <Text style={{fontSize:10,color:'#94A3B8'}}>Recent 3-mo</Text>
+                    <Text style={{fontSize:13,fontWeight:'700',color:tierColor}}>{(r.recent_avg_pcs||0).toFixed(1)} pcs/mo</Text>
+                  </View>
+                </View>
+              </View>
+
+              {radarDrillLoading ? (
+                <View style={{flex:1,justifyContent:'center',alignItems:'center'}}>
+                  <ActivityIndicator size="large" color="#7E1B27" />
+                  <Text style={{marginTop:10,color:'#64748B',fontSize:12}}>Loading category breakdown…</Text>
+                </View>
+              ) : d?.error ? (
+                <View style={{padding:30,alignItems:'center'}}>
+                  <Text style={{fontSize:13,color:'#B91C1C',textAlign:'center'}}>{d.error}</Text>
+                </View>
+              ) : !d ? null : (
+                <ScrollView style={{flex:1}} contentContainerStyle={{padding:12}}>
+                  {/* Totals strip */}
+                  <View style={{flexDirection:'row',gap:8,marginBottom:12}}>
+                    <SummaryCard color="#2E7D32" label="ITEMS" value={(d.totals?.items||0).toLocaleString()} />
+                    <SummaryCard color="#1A1A2E" label="PIECES" value={(d.totals?.pcs||0).toLocaleString()} />
+                    <SummaryCard color="#1565C0" label="AMOUNT (AED)" value={formatNum(d.totals?.amount||0)} />
+                    <SummaryCard color="#7E1B27" label="CATEGORIES" value={String(d.totals?.category_count||0)} />
+                  </View>
+
+                  {/* Window label */}
+                  <Text style={{fontSize:11,color:'#64748B',marginBottom:8,marginLeft:2}}>
+                    Window: {d.window?.from} → {d.window?.to}
+                  </Text>
+
+                  {/* Categories list */}
+                  <Text style={{fontSize:13,fontWeight:'800',color:'#1A1A2E',marginBottom:8,marginLeft:2}}>Categories sold</Text>
+                  {(d.categories||[]).length === 0 ? (
+                    <View style={{padding:20,alignItems:'center'}}>
+                      <Text style={{fontSize:12,color:'#94A3B8'}}>No category data for this supplier in the window.</Text>
+                    </View>
+                  ) : (
+                    (d.categories||[]).map((c: any, i: number) => (
+                      <View
+                        key={`${c.category}-${c.sub_category}-${i}`}
+                        style={{backgroundColor:'#FFFFFF',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6',borderLeftWidth:3,borderLeftColor:'#1565C0'}}
+                        data-testid={`velocity-drill-cat-${i}`}
+                      >
+                        <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
+                          <View style={{flex:1,marginRight:8}}>
+                            <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}} numberOfLines={1}>{c.category}</Text>
+                            <Text style={{fontSize:11,color:'#64748B',marginTop:1}} numberOfLines={1}>{c.sub_category}</Text>
+                          </View>
+                          <View style={{alignItems:'flex-end'}}>
+                            <Text style={{fontSize:13,fontWeight:'800',color:'#1565C0'}}>{c.share_pct.toFixed(1)}%</Text>
+                            <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>of supplier total</Text>
+                          </View>
+                        </View>
+                        <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:'#F1F5F9'}}>
+                          <View>
+                            <Text style={{fontSize:10,color:'#94A3B8'}}>Items</Text>
+                            <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}}>{c.items.toLocaleString()}</Text>
+                          </View>
+                          <View style={{alignItems:'center'}}>
+                            <Text style={{fontSize:10,color:'#94A3B8'}}>Pieces</Text>
+                            <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}}>{c.pcs.toLocaleString()}</Text>
+                          </View>
+                          <View style={{alignItems:'flex-end'}}>
+                            <Text style={{fontSize:10,color:'#94A3B8'}}>Amount</Text>
+                            <DhValue value={formatNum(c.amount)} style={{fontSize:12,fontWeight:'700',color:'#1565C0'}} />
+                          </View>
+                        </View>
+                      </View>
+                    ))
+                  )}
+
+                  {/* Top products strip */}
+                  {(d.top_products||[]).length > 0 && (
+                    <>
+                      <Text style={{fontSize:13,fontWeight:'800',color:'#1A1A2E',marginTop:16,marginBottom:8,marginLeft:2}}>
+                        Top {(d.top_products||[]).length} products
+                      </Text>
+                      {(d.top_products||[]).map((p: any, i: number) => (
+                        <View
+                          key={`prod-${i}`}
+                          style={{backgroundColor:'#FAF7F2',borderRadius:8,padding:10,marginBottom:6,borderLeftWidth:3,borderLeftColor:'#D4A017'}}
+                          data-testid={`velocity-drill-prod-${i}`}
+                        >
+                          <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+                            <View style={{flex:1,marginRight:8}}>
+                              <Text style={{fontSize:11,fontWeight:'700',color:'#1A1A2E'}} numberOfLines={1}>{p.product}</Text>
+                              <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}} numberOfLines={1}>{p.category}</Text>
+                            </View>
+                            <View style={{alignItems:'flex-end'}}>
+                              <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}}>{p.pcs.toLocaleString()} pcs</Text>
+                              <DhValue value={formatNum(p.amount)} style={{fontSize:10,color:'#64748B',marginTop:1}} />
+                            </View>
+                          </View>
+                        </View>
+                      ))}
+                    </>
+                  )}
+                  <View style={{height:40}}/>
+                </ScrollView>
+              )}
+            </View>
+          );
+        })()}
       </Modal>
 
       {/* Multi-Select Branch Picker */}
