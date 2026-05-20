@@ -1779,6 +1779,72 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     setExportScopeBranches(dashboardBranches);
     setExportScopeArticles(dashboardArticles);
   };
+  // v213.43 (20/05/2026): Export-scope presets — up to 3 slots persisted
+  // via AsyncStorage so directors who repeatedly export the same scope
+  // combination ("HAMDAN + GJW only", "All branches + DJW only") can
+  // tap-and-download instead of re-picking through the MultiPickers
+  // every week. LRU eviction when slot 4 is saved.
+  type ExportPreset = {id: string; label: string; branches: string[]; articles: string[]};
+  const PRESETS_KEY = 'nishka.exportScope.presets.v1';
+  const [exportPresets, setExportPresets] = useState<ExportPreset[]>([]);
+  // Auto-generated label from the current selection — keeps the chip
+  // text compact (single branch + article, otherwise count). The user
+  // never has to type anything.
+  const autoLabel = React.useMemo(() => {
+    const b = exportScopeBranches;
+    const a = exportScopeArticles;
+    const bp = b.length === 0 ? 'All branches' : b.length === 1 ? b[0] : `${b.length} branches`;
+    const ap = a.length === 0 ? 'All articles' : a.length === 1 ? a[0] : `${a.length} articles`;
+    return `${bp} · ${ap}`;
+  }, [exportScopeBranches, exportScopeArticles]);
+  // Load presets once on first mount of this BreakdownModal instance.
+  React.useEffect(() => {
+    AsyncStorage.getItem(PRESETS_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setExportPresets(parsed.slice(0, 3));
+        } catch {} // silently ignore corrupt JSON — old slots are non-critical
+      })
+      .catch(() => {});
+  }, []);
+  const persistPresets = (next: ExportPreset[]) => {
+    setExportPresets(next);
+    AsyncStorage.setItem(PRESETS_KEY, JSON.stringify(next)).catch(() => {});
+  };
+  const saveCurrentAsPreset = () => {
+    // De-dupe: if a preset already matches this exact scope, surface it
+    // instead of creating a duplicate. Comparison is order-insensitive.
+    const matches = (p: ExportPreset) =>
+      JSON.stringify([...p.branches].sort()) === JSON.stringify([...exportScopeBranches].sort())
+      && JSON.stringify([...p.articles].sort()) === JSON.stringify([...exportScopeArticles].sort());
+    if (exportPresets.some(matches)) return;
+    const newPreset: ExportPreset = {
+      id: `${Date.now()}`,
+      label: autoLabel,
+      branches: [...exportScopeBranches],
+      articles: [...exportScopeArticles],
+    };
+    // LRU: newest first, max 3
+    persistPresets([newPreset, ...exportPresets].slice(0, 3));
+  };
+  const applyPreset = (p: ExportPreset) => {
+    setExportScopeBranches([...p.branches]);
+    setExportScopeArticles([...p.articles]);
+  };
+  const deletePreset = (id: string) => {
+    persistPresets(exportPresets.filter(p => p.id !== id));
+  };
+  // Is the current selection equal to a saved preset? Used to highlight
+  // the active preset chip.
+  const activePresetId = React.useMemo(() => {
+    const m = exportPresets.find(p =>
+      JSON.stringify([...p.branches].sort()) === JSON.stringify([...exportScopeBranches].sort())
+      && JSON.stringify([...p.articles].sort()) === JSON.stringify([...exportScopeArticles].sort())
+    );
+    return m?.id || null;
+  }, [exportPresets, exportScopeBranches, exportScopeArticles]);
   const [downloading, setDownloading] = useState<string|null>(null);
   // v213.5 (19/05/2026): Download-complete toast — gives directors clear
   // visual confirmation that the file actually saved to their Downloads
@@ -3507,6 +3573,43 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               </TouchableOpacity>
               {showExportScopeBar && (
                 <View style={{marginTop:10,paddingTop:10,borderTopWidth:1,borderTopColor:'#E5E7EB'}}>
+                  {/* v213.43 — Saved presets strip. Up to 3 LRU slots,
+                      persisted via AsyncStorage. Highlighted when the
+                      current scope matches a saved preset. Tap to apply,
+                      ✕ to delete. */}
+                  {exportPresets.length > 0 && (
+                    <View style={{marginBottom:10}}>
+                      <Text style={{fontSize:9,fontWeight:'700',color:'#64748B',textTransform:'uppercase',marginBottom:6}}>Saved presets</Text>
+                      <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+                        {exportPresets.map((p) => {
+                          const isActive = activePresetId === p.id;
+                          return (
+                            <View
+                              key={p.id}
+                              style={{
+                                flexDirection:'row',alignItems:'center',
+                                backgroundColor: isActive ? '#7E1B27' : '#FFFFFF',
+                                borderRadius:14,borderWidth:1,
+                                borderColor: isActive ? '#7E1B27' : '#D4A017',
+                              }}
+                              data-testid={`export-scope-preset-${p.id}`}
+                            >
+                              <TouchableOpacity onPress={() => applyPreset(p)} style={{paddingHorizontal:10,paddingVertical:6}}>
+                                <Text style={{fontSize:11,fontWeight:'700',color: isActive ? '#FFFFFF' : '#1A1A2E'}} numberOfLines={1}>{p.label}</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                onPress={() => deletePreset(p.id)}
+                                style={{paddingHorizontal:6,paddingVertical:6,borderLeftWidth:1,borderLeftColor: isActive ? '#FFFFFF20' : '#E5E7EB'}}
+                                data-testid={`export-scope-preset-delete-${p.id}`}
+                              >
+                                <Text style={{fontSize:10,fontWeight:'700',color: isActive ? '#FFFFFF' : '#94A3B8'}}>✕</Text>
+                              </TouchableOpacity>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
                   <View style={{flexDirection:'row',gap:8,marginBottom:8}}>
                     {/* Branch chip — tap opens the existing MultiPicker */}
                     <TouchableOpacity
@@ -3531,12 +3634,29 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                       </Text>
                     </TouchableOpacity>
                   </View>
-                  {/* Reset link — only shown when the user has diverged
-                      from the dashboard's natural scope */}
+                  {/* Action row — Reset (when diverged) + Save as preset
+                      (when diverged AND not already saved AND <3 slots
+                      used). All three conditions tested independently
+                      so the button only appears when it's actually
+                      useful — directors who never change scope never
+                      see this row at all. */}
                   {isScopeChanged && (
-                    <TouchableOpacity onPress={resetExportScope} data-testid="export-scope-reset" style={{alignSelf:'flex-start'}}>
-                      <Text style={{fontSize:11,color:'#7E1B27',fontWeight:'700'}}>↺ Reset to dashboard scope</Text>
-                    </TouchableOpacity>
+                    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+                      <TouchableOpacity onPress={resetExportScope} data-testid="export-scope-reset">
+                        <Text style={{fontSize:11,color:'#7E1B27',fontWeight:'700'}}>↺ Reset to dashboard scope</Text>
+                      </TouchableOpacity>
+                      {!activePresetId && exportPresets.length < 3 && (
+                        <TouchableOpacity onPress={saveCurrentAsPreset} data-testid="export-scope-save-preset" style={{backgroundColor:'#1565C0',paddingHorizontal:10,paddingVertical:5,borderRadius:6}}>
+                          <Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'700'}}>+ Save as preset</Text>
+                        </TouchableOpacity>
+                      )}
+                      {!activePresetId && exportPresets.length >= 3 && (
+                        <Text style={{fontSize:10,color:'#94A3B8',fontStyle:'italic'}}>Preset slots full (3/3) — delete one to save</Text>
+                      )}
+                      {activePresetId && (
+                        <Text style={{fontSize:10,color:'#15803D',fontWeight:'700'}}>✓ Using saved preset</Text>
+                      )}
+                    </View>
                   )}
                 </View>
               )}
