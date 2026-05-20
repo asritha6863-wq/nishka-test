@@ -398,7 +398,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
         )
 
     from helpers.branch_scope import normalize_branch as _nb
-    from datetime import datetime as _dt
+    from datetime import datetime as _dt, timezone as _tz
 
     rows_processed = 0
     branches_seen = set()
@@ -532,7 +532,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
                         "month": row_month,
                         "year": year,
                         "gp_target_amount": gp_amount,
-                        "updated_at": _dt.utcnow(),
+                        "updated_at": _dt.now(_tz.utc).isoformat(),
                     }
                 },
                 upsert=True,

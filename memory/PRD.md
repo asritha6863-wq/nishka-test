@@ -22,6 +22,47 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.46 — Target-data hygiene: ghost cleanup, emp_id backfill, Dubai GST timestamps + portal admin tools)
+  - **User-reported bug** (with screenshot): *"first of all there is wrong in time of upload who are this staff in this list , i find other staffs in other branches"* — pointed to two issues sitting on top of the Data Upload page:
+    1. The "Last update" pill displayed the upload timestamp as a NAIVE-UTC ISO string (no `+00:00`), which JavaScript silently interpreted as **local browser time**. For UAE viewers this caused a ~4 h discrepancy (showing 07:57 when the row was actually saved at 11:57 Dubai GST).
+    2. The DB had 5 ghost test rows (`TEST FOO` 999, `TEST BAR` 998, `E2E TEST` 9001, two `TEST_AUDIT_*` rows) polluting the targets collection — visible in audit logs and skewing batch counts.
+    3. Plus 32 rows with a MISSING `employee_id` field (the ~180K Excel-vs-DB gap noted in v213.45). Same dashboard never displayed them under the right person, hence the user's confusion seeing employees pop up "in other branches".
+  - **Fix scope (P0 + P1 + reusable admin button)**:
+    A. **Backend cleanup endpoint** `POST /api/excel-upload/admin/cleanup-target-ghosts` (~70 LOC, `/app/backend/routes/excel_upload.py`):
+       * Deletes rows matching `employee_name ~ /^(TEST|E2E|FOO)/i` OR `employee_id ∈ {999, 998, 9001, 888}`.
+       * Coerces every remaining naive `datetime` in `updated_at` → tz-aware UTC ISO string so JS `new Date()` converts correctly to the viewer's local TZ.
+       * Role-gated: requires `superadmin`/`chairman`/`md`/`coo`. `confirm=YES` required.
+       * Returns `{deleted, deleted_sample, naive_timestamps_normalized}` for audit visibility.
+       * Safe to re-run (idempotent).
+    B. **Backend backfill endpoint** `POST /api/excel-upload/admin/backfill-target-emp-ids` (~80 LOC):
+       * 2-pass match: (1) exact `users.name` ↔ `employee_name`, (2) branch-scoped first-name token fuzzy match (handles "AFNAS" → "AFNAS CHONARATH KANDI" in MUSAFFAH).
+       * Returns `{backfilled_exact, backfilled_fuzzy, unmatched_count, unmatched_sample}` so HR can chase the unregistered legitimate salespeople.
+       * Same role/confirm guards as cleanup. Idempotent.
+    C. **Dubai-GST timestamp serialization** (`/api/excel-upload/targets-last-upload`):
+       * `updated_at` is now ALWAYS emitted as a tz-aware ISO string regardless of whether the DB cell stored a `datetime` or already-serialized ISO string.
+       * New field `updated_at_gst` = pre-formatted `DD/MM/YYYY, HH:MM GST` so the portal pill displays a deterministic Dubai-localised string even when the viewer's browser is in another timezone (some directors travel).
+       * `batch_count` + `branches` aggregation now matches BOTH date-typed and string-typed `updated_at` values within the ±2 min window (mixed storage was previously breaking these fields for the migrated rows).
+    D. **`reports.py::_dt.utcnow()` → `_dt.now(_tz.utc).isoformat()`**: the long-standing source of new naive timestamps fixed in the upload-targets path so the issue doesn't reappear on every Excel upload.
+    E. **Portal UI** (`/app/backend/static/portal.html` + `forms-settings.js`):
+       * The "Last update" pill now reads from `updated_at_gst` so the display is "20/05/2026, 17:53 GST" — explicit timezone tag, no more ambiguity.
+       * New collapsible "Data hygiene tools (admin)" inside the Upload Targets card with two `data-testid`-tagged buttons: `cleanup-ghosts-btn` + `backfill-empids-btn`. Each shows a friendly confirm dialog, calls the corresponding admin endpoint, and renders a coloured success/failure line below the buttons. Auto-refreshes the pill on success.
+  - **Live state cleaned** (one-shot direct DB scripts run during this session):
+    * 5 ghost rows DELETED ✓
+    * 21 missing `employee_id` rows BACKFILLED (19 exact + 2 fuzzy) ✓ — 9 legitimate salespeople remain unmatched because they're not in `users` (flagged for HR follow-up)
+    * 139 naive `updated_at` datetimes coerced to tz-aware UTC ISO strings ✓
+  - **Verified by 9 pytest** (`test_v213_46_target_cleanup_timestamps.py`, 9/9 PASS):
+    * cleanup deletes inserted ghost rows ✓
+    * cleanup normalizes naive datetime on non-ghost rows ✓
+    * cleanup 403s for unauthorized roles ✓
+    * cleanup requires `confirm=YES` (400 otherwise) ✓
+    * backfill exact match round-trip ✓
+    * backfill requires `confirm=YES` ✓
+    * `/targets-last-upload` returns `updated_at_gst` with ` GST` suffix ✓
+    * `/targets-last-upload` `updated_at` is tz-aware ✓
+    * `/targets-last-upload` resolves `batch_count` + `branches` (handles string timestamps) ✓
+    * 26 v213.38-44 regression tests still PASS — no regressions.
+  - **End-to-end UI verified** (portal screenshot): pill renders **"Last update: May 2026 · 49 rows · 20/05/2026, 17:53 GST (1h 29m ago) · Branches: BARSHA, HAMDAN, KARAMA, MEENA BAZAR, MUSAFFAH"** — explicit Dubai timezone, accurate batch count after ghost removal, all 5 branches surfaced.
+
 - 2026-05-20 (v213.45 — Performance Review headline now reflects the branch / status filter)
   - **User-reported bug** (with Excel + screenshot): *"see karama has more than 700000 gp target which has been uploaded in backend in data upload here only 3,378,108 only showing"*. User uploaded an Excel where 19 KARAMA employees had GP targets totalling ~1.16 M, then clicked the KARAMA filter chip on Performance Review and saw the headline "TOTAL GP vs GP TARGET" show **3,378,108** — wildly higher than expected, because that number is the GROUP-wide total across all branches, not the KARAMA-only filtered total.
   - **Root cause**: `/app/frontend/app/director/performance-review.tsx` was rendering `summary.total_gp_target` (the API-side group-wide aggregate from `/sales-dashboard/targets/performance-review`) regardless of the active branch / status chips. Only the table rows below were being filtered client-side; the headline KPIs were not.

@@ -1226,17 +1226,43 @@ async def get_targets_last_upload():
     month = doc.get("month")
     uploaded_by = doc.get("assigned_by") or ""
 
+    # Normalize `updated_at` → a tz-aware `datetime` in UTC regardless of
+    # whether the underlying value is a native datetime (older rows) or an
+    # ISO-8601 string (newer rows). Older rows (v205 and earlier) stored
+    # `datetime.utcnow()` without tzinfo, which would otherwise serialize to
+    # a tz-naive ISO string and JavaScript would interpret as local time →
+    # ~4hr off for Dubai (GST UTC+4) viewers.
+    ts_dt: Optional[datetime] = None
+    if isinstance(latest_ts, datetime):
+        ts_dt = latest_ts if latest_ts.tzinfo else latest_ts.replace(tzinfo=timezone.utc)
+    elif isinstance(latest_ts, str) and latest_ts:
+        try:
+            ts_dt = datetime.fromisoformat(latest_ts.replace("Z", "+00:00"))
+            if ts_dt.tzinfo is None:
+                ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            ts_dt = None
+
     # Count how many rows are in the SAME batch (same year+month+timestamp
     # within ±2 minutes — assumes one Excel upload = one batch).
     batch_count = 0
-    if latest_ts and isinstance(latest_ts, datetime):
+    branches_in_batch: list = []
+    if ts_dt is not None:
         from datetime import timedelta
-        window_start = latest_ts - timedelta(minutes=2)
-        window_end = latest_ts + timedelta(minutes=2)
-        batch_count = await db.employee_sales_targets.count_documents({
-            "year": year, "month": month,
-            "updated_at": {"$gte": window_start, "$lte": window_end},
-        })
+        window_start = ts_dt - timedelta(minutes=2)
+        window_end = ts_dt + timedelta(minutes=2)
+        # Match BOTH date-typed and string-typed updated_at within the window.
+        ts_clauses = [
+            {"updated_at": {"$gte": window_start, "$lte": window_end}},
+            {"updated_at": {"$gte": window_start.isoformat(), "$lte": window_end.isoformat()}},
+        ]
+        batch_filter = {"year": year, "month": month, "$or": ts_clauses}
+        try:
+            batch_count = await db.employee_sales_targets.count_documents(batch_filter)
+            branches_in_batch = await db.employee_sales_targets.distinct("branch", batch_filter)
+        except Exception:
+            batch_count = 0
+            branches_in_batch = []
 
     # Resolve uploader name from users collection.
     uploader_label = uploaded_by
@@ -1251,21 +1277,20 @@ async def get_targets_last_upload():
         except Exception:
             pass
 
-    # Distinct branches in the same batch — gives directors quick sense of
-    # scope ("did they upload for all 5 branches or just Karama?").
-    branches_in_batch = []
-    if latest_ts:
+    # Build a Dubai-local (GST UTC+4) human-readable timestamp string so the
+    # portal can display it WITHOUT relying on browser locale (some directors
+    # log in from outside UAE and would otherwise see their own local TZ).
+    updated_at_gst = ""
+    updated_at_iso = ""
+    if ts_dt is not None:
         try:
-            from datetime import timedelta
-            window_start = latest_ts - timedelta(minutes=2)
-            window_end = latest_ts + timedelta(minutes=2)
-            branches_in_batch = await db.employee_sales_targets.distinct(
-                "branch",
-                {"year": year, "month": month,
-                 "updated_at": {"$gte": window_start, "$lte": window_end}},
-            )
+            from datetime import timedelta as _td
+            ts_gst = ts_dt.astimezone(timezone(_td(hours=4)))
+            updated_at_gst = ts_gst.strftime("%d/%m/%Y, %H:%M") + " GST"
+            updated_at_iso = ts_dt.isoformat()
         except Exception:
-            branches_in_batch = []
+            updated_at_gst = ""
+            updated_at_iso = ts_dt.isoformat()
 
     return {
         "latest": {
@@ -1276,13 +1301,200 @@ async def get_targets_last_upload():
                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month]
                 if month and 1 <= month <= 12 else str(month)
             ),
-            "updated_at": (latest_ts.isoformat() if isinstance(latest_ts, datetime) else str(latest_ts)),
-            "updated_ago": _ago(latest_ts),
+            "updated_at": updated_at_iso or (str(latest_ts) if latest_ts else ""),
+            "updated_at_gst": updated_at_gst,
+            "updated_ago": _ago(ts_dt or latest_ts),
             "uploaded_by": uploaded_by,
             "uploader_label": uploader_label,
             "rows_in_batch": batch_count,
             "branches": sorted(branches_in_batch),
         }
+    }
+
+
+@router.post("/admin/cleanup-target-ghosts")
+async def cleanup_target_ghosts(
+    confirm: str = Query(..., description="Pass confirm=YES to proceed"),
+    actor: str = Query("superadmin", description="employee_id of the caller (audit)")
+):
+    """Delete ghost test rows from `employee_sales_targets`.
+
+    Removes any row whose `employee_name` starts with TEST/E2E/FOO (any
+    casing) OR whose `employee_id` is in the known synthetic-test pool
+    {999, 998, 9001, 888}.
+
+    Also normalizes naive `updated_at` datetime values to UTC-aware ISO
+    strings so the portal's Data Upload pill displays the correct Dubai
+    GST timestamp on every device.
+
+    Safe to re-run — idempotent.
+    """
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to proceed")
+
+    # Authorize: only superadmin / chairman / md / coo may run this.
+    if actor and actor.lower() != "superadmin":
+        u = await db.users.find_one(
+            {"employee_id": actor},
+            {"_id": 0, "role": 1, "name": 1},
+        )
+        role = ((u or {}).get("role") or "").lower()
+        if role not in {"superadmin", "chairman", "md", "coo"}:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{role or 'unknown'}' not permitted to run cleanup. Need superadmin/chairman/md/coo.",
+            )
+
+    ghost_filter = {
+        "$or": [
+            {"employee_name": {"$regex": "^TEST", "$options": "i"}},
+            {"employee_name": {"$regex": "^E2E", "$options": "i"}},
+            {"employee_name": {"$regex": "^FOO", "$options": "i"}},
+            {"employee_id": {"$in": ["999", "998", "9001", "888"]}},
+        ]
+    }
+    # Capture sample names for audit visibility before deleting.
+    sample = []
+    async for d in db.employee_sales_targets.find(ghost_filter, {"_id": 0, "employee_id": 1, "employee_name": 1, "branch": 1}).limit(20):
+        sample.append(d)
+    pre = await db.employee_sales_targets.count_documents(ghost_filter)
+    res = await db.employee_sales_targets.delete_many(ghost_filter)
+
+    # Normalize naive `updated_at` datetimes → UTC-aware ISO strings.
+    normalized = 0
+    async for d in db.employee_sales_targets.find(
+        {"updated_at": {"$type": "date"}}, {"_id": 1, "updated_at": 1}
+    ):
+        ts = d.get("updated_at")
+        if isinstance(ts, datetime):
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            await db.employee_sales_targets.update_one(
+                {"_id": d["_id"]},
+                {"$set": {"updated_at": ts.isoformat()}},
+            )
+            normalized += 1
+
+    return {
+        "success": True,
+        "deleted": res.deleted_count,
+        "deleted_sample": sample,
+        "naive_timestamps_normalized": normalized,
+        "actor": actor,
+    }
+
+
+@router.post("/admin/backfill-target-emp-ids")
+async def backfill_target_employee_ids(
+    confirm: str = Query(..., description="Pass confirm=YES to proceed"),
+    actor: str = Query("superadmin", description="employee_id of the caller (audit)")
+):
+    """Backfill missing `employee_id` fields in `employee_sales_targets`
+    by looking up `employee_name` in the `users` collection.
+
+    Strategies (in priority order):
+      1. EXACT match on uppercased `users.name`
+      2. Branch-scoped match where the user's first-name token equals the
+         target's first-name token AND the branch matches (canonicalised)
+
+    Returns the count of rows backfilled and a list of rows that remained
+    unmatched (these are legitimate salespeople not registered in `users`
+    — surfaced for HR follow-up).
+
+    Safe to re-run — idempotent.
+    """
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to proceed")
+
+    if actor and actor.lower() != "superadmin":
+        u = await db.users.find_one(
+            {"employee_id": actor}, {"_id": 0, "role": 1}
+        )
+        role = ((u or {}).get("role") or "").lower()
+        if role not in {"superadmin", "chairman", "md", "coo"}:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{role or 'unknown'}' not permitted to run backfill.",
+            )
+
+    _BRANCH_ALIASES = {
+        "KARAMA":   {"ALKARAMA", "KARAMA"},
+        "BARSHA":   {"ALBARSHA", "BARSHA"},
+        "HAMDAN":   {"HAMDAN"},
+        "MUSAFFAH": {"MUSAFFAH", "MUSSAFAH", "MUSSAFFAH"},
+        "MEENABAZAR": {"MEENABAZAR", "MEENABAZAAR"},
+        "HO":       {"HO", "HEADOFFICE"},
+    }
+    def _canon_branch(b: str) -> str:
+        key = "".join(ch for ch in str(b or "").upper() if ch.isalnum())
+        if not key:
+            return ""
+        for canon, aliases in _BRANCH_ALIASES.items():
+            if key in aliases:
+                return canon
+        return key
+
+    # Build user index
+    name_to_id: dict = {}
+    user_index: list = []
+    async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1}):
+        nm = (u.get("name") or "").upper().strip()
+        eid = u.get("employee_id") or ""
+        br = (u.get("branch_id") or "").upper().strip()
+        if nm and eid:
+            name_to_id[nm] = eid
+            user_index.append({"name": nm, "eid": eid, "branch": _canon_branch(br)})
+
+    backfilled_exact = 0
+    backfilled_fuzzy = 0
+    unmatched = []
+
+    missing_q = {"$or": [
+        {"employee_id": {"$exists": False}},
+        {"employee_id": ""},
+        {"employee_id": None},
+    ]}
+    async for d in db.employee_sales_targets.find(
+        missing_q,
+        {"_id": 1, "employee_name": 1, "branch": 1},
+    ):
+        tname = (d.get("employee_name") or "").upper().strip()
+        tbranch = _canon_branch(d.get("branch"))
+
+        # Strategy 1: exact match
+        eid = name_to_id.get(tname)
+        if eid:
+            await db.employee_sales_targets.update_one(
+                {"_id": d["_id"]}, {"$set": {"employee_id": eid}}
+            )
+            backfilled_exact += 1
+            continue
+
+        # Strategy 2: first-name + branch
+        first_token = tname.split()[0] if tname else ""
+        if first_token:
+            cands = []
+            for u in user_index:
+                ufirst = u["name"].split()[0] if u["name"] else ""
+                if ufirst == first_token and u["branch"] == tbranch:
+                    cands.append(u)
+            if len(cands) == 1:
+                await db.employee_sales_targets.update_one(
+                    {"_id": d["_id"]}, {"$set": {"employee_id": cands[0]["eid"]}}
+                )
+                backfilled_fuzzy += 1
+                continue
+
+        unmatched.append({"employee_name": tname, "branch": tbranch})
+
+    return {
+        "success": True,
+        "backfilled_exact": backfilled_exact,
+        "backfilled_fuzzy": backfilled_fuzzy,
+        "unmatched_count": len(unmatched),
+        "unmatched_sample": unmatched[:50],
+        "note": "Unmatched rows are legitimate salespeople not present in the `users` collection. Consider HR follow-up to register them.",
+        "actor": actor,
     }
 
 

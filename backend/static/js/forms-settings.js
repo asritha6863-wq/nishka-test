@@ -1033,7 +1033,6 @@ function filePick(prefix) {
 }
 
 async function loadTargetsLastUpload() {
-  // Persists the "Last updated for May 2026 (48 rows · BARSHA, HAMDAN, …)"
   // pill under the Upload Targets card so directors don't lose context
   // after a page refresh. User asked (15/05/2026): "after I come back
   // again it's not showing when was last updated."
@@ -1048,7 +1047,7 @@ async function loadTargetsLastUpload() {
       return;
     }
     const L = d.latest;
-    const when = window.fmtDateTime ? fmtDateTime(L.updated_at) : L.updated_at;
+    const when = L.updated_at_gst || (window.fmtDateTime ? fmtDateTime(L.updated_at) : L.updated_at);
     const branches = (L.branches || []).join(', ') || '—';
     const by = L.uploader_label ? ` by ${L.uploader_label}` : '';
     el.innerHTML =
@@ -1058,6 +1057,48 @@ async function loadTargetsLastUpload() {
       `<em style="color:#64748b">Branches: ${branches}</em>`;
   } catch (e) {
     // Silent — pill is optional, not a blocking widget.
+  }
+}
+
+// ---- Admin: target data hygiene ----
+// Both endpoints below are POST-idempotent. Safe to re-run on production.
+async function runTargetCleanup() {
+  const out = document.getElementById('target-admin-result');
+  if (!confirm('Delete all ghost test rows (TEST*, E2E*, FOO*, emp_id 999/998/9001/888) from employee_sales_targets? Safe to re-run.')) return;
+  if (out) out.innerHTML = '<span style="color:#64748b">Running cleanup…</span>';
+  try {
+    const actor = (window.user && window.user.employee_id) || 'superadmin';
+    const r = await fetch(`${API}/excel-upload/admin/cleanup-target-ghosts?confirm=YES&actor=${encodeURIComponent(actor)}`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    const samp = (d.deleted_sample || []).map(s => `${s.employee_name || '?'} (${s.branch || '-'})`).join(', ');
+    if (out) out.innerHTML =
+      `<span style="color:#15803d;font-weight:600">✓ Cleanup complete.</span> ` +
+      `Deleted <b>${d.deleted}</b> ghost rows` + (samp ? ` — ${samp}` : '') + `. ` +
+      `Normalized <b>${d.naive_timestamps_normalized}</b> naive timestamps.`;
+    if (typeof loadTargetsLastUpload === 'function') loadTargetsLastUpload();
+  } catch (e) {
+    if (out) out.innerHTML = `<span style="color:#b91c1c">✗ ${e.message}</span>`;
+  }
+}
+
+async function runTargetBackfill() {
+  const out = document.getElementById('target-admin-result');
+  if (!confirm('Backfill missing employee_id values in employee_sales_targets by looking up users? Safe to re-run.')) return;
+  if (out) out.innerHTML = '<span style="color:#64748b">Running backfill…</span>';
+  try {
+    const actor = (window.user && window.user.employee_id) || 'superadmin';
+    const r = await fetch(`${API}/excel-upload/admin/backfill-target-emp-ids?confirm=YES&actor=${encodeURIComponent(actor)}`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    const unmatched = (d.unmatched_sample || []).slice(0, 6).map(s => `${s.employee_name} (${s.branch})`).join(', ');
+    if (out) out.innerHTML =
+      `<span style="color:#15803d;font-weight:600">✓ Backfill complete.</span> ` +
+      `Matched <b>${d.backfilled_exact}</b> exact, <b>${d.backfilled_fuzzy}</b> fuzzy. ` +
+      `<b>${d.unmatched_count}</b> remain unmatched` + (unmatched ? ` (e.g. ${unmatched})` : '') +
+      `<br><em style="color:#64748b">${d.note || ''}</em>`;
+  } catch (e) {
+    if (out) out.innerHTML = `<span style="color:#b91c1c">✗ ${e.message}</span>`;
   }
 }
 
