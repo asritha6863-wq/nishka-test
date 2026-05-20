@@ -5144,23 +5144,64 @@ async def stock_velocity_radar_detail(
     collection: Optional[str] = Query(None, description="Optional collection filter, same semantics as sub_brand"),
     months: int = Query(6, ge=3, le=12, description="History window (months) — last N months including current. Use the same value as the parent radar call."),
     article_type: Optional[str] = Query(None, description="Comma-separated article-type codes — use the same scope as the parent radar call"),
-    top_products: int = Query(10, ge=1, le=50, description="Per-category, return at most this many top-selling products by pcs"),
+    # v213.37 (20/05/2026): hierarchical drill parameters.
+    # The frontend walks a 4-level breadcrumb stack:
+    #   Level-1: breakdown_by=product          (no filters)
+    #   Level-2: breakdown_by=category         (+product filter)
+    #   Level-3: breakdown_by=sub_category     (+product+category)
+    #   Level-4: breakdown_by=collection_drill (+product+category+sub_category)
+    # Each level returns a `groups[]` list with the same shape so the UI
+    # can render them with one generic component.
+    breakdown_by: str = Query(
+        "product",
+        description="What to group the result rows by: product | category | sub_category | collection_drill. "
+                    "Drives the hierarchical drill — Product → Category → Sub-Category → Collection.",
+    ),
+    product: Optional[str] = Query(None, description="Filter to a specific product (used when drilling down past Level-1)"),
+    category: Optional[str] = Query(None, description="Filter to a specific category (Level-3+)"),
+    sub_category: Optional[str] = Query(None, description="Filter to a specific sub-category (Level-4 only)"),
 ):
-    """v213.35 (19/05/2026) — Drill-down for the Stock Velocity Radar.
+    """v213.37 (20/05/2026) — Hierarchical drill-down for the Stock Velocity
+    Radar.
 
     The parent radar (`/v2/stock-velocity-radar`) tells the buyer WHICH
     supplier × sub_brand × collection combos are fading / slow / rising.
-    This endpoint answers the natural next question: **what categories
-    (and which top products inside each) make up that supplier's sales
-    in the window?**
+    This endpoint now answers the buyer's natural follow-up question
+    progressively, one level at a time:
+
+      Level-1  (breakdown_by=product)         → "Which PRODUCTS is this
+                                                 supplier moving?"
+                                                 e.g. 22 KARAT CHAIN /
+                                                 22 KARAT NECKLACE /
+                                                 24 KARAT GOLD COIN
+      Level-2  (breakdown_by=category +product)
+                                              → "For 22 KARAT CHAIN
+                                                 specifically — which
+                                                 CATEGORY split? (gold vs.
+                                                 diamond etc.)"
+      Level-3  (breakdown_by=sub_category
+                +product+category)            → "Within GOLD JEWELLERY —
+                                                 which SUB-CATEGORY?
+                                                 (machine-made / hand-made
+                                                 / hollow / chain-type)"
+      Level-4  (breakdown_by=collection_drill
+                +product+category+sub_category)
+                                              → "Within MACHINE MADE —
+                                                 which COLLECTION? (GENERIC
+                                                 / SOLITAIRE / ...)"
+
+    Every level returns the same shape so the UI can render with a single
+    component, and every group carries a `monthly[]` series so the same
+    `<MiniSparkline/>` works at all 4 levels.
 
     Returns:
-      • `categories[]` — one row per `(category, sub_category)` with
-        pcs/amount/share-of-supplier-total, sorted by pcs desc
-      • `top_products[]` — flat list of best-selling individual products
-        (capped at `top_products`) so directors can see the marquee SKUs
-        without a second drill
-      • `totals` — pcs / amount / item-count for the whole supplier scope
+      • `groups[]`     — one row per dimension value with
+                         `{label, secondary_label, pcs, amount, items,
+                          share_pct, monthly: [...]}`, sorted by pcs desc
+      • `totals`       — pcs / amount / items / group_count for the FILTERED
+                         scope (so totals at L4 differ from L1)
+      • `breakdown_by` — echoed so the UI can label the section heading
+      • `filters`      — echoed so the UI can render breadcrumbs
 
     Branch-scope privacy inherits from `get_user_allowed_branches`.
     """
@@ -5197,20 +5238,37 @@ async def stock_velocity_radar_detail(
     # Mirror the parent radar's handling of "no sub_brand / no collection"
     # rows. The parent surfaces them as "—" but stores empty/missing under
     # the hood — match either shape.
+    and_clauses: list = []
     if sub_brand is not None:
         if sub_brand in ("", "—"):
-            match_filter["$and"] = match_filter.get("$and", []) + [
-                {"$or": [{"sub_brand": {"$in": [None, ""]}}, {"sub_brand": {"$exists": False}}]}
-            ]
+            and_clauses.append({"$or": [{"sub_brand": {"$in": [None, ""]}}, {"sub_brand": {"$exists": False}}]})
         else:
             match_filter["sub_brand"] = sub_brand
     if collection is not None:
         if collection in ("", "—"):
-            match_filter["$and"] = match_filter.get("$and", []) + [
-                {"$or": [{"collection": {"$in": [None, ""]}}, {"collection": {"$exists": False}}]}
-            ]
+            and_clauses.append({"$or": [{"collection": {"$in": [None, ""]}}, {"collection": {"$exists": False}}]})
         else:
             match_filter["collection"] = collection
+
+    # v213.37: drill-stack filters (product / category / sub_category).
+    # Each one further narrows the scope as the user drills deeper. We
+    # treat "—" the same way the response labels do — i.e. matches rows
+    # where the field is empty or missing — so the drill stays consistent
+    # round-trip even when the UI sends back the placeholder label.
+    def _empty_or_value_clause(field: str, val: str) -> dict:
+        if val in ("—", ""):
+            return {"$or": [{field: {"$in": [None, ""]}}, {field: {"$exists": False}}]}
+        return {field: val}
+
+    if product is not None:
+        and_clauses.append(_empty_or_value_clause("product", product))
+    if category is not None:
+        and_clauses.append(_empty_or_value_clause("category", category))
+    if sub_category is not None:
+        and_clauses.append(_empty_or_value_clause("sub_category", sub_category))
+
+    if and_clauses:
+        match_filter["$and"] = and_clauses
 
     # Branch scope — same rule as the parent radar
     allowed = await get_user_allowed_branches(db, employee_id)
@@ -5222,53 +5280,88 @@ async def stock_velocity_radar_detail(
         if expanded:
             match_filter["branch"] = {"$in": list(expanded)}
 
-    # Aggregate by (category, sub_category, MONTH) — labels normalised to
-    # non-null strings. v213.36: included `month` in the group key so we
-    # can produce a 6-month sparkline series per category card. Folding
-    # the month dimension into a single pipeline keeps this one round-trip.
-    cat_pipeline = [
+    # Map breakdown_by → MongoDB field name and the secondary label we
+    # want to show alongside (e.g. for products, show the category as
+    # a small caption underneath the product name).
+    bd = (breakdown_by or "product").lower()
+    if bd == "product":
+        primary_field = "product"
+        secondary_field = "category"
+    elif bd == "category":
+        primary_field = "category"
+        secondary_field = None
+    elif bd == "sub_category":
+        primary_field = "sub_category"
+        secondary_field = "category"
+    elif bd == "collection_drill":
+        primary_field = "collection"
+        secondary_field = "sub_brand"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid breakdown_by={breakdown_by!r}. Must be one of: product, category, sub_category, collection_drill.",
+        )
+
+    # Aggregate by (primary, secondary, month) in a single round-trip so
+    # we can produce per-row monthly sparkline series without N extra
+    # queries. The reshape happens in Python.
+    group_id: dict = {
+        "primary": {"$ifNull": [f"${primary_field}", ""]},
+        "month": {"$substrBytes": ["$date", 0, 7]},
+    }
+    if secondary_field:
+        group_id["secondary"] = {"$ifNull": [f"${secondary_field}", ""]}
+
+    pipeline = [
         {"$match": match_filter},
         {"$group": {
-            "_id": {
-                "category": {"$ifNull": ["$category", ""]},
-                "sub_category": {"$ifNull": ["$sub_category", ""]},
-                "month": {"$substrBytes": ["$date", 0, 7]},
-            },
+            "_id": group_id,
             "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
             "net_amount": {"$sum": "$net_amount"},
             "items": {"$sum": 1},
         }},
     ]
-    cat_month_rows = await db[SALES_COL].aggregate(cat_pipeline, allowDiskUse=True).to_list(None)
+    rows = await db[SALES_COL].aggregate(pipeline, allowDiskUse=True).to_list(None)
 
-    # Reshape into one bucket per (category, sub_category) with a monthly map
-    cat_buckets: dict[tuple, dict] = {}
-    for r in cat_month_rows:
+    # Reshape: one bucket per (primary[, secondary]) with monthly map
+    buckets: dict[tuple, dict] = {}
+    for r in rows:
         k = r["_id"]
-        bk = (k.get("category") or "", k.get("sub_category") or "")
-        b = cat_buckets.setdefault(bk, {"pcs": 0, "net_amount": 0.0, "items": 0, "monthly": {}})
+        primary_val = k.get("primary") or ""
+        if secondary_field:
+            secondary_val = k.get("secondary") or ""
+            bkey = (primary_val, secondary_val)
+        else:
+            secondary_val = ""
+            bkey = (primary_val,)
+        b = buckets.setdefault(
+            bkey,
+            {"pcs": 0, "net_amount": 0.0, "items": 0, "monthly": {},
+             "primary": primary_val, "secondary": secondary_val},
+        )
         b["pcs"] += r.get("pcs", 0)
         b["net_amount"] += r.get("net_amount", 0)
         b["items"] += r.get("items", 0)
-        b["monthly"][k["month"]] = {"pcs": r.get("pcs", 0), "amount": round(r.get("net_amount", 0), 2)}
+        b["monthly"][k["month"]] = {
+            "pcs": r.get("pcs", 0),
+            "amount": round(r.get("net_amount", 0), 2),
+        }
 
-    total_pcs = sum(b["pcs"] for b in cat_buckets.values())
-    total_amount = sum(b["net_amount"] for b in cat_buckets.values())
-    total_items = sum(b["items"] for b in cat_buckets.values())
+    total_pcs = sum(b["pcs"] for b in buckets.values())
+    total_amount = sum(b["net_amount"] for b in buckets.values())
+    total_items = sum(b["items"] for b in buckets.values())
 
-    categories = []
-    for (cat_name, sub_cat_name), b in cat_buckets.items():
+    groups = []
+    for b in buckets.values():
         pcs_i = int(b["pcs"])
         amt_i = round(b["net_amount"], 2)
-        categories.append({
-            "category": cat_name or "—",
-            "sub_category": sub_cat_name or "—",
+        groups.append({
+            "label": b["primary"] or "—",
+            "secondary_label": (b["secondary"] or "—") if secondary_field else None,
             "pcs": pcs_i,
             "amount": amt_i,
             "items": int(b["items"]),
             "share_pct": round((pcs_i / total_pcs * 100), 1) if total_pcs else 0.0,
-            # Sparkline-friendly: 6-point series oldest → newest, gap-fills
-            # missing months with 0 so the polyline draws a continuous line.
             "monthly": [
                 {"month": mo,
                  "pcs": (b["monthly"].get(mo) or {}).get("pcs", 0),
@@ -5276,34 +5369,7 @@ async def stock_velocity_radar_detail(
                 for mo in month_starts
             ],
         })
-    categories.sort(key=lambda x: x["pcs"], reverse=True)
-
-    # Top products inside this supplier scope — flat list (not nested per
-    # category) so the UI can render them under a single "Top products"
-    # strip without forcing the user to expand each category card.
-    prod_pipeline = [
-        {"$match": match_filter},
-        {"$group": {
-            "_id": {
-                "product": {"$ifNull": ["$product", ""]},
-                "category": {"$ifNull": ["$category", ""]},
-            },
-            "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
-            "net_amount": {"$sum": "$net_amount"},
-        }},
-        {"$sort": {"pcs": -1}},
-        {"$limit": top_products},
-    ]
-    prod_rows = await db[SALES_COL].aggregate(prod_pipeline, allowDiskUse=True).to_list(None)
-    products = [
-        {
-            "product": r["_id"].get("product") or "—",
-            "category": r["_id"].get("category") or "—",
-            "pcs": int(r.get("pcs", 0)),
-            "amount": round(r.get("net_amount", 0), 2),
-        }
-        for r in prod_rows
-    ]
+    groups.sort(key=lambda x: x["pcs"], reverse=True)
 
     return {
         "window": {"months": months, "from": date_from, "to": date_to},
@@ -5311,14 +5377,21 @@ async def stock_velocity_radar_detail(
         "sub_brand": sub_brand,
         "collection": collection,
         "article_types": at_list,
+        "breakdown_by": bd,
+        "filters": {
+            # Echo back the drill-stack filters so the UI can render
+            # breadcrumbs without re-tracking them client-side.
+            "product": product,
+            "category": category,
+            "sub_category": sub_category,
+        },
         "totals": {
             "pcs": int(total_pcs),
             "amount": round(total_amount, 2),
             "items": int(total_items),
-            "category_count": len(categories),
+            "group_count": len(groups),
         },
-        "categories": categories,
-        "top_products": products,
+        "groups": groups,
     }
 
 
