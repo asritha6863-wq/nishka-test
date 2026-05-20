@@ -1711,6 +1711,74 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // user opened the Turnover breakdown — everywhere else the modal is
   // pure read-only inspection.
   const canExportHere = canExport && activeType === 'turnover';
+  // v213.42 (20/05/2026): Export-scope mini-bar — lets the user tweak
+  // the branch + article filter just for the download, without losing
+  // their place on the dashboard. Initialised from the dashboard's
+  // current filterParams so opening the modal and tapping Download
+  // immediately gives them the SAME scope they're already viewing —
+  // the picker is opt-in only when they want a different combination.
+  //
+  // - exportScopeBranches  []        ⇒  all branches (default)
+  //                         [HAMDAN] ⇒  one branch
+  //                         [HAMDAN, KARAMA] ⇒ two
+  // - exportScopeArticles  similar, [] = all article types.
+  const [exportScopeBranches, setExportScopeBranches] = useState<string[]>(() => {
+    const b = filterParams?.branch;
+    return (b && b !== 'all') ? String(b).split(',').filter(Boolean) : [];
+  });
+  const [exportScopeArticles, setExportScopeArticles] = useState<string[]>(() => {
+    const a = filterParams?.article_type;
+    return a ? String(a).split(',').filter(Boolean) : [];
+  });
+  const [showExportBranchPicker, setShowExportBranchPicker] = useState(false);
+  const [showExportArticlePicker, setShowExportArticlePicker] = useState(false);
+  const [showExportScopeBar, setShowExportScopeBar] = useState(false);
+  // Compute the effective filterParams used by both the pre-warm useEffect
+  // and the actual download URL builder. Stable identity via useMemo so
+  // the dependency arrays don't churn on every render.
+  const effectiveFilterParams = React.useMemo(() => ({
+    ...filterParams,
+    branch: exportScopeBranches.length > 0 ? exportScopeBranches.join(',') : 'all',
+    article_type: exportScopeArticles.length > 0 ? exportScopeArticles.join(',') : '',
+  }), [filterParams, exportScopeBranches, exportScopeArticles]);
+  // Article-type labels — fixed enum matching the backend ARTICLE_LABELS.
+  // Keep this list in sync with /app/backend/routes/sales_dashboard.py
+  // ARTICLE_LABELS (only 6 article types are ever sold by Nishka).
+  const ARTICLE_OPTIONS = [
+    {key: 'GJW',  label: 'GJW · Gold Jewellery'},
+    {key: 'GCGB', label: 'GCGB · Coins & Bars'},
+    {key: 'DJW',  label: 'DJW · Diamond Jewellery'},
+    {key: 'PRJW', label: 'PRJW · Precious Stone'},
+    {key: 'UDJW', label: 'UDJW · Uncut Diamond'},
+    {key: 'PTJW', label: 'PTJW · Platinum Jewellery'},
+  ];
+  // Pull available branches from the dashboardData prop, falling back to
+  // the parent dashboard's branch_breakdown which is always the user-
+  // scoped list (Director 098 → just HAMDAN, Chairman 001 → all 7).
+  const availableBranches: string[] = React.useMemo(() => {
+    const raw = (dashboardData?.branch_breakdown || []).map((b: any) => b?.branch).filter(Boolean);
+    return Array.from(new Set(raw));
+  }, [dashboardData]);
+  // Human-readable scope label for the mini-bar header
+  const scopeLabelParts: string[] = [];
+  if (exportScopeBranches.length === 0) scopeLabelParts.push('All branches');
+  else if (exportScopeBranches.length === 1) scopeLabelParts.push(exportScopeBranches[0]);
+  else scopeLabelParts.push(`${exportScopeBranches.length} branches`);
+  if (exportScopeArticles.length === 0) scopeLabelParts.push('All articles');
+  else if (exportScopeArticles.length === 1) scopeLabelParts.push(exportScopeArticles[0]);
+  else scopeLabelParts.push(`${exportScopeArticles.length} articles`);
+  // Compare to dashboard scope — used to surface a "(changed)" hint that
+  // helps users notice when their mini-bar diverges from the dashboard.
+  const dashboardBranches = (filterParams?.branch && filterParams.branch !== 'all') ? String(filterParams.branch).split(',') : [];
+  const dashboardArticles = filterParams?.article_type ? String(filterParams.article_type).split(',') : [];
+  const isScopeChanged = (
+    JSON.stringify([...exportScopeBranches].sort()) !== JSON.stringify([...dashboardBranches].sort())
+    || JSON.stringify([...exportScopeArticles].sort()) !== JSON.stringify([...dashboardArticles].sort())
+  );
+  const resetExportScope = () => {
+    setExportScopeBranches(dashboardBranches);
+    setExportScopeArticles(dashboardArticles);
+  };
   const [downloading, setDownloading] = useState<string|null>(null);
   // v213.5 (19/05/2026): Download-complete toast — gives directors clear
   // visual confirmation that the file actually saved to their Downloads
@@ -2178,8 +2246,8 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             `${baseUrl}/sales-dashboard/v2/export-report-direct` +
             `?employee_id=${encodeURIComponent(filterParams.employee_id)}` +
             `&format=pdf&year=${yr}&month=${mo}` + dateQs +
-            (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
-            (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+            (effectiveFilterParams.branch && effectiveFilterParams.branch !== 'all' ? `&branches=${encodeURIComponent(effectiveFilterParams.branch)}` : '') +
+            (effectiveFilterParams.article_type ? `&article_type=${encodeURIComponent(effectiveFilterParams.article_type)}` : '');
         }
         // HEAD would be cleanest but the endpoint streams the bytes —
         // fire-and-forget GET, ignore the response (cached server-side).
@@ -2191,7 +2259,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       } catch {} // best-effort — never surface errors from pre-warm
     }, 2000);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [activeType, filterParams?.employee_id, filterParams?.period, filterParams?.year, filterParams?.month, filterParams?.branch, filterParams?.from_date, filterParams?.to_date, filterParams?.article_type]);
+    // v213.42: include `effectiveFilterParams.branch / article_type` so a
+    // user adjusting the export-scope mini-bar re-warms with the new
+    // filter (otherwise the cached PDF would still match the dashboard's
+    // unfiltered scope and the actual download would feel slow).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeType, filterParams?.employee_id, filterParams?.period, filterParams?.year, filterParams?.month, filterParams?.from_date, filterParams?.to_date, effectiveFilterParams.branch, effectiveFilterParams.article_type]);
 
   // v212.6: elapsed-seconds counter shown inside the Download button
   // while generating, so the user knows the server is working (not hung).
@@ -2343,10 +2416,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         `&year=${yr}` +
         `&month=${mo}` +
         dateQs +
-        (filterParams.branch && filterParams.branch !== 'all' ? `&branches=${encodeURIComponent(filterParams.branch)}` : '') +
+        (effectiveFilterParams.branch && effectiveFilterParams.branch !== 'all' ? `&branches=${encodeURIComponent(effectiveFilterParams.branch)}` : '') +
         // v211.6 (16/05/2026): forward the article-type filter so the PDF
         // honours the same filter the user applied on the dashboard.
-        (filterParams.article_type ? `&article_type=${encodeURIComponent(filterParams.article_type)}` : '');
+        // v213.42 (20/05/2026): now uses `effectiveFilterParams` which
+        // respects any export-scope mini-bar override the user set.
+        (effectiveFilterParams.article_type ? `&article_type=${encodeURIComponent(effectiveFilterParams.article_type)}` : '');
         // v213.9 (19/05/2026): Removed `&lite=true` default. User is on
         // Render Standard tier ($25/mo, 300s timeout, always-on) so the
         // free-tier 30s wall no longer applies. They explicitly asked for
@@ -3407,6 +3482,67 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <DhValue value={config.totalDisplay} style={{fontSize:18,fontWeight:'800',color:'#1565C0',marginTop:2}} />
           </View>
           {canExportHere && (
+            // v213.42 (20/05/2026): Export-scope mini-bar — lets the
+            // director tweak the branch + article filter just for the
+            // download without losing their place on the dashboard.
+            // Collapsed by default to keep the modal compact; expands
+            // on tap to reveal Branch + Article chips backed by the
+            // existing <MultiPicker> component.
+            <View style={{backgroundColor:'#FAF7F2',borderRadius:8,padding:10,marginBottom:8,borderWidth:1,borderColor:isScopeChanged?'#D4A017':'#E5E7EB'}} data-testid="export-scope-bar">
+              <TouchableOpacity onPress={() => setShowExportScopeBar(!showExportScopeBar)} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}} data-testid="export-scope-bar-toggle">
+                <View style={{flex:1}}>
+                  <View style={{flexDirection:'row',alignItems:'center',gap:6}}>
+                    <Text style={{fontSize:10,fontWeight:'700',color:'#64748B',textTransform:'uppercase'}}>Export scope</Text>
+                    {isScopeChanged && (
+                      <View style={{backgroundColor:'#FEF3C7',paddingHorizontal:5,paddingVertical:1,borderRadius:3}}>
+                        <Text style={{fontSize:9,fontWeight:'700',color:'#92400E'}}>CHANGED</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={{fontSize:12,color:'#1A1A2E',marginTop:2,fontWeight:'600'}} numberOfLines={1}>
+                    {scopeLabelParts.join(' · ')}
+                  </Text>
+                </View>
+                <Text style={{fontSize:11,color:'#1565C0',fontWeight:'700'}}>{showExportScopeBar ? 'Done' : 'Edit ›'}</Text>
+              </TouchableOpacity>
+              {showExportScopeBar && (
+                <View style={{marginTop:10,paddingTop:10,borderTopWidth:1,borderTopColor:'#E5E7EB'}}>
+                  <View style={{flexDirection:'row',gap:8,marginBottom:8}}>
+                    {/* Branch chip — tap opens the existing MultiPicker */}
+                    <TouchableOpacity
+                      onPress={() => setShowExportBranchPicker(true)}
+                      style={{flex:1,backgroundColor:'#fff',borderRadius:6,padding:8,borderWidth:1,borderColor:'#D4A017'}}
+                      data-testid="export-scope-branch-chip"
+                    >
+                      <Text style={{fontSize:9,fontWeight:'700',color:'#64748B',textTransform:'uppercase'}}>Branches</Text>
+                      <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E',marginTop:2}} numberOfLines={1}>
+                        {exportScopeBranches.length === 0 ? 'All' : exportScopeBranches.length === 1 ? exportScopeBranches[0] : `${exportScopeBranches.length} selected`}
+                      </Text>
+                    </TouchableOpacity>
+                    {/* Article-type chip — tap opens its MultiPicker */}
+                    <TouchableOpacity
+                      onPress={() => setShowExportArticlePicker(true)}
+                      style={{flex:1,backgroundColor:'#fff',borderRadius:6,padding:8,borderWidth:1,borderColor:'#D4A017'}}
+                      data-testid="export-scope-article-chip"
+                    >
+                      <Text style={{fontSize:9,fontWeight:'700',color:'#64748B',textTransform:'uppercase'}}>Article types</Text>
+                      <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E',marginTop:2}} numberOfLines={1}>
+                        {exportScopeArticles.length === 0 ? 'All' : exportScopeArticles.length === 1 ? exportScopeArticles[0] : `${exportScopeArticles.length} selected`}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  {/* Reset link — only shown when the user has diverged
+                      from the dashboard's natural scope */}
+                  {isScopeChanged && (
+                    <TouchableOpacity onPress={resetExportScope} data-testid="export-scope-reset" style={{alignSelf:'flex-start'}}>
+                      <Text style={{fontSize:11,color:'#7E1B27',fontWeight:'700'}}>↺ Reset to dashboard scope</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+            </View>
+          )}
+          {canExportHere && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
               {/* v212.6 (18/05/2026): Pre-warm tip — explains why the first
                   download may take 20-30s on a cold server but subsequent
@@ -3672,6 +3808,27 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           </ScrollView>
         </View>
       </TouchableOpacity>
+      {/* v213.42 (20/05/2026): Export-scope MultiPickers. Mounted at the
+          BreakdownModal root (not inside the canExportHere block) so
+          they overlay above the main breakdown content on iOS where
+          modal nesting can be finicky. They're inert unless the user
+          taps the corresponding chip in the export-scope mini-bar. */}
+      <MultiPicker
+        visible={showExportBranchPicker}
+        onClose={() => setShowExportBranchPicker(false)}
+        title="Export scope — Branches"
+        options={availableBranches.map((b) => ({key: b, label: b}))}
+        selected={exportScopeBranches}
+        onDone={(v) => { setExportScopeBranches(v); setShowExportBranchPicker(false); }}
+      />
+      <MultiPicker
+        visible={showExportArticlePicker}
+        onClose={() => setShowExportArticlePicker(false)}
+        title="Export scope — Article types"
+        options={ARTICLE_OPTIONS}
+        selected={exportScopeArticles}
+        onDone={(v) => { setExportScopeArticles(v); setShowExportArticlePicker(false); }}
+      />
     </Modal>
   );
 }
