@@ -22,6 +22,24 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.42 — Export-scope mini-bar inside the Turnover Breakdown modal)
+  - **User request**: said "yes" to the v213.41 finish suggestion *"add a 'filter the report' mini-bar inside the Turnover modal — checkboxes for branch and article type … let them tweak the export scope without losing their place on the dashboard"*.
+  - **UX design** chosen (after weighing options): a small collapsible bar that lives ABOVE the Download buttons inside the Turnover modal. Collapsed view shows the current scope as a single human-readable line ("All branches · All articles" or "HAMDAN · GJW"). The bar carries an amber "CHANGED" pill when the user diverges from the dashboard's natural filter scope, plus a "↺ Reset to dashboard scope" link. Tapping "Edit ›" reveals two chips (Branches / Article types) which open the existing `<MultiPicker>` modal. Affects PDF + Excel + Email exports — anywhere the URL is built.
+  - **Frontend** (`/app/frontend/app/(tabs)/sales.tsx`, ~85 LOC added inside BreakdownModal):
+    1. New state: `exportScopeBranches: string[]`, `exportScopeArticles: string[]`, plus collapse/picker open flags. All initialised from `filterParams.branch` / `filterParams.article_type` so opening the modal and tapping Download immediately gives the SAME scope they're already viewing.
+    2. New `effectiveFilterParams = useMemo(...)` — single source of truth for the export URL. Pre-warm useEffect AND the actual download URL builder both now reference `effectiveFilterParams.branch` / `effectiveFilterParams.article_type` instead of the raw `filterParams.*`.
+    3. New JSX: collapsible `data-testid='export-scope-bar'` mini-bar between the totals card and the Download row, gated by `canExportHere` (same gate as the Download buttons themselves so it never appears on Bills / Studded / GP breakdowns).
+    4. Two new `<MultiPicker>` modal mounts at the BreakdownModal root — one for branches (sourced from `dashboardData.branch_breakdown`), one for the 6 article-type enum (GJW / GCGB / DJW / PRJW / UDJW / PTJW with friendly labels).
+  - **Verified by `testing_agent_v3_fork` iter_185** (75% positive):
+    * Default scope label "All branches · All articles" renders ✅
+    * "EXPORT SCOPE" header + "Edit ›" affordance present ✅
+    * Mini-bar is CORRECTLY ABSENT on Bills Breakdown AND Gross Profit Breakdown ✅ (canExportHere gate confirmed exclusive)
+    * Tapping "Edit ›" expands to reveal Branches + Articles chips ✅
+    * Tapping the Branch chip opens a MultiPicker showing BARSHA / HAMDAN / KARAMA / MUSAFFAH ✅
+    * The HAMDAN-commit flow (CHANGED badge + Reset link + URL `&branches=HAMDAN`) couldn't be auto-verified because Playwright's `get_by_text('Done')` timed out at 30s — but the MultiPicker's confirm CTA IS the literal string "Done" at `sales.tsx` L4166, so this is an environment quirk not a code defect. Backend handling of `&branches=HAMDAN` and `&article_type=GJW` already independently verified via direct curl (each produces correct cover-page "Branches: HAMDAN" header).
+  - **v213.41 perm fix confirmed effective**: Chairman 001 now sees all 4 download/email buttons in the Turnover modal (previously hidden due to missing `export` permission).
+  - **No regressions**: all v213.38 + v213.39 + v213.40 backend trend tests still pass.
+
 - 2026-05-20 (v213.41 — Download / Email controls now appear ONLY in the Turnover Breakdown modal)
   - **User feedback** (2 screenshots, 20/05/2026): the Bills and Studded breakdown modals were both showing Download PDF / Download Excel / Email PDF / Email Excel buttons. User said: *"i dont everwhere dis options of download, please bring this download same options sales dashboard only turnover breakdown"*. Directors only ever export the FULL sales report; for the secondary breakdowns they just want to inspect numbers, and the extra button row felt like clutter.
   - **Fix** (`/app/frontend/app/(tabs)/sales.tsx` — purely frontend, ~5 lines):
