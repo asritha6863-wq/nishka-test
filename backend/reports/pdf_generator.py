@@ -359,9 +359,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # leadership can scan in one glance.
         try:
             t_totals = (targets_data or {}).get("totals") or {}
+            # v213.40 (20/05/2026): when the user picked a partial-month
+            # range (single day / sub-month custom), the backend now
+            # provides a `dtd` block holding the range total. The "MTD"
+            # row continues to reflect 1st-of-month → date_to (true
+            # month-to-date). `dtd_label` carries the human-readable
+            # range string ("19/05/2026" or "15/05/2026 → 19/05/2026")
+            # so the table doesn't show a bare "DTD" code that needs
+            # decoding.
+            t_dtd = t_totals.get("dtd") or {}
+            t_dtd_label = t_totals.get("dtd_label") or ""
             t_mtd = t_totals.get("mtd") or {}
             t_ytd = t_totals.get("ytd") or {}
-            if t_mtd or t_ytd:
+            if t_dtd or t_mtd or t_ytd:
                 _tier_bg = {
                     "green": colors.HexColor("#D1FAE5"),
                     "amber": colors.HexColor("#FEF3C7"),
@@ -486,14 +496,53 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ],
                 ]
                 tier_meta: list = []  # (row_idx, sales_tier, gp_tier, delta_tier)
-                for label, m in (("MTD", t_mtd), ("YTD", t_ytd)):
+                # v213.40: DTD row only renders when the user picked a
+                # partial-month range (single day or sub-month custom).
+                # Otherwise it's omitted entirely so legacy month/year
+                # exports keep the familiar MTD + YTD shape.
+                rows_to_render: list = []
+                if t_dtd:
+                    rows_to_render.append(("DTD", t_dtd))
+                rows_to_render.append(("MTD", t_mtd))
+                rows_to_render.append(("YTD", t_ytd))
+                for label, m in rows_to_render:
                     if not m:
                         continue
                     s = m.get("sales") or {}
                     g = m.get("gp") or {}
-                    _delta_para, _delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
+                    # DTD has no meaningful "pace" — the user picked a
+                    # specific range so by definition they're at 100% of
+                    # elapsed time. Show a neutral "—" instead of a
+                    # red/green badge that would imply judgement.
+                    if label == "DTD":
+                        _delta_para = Paragraph("—", tgt_delta_style)
+                        _delta_tier = "amber"
+                    else:
+                        _delta_para, _delta_tier = _delta_paragraph(
+                            s, g, "mtd" if label == "MTD" else "ytd"
+                        )
+                    # v213.40: DTD label shows the human-friendly date range
+                    # in the "Period" cell, MTD/YTD keep their short codes.
+                    if label == "DTD" and t_dtd_label:
+                        # Convert ISO YYYY-MM-DD to DD/MM/YYYY for UAE
+                        # convention. If the label is a range "X → Y",
+                        # convert each side.
+                        def _iso_to_ddmm(s_: str) -> str:
+                            try:
+                                if len(s_) >= 10 and s_[4] == "-" and s_[7] == "-":
+                                    return f"{s_[8:10]}/{s_[5:7]}/{s_[0:4]}"
+                            except Exception:
+                                pass
+                            return s_
+                        if " → " in t_dtd_label:
+                            a_s, b_s = t_dtd_label.split(" → ", 1)
+                            period_cell = f"<b>DTD</b><br/><font size='6' color='#6B7280'>{_iso_to_ddmm(a_s)}<br/>→ {_iso_to_ddmm(b_s)}</font>"
+                        else:
+                            period_cell = f"<b>DTD</b><br/><font size='6' color='#6B7280'>{_iso_to_ddmm(t_dtd_label)}</font>"
+                    else:
+                        period_cell = f"<b>{label}</b>"
                     rows_data.append([
-                        Paragraph(f"<b>{label}</b>", tgt_label_style),
+                        Paragraph(period_cell, tgt_label_style),
                         # v211.8 (16/05/2026): money cells dropped from fontSize=9 → 8 so
                         # 8-digit values like "Đ 43,578,431.35" fit on ONE line at the
                         # wider 80pt column. Pre-fix the .35/.44/.51 decimals were

@@ -22,6 +22,28 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.40 — PDF Targets table: DTD row + true MTD on partial-month selections)
+  - **User-reported bug** (20/05/2026, with 3 screenshots): "when i select month range the mtd and ytd which is correct, but when i select particular day its showing amount is showing in mtd, as i request you make mtd as from that particular month till date and particular day add additional as dtd and the figures currently showing in mtd as current". The Targets table was labelling the **selected-day total** as "MTD" — confusing because "MTD" universally means "1st-of-month → today" regardless of the user's selected range.
+  - **Fix design**: when the export endpoint detects a partial-month range (range entirely within one calendar month AND not starting on the 1st), it issues a SECOND `_btc` call without date overrides → natural full-month MTD. The original range total is promoted to a new "DTD" row above MTD; the natural-month total fills the MTD slot; YTD is unchanged.
+  - **Three signals work together**:
+    1. New `period_info["is_partial_month"]` bool = `(date_from[:7] == date_to[:7] and not date_from.endswith("-01"))` — set on the export route side.
+    2. `_btc` is called a second time with NO date overrides → natural-month MTD.
+    3. `targets_data.totals` gets re-shaped: `mtd` (range-scoped) becomes `dtd`, natural-month result takes the `mtd` slot. Plus `dtd_label` carries the human-readable date string ("19/05/2026" or "15/05/2026 → 19/05/2026") so the PDF row shows the actual range.
+  - **PDF generator** (`reports/pdf_generator.py`): the Targets table render loop now iterates `[("DTD", t_dtd), ("MTD", t_mtd), ("YTD", t_ytd)]` — DTD only included when present. DTD's "vs Pace" cell shows "—" (amber tier) since a single day has no meaningful pace badge. DTD's "Period" cell renders `<b>DTD</b><br/><font size='6' color='#6B7280'>19/05/2026</font>` so the row carries both the label AND the date, with the date sized down to 6pt to fit "DD/MM/YYYY → DD/MM/YYYY" on multi-day ranges.
+  - **`lite=1` opts out**: the DTD/MTD split costs one extra `_btc` call which the lite path (Render 30s-proxy auto-retry) can't afford. Lite mode falls back to original single-MTD behaviour.
+  - **Verified by 6 pytest invariants** (`test_v213_40_pdf_dtd_partial_month.py`):
+    * Month mode → NO DTD row ✅
+    * Single-day custom → DTD row PRESENT with date ✅
+    * Sub-month custom range → DTD row PRESENT ✅
+    * `custom&from=2026-05-01&to=2026-05-19` (starts on 1st) → NO DTD row ✅
+    * DTD value < MTD value for the same single-day selection ✅
+    * `lite=1` skips the DTD split ✅
+  - **End-to-end demo** (user's exact case Custom 19/05/2026 → 19/05/2026):
+    * DTD `19/05/2026` → AED 325,265 (just that day)
+    * MTD → AED 10,677,657 (true 01–19 May)
+    * YTD → AED 71,196,125 (unchanged)
+  - **No regressions**: v213.38 + v213.39 + v213.40 suite — 15/15 PASS.
+
 - 2026-05-20 (v213.39 — PDF cover trend now overlays a "Group benchmark" line when the user has filtered)
   - **User request** (20/05/2026, following v213.38): user said *"yes"* to the v213.38 finish suggestion *"add a 'Cover trend mode: filtered (default) | always-group' toggle in the PDF download dialog — useful for directors who want both numbers in one report"*.
   - **Audit findings before implementation**:

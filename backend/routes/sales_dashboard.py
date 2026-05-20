@@ -6032,6 +6032,47 @@ async def export_sales_report(
             ]
 
         targets_data = target_history[0]["data"] if target_history else {}
+
+        # v213.40 (20/05/2026): when the user picked a partial-month range
+        # (e.g., a single day or any custom range that doesn't start on the
+        # 1st), the Targets table previously labelled the range total as
+        # "MTD" — which felt wrong because users naturally expect MTD to
+        # mean "1st-of-month → today". Fix: pull a second `_btc` call with
+        # NO date overrides → that's the natural-month MTD. Then re-shape
+        # `targets_data.totals` so:
+        #   • `dtd` = range total (was `mtd`)
+        #   • `mtd` = natural-month total (1st → date_to)
+        #   • `ytd` = unchanged
+        # The PDF then renders DTD as a new top row above MTD.
+        # Skipped in `lite` mode — adds one more `_btc` call and the lite
+        # path exists precisely to avoid extras under tight 30s budgets.
+        if (
+            not lite
+            and period_info.get("is_partial_month")
+            and _df and _dt_
+            and targets_data.get("totals", {}).get("mtd")
+        ):
+            try:
+                # Natural-month MTD: same ty/tm as the range, but no date_from/date_to → defaults to 1-of-month → today
+                natural_payload = await _btc(year=ty, month=tm, employee_id=employee_id)
+                if selected_branches:
+                    natural_payload = _filter_btc(natural_payload)
+                natural_totals = (natural_payload or {}).get("totals") or {}
+                natural_mtd = natural_totals.get("mtd")
+                if natural_mtd:
+                    # Promote: current `mtd` (range-scoped) → `dtd`
+                    # Replace `mtd` with natural-month version
+                    targets_data["totals"]["dtd"] = targets_data["totals"]["mtd"]
+                    targets_data["totals"]["mtd"] = natural_mtd
+                    # Annotate the partial-range label (e.g. "19/05/2026" or
+                    # "15/05/2026 → 19/05/2026") so the PDF can show it next
+                    # to the DTD row instead of the bare "DTD" code.
+                    if _df == _dt_:
+                        targets_data["totals"]["dtd_label"] = period_info.get("date_from") or ""
+                    else:
+                        targets_data["totals"]["dtd_label"] = f"{_df} → {_dt_}"
+            except Exception as _dte:
+                logger.warning(f"export-report: failed to fetch natural-month MTD (DTD/MTD split skipped, non-fatal): {_dte}")
     except Exception as _te:
         logger.warning(f"export-report: failed to fetch target data: {_te}")
         targets_data = {}
@@ -8006,6 +8047,18 @@ async def export_sales_report_direct(
             # (role-scope = HAMDAN only) always has 1 branch in that list,
             # which would falsely flag every export as filtered.
             "user_filter_active": bool(branch_list) or bool(article_list),
+            # v213.40 (20/05/2026): partial-month detection. True when the
+            # selected range falls entirely WITHIN a single calendar month
+            # AND doesn't start on the 1st (i.e., the user picked a
+            # specific day or sub-month range, not a natural month-to-date).
+            # The PDF Targets section uses this to insert a "DTD" row above
+            # MTD and recompute MTD as the natural 1st-of-month → date_to
+            # so the table no longer mislabels a single-day total as MTD.
+            "is_partial_month": (
+                _period_from and _period_to
+                and _period_from[:7] == _period_to[:7]
+                and not _period_from.endswith("-01")
+            ),
         },
         "branch_breakdown": dashboard_resp.get("branch_breakdown") or [],
         "salespeople": dashboard_resp.get("salespeople") or [],
