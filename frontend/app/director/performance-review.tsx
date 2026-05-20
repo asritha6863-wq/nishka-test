@@ -104,6 +104,39 @@ export default function PerformanceReview() {
     (branchFilter === 'all' || (r.branch || '').toUpperCase() === branchFilter)
   );
 
+  // v213.45 (20/05/2026): when a branch chip or status chip is active, the
+  // headline KPIs / "TOTAL GP vs GP TARGET" must reflect the FILTERED rows.
+  // Before this fix the headline always showed the group-wide totals from
+  // the API's `summary` block, which surfaced as the user-reported bug:
+  // "see karama has more than 700000 gp target which has been uploaded in
+  // backend in data upload here only 3,378,108 only showing" — the 3.38M
+  // was the all-branches total, not the KARAMA-only total the user was
+  // expecting (~1.16M from their Excel upload).
+  //
+  // Falls back to the API `summary` only when nothing is filtered (so the
+  // group-wide totals still show on first load). Costs nothing — these
+  // are pure reductions over the already-filtered array.
+  const isFiltered = filter !== 'all' || branchFilter !== 'all';
+  const computedSummary = React.useMemo(() => {
+    if (!isFiltered || !summary) return summary; // pass-through when nothing's narrowed
+    const total_sales = filtered.reduce((s, r) => s + (r.sales || 0), 0);
+    const total_gp = filtered.reduce((s, r) => s + (r.gp || 0), 0);
+    const total_gp_target = filtered.reduce((s, r) => s + (r.gp_target || 0), 0);
+    return {
+      ...summary,
+      salesperson_count: filtered.length,
+      hit_count: filtered.filter(r => r.status === 'hit').length,
+      nearly_count: filtered.filter(r => r.status === 'nearly').length,
+      missed_count: filtered.filter(r => r.status === 'missed').length,
+      no_target_count: filtered.filter(r => r.status === 'no_target').length,
+      total_sales: Math.round(total_sales * 100) / 100,
+      total_gp: Math.round(total_gp * 100) / 100,
+      total_gp_target: Math.round(total_gp_target * 100) / 100,
+      total_achievement_pct: total_gp_target > 0 ? Math.round((total_gp / total_gp_target) * 1000) / 10 : null,
+      total_gp_pct: total_sales > 0 ? Math.round((total_gp / total_sales) * 10000) / 100 : 0,
+    };
+  }, [isFiltered, summary, filtered]);
+
   const exportCsv = () => {
     if (filtered.length === 0) return;
     const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)'];
@@ -171,51 +204,53 @@ export default function PerformanceReview() {
           </ScrollView>
 
           {/* Summary KPI strip */}
-          {summary && (
+          {computedSummary && (
             <View style={styles.kpiStrip}>
               <View style={[styles.kpi, { borderLeftColor: '#16A34A' }]}>
                 <Text style={styles.kpiLabel}>HIT</Text>
-                <Text style={[styles.kpiVal, { color: '#16A34A' }]}>{summary.hit_count}</Text>
+                <Text style={[styles.kpiVal, { color: '#16A34A' }]}>{computedSummary.hit_count}</Text>
               </View>
               <View style={[styles.kpi, { borderLeftColor: '#F59E0B' }]}>
                 <Text style={styles.kpiLabel}>NEARLY</Text>
-                <Text style={[styles.kpiVal, { color: '#F59E0B' }]}>{summary.nearly_count}</Text>
+                <Text style={[styles.kpiVal, { color: '#F59E0B' }]}>{computedSummary.nearly_count}</Text>
               </View>
               <View style={[styles.kpi, { borderLeftColor: '#DC2626' }]}>
                 <Text style={styles.kpiLabel}>MISSED</Text>
-                <Text style={[styles.kpiVal, { color: '#DC2626' }]}>{summary.missed_count}</Text>
+                <Text style={[styles.kpiVal, { color: '#DC2626' }]}>{computedSummary.missed_count}</Text>
               </View>
               <View style={[styles.kpi, { borderLeftColor: '#6B7280' }]}>
                 <Text style={styles.kpiLabel}>NO TARGET</Text>
-                <Text style={[styles.kpiVal, { color: '#6B7280' }]}>{summary.no_target_count}</Text>
+                <Text style={[styles.kpiVal, { color: '#6B7280' }]}>{computedSummary.no_target_count}</Text>
               </View>
             </View>
           )}
 
-          {summary && (
+          {computedSummary && (
             <View style={styles.totalsBar}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.totalsLabel}>TOTAL GP vs GP TARGET</Text>
+                <Text style={styles.totalsLabel}>
+                  TOTAL GP vs GP TARGET{isFiltered ? ' (filtered)' : ''}
+                </Text>
                 <Text style={styles.totalsVal}>
-                  AED {fmt(summary.total_gp)} / {fmt(summary.total_gp_target)}
+                  AED {fmt(computedSummary.total_gp)} / {fmt(computedSummary.total_gp_target)}
                 </Text>
               </View>
-              {summary.total_achievement_pct !== null && (
+              {computedSummary.total_achievement_pct !== null && (
                 <View style={[styles.achievementChip, { backgroundColor:
-                  summary.total_achievement_pct >= 95 ? '#DCFCE7'
-                  : summary.total_achievement_pct >= 70 ? '#FEF3C7'
+                  computedSummary.total_achievement_pct >= 95 ? '#DCFCE7'
+                  : computedSummary.total_achievement_pct >= 70 ? '#FEF3C7'
                   : '#FEE2E2'
                 }]}>
                   <Text style={[styles.achievementChipText, { color:
-                    summary.total_achievement_pct >= 95 ? '#16A34A'
-                    : summary.total_achievement_pct >= 70 ? '#92400E'
+                    computedSummary.total_achievement_pct >= 95 ? '#16A34A'
+                    : computedSummary.total_achievement_pct >= 70 ? '#92400E'
                     : '#DC2626'
-                  }]}>{summary.total_achievement_pct}%</Text>
+                  }]}>{computedSummary.total_achievement_pct}%</Text>
                 </View>
               )}
               <View style={[styles.gpChip]}>
                 <Text style={styles.gpChipLabel}>GP%</Text>
-                <Text style={styles.gpChipVal}>{summary.total_gp_pct}%</Text>
+                <Text style={styles.gpChipVal}>{computedSummary.total_gp_pct}%</Text>
               </View>
             </View>
           )}
