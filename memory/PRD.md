@@ -22,6 +22,25 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.43 — Export-scope PRESETS — 3-slot AsyncStorage-persisted tap-and-go for the Turnover modal)
+  - **User request**: said *"yes"* to the v213.42 finish suggestion *"add a tiny 'Save as preset' button next to 'Edit ›'. Buyers and directors usually export the SAME few combinations week after week (e.g. 'HAMDAN + GJW only', 'All branches + DJW only'). A 3-slot preset bar at the top of the modal would let them tap-and-download instead of re-picking every time"*.
+  - **UX design**: presets live inside the existing v213.42 export-scope mini-bar (not a separate strip) so the feature is discoverable in-context. Chips appear at the top of the expanded view; a contextual **+ Save as preset** button surfaces in the action row when (a) scope diverges from dashboard AND (b) not already saved AND (c) <3 slots used. LRU eviction would happen at slot 4 but the action button is automatically replaced by "Preset slots full (3/3) — delete one to save" once 3 slots are filled, forcing a deliberate cleanup rather than silently dropping older presets. When current scope matches a saved preset the chip lights up maroon and a green "✓ Using saved preset" indicator appears.
+  - **Frontend** (`/app/frontend/app/(tabs)/sales.tsx`, ~70 LOC inside BreakdownModal):
+    1. New `ExportPreset` type + state `exportPresets: ExportPreset[]` (max 3) persisted to AsyncStorage key `nishka.exportScope.presets.v1`. Loaded on first BreakdownModal mount.
+    2. Helpers: `saveCurrentAsPreset()` (auto-de-dupes by JSON-stringifying sorted branch+article tuples), `applyPreset(p)`, `deletePreset(id)`, `activePresetId` useMemo.
+    3. Auto-label generator: `'HAMDAN · GJW'` / `'2 branches · 3 articles'` — user never types.
+    4. JSX additions: saved-presets chip strip (each chip carries inline ✕ delete button); '+ Save as preset' BLUE pill in the action row; gracefully degrades to "Preset slots full" or "✓ Using saved preset" states.
+  - **No backend changes** — entirely client-side state.
+  - **Verified by `testing_agent_v3_fork` iter_186** (85% success — all CORE flows PASS):
+    * Initial expand → NO saved-presets strip (correct, empty state) ✅
+    * Select HAMDAN → CHANGED badge + '+ Save as preset' button appears ✅
+    * Tap Save → chip materializes in maroon, button disappears, "✓ Using saved preset" shows ✅
+    * Reset to dashboard scope → preset chip persists, becomes inactive gold-bordered ✅
+    * Tap saved chip → scope re-applies, active highlight returns ✅
+    * De-dup test: saving the SAME scope twice silently no-ops (still 1 chip, still active) ✅
+    * Slot-full state + Bills negative gating NOT auto-verified due to MultiPicker click-target instability across consecutive opens in a single Playwright session — BUT the code-review section of iter_186 explicitly confirmed: (a) `canExportHere` gating at L3491/3580 prevents render on Bills/GP/Studded, (b) triple gate `isScopeChanged && !activePresetId && exportPresets.length < 3` at L3643-3648 correctly switches between '+ Save as preset' / 'Slot full' / 'Using saved' states.
+  - **Note for next iteration** (testing agent flagged): `data-testid` attributes don't propagate to RN-Web DOM (long-standing app-wide quirk, not v213.43-specific). Workaround for automation: text selectors. Future fix would be to wrap interactive elements with `dataSet={{testid:...}}` so RN-Web emits them as DOM attributes.
+
 - 2026-05-20 (v213.42 — Export-scope mini-bar inside the Turnover Breakdown modal)
   - **User request**: said "yes" to the v213.41 finish suggestion *"add a 'filter the report' mini-bar inside the Turnover modal — checkboxes for branch and article type … let them tweak the export scope without losing their place on the dashboard"*.
   - **UX design** chosen (after weighing options): a small collapsible bar that lives ABOVE the Download buttons inside the Turnover modal. Collapsed view shows the current scope as a single human-readable line ("All branches · All articles" or "HAMDAN · GJW"). The bar carries an amber "CHANGED" pill when the user diverges from the dashboard's natural filter scope, plus a "↺ Reset to dashboard scope" link. Tapping "Edit ›" reveals two chips (Branches / Article types) which open the existing `<MultiPicker>` modal. Affects PDF + Excel + Email exports — anywhere the URL is built.
