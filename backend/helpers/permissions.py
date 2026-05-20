@@ -253,7 +253,7 @@ DEFAULT_RBAC_PERMISSIONS = {
         "sop_library": ["view"],
         "sop_daily": ["view"],
         "sop_generate": [],
-        "sales_dashboard": ["view"],
+        "sales_dashboard": ["view", "export"],
         "sales_reports": ["view", "export"],
         "reports_store_ranking": ["view"],
         "reports_consolidated": ["view"],

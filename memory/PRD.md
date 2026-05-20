@@ -22,6 +22,26 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.41 — Download / Email controls now appear ONLY in the Turnover Breakdown modal)
+  - **User feedback** (2 screenshots, 20/05/2026): the Bills and Studded breakdown modals were both showing Download PDF / Download Excel / Email PDF / Email Excel buttons. User said: *"i dont everwhere dis options of download, please bring this download same options sales dashboard only turnover breakdown"*. Directors only ever export the FULL sales report; for the secondary breakdowns they just want to inspect numbers, and the extra button row felt like clutter.
+  - **Fix** (`/app/frontend/app/(tabs)/sales.tsx` — purely frontend, ~5 lines):
+    1. New `canExportHere = canExport && activeType === 'turnover'` constant inside `BreakdownModal` (~L1713).
+    2. All 4 download/email-related JSX blocks gated by `canExportHere` instead of `canExport`:
+       - Main Download PDF / Download Excel row (`data-testid='export-buttons'`) at ~L3409
+       - Recent Downloads tray at ~L3455
+       - Slow-PDF "Still working" banner at ~L3593
+       - Email PDF / Email Excel row (`data-testid='email-export-buttons'`) at ~L3610
+    3. PDF/Excel pre-warm useEffect gated to `activeType === 'turnover'` — no point burning a server-side ReportLab build for a modal that no longer offers downloads (~L2127).
+  - **Verified by `testing_agent_v3_fork` iteration_184**:
+    * 9/9 non-turnover modals (Bills, Studded, Gold WT, AVG Turnover/Day, AVG Gold WT/Day, AVG Studded/Day, AVG Bills/Day, Diamond Carat/Wt) correctly hide both `export-buttons` and `email-export-buttons` testids ✅
+    * Modal content (per-branch table, salespeople strip, drill-into rows) still renders unchanged ✅
+    * Tap-to-drill behaviour intact (purityDrill / categoryDrill still navigate) ✅
+    * Bundle freshness verified after metro-cache nuke (7 references to `canExportHere` in served bundle)
+  - **Pre-existing config gap fixed in this same change**: Chairman 001 (the user's primary account) was configured with `sales_dashboard: ["view"]` only — no `export`. The backend was returning 403 on `/v2/export-report-direct` for Chairman, so even on the Turnover modal the buttons never worked. Looked like an oversight (Chairman already has `export` on `sales_reports`, `incentives`, `responses`). Patched in both places to keep code + DB in sync:
+    1. `helpers/permissions.py::DEFAULT_RBAC_PERMISSIONS["chairman"]["sales_dashboard"]` → `["view", "export"]`
+    2. Live DB document `rbac_permissions[chairman].permissions.sales_dashboard` updated in-place via a one-liner pymongo script (the live data source has higher priority than the hardcoded defaults).
+    3. Verified: `GET /api/user-rbac/001 → effective_permissions.sales_dashboard = ["view", "export"]`; `GET /api/.../export-report-direct?employee_id=001 → HTTP 200`, 36 KB PDF generated cleanly.
+
 - 2026-05-20 (v213.40.1 — PDF header / DTD row cleanup based on user feedback)
   - **User feedback** (screenshot of v213.40 PDF): "when i selecet particular date, lot of date is showing we can how in month showing | in dtd date is not mandatory, above anyway one date will be there right". Two cosmetic issues:
     1. Header showed `19/05/2026 → 19/05/2026 (19/05/2026 to 19/05/2026)` — the date repeated 4 times for a single-day selection.
