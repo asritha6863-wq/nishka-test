@@ -157,10 +157,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 return f"{parts[2]}/{parts[1]}/{parts[0]}"
             except Exception:
                 return d
-        date_to_display = period_info.get("date_to")
-        # Caller (export endpoint / scheduled reports) is responsible for clamping date_to
-        # based on period rules (past-year → 31/12, current-year → last_data_date, etc.)
-        period_text += f" ({_to_ddmmyyyy(period_info['date_from'])} to {_to_ddmmyyyy(date_to_display)})"
+        # v213.40.1 (20/05/2026): the previous version appended a "(from
+        # to)" parenthetical to the period label which, for custom-range
+        # exports, duplicated dates already in the label
+        # ("19/05/2026 → 19/05/2026 (19/05/2026 to 19/05/2026)"). The
+        # label itself is now the canonical render; we only add the
+        # parenthetical for Month / Year labels where the user benefits
+        # from seeing the explicit date range. We detect that by checking
+        # for digit chars in the label — if it already carries date
+        # strings, skip the redundant suffix.
+        date_from_d = _to_ddmmyyyy(period_info["date_from"])
+        date_to_d = _to_ddmmyyyy(period_info["date_to"])
+        # Single-day shortcut: collapse "19/05/2026 → 19/05/2026" → "19/05/2026"
+        if period_info["date_from"] == period_info["date_to"]:
+            period_text = date_from_d
+        else:
+            # If label already contains digit-formatted dates, trust it.
+            # Otherwise (e.g. "May 2026", "2026") append the explicit range.
+            has_explicit_dates = any(c.isdigit() and "/" in period_text for c in period_text) or "/" in period_text
+            if not has_explicit_dates:
+                period_text += f" ({date_from_d} to {date_to_d})"
     elements.append(Paragraph(period_text, sub_style))
 
     # Branch info line
@@ -521,26 +537,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         _delta_para, _delta_tier = _delta_paragraph(
                             s, g, "mtd" if label == "MTD" else "ytd"
                         )
-                    # v213.40: DTD label shows the human-friendly date range
-                    # in the "Period" cell, MTD/YTD keep their short codes.
-                    if label == "DTD" and t_dtd_label:
-                        # Convert ISO YYYY-MM-DD to DD/MM/YYYY for UAE
-                        # convention. If the label is a range "X → Y",
-                        # convert each side.
-                        def _iso_to_ddmm(s_: str) -> str:
-                            try:
-                                if len(s_) >= 10 and s_[4] == "-" and s_[7] == "-":
-                                    return f"{s_[8:10]}/{s_[5:7]}/{s_[0:4]}"
-                            except Exception:
-                                pass
-                            return s_
-                        if " → " in t_dtd_label:
-                            a_s, b_s = t_dtd_label.split(" → ", 1)
-                            period_cell = f"<b>DTD</b><br/><font size='6' color='#6B7280'>{_iso_to_ddmm(a_s)}<br/>→ {_iso_to_ddmm(b_s)}</font>"
-                        else:
-                            period_cell = f"<b>DTD</b><br/><font size='6' color='#6B7280'>{_iso_to_ddmm(t_dtd_label)}</font>"
-                    else:
-                        period_cell = f"<b>{label}</b>"
+                    # v213.40.1 (20/05/2026): the DTD row no longer carries
+                    # an inline date sub-label. The date is already in the
+                    # report header (e.g. "19/05/2026" or "15/05/2026 →
+                    # 19/05/2026") so duplicating it here was visual noise.
+                    # `dtd_label` is still kept on the backend payload in
+                    # case a future Excel export wants it.
+                    period_cell = f"<b>{label}</b>"
                     rows_data.append([
                         Paragraph(period_cell, tgt_label_style),
                         # v211.8 (16/05/2026): money cells dropped from fontSize=9 → 8 so

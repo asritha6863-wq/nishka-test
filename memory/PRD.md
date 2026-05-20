@@ -22,6 +22,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.40.1 — PDF header / DTD row cleanup based on user feedback)
+  - **User feedback** (screenshot of v213.40 PDF): "when i selecet particular date, lot of date is showing we can how in month showing | in dtd date is not mandatory, above anyway one date will be there right". Two cosmetic issues:
+    1. Header showed `19/05/2026 → 19/05/2026 (19/05/2026 to 19/05/2026)` — the date repeated 4 times for a single-day selection.
+    2. DTD row carried an inline `19/05/2026` sub-label that duplicated the date already shown in the header.
+  - **Fixes (3 small touches)**:
+    1. `helpers/date_format.py::fmt_range` — when start == end, collapse to a single date string ("19/05/2026") instead of "19/05/2026 → 19/05/2026". Benefits every code path that builds range labels, not just PDFs.
+    2. `reports/pdf_generator.py` — when `period_info["label"]` already contains digit-formatted dates (custom-range exports), skip appending the redundant `(X to Y)` parenthetical. Month / Year mode continues to get the parenthetical because their label is just "May 2026" / "2026" without explicit dates.
+    3. DTD row's "Period" cell stripped to bare `<b>DTD</b>` — no more inline date sub-label. The `dtd_label` field is kept on the backend payload (zero cost) in case the Excel export or a future format wants it.
+  - **New behaviour** (verified end-to-end via curl):
+    * `Month=May 2026` → `May 2026 (01/05/2026 to 19/05/2026)` (unchanged, the hint is useful)
+    * Single day → `19/05/2026` (was 4× duplication)
+    * Sub-month custom → `15/05/2026 → 19/05/2026` (was duplicated in parens)
+    * DTD row → `DTD | 325,265.19 | 1,405,755.86 | 23.1% | …` (no inline date)
+  - **4 new regression tests** pin the cleanup so it can't regress: header-collapses-for-single-day / no-duplicate-for-custom-range / month-mode-keeps-explicit-range (negative test — we DON'T want to over-strip the helpful month-mode hint) / DTD-row-no-inline-date. Full v213.40 + v213.40.1 suite: 10/10 PASS.
+
 - 2026-05-20 (v213.40 — PDF Targets table: DTD row + true MTD on partial-month selections)
   - **User-reported bug** (20/05/2026, with 3 screenshots): "when i select month range the mtd and ytd which is correct, but when i select particular day its showing amount is showing in mtd, as i request you make mtd as from that particular month till date and particular day add additional as dtd and the figures currently showing in mtd as current". The Targets table was labelling the **selected-day total** as "MTD" — confusing because "MTD" universally means "1st-of-month → today" regardless of the user's selected range.
   - **Fix design**: when the export endpoint detects a partial-month range (range entirely within one calendar month AND not starting on the 1st), it issues a SECOND `_btc` call without date overrides → natural full-month MTD. The original range total is promoted to a new "DTD" row above MTD; the natural-month total fills the MTD slot; YTD is unchanged.

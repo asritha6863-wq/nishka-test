@@ -70,7 +70,17 @@ def fmt_date_long(v: DateLike) -> str:
 
 
 def fmt_range(start: DateLike, end: DateLike, long: bool = False) -> str:
-    """`01/05/2026 → 17/05/2026` (or long form when long=True)."""
+    """`01/05/2026 → 17/05/2026` (or long form when long=True).
+
+    v213.40.1 (20/05/2026): when start == end we collapse the range to a
+    single date string ("19/05/2026"). Showing "19/05/2026 → 19/05/2026"
+    is just visual noise — a single-day range IS a single date. Caught
+    by user feedback on the v213.40 PDF cover.
+    """
+    s_d = _to_date(start)
+    e_d = _to_date(end)
+    if s_d and e_d and s_d == e_d:
+        return fmt_date_long(s_d) if long else fmt_date(s_d)
     s = fmt_date_long(start) if long else fmt_date(start)
     e = fmt_date_long(end) if long else fmt_date(end)
     if s and e:
