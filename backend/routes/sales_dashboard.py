@@ -5222,36 +5222,59 @@ async def stock_velocity_radar_detail(
         if expanded:
             match_filter["branch"] = {"$in": list(expanded)}
 
-    # Aggregate by (category, sub_category) — labels normalised to non-null strings
+    # Aggregate by (category, sub_category, MONTH) — labels normalised to
+    # non-null strings. v213.36: included `month` in the group key so we
+    # can produce a 6-month sparkline series per category card. Folding
+    # the month dimension into a single pipeline keeps this one round-trip.
     cat_pipeline = [
         {"$match": match_filter},
         {"$group": {
             "_id": {
                 "category": {"$ifNull": ["$category", ""]},
                 "sub_category": {"$ifNull": ["$sub_category", ""]},
+                "month": {"$substrBytes": ["$date", 0, 7]},
             },
             "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
             "net_amount": {"$sum": "$net_amount"},
             "items": {"$sum": 1},
         }},
     ]
-    cat_rows = await db[SALES_COL].aggregate(cat_pipeline, allowDiskUse=True).to_list(None)
+    cat_month_rows = await db[SALES_COL].aggregate(cat_pipeline, allowDiskUse=True).to_list(None)
 
-    total_pcs = sum(r.get("pcs", 0) for r in cat_rows)
-    total_amount = sum(r.get("net_amount", 0) for r in cat_rows)
-    total_items = sum(r.get("items", 0) for r in cat_rows)
+    # Reshape into one bucket per (category, sub_category) with a monthly map
+    cat_buckets: dict[tuple, dict] = {}
+    for r in cat_month_rows:
+        k = r["_id"]
+        bk = (k.get("category") or "", k.get("sub_category") or "")
+        b = cat_buckets.setdefault(bk, {"pcs": 0, "net_amount": 0.0, "items": 0, "monthly": {}})
+        b["pcs"] += r.get("pcs", 0)
+        b["net_amount"] += r.get("net_amount", 0)
+        b["items"] += r.get("items", 0)
+        b["monthly"][k["month"]] = {"pcs": r.get("pcs", 0), "amount": round(r.get("net_amount", 0), 2)}
+
+    total_pcs = sum(b["pcs"] for b in cat_buckets.values())
+    total_amount = sum(b["net_amount"] for b in cat_buckets.values())
+    total_items = sum(b["items"] for b in cat_buckets.values())
 
     categories = []
-    for r in cat_rows:
-        pcs_i = int(r.get("pcs", 0))
-        amt_i = round(r.get("net_amount", 0), 2)
+    for (cat_name, sub_cat_name), b in cat_buckets.items():
+        pcs_i = int(b["pcs"])
+        amt_i = round(b["net_amount"], 2)
         categories.append({
-            "category": r["_id"].get("category") or "—",
-            "sub_category": r["_id"].get("sub_category") or "—",
+            "category": cat_name or "—",
+            "sub_category": sub_cat_name or "—",
             "pcs": pcs_i,
             "amount": amt_i,
-            "items": int(r.get("items", 0)),
+            "items": int(b["items"]),
             "share_pct": round((pcs_i / total_pcs * 100), 1) if total_pcs else 0.0,
+            # Sparkline-friendly: 6-point series oldest → newest, gap-fills
+            # missing months with 0 so the polyline draws a continuous line.
+            "monthly": [
+                {"month": mo,
+                 "pcs": (b["monthly"].get(mo) or {}).get("pcs", 0),
+                 "amount": (b["monthly"].get(mo) or {}).get("amount", 0)}
+                for mo in month_starts
+            ],
         })
     categories.sort(key=lambda x: x["pcs"], reverse=True)
 

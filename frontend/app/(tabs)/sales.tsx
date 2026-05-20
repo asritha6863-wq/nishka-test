@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform } from 'react-native';
+import Svg, { Polyline } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 const DIRHAM_ICON = require('../../assets/images/dirham.png');
@@ -118,6 +119,47 @@ function DrillModalHeader({
         </TouchableOpacity>
       </View>
     </View>
+  );
+}
+
+/* v213.36 (19/05/2026): tiny inline sparkline used inside Velocity Radar
+ * drill category cards. Renders a 6-month pcs polyline so buyers can spot
+ * whether a category dropped sharply (fading), wobbled (slow), or
+ * stair-stepped up (gem) at a glance — without needing a second drill.
+ *
+ *   - series:  array of {month, pcs, amount}
+ *   - color:   stroke colour (usually mirrors the parent supplier tier:
+ *              red=fading, amber=slow, green=gem; falls back to blue when
+ *              no parent tier is known)
+ *   - W/H:     compact default 56×16 — fits beside the share% pill
+ *
+ * Returns null when fewer than 2 non-zero points exist (a flat 0-series is
+ * visually noise and just adds clutter).
+ */
+function MiniSparkline({ series, color = '#1565C0', W = 56, H = 16 }: {
+  series: Array<{pcs: number}> | undefined | null;
+  color?: string;
+  W?: number;
+  H?: number;
+}) {
+  if (!series || series.length < 2) return null;
+  const vals = series.map(s => Number(s?.pcs ?? 0));
+  const nonZero = vals.filter(v => v > 0);
+  if (nonZero.length < 2) return null;
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = (max - min) || 1;
+  const step = W / (vals.length - 1);
+  const points = vals.map((v, i) => {
+    const x = i * step;
+    // 2-pt vertical inset so the stroke doesn't clip on the top/bottom edge
+    const y = H - ((v - min) / span) * (H - 4) - 2;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  return (
+    <Svg width={W} height={H} data-testid="velocity-drill-sparkline">
+      <Polyline points={points} stroke={color} strokeWidth={1.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
   );
 }
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -1100,6 +1142,14 @@ export default function SalesTab() {
                           <View style={{flex:1,marginRight:8}}>
                             <Text style={{fontSize:12,fontWeight:'700',color:'#1A1A2E'}} numberOfLines={1}>{c.category}</Text>
                             <Text style={{fontSize:11,color:'#64748B',marginTop:1}} numberOfLines={1}>{c.sub_category}</Text>
+                          </View>
+                          {/* v213.36: per-category 6-mo pcs sparkline tinted with the
+                              parent supplier's tier colour, so the eye can scan
+                              "where exactly is this supplier fading?" without
+                              numerical math. Sits between the labels and the
+                              share-% pill for compact 3-column composition. */}
+                          <View style={{marginRight:8,justifyContent:'center'}}>
+                            <MiniSparkline series={c.monthly} color={tierColor} />
                           </View>
                           <View style={{alignItems:'flex-end'}}>
                             <Text style={{fontSize:13,fontWeight:'800',color:'#1565C0'}}>{c.share_pct.toFixed(1)}%</Text>
