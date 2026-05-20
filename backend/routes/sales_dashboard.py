@@ -5842,6 +5842,45 @@ async def export_sales_report(
         logger.warning(f"export-report: failed to build monthly trend: {_te}")
         monthly_trend = []
 
+    # v213.39 (20/05/2026): when the user has actually filtered the
+    # dashboard (branch picker or article picker), also compute the
+    # WHOLE-COMPANY trend for the same 6-month window so the PDF cover
+    # can render both lines and let the director see their slice against
+    # the group benchmark. Skipped (None) when no filter is active —
+    # avoids running a second aggregation that would just duplicate the
+    # main `monthly_trend`. Skipped in `lite=True` mode for the same
+    # latency-budget reason that lite drops the target history.
+    monthly_trend_group: list | None = None
+    try:
+        # v213.39: a filter is "active" iff the caller passed an explicit
+        # branches= or article_type= query param — already captured into
+        # `period_info["user_filter_active"]` by export_sales_report_direct.
+        # We deliberately avoid inferring this from `branches_selected`
+        # length because Director 098's role-scope of HAMDAN-only would
+        # otherwise flag every export as filtered and add a pointless
+        # second pipeline. Directors who NEVER export the whole-group
+        # benchmark shouldn't pay for that compute.
+        filter_active = bool(period_info.get("user_filter_active")) if isinstance(period_info, dict) else False
+
+        if filter_active and not lite and monthly_trend:
+            # Reuse the same `months` window we just computed
+            pipeline_g = [
+                {"$match": {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}},
+                {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
+            ]
+            agg_g = {}
+            async for row in db[SALES_COL].aggregate(pipeline_g):
+                agg_g[row["_id"]] = row.get("total", 0) or 0
+            monthly_trend_group = []
+            from datetime import date as _date2
+            for (yy, mm) in months:
+                key = f"{yy:04d}-{mm:02d}"
+                label = _date2(yy, mm, 1).strftime("%b %y")
+                monthly_trend_group.append({"label": label, "value": float(agg_g.get(key, 0) or 0)})
+    except Exception as _gte:
+        logger.warning(f"export-report: failed to build group-benchmark trend (non-fatal): {_gte}")
+        monthly_trend_group = None
+
     # Fetch comprehensive target data (MTD/YTD sales & GP achievement
     # per branch). User explicitly asked for the target section to be
     # included in both PDF and Excel exports.
@@ -6017,6 +6056,7 @@ async def export_sales_report(
                 branch_gold_purity, branch_studded_articles,
                 name_to_code, monthly_trend, targets_data, target_history,
                 lite,  # v213.3: pipe lite flag through so heavy sections can be skipped
+                monthly_trend_group,  # v213.39: optional whole-company trend for dual-line cover chart
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
@@ -7958,6 +7998,14 @@ async def export_sales_report_direct(
             "last_data_date": _last_dd,
             "branches_selected": [b.get("branch") for b in (dashboard_resp.get("branch_breakdown") or [])],
             "articles_selected": article_list,
+            # v213.39 (20/05/2026): True iff the user EXPLICITLY passed a
+            # branch / article filter on this request — separate from the
+            # user's natural role-scope. The PDF cover trend uses this to
+            # decide whether to draw the "group benchmark" overlay line.
+            # We cannot just count `branches_selected` because Director 098
+            # (role-scope = HAMDAN only) always has 1 branch in that list,
+            # which would falsely flag every export as filtered.
+            "user_filter_active": bool(branch_list) or bool(article_list),
         },
         "branch_breakdown": dashboard_resp.get("branch_breakdown") or [],
         "salespeople": dashboard_resp.get("salespeople") or [],

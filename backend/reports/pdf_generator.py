@@ -30,7 +30,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None):
     # v213.34 refactor: ARTICLE_LABELS lives in routes.sales_dashboard alongside
     # the rest of the article-type domain logic. A deferred (function-local)
     # import keeps `reports.pdf_generator` free of any top-level dependency on
@@ -817,16 +817,35 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             logger.warning(f"export-report: target section failed: {_tgte}")
 
         # 6-Month Turnover Trend sparkline
+        # v213.39 (20/05/2026): when a branch / article filter is active and
+        # the caller has computed an additional `monthly_trend_group` for
+        # the WHOLE-COMPANY scope, we draw BOTH curves so directors can
+        # see their slice (maroon) against the group benchmark (muted grey)
+        # at a glance — no need to download the all-branches PDF too.
         trend = monthly_trend or []
+        trend_g = monthly_trend_group or []
+        has_dual = (
+            bool(trend_g)
+            and len(trend_g) == len(trend)
+            and any((p.get('value') or 0) > 0 for p in trend_g)
+        )
         if trend and any((p.get('value') or 0) > 0 for p in trend):
             try:
                 from reportlab.graphics.shapes import Drawing, String, Line, Circle, Rect
                 from reportlab.graphics.charts.linecharts import HorizontalLineChart
-                max_val = max((p.get('value') or 0) for p in trend) or 1
-                min_val = min((p.get('value') or 0) for p in trend)
+                # Compute combined min/max so both curves share the same Y axis
+                all_vals = [p.get('value') or 0 for p in trend]
+                if has_dual:
+                    all_vals += [p.get('value') or 0 for p in trend_g]
+                max_val = max(all_vals) or 1
+                min_val = min(all_vals)
                 # Build using primitive shapes for better typographic control
                 td = Drawing(540, 120)
-                td.add(String(270, 102, "6-Month Turnover Trend", textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
+                title_text = "6-Month Turnover Trend"
+                if has_dual:
+                    # Hint that the chart now has 2 lines
+                    title_text = "6-Month Turnover Trend — your scope vs group"
+                td.add(String(270, 102, title_text, textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
                 # Plot area
                 ox, oy, ow, oh = 45, 20, 450, 65
                 # Baseline
@@ -834,9 +853,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 td.add(Line(ox, oy + oh, ox + ow, oy + oh, strokeColor=colors.HexColor("#F3F4F6"), strokeWidth=0.5, strokeDashArray=[2, 2]))
                 n = len(trend)
                 step = ow / max(n - 1, 1)
-                # Compute points
-                pts = []
                 span = (max_val - min_val) or max_val or 1
+
+                # ----- group benchmark line (drawn FIRST so it sits behind
+                #       the user's filtered line which is the focal point)
+                if has_dual:
+                    g_pts = []
+                    for i, p in enumerate(trend_g):
+                        v = p.get('value') or 0
+                        px = ox + i * step
+                        py = oy + ((v - min_val) / span) * oh
+                        g_pts.append((px, py, v))
+                    for i in range(len(g_pts) - 1):
+                        x1, y1, _ = g_pts[i]
+                        x2, y2, _ = g_pts[i + 1]
+                        td.add(Line(x1, y1, x2, y2, strokeColor=colors.HexColor("#94A3B8"), strokeWidth=1.4, strokeDashArray=[3, 2]))
+                    for (px, py, v) in g_pts:
+                        td.add(Circle(px, py, 1.8, fillColor=colors.HexColor("#94A3B8"), strokeColor=colors.white, strokeWidth=0.6))
+
+                # ----- user's filtered line (the focal curve)
+                pts = []
                 for i, p in enumerate(trend):
                     v = p.get('value') or 0
                     px = ox + i * step
@@ -855,7 +891,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     td.add(String(px, py + 6, vl, textAnchor="middle", fontName="Helvetica", fontSize=7, fillColor=colors.HexColor("#6B7280")))
                     # Month label below baseline
                     td.add(String(px, oy - 10, trend[i].get('label', ''), textAnchor="middle", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#111827")))
-                # MoM delta badge
+                # MoM delta badge — always reflects the filtered (user) curve
                 if len(trend) >= 2:
                     prev, curr = trend[-2].get('value') or 0, trend[-1].get('value') or 0
                     if prev > 0:
@@ -863,6 +899,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         sign = "+" if delta_pct >= 0 else "-"
                         color = colors.HexColor("#10B981") if delta_pct >= 0 else colors.HexColor("#DC2626")
                         td.add(String(ox + ow, 102, f"MoM {sign}{abs(delta_pct):.1f}%", textAnchor="end", fontName="Helvetica-Bold", fontSize=10, fillColor=color))
+                # ----- legend (only when both lines are drawn) — left edge
+                if has_dual:
+                    leg_x = ox
+                    leg_y = oy - 22
+                    # Filtered swatch (solid maroon)
+                    td.add(Line(leg_x, leg_y, leg_x + 16, leg_y, strokeColor=colors.HexColor("#8B1A3A"), strokeWidth=1.8))
+                    td.add(Circle(leg_x + 8, leg_y, 1.8, fillColor=colors.HexColor("#8B1A3A"), strokeColor=colors.white, strokeWidth=0.6))
+                    td.add(String(leg_x + 22, leg_y - 2, "Your filter", fontName="Helvetica", fontSize=7, fillColor=colors.HexColor("#4B5563")))
+                    # Group benchmark swatch (dashed grey)
+                    leg2_x = leg_x + 90
+                    td.add(Line(leg2_x, leg_y, leg2_x + 16, leg_y, strokeColor=colors.HexColor("#94A3B8"), strokeWidth=1.4, strokeDashArray=[3, 2]))
+                    td.add(Circle(leg2_x + 8, leg_y, 1.6, fillColor=colors.HexColor("#94A3B8"), strokeColor=colors.white, strokeWidth=0.6))
+                    td.add(String(leg2_x + 22, leg_y - 2, "Group benchmark", fontName="Helvetica", fontSize=7, fillColor=colors.HexColor("#4B5563")))
                 elements.append(td)
                 elements.append(Spacer(1, 8))
             except Exception as _se:

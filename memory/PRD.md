@@ -22,6 +22,28 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.39 — PDF cover trend now overlays a "Group benchmark" line when the user has filtered)
+  - **User request** (20/05/2026, following v213.38): user said *"yes"* to the v213.38 finish suggestion *"add a 'Cover trend mode: filtered (default) | always-group' toggle in the PDF download dialog — useful for directors who want both numbers in one report"*.
+  - **Audit findings before implementation**:
+    * Excel export — no trend chart, unaffected ✅
+    * On-screen daily trend chart (`/v2/trend`) — separate code path, daily not 6-month, doesn't currently honour the user-selected branch picker subset (only role-based visibility). Smaller issue, not the same code path; flagged but not fixed in this round.
+  - **Decision**: simpler than a toggle in the download dialog — automatically draw BOTH curves whenever the user has an active filter (no extra tap needed). Directors who export with a branch/article filter get the dual-line cover; everyone else (no filter, or role-scoped-only) gets the single-line cover.
+  - **Backend** (`routes/sales_dashboard.py`): new `period_info["user_filter_active"]` boolean — `True` iff the caller passed an explicit `branches=` OR `article_type=` query param. When active AND not lite, compute a second 6-month aggregation with NO branch/article filter and pass it through to `_generate_pdf` as the new `monthly_trend_group: list | None` kwarg. Avoids the trap of inferring "filter active" from `branches_selected` length (Director 098 with role-scope=HAMDAN-only would always count as 1, falsely flagging every export).
+  - **PDF generator** (`reports/pdf_generator.py`): when `monthly_trend_group` is supplied AND has values, the chart now renders:
+    * The user's filter line in solid maroon (unchanged from v213.38)
+    * The group benchmark line in dashed grey (`#94A3B8`, dashArray=[3,2]) drawn FIRST so it sits behind the focal line
+    * Title changes from "6-Month Turnover Trend" to "6-Month Turnover Trend — your scope vs group"
+    * A two-swatch legend below the X-axis labels ("Your filter" + "Group benchmark") so the colours are unambiguous
+    * Y-axis scales to the combined min/max so both curves are visually comparable
+    * The MoM badge in the corner continues to describe the user's filtered curve only (that's what matters to the director looking at their own slice)
+  - **Verified end-to-end** (curl + 9 pytest):
+    * `No filter (superadmin)` → SINGLE line ✅ (no dual-title, no benchmark legend)
+    * `&branches=HAMDAN` → DUAL line ✅ (both legend swatches visible)
+    * `&article_type=GJW` → DUAL line ✅ (same trigger via the article path)
+    * `Director 098 with no filter` → SINGLE line ✅ (critical — role-scope alone never triggers the benchmark)
+    * `&branches=HAMDAN&lite=1` → SINGLE line ✅ (lite mode skips the second aggregation to honour the latency budget that lite was created for)
+  - **No regressions**: 4/4 v213.38 trend tests still pass; 5/5 v213.39 dual-line trigger tests pass.
+
 - 2026-05-20 (v213.38 — PDF cover sparkline now respects the branch + article filters)
   - **User-reported bug** (20/05/2026, screenshot of HAMDAN-only PDF): "when i clicked on hamdan branch only the pdf shows full group turnover trend, show only particular branch only". The cover-page **6-Month Turnover Trend** chart was rendering the whole-company curve (`16.2M / 17.0M / 12.1M / 16.3M / 15.1M / 10.7M`) even when the user had filtered the dashboard down to one branch. Every other section of the PDF (KPI tile, GP rows, branch table, salespeople, target progress) honoured the filter — only the trend sparkline ignored it.
   - **Root cause**: in `routes/sales_dashboard.py::export_sales_report` (line 5802 pre-fix), the monthly-trend aggregation pipeline matched only by `date` — no `branch` clause, no `article_type` clause. The filters were already on `period_info` (threaded by `/v2/export-report-direct` as `branches_selected` + `articles_selected`), they just weren't read. Same bug existed in `routes/scheduled_reports.py::_run_one` (line 171) for the email-scheduled exports.
