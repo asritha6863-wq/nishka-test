@@ -1,16 +1,29 @@
 # Test Credentials
 
 ## User Accounts
-| Role | Employee ID | Password | Branch |
-|------|------------|----------|--------|
-| SuperAdmin | superadmin | 1 | ALL |
-| COO | 006 | 1 | HO |
-| Director | 043 | 1 | HO |
-| HR | 110 | 1 | HO |
-| Manager | 012 | 1 | BARSHA |
-| Employee (sales) | 014 | 1 | KARAMA |
-| Employee (sales) | 022 | 1 | KARAMA |
-| Employee (sales, GCGB-affected) | 050 | 1 | MUSAFFAH |
+| Role | Employee ID | Password | Branch | Notes |
+|------|------------|----------|--------|-------|
+| SuperAdmin | superadmin | 1 | ALL | |
+| Chairman | 001 | 1 | ALL | NISHIN THASLIM — primary all-branches test account |
+| COO | 006 | 1 | HO | |
+| Director | 043 | 1 | HO | |
+| Director | 098 | 1 | HAMDAN | Branch-scope privacy test (HAMDAN only) |
+| HR | 110 | 1 | HO | |
+| Manager | 012 | 1 | BARSHA | |
+| Employee (sales) | 014 | 1 | KARAMA | |
+| Employee (sales) | 022 | 1 | KARAMA | |
+| Employee (sales, GCGB-affected) | 050 | 1 | MUSAFFAH | Asmita — pin direct_to_staff = AED 175.73 |
+
+## Velocity Radar Drill (v213.35-37) — fixture supplier
+The May-2026 seed reliably surfaces **PPM CHAINS  GOLD AND JEWELLERY AND DIAMOND TR** as
+the top-fading row (sub_brand `—`, collection `GENERIC`).
+- Window: 2025-12-01 → 2026-05-31
+- Totals: 355 pcs · AED 3,035,808 (Chairman 001 scope, all branches)
+- L1 top product: `22 KARAT CHAIN` 299 pcs (84.2%)
+- L2 only category: `GOLD JEWELLERY` 100%
+- L3 sub-categories: MACHINE MADE 295 pcs (98.7%), HOLLOW 2 pcs (0.7%), CHAIN TYPE 2 pcs (0.7%)
+- L4 collection: `GENERIC` 295 pcs (100%)
+- Under Director 098 (HAMDAN-only scope): drops to 72 pcs — proves branch privacy
 
 ## API Testing
 - Base URL: Check REACT_APP_BACKEND_URL in /app/frontend/.env
@@ -35,4 +48,17 @@
   POST /api/sales-dashboard/incentive-audit/notify?year=Y&month=M&notified_by=EID&dry_run=true|false
 - Status endpoint: GET /api/sales-dashboard/incentive-audit/notification-status?year=Y&month=M
 - Asmita (050) May 2026 — pin direct_to_staff = AED 175.73 (was AED 162 pre-GCGB-fix)
+
+## Metro Bundle Cache (debugging tip)
+The dev-server's Metro cache can persist stale code through `.metro-cache` clears (seen in
+v213.37). If a `data-testid` or guard added in sales.tsx is missing from the served bundle,
+run:
+```
+rm -rf /app/frontend/.metro-cache /tmp/metro-* /tmp/haste-*
+sudo supervisorctl restart expo
+sleep 25
+touch /app/frontend/app/\(tabs\)/sales.tsx
+```
+Then re-curl `http://localhost:3000/node_modules/expo-router/entry.bundle?platform=web&dev=true&hot=false&lazy=true&transform.engine=hermes&transform.routerRoot=app&unstable_transformProfile=hermes-stable`
+and grep for the new code string to confirm freshness.
 
