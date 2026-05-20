@@ -37,6 +37,19 @@ const UPC_SUB_MODULE_MAP = {
   'employees': [{key:'hr_employee_directory',label:'Employee Directory'},{key:'hr_departments',label:'Departments'},{key:'hr_create_employee',label:'Create Employee'},{key:'hr_forms',label:'Forms Management'}],
   'sales_reports': [{key:'reports_store_ranking',label:'Store Ranking'},{key:'reports_consolidated',label:'Consolidated Report'},{key:'reports_hr_completed',label:'HR Completed Reviews'},{key:'reports_task_compliance',label:'Task Compliance'}],
   'appraisals': [{key:'appraisals_self',label:'Self Appraisals'},{key:'appraisals_manager',label:'Manager Reviews'},{key:'appraisals_director',label:'Director Reviews'}],
+  // v213.47 — Sales Dashboard sub-tiles surfaced as controllable RBAC keys.
+  // Each one corresponds to a mobile frontend tile in /(tabs)/index.tsx so that
+  // admins can grant or revoke individual analytics pages without giving full
+  // sales-dashboard access (and vice versa).
+  'sales_dashboard': [
+    {key:'sales_turnover',     label:'Sales & Turnover'},
+    {key:'branch_performance', label:'Branch Performance'},
+    {key:'branch_compare',     label:'Compare Branches'},
+    {key:'top_salespeople',    label:'Top Salespeople'},
+    {key:'sales_targets',      label:'Set Sales Targets'},
+    {key:'performance_review', label:'Performance Review'},
+    {key:'incentive_audit',    label:'Incentive Audit'},
+  ],
 };
 
 let _upcModMap = {};

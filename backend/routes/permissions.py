@@ -443,9 +443,15 @@ async def get_my_modules(employee_id: str):
         raise HTTPException(status_code=404, detail="User not found")
     
     role = user.get("role", "employee")
+    # v213.47 — Normalize role to lowercase for dictionary lookups. User
+    # records sometimes store the role as "COO"/"HR"/"MD" (legacy data) but
+    # both DEFAULT_MODULE_PERMISSIONS and DEFAULT_RBAC_PERMISSIONS are keyed
+    # lowercase. Without this, COO users get the empty 'employee' fallback
+    # and lose access to incidents/quarterly/reports/workflows.
+    role_key = (role or "employee").strip().lower()
     
     # SuperAdmin always has full access
-    if role == "superadmin":
+    if role_key == "superadmin":
         return {
             "employee_id": employee_id,
             "role": role,
@@ -454,8 +460,10 @@ async def get_my_modules(employee_id: str):
     
     # Start with defaults, then overlay DB-saved permissions
     # This ensures newly added permission keys are always present
-    defaults = dict(DEFAULT_MODULE_PERMISSIONS.get(role, DEFAULT_MODULE_PERMISSIONS.get("employee", {})))
-    permission = await db.module_permissions.find_one({"role": role})
+    defaults = dict(DEFAULT_MODULE_PERMISSIONS.get(role_key, DEFAULT_MODULE_PERMISSIONS.get("employee", {})))
+    # Try both case variants for the DB lookup so legacy mixed-case records
+    # are still honoured.
+    permission = await db.module_permissions.find_one({"role": {"$in": [role, role_key]}})
     if permission:
         saved = permission.get("modules", {})
         defaults.update(saved)  # DB overrides defaults, but new keys survive
@@ -468,6 +476,22 @@ async def get_my_modules(employee_id: str):
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
         "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
+        # v213.47 — Admin portal modules surfaced so per-user RBAC overrides
+        # actually flow into the module visibility check.
+        "user_management": "user_management",
+        "roles_permissions": "roles_permissions",
+        "form_assignments": "form_assignments",
+        "responses": "responses",
+        "departments": "departments",
+        # v213.47 — Sales-dashboard sub-tiles now visible to the mobile UI so
+        # admins can grant/revoke individual analytics pages.
+        "sales_turnover":     "sales-turnover",
+        "branch_performance": "branch-performance",
+        "branch_compare":     "branch-compare",
+        "top_salespeople":    "top-salespeople",
+        "sales_targets":      "sales-targets",
+        "performance_review": "performance-review",
+        "incentive_audit":    "incentive-audit",
     }
     
     # Layer 1: Role RBAC defaults from code

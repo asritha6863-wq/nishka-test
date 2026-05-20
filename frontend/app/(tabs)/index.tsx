@@ -264,12 +264,19 @@ export default function Home() {
   const getFilteredModules = () => {
     const moduleKeyMap: { [key: string]: string } = {
       'hrms': 'hr_team', 'forms': 'forms', 'sales': 'sales',
-      'sales-turnover': 'sales',
+      'sales-turnover': 'sales-turnover',
       'incentives': 'incentives', 'attendance': 'attendance', 'payroll': 'attendance',
       'tasks': 'tasks', 'task-management': 'tasks', 'tickets': 'tickets',
       'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows',
       'reports': 'reports', 'incidents': 'incidents', 'crm': 'crm',
-      'walk-ins': 'walk_ins', 'branch-performance': 'branch-performance',
+      'walk-ins': 'walk_ins',
+      // v213.47 — Sales dashboard sub-tiles wired into RBAC, one key per tile.
+      'branch-performance': 'branch-performance',
+      'branch-compare':     'branch-compare',
+      'top-salespeople':    'top-salespeople',
+      'sales-targets':      'sales-targets',
+      'performance-review': 'performance-review',
+      'incentive-audit':    'incentive-audit',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];

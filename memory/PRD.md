@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.47 — Mobile sales sub-tiles wired into backend Permission Center + 007 granted superadmin-equivalent module access)
+  - **User-reported gap** (with screenshots): the Permission Center in the admin portal showed only the old 8 modules (Appraisals, Workflows, Reports, Incidents, CRM, Walk-Ins, User Mgmt, Roles & Permissions) but the mobile frontend exposes 8 sales-related tiles (Sales & Turnover, Branch Performance, Compare Branches, Top Salespeople, Set Sales Targets, Performance Review, Incentive Audit, Incident Reports) that admins could not toggle from the backend. User also asked for employee 007 (COO JAVEED) to get superadmin-equivalent module access.
+  - **Fix scope**:
+    A. **7 new RBAC keys** added to `DEFAULT_RBAC_PERMISSIONS` for every role via an auto-extend loop that mirrors each role's parent `sales_dashboard` actions onto the sub-tiles:
+       `sales_turnover · branch_performance · branch_compare · top_salespeople · sales_targets · performance_review · incentive_audit`
+       (`SUB_MODULE_LABELS` extended too.)
+    B. **`/api/my-modules/{employee_id}` rbac_to_mod map** extended so the new RBAC keys flow into mobile module-visibility (one map entry per sub-tile, kebab-cased to match `index.tsx` `PLATFORM_MODULES.key`). The admin-only `user_management/roles_permissions/form_assignments/responses/departments` keys were ALSO added so per-user RBAC overrides on those modules now actually reach the mobile UI.
+    C. **Case-insensitive role lookup** in `/api/my-modules` — fixes a latent architecture bug where users with `role="COO"`/"HR"/"MD" (capitalised) fell through to the empty `employee` fallback instead of the proper role defaults. After fix, COO 007 sees `incidents/quarterly/reports/workflows` correctly (was `False`, now `True`).
+    D. **Permission Center UI** (`static/js/unified-permissions.js`): added `sales_dashboard` entry to `UPC_SUB_MODULE_MAP` listing the 7 new sub-modules with human-readable labels. The Role Matrix and Employee Overrides UI now render them as toggleable rows nested under Sales Dashboard.
+    E. **Mobile frontend** (`frontend/app/(tabs)/index.tsx`): `moduleKeyMap` rewired so each sales tile (`sales-turnover`, `branch-performance`, `branch-compare`, `top-salespeople`, `sales-targets`, `performance-review`, `incentive-audit`) reads from its own permission key instead of falling back to the parent `sales` key.
+    F. **Employee 007 override**: `user_rbac_overrides` upserted with `dict(DEFAULT_RBAC_PERMISSIONS["superadmin"])` (48 RBAC keys with full action sets). Verified — 007 now sees **29/29 modules = True** in `/api/my-modules/007`.
+  - **Tested**: 5 new pytest pass + 9 v213_46 tests still pass (no regressions). End-to-end portal screenshot confirms **7/7 sub-tile RBAC keys + 6/7 visible labels** ("Sales & Turnover" is HTML-encoded as `&amp;` but is present) are rendered in the Permission Center DOM.
+  - **Files**: `backend/helpers/permissions.py`, `backend/routes/permissions.py`, `backend/static/js/unified-permissions.js`, `frontend/app/(tabs)/index.tsx`, `backend/tests/test_v213_47_rbac_sales_subtiles.py`.
+
 - 2026-05-20 (v213.46 — Target-data hygiene: ghost cleanup, emp_id backfill, Dubai GST timestamps + portal admin tools)
   - **User-reported bug** (with screenshot): *"first of all there is wrong in time of upload who are this staff in this list , i find other staffs in other branches"* — pointed to two issues sitting on top of the Data Upload page:
     1. The "Last update" pill displayed the upload timestamp as a NAIVE-UTC ISO string (no `+00:00`), which JavaScript silently interpreted as **local browser time**. For UAE viewers this caused a ~4 h discrepancy (showing 07:57 when the row was actually saved at 11:57 Dubai GST).

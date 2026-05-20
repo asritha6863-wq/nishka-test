@@ -20,6 +20,14 @@ SUB_MODULE_MAP = {
     "task_management": ["task_my_tasks", "task_assign", "task_all"],
     "employees": ["hr_employee_directory", "hr_departments", "hr_create_employee", "hr_forms"],
     "sales_reports": ["reports_store_ranking", "reports_consolidated", "reports_hr_completed", "reports_task_compliance"],
+    # v213.47 — Sales-dashboard sub-tiles surfaced as discrete RBAC keys so
+    # admins can grant/revoke individual analytics pages without touching
+    # the parent sales-dashboard permission.
+    "sales_dashboard": [
+        "sales_turnover", "branch_performance", "branch_compare",
+        "top_salespeople", "sales_targets", "performance_review",
+        "incentive_audit",
+    ],
 }
 
 # Display labels for sub-modules
@@ -47,6 +55,14 @@ SUB_MODULE_LABELS = {
     "reports_consolidated": "Consolidated Report",
     "reports_hr_completed": "HR Completed Reviews",
     "reports_task_compliance": "Task Compliance",
+    # v213.47 — Sales dashboard sub-tile labels (mirrors mobile UI tiles).
+    "sales_turnover": "Sales & Turnover",
+    "branch_performance": "Branch Performance",
+    "branch_compare": "Compare Branches",
+    "top_salespeople": "Top Salespeople",
+    "sales_targets": "Set Sales Targets",
+    "performance_review": "Performance Review",
+    "incentive_audit": "Incentive Audit",
 }
 
 # Default CRUD permissions per role for each module + sub-modules
@@ -459,6 +475,23 @@ DEFAULT_RBAC_PERMISSIONS = {
     },
 }
 
+# v213.47 — Auto-extend every role's DEFAULT_RBAC_PERMISSIONS with the new
+# sales-dashboard sub-tile keys, mirroring whatever access the role already
+# has on the parent `sales_dashboard` key. This keeps things consistent so
+# directors who can see the sales dashboard automatically inherit access to
+# all sub-tiles, but admins can revoke individual sub-tiles per role/employee
+# via the Permission Center without touching code.
+_SALES_DASHBOARD_SUBTILES = [
+    "sales_turnover", "branch_performance", "branch_compare",
+    "top_salespeople", "sales_targets", "performance_review",
+    "incentive_audit",
+]
+for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
+    _parent = list(_perms.get("sales_dashboard", []))
+    for _key in _SALES_DASHBOARD_SUBTILES:
+        if _key not in _perms:
+            _perms[_key] = list(_parent)
+
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {
@@ -541,6 +574,18 @@ DEFAULT_MODULE_PERMISSIONS = {
         "walk_ins": True,
     },
 }
+
+# v213.47 — Mirror the sales-dashboard module gate onto every sub-tile gate
+# so a role that has access to the parent gets all sub-tiles by default.
+_SALES_SUBTILE_MODULE_KEYS = [
+    "sales-turnover", "branch-performance", "branch-compare",
+    "top-salespeople", "sales-targets", "performance-review",
+    "incentive-audit",
+]
+for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
+    _parent_open = bool(_mods.get("sales", False))
+    for _k in _SALES_SUBTILE_MODULE_KEYS:
+        _mods.setdefault(_k, _parent_open)
 
 
 def get_role_default_permissions(role: str) -> Dict[str, bool]:
