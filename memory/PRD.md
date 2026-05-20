@@ -22,6 +22,35 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-20 (v213.48 — Sales-Excel data-quality, dedup-with-refresh, employee dedup-by-emirates-id, UAE DD/MM/YYYY in upload response)
+  - **User-reported bugs** (with screenshots + the actual production Excel):
+    1. Stock Velocity Radar "By Category" tab showed only "GOLD JEWELLERY" — the real Excel `Category` column has 30+ values (ANDRA, BOMBAY, CASTING, KOLKATA, RAJKOT, etc.) but every row in the DB had `category=GOLD JEWELLERY` (the article-type fallback).
+    2. Diamond/Stone upload-success pill showed dates in ISO (`2026-01-01 to 2026-05-18`) instead of UAE DD/MM/YYYY (despite the JS being fixed in v213.20 — production cache wins).
+    3. Re-uploading the new enriched Excel produced "1685 duplicates skipped" and did NOT refresh the stale category/sub_brand/collection columns on the existing rows.
+    4. Concern about Employee Excel uploads creating duplicates if `employee_id` is missing or doesn't match.
+  - **Root cause (Bug 1+3)** — `rows_to_insert.append({...})` in `excel_upload.py` had THREE duplicate dict keys:
+    ```python
+    "product": product_name,   # article-type prefix → "22K Karat Bangle"
+    "category": category_raw,  # article-type fallback → "GOLD JEWELLERY"
+    "pcs": pcs_val,            # raw pcs
+    ...
+    "category": category_val,  # OVERWRITES — but was UPPER-cased before, now empty for legacy rows
+    "product": product_desc,   # OVERWRITES — raw description
+    "pcs": pcs,                # OVERWRITES — int pcs
+    ```
+    Python dict-literal duplicate keys silently keep the LAST value. So for the past N months, every upload silently wrote `category=category_val` (often empty for old Excels) and `product=product_desc`. Plus the dedup logic SKIPPED any row whose `row_fingerprint` matched an existing record — meaning enriched re-uploads of the SAME data couldn't refresh the analytics dimensions.
+  - **Fix scope**:
+    A. **De-duplicate the dict keys** so the merged record gets the RIGHT values: `category = category_val.upper() if present else article-type fallback`; `product = product_desc or product_name`. `pcs` consolidated into one line.
+    B. **Dedup-with-refresh** (the big one): when a row matches an existing `row_fingerprint`, instead of skipping it, BUILD a `$set` containing only the metadata fields (`category, sub_category, sub_brand, collection, gender, metal_color, supplier_name, product, barcode`) with non-empty values, and bulk-write all the updates. Financial values (`gross_wt, net_amount, profit, making_amount, …`) are NEVER touched, so historical figures remain immutable.
+    C. **Upload-response payload** now emits `metadata_refreshed` (count of refreshed dup rows) AND `date_range.from_ddmm/to_ddmm` (pre-formatted UAE strings) so any frontend can show the UAE format without its own formatter.
+    D. **`_to_ddmm()` helper** centralises the ISO → DD/MM/YYYY conversion (tolerates time-tails like `2026-05-15T10:00:00+00:00`).
+    E. **Employee Excel upload** (`reports.py::upload_employees_excel`): now falls back to matching by `emirates_id` then `passport_number` when `employee_id` is missing or doesn't match — so partial Excel exports from HRMS still update the existing record instead of inserting a duplicate. Preserves the existing canonical `employee_id`.
+  - **Live state cleaned** (one-shot during this session):
+    * Re-processed the user's `Gold_Sales_Analysis_till 15_05_2026 new.xlsx` (1685 rows, May 2026 data) — 0 new rows, 1685 duplicates detected, **1587 metadata fields refreshed in-place**. Category now resolves to ANDRA/BOMBAY/CASTING/KOLKATA/RAJKOT/SINGAPORE/TURKISH/UAE/KERALA/etc. (was uniformly "GOLD JEWELLERY"). Sub-category, collection, sub-brand, gender, metal-color now populated for these rows.
+    * **Action item for user**: Re-upload older monthly Excels too (Jan-Apr 2026) so their metadata refreshes the same way. Each re-upload is now a no-op INSERT but a FULL metadata REFRESH.
+  - **Tested**: 6 new pytest pass (`test_v213_48_upload_data_quality.py`) + 14 tests from v213_46/v213_47 still pass — no regressions. Live integration call to `upload_and_save()` confirmed the refresh count and DD/MM/YYYY response fields.
+  - **Files**: `backend/routes/excel_upload.py` (de-duped dict + dedup-with-refresh + `_to_ddmm` helper + response fields), `backend/routes/reports.py` (employee upload fallback by emirates_id/passport_number), `backend/tests/test_v213_48_upload_data_quality.py`.
+
 - 2026-05-20 (v213.47 — Mobile sales sub-tiles wired into backend Permission Center + 007 granted superadmin-equivalent module access)
   - **User-reported gap** (with screenshots): the Permission Center in the admin portal showed only the old 8 modules (Appraisals, Workflows, Reports, Incidents, CRM, Walk-Ins, User Mgmt, Roles & Permissions) but the mobile frontend exposes 8 sales-related tiles (Sales & Turnover, Branch Performance, Compare Branches, Top Salespeople, Set Sales Targets, Performance Review, Incentive Audit, Incident Reports) that admins could not toggle from the backend. User also asked for employee 007 (COO JAVEED) to get superadmin-equivalent module access.
   - **Fix scope**:

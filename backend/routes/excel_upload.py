@@ -111,6 +111,24 @@ def safe_int(val) -> int:
         return 0
 
 
+def _to_ddmm(iso_date: Optional[str]) -> str:
+    """Return the UAE-standard DD/MM/YYYY form of an ISO YYYY-MM-DD string.
+
+    Defensive: empty / malformed input → empty string. Used by upload-response
+    payloads so that any frontend (mobile, portal, curl) can render the
+    UAE-format date without needing its own formatter.
+    """
+    if not iso_date or not isinstance(iso_date, str):
+        return ""
+    m = iso_date[:10]
+    if len(m) != 10 or m[4] != "-" or m[7] != "-":
+        return ""
+    try:
+        return f"{m[8:10]}/{m[5:7]}/{m[0:4]}"
+    except Exception:
+        return ""
+
+
 def parse_excel_date(val) -> str:
     """Parse date from Excel cell. Returns ISO date string YYYY-MM-DD or None."""
     from datetime import date as date_cls, timedelta
@@ -413,8 +431,17 @@ async def upload_and_save(
                 "sales_person": sp_name,
                 "article_raw": article_raw,
                 "article_type": article_type,
-                "product": product_name,
-                "category": category_raw,
+                # v213.48 — `product` now wins from product_desc (raw Excel
+                # description like "22 KARAT BANGLE"). The article-type fallback
+                # used to be written here, then silently overwritten by a
+                # duplicate dict key below — leaving 32K records with the wrong
+                # value. Now: use product_desc when present, fall back to
+                # product_name (article-type prefix) only when description empty.
+                "product": product_desc or product_name,
+                # v213.48 — `category` keeps the RAW Excel value (e.g. ANDRA,
+                # CASTING, KOLKATA). Falls back to the article-type → category
+                # lookup ONLY when the Excel column is empty/UNKNOWN.
+                "category": category_val.upper() if category_val and category_val.upper() != "UNKNOWN CATEGORY" else category_raw,
                 "purity": purity,
                 "gross_wt": round(gross_wt, 3),
                 "net_wt": round(net_wt, 3),
@@ -427,16 +454,13 @@ async def upload_and_save(
                 "making_cost": round(making_cost, 2),
                 # v212.2 (18/05/2026): stock attributes for the Gold Weight
                 # Breakdown drill-down (also reused for Studded Articles).
-                "category": category_val,
                 "sub_category": sub_category,
                 "supplier_name": supplier_name,
                 "sub_brand": sub_brand,
                 "gender": gender,
                 "metal_color": metal_color,
                 "collection": collection,
-                "product": product_desc,
                 "barcode": barcode_val,
-                "pcs": pcs_val if pcs_val > 0 else 1.0,
                 "stone_collected": round(stone_collected, 2),
                 "stone_cost": round(stone_cost, 2),
                 "discount": round(discount, 2),
@@ -478,12 +502,29 @@ async def upload_and_save(
             async for doc in cursor:
                 existing_fingerprints.add(doc["row_fingerprint"])
 
-        # Filter out duplicates - row is duplicate if EITHER invoice_no or fingerprint already exists
+        # Filter out duplicates - row is duplicate if EITHER invoice_no or fingerprint already exists.
+        # v213.48 — but ALSO build a list of duplicates so we can UPDATE the
+        # metadata fields (category, sub_category, sub_brand, collection,
+        # gender, metal_color, supplier_name, product) on the existing row.
+        # This lets re-uploads of the SAME data with enriched columns refresh
+        # the analytics dimensions WITHOUT touching the financial values.
         new_rows = []
+        rows_to_refresh = []  # list of (filter, $set-dict) tuples
+        REFRESH_FIELDS = {
+            "category", "sub_category", "sub_brand", "collection",
+            "gender", "metal_color", "supplier_name", "product",
+            "barcode",
+        }
         for r in rows_to_insert:
-            if r["invoice_no"] in existing_invoices:
-                continue
-            if r["row_fingerprint"] in existing_fingerprints:
+            is_dup_invoice = r["invoice_no"] and r["invoice_no"] in existing_invoices
+            is_dup_fp = r["row_fingerprint"] in existing_fingerprints
+            if is_dup_invoice or is_dup_fp:
+                # Build a $set with only NON-EMPTY metadata fields. This
+                # protects existing values when the re-uploaded row leaves
+                # a column blank (Excel-export artefact).
+                set_dict = {k: r[k] for k in REFRESH_FIELDS if r.get(k)}
+                if set_dict:
+                    rows_to_refresh.append((r["row_fingerprint"], set_dict))
                 continue
             new_rows.append(r)
         duplicate_count = len(rows_to_insert) - len(new_rows)
@@ -493,6 +534,25 @@ async def upload_and_save(
         if new_rows:
             await db[SALES_COLLECTION].insert_many(new_rows)
             inserted_count = len(new_rows)
+
+        # v213.48 — bulk-refresh metadata on duplicate rows so re-uploads
+        # with enriched columns hydrate the analytics dimensions.
+        refreshed_count = 0
+        if rows_to_refresh:
+            from pymongo import UpdateOne
+            ops = [
+                UpdateOne(
+                    {"row_fingerprint": fp, "file_type": file_type},
+                    {"$set": set_dict},
+                )
+                for fp, set_dict in rows_to_refresh
+            ]
+            # Chunk into 1000-op batches to stay under the MongoDB wire size limit
+            for i in range(0, len(ops), 1000):
+                chunk = ops[i:i + 1000]
+                if chunk:
+                    res = await db[SALES_COLLECTION].bulk_write(chunk, ordered=False)
+                    refreshed_count += res.modified_count
 
         # Ensure indexes
         await db[SALES_COLLECTION].create_index("invoice_no")
@@ -574,8 +634,21 @@ async def upload_and_save(
             "total_rows_parsed": total_rows,
             "new_rows_inserted": inserted_count,
             "duplicates_skipped": duplicate_count,
+            # v213.48 — when re-uploading the same file with enriched columns,
+            # this counts how many existing rows got their metadata (category,
+            # sub_category, sub_brand, collection, gender, metal_color,
+            # supplier, product, barcode) refreshed in-place.
+            "metadata_refreshed": refreshed_count,
             "null_date_rows": null_date_count,
-            "date_range": {"from": date_min, "to": date_max},
+            "date_range": {
+                "from": date_min,
+                "to": date_max,
+                # v213.48 — pre-formatted DD/MM/YYYY so frontends that don't
+                # have access to a date-formatter always show the UAE
+                # standard format on the upload-success pill.
+                "from_ddmm": _to_ddmm(date_min),
+                "to_ddmm": _to_ddmm(date_max),
+            },
             "branches_found": sorted(branch_set),
             "upload_batch_id": batch_id,
             "detected_columns": list(col_map.keys())

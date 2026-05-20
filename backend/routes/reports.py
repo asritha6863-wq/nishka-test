@@ -265,9 +265,25 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
             row_data['updated_at'] = datetime.utcnow()
             
             try:
+                # v213.48 — Resolve existing employee by multiple keys so the
+                # user can update records even when the Excel doesn't carry
+                # the employee_id (e.g. exporting from HRMS with only names
+                # and Emirates IDs). Priority: employee_id → emirates_id →
+                # passport_number.
                 existing = await db.users.find_one({"employee_id": emp_id})
+                if not existing and row_data.get("emirates_id"):
+                    existing = await db.users.find_one({"emirates_id": row_data["emirates_id"]})
+                if not existing and row_data.get("passport_number"):
+                    existing = await db.users.find_one({"passport_number": row_data["passport_number"]})
                 if existing:
-                    await db.users.update_one({"employee_id": emp_id}, {"$set": row_data})
+                    # Keep the canonical employee_id from the existing record
+                    # if the incoming Excel had a different / missing one.
+                    if existing.get("employee_id") and existing["employee_id"] != emp_id:
+                        row_data["employee_id"] = existing["employee_id"]
+                    await db.users.update_one(
+                        {"employee_id": existing["employee_id"]},
+                        {"$set": row_data},
+                    )
                     updated += 1
                 else:
                     row_data['password'] = hashed_default
