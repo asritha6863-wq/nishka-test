@@ -5799,8 +5799,36 @@ async def export_sales_report(
         # Aggregate monthly totals (match by date prefix YYYY-MM)
         from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}"
         to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}"
+        # v213.38 (20/05/2026): the trend pipeline previously ignored the
+        # user's branch + article filters, so a HAMDAN-only PDF showed the
+        # full-group 6-month curve (user-reported regression on the cover
+        # sparkline). Now we mirror the same filters the dashboard
+        # aggregation already applied — read from `period_info` which the
+        # /v2/export-report-direct caller populated. Each branch name is
+        # expanded through `get_all_variants(...)` so DB rows tagged as
+        # "HAMDAN BRANCH", "HAMDAN B", etc. are still matched (same rule
+        # the rest of the dashboard uses everywhere else).
+        trend_match: dict = {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}
+        try:
+            sel_branches = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+            if isinstance(sel_branches, list) and sel_branches:
+                expanded_b: set = set()
+                for bn in sel_branches:
+                    if not bn:
+                        continue
+                    expanded_b.update(get_all_variants(str(bn).strip().upper()))
+                if expanded_b:
+                    trend_match["branch"] = {"$in": list(expanded_b)}
+        except Exception as _bf:
+            logger.warning(f"export-report: monthly trend branch filter failed, falling back to all branches: {_bf}")
+        try:
+            sel_articles = period_info.get("articles_selected") if isinstance(period_info, dict) else None
+            if isinstance(sel_articles, list) and sel_articles:
+                trend_match["article_type"] = {"$in": [str(a).strip().upper() for a in sel_articles if a]}
+        except Exception as _af:
+            logger.warning(f"export-report: monthly trend article filter failed: {_af}")
         pipeline = [
-            {"$match": {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}},
+            {"$match": trend_match},
             {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
         ]
         agg = {}

@@ -150,6 +150,7 @@ async def _build_and_send(job: dict) -> dict:
     monthly_trend = []
     try:
         from datetime import date as _date
+        from routes.sales_dashboard import get_all_variants as _gav
         end_s = period_info.get("date_to") or ""
         if end_s and len(end_s) >= 7:
             y, m = int(end_s[0:4]), int(end_s[5:7])
@@ -167,8 +168,21 @@ async def _build_and_send(job: dict) -> dict:
         months.reverse()
         from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}-01"
         to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}-31"
+        # v213.38 (20/05/2026): same trend-respects-branch-filter fix as
+        # the on-demand /v2/export-report endpoint. Without this the
+        # scheduled email report for a HAMDAN director still carried the
+        # whole-group sparkline.
+        trend_match: dict = {"date": {"$gte": from_prefix, "$lte": to_prefix}}
+        if want_branches:
+            expanded_b: set = set()
+            for bn in want_branches:
+                if not bn:
+                    continue
+                expanded_b.update(_gav(str(bn).strip().upper()))
+            if expanded_b:
+                trend_match["branch"] = {"$in": list(expanded_b)}
         pipeline = [
-            {"$match": {"date": {"$gte": from_prefix, "$lte": to_prefix}}},
+            {"$match": trend_match},
             {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
         ]
         agg = {}
