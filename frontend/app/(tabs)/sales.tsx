@@ -1701,6 +1701,16 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canExport = hasPermission('sales_dashboard', 'export');
+  // v213.41 (20/05/2026): user feedback — the secondary breakdown modals
+  // (Bills, Studded, Gold Weight, AVG x/Day, etc.) used to all carry
+  // Download PDF / Download Excel / Email PDF / Email Excel controls,
+  // creating UI clutter. Directors only ever export the FULL sales
+  // report (the "Turnover (Net)" modal); for the secondary breakdowns
+  // they just want to inspect the numbers. We now gate every download /
+  // email control behind `canExportHere` so they appear ONLY when the
+  // user opened the Turnover breakdown — everywhere else the modal is
+  // pure read-only inspection.
+  const canExportHere = canExport && activeType === 'turnover';
   const [downloading, setDownloading] = useState<string|null>(null);
   // v213.5 (19/05/2026): Download-complete toast — gives directors clear
   // visual confirmation that the file actually saved to their Downloads
@@ -2113,8 +2123,15 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   //
   // 2-second debounce — if the user closes the modal quickly we don't
   // waste CPU on a download they didn't want.
+  //
+  // v213.41 (20/05/2026): only pre-warm when the user is on the
+  // Turnover modal (the only one with visible download buttons). Pre-
+  // warming a PDF for a Bills / Studded / Gold Weight modal — where
+  // the buttons no longer exist — would be wasted compute on every
+  // tile inspection. The condition mirrors `canExportHere` inside
+  // BreakdownModal.
   React.useEffect(() => {
-    if (!activeType || !filterParams?.employee_id) return;
+    if (!activeType || activeType !== 'turnover' || !filterParams?.employee_id) return;
     let cancelled = false;
     const t = setTimeout(async () => {
       if (cancelled) return;
@@ -3389,7 +3406,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             <Text style={{fontSize:10,fontWeight:'600',color:'#64748B',textTransform:'uppercase'}}>{config.totalLabel}</Text>
             <DhValue value={config.totalDisplay} style={{fontSize:18,fontWeight:'800',color:'#1565C0',marginTop:2}} />
           </View>
-          {canExport && (
+          {canExportHere && (
           <View style={{flexDirection:'row',gap:8,marginBottom:12}} data-testid="export-buttons">
               {/* v212.6 (18/05/2026): Pre-warm tip — explains why the first
                   download may take 20-30s on a cold server but subsequent
@@ -3435,7 +3452,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               Directors typically export the same monthly report many
               times per day — this turns those re-exports into 1-click
               operations instead of having to re-pick filters every time. */}
-          {canExport && recents.length > 0 && (
+          {canExportHere && recents.length > 0 && (
             <View style={{marginBottom: 12}} data-testid="recent-downloads-section">
               <TouchableOpacity
                 onPress={() => setRecentsOpen((v) => !v)}
@@ -3573,7 +3590,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               status text. Without this the user was stuck staring at
               "Generating... 508s" with no guidance on what to do (their
               screenshot, 18/05/2026). */}
-          {downloading === 'pdf' && downloadElapsed >= 30 && (
+          {canExportHere && downloading === 'pdf' && downloadElapsed >= 30 && (
             <View style={{marginBottom:12,padding:10,backgroundColor:'#FEF3C7',borderLeftWidth:3,borderLeftColor:'#B45309',borderRadius:6}} data-testid="slow-pdf-banner">
               <Text style={{fontSize:11,fontWeight:'700',color:'#7C2D12'}}>
                 ⏳ PDF is taking longer than usual ({downloadElapsed}s).
@@ -3590,7 +3607,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               </TouchableOpacity>
             </View>
           )}
-          {canExport && (
+          {canExportHere && (
             // Secondary row — "Email me when ready". Kicks off a
             // background job server-side and surfaces a job_id. The user
             // can close the modal / app and the file lands in their
