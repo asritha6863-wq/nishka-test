@@ -385,10 +385,17 @@ export default function SalesTab() {
   //   - which `breakdown_by` to request next (next level in the chain)
   //   - which filters to send (one per stack entry)
   // The chain is fixed: product → category → sub_category → collection_drill.
+  //
+  // v213.37.1 (20/05/2026) — bugfix: guard the "modal closed" branch with
+  // a length check on the stack before calling `setRadarDrillStack([])`.
+  // Without this guard, every render where `radarDrill` is null calls the
+  // setter with a fresh array literal `[]`, React sees a new reference,
+  // re-renders, the effect re-fires, infinite loop → "Maximum update
+  // depth exceeded" console spam (caught by testing_agent iter_181).
   useEffect(() => {
     if (!radarDrill) {
-      setRadarDrillData(null);
-      setRadarDrillStack([]);
+      if (radarDrillData !== null) setRadarDrillData(null);
+      if (radarDrillStack.length !== 0) setRadarDrillStack([]);
       return;
     }
     const chain = ['product', 'category', 'sub_category', 'collection_drill'];
@@ -416,6 +423,7 @@ export default function SalesTab() {
       .then(r => setRadarDrillData(r.data))
       .catch(() => setRadarDrillData({error: 'Failed to load drill-down'}))
       .finally(() => setRadarDrillLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [radarDrill, radarDrillStack]);
 
   const loadData = useCallback(async () => {
