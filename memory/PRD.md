@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.50 — HR role granted GLOBAL branch view; performance-review header reflects effective scope)
+  - **User report**: gave HR access to Performance Review module but the page showed "No salespeople match this filter for April 2026" with a `branch-scoped` tag. Permission Center separately showed HR's store-visibility rule as "Own Branch — Can see only their own branch data".
+  - **Root cause**: `helpers/branch_scope.py::GLOBAL_VIEW_ROLES` only included `{superadmin, coo, chairman, md, ceo}`. HR was missing. So HR user 110 (JIJI SAJITHA, branch=HO) got `allowed_branches=["HO"]`, and `/sales-dashboard/targets/performance-review` filtered out every salesperson (none are based in HO).
+  - **Fix**:
+    A. **`GLOBAL_VIEW_ROLES`** extended with `"hr"`. Documented inline so the next reader knows HR is a head-office function — they review and report on ALL employees across every branch.
+    B. **Permission Center role-card** for HR updated from "Own Branch · Can see only their own branch data" → "All Stores · Head-office function — sees performance/attendance/payroll for every branch" so the admin UI accurately reflects the new policy.
+    C. **`/director/performance-review` header subtitle** now reads `"April 2026 · all-branches"` for HR/COO/MD/Chairman/SuperAdmin (was always `"branch-scoped"`). Added `data-testid="pr-scope-label"` for QA visibility.
+  - **Tested**: 5 new pytest in `test_v213_50_hr_global_branch_view.py` pass — including a sanity check that Director/Manager are still branch-scoped (no over-broad grant). Live API call to `/sales-dashboard/targets/performance-review?employee_id=110&year=2026&month=4` now returns **62 salespeople across 4 branches** (was 0).
+  - **Files**: `backend/helpers/branch_scope.py`, `backend/static/js/unified-permissions.js`, `frontend/app/director/performance-review.tsx`, `backend/tests/test_v213_50_hr_global_branch_view.py`.
+
 - 2026-05-21 (v213.49 — Download PDF/Excel + Email buttons restored on Turnover Breakdown modal for all leadership roles)
   - **User report**: opened the Turnover Breakdown modal and asked "what happened to download of pdf and excel or mail of pdf and excel". The buttons were silently missing.
   - **Root cause**: the React Native modal gates these controls behind `hasPermission('sales_dashboard', 'export') && activeType === 'turnover'`. `DEFAULT_RBAC_PERMISSIONS` only granted `'export'` to the **Chairman** role. Every other leadership role (Director, MD, COO, HR, HOD, Cluster Director, Zonal Director) had `sales_dashboard: ['view']` or empty — so the buttons silently disappeared without any error message.

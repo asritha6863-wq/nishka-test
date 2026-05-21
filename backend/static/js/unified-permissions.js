@@ -631,7 +631,7 @@ function _renderStoreVisibilityTab() {
     {role:'director',icon:'fa-store',color:'#059669',rule:'Assigned Stores',desc:'Can see only their assigned branches (set in Employee Management)'},
     {role:'hod',icon:'fa-store-alt',color:'#D97706',rule:'Assigned Stores',desc:'Can see only their assigned branches (set in Employee Management)'},
     {role:'manager',icon:'fa-user-tie',color:'#DC2626',rule:'Own Branch',desc:'Can see only their own branch data'},
-    {role:'hr',icon:'fa-user-shield',color:'#C04365',rule:'Own Branch',desc:'Can see only their own branch data'},
+    {role:'hr',icon:'fa-user-shield',color:'#C04365',rule:'All Stores',desc:'Head-office function — sees performance/attendance/payroll for every branch'},
     {role:'employee',icon:'fa-user',color:'#6B7280',rule:'Own Branch',desc:'Can see only their own branch data'},
   ];
 

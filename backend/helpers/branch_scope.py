@@ -14,8 +14,13 @@ from typing import Optional, List, Set
 import re
 
 
-# Roles that bypass branch scoping entirely
-GLOBAL_VIEW_ROLES = {"superadmin", "coo", "chairman", "md", "ceo"}
+# Roles that bypass branch scoping entirely.
+# v213.50 — HR added. HR is a head-office function — they review and report
+# on ALL employees across every branch, not their own branch only. Without
+# this, an HR user with `branch="HO"` (head-office) sees zero salespeople
+# on `/director/performance-review` because no salesperson is assigned to
+# the HO branch.
+GLOBAL_VIEW_ROLES = {"superadmin", "coo", "chairman", "md", "ceo", "hr"}
 
 
 # Alias map — fold every known spelling variant into a single canonical

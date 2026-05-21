@@ -170,13 +170,23 @@ export default function PerformanceReview() {
     }
   };
 
+  // v213.50 — Header subtitle now reflects the user's effective scope:
+  // global-view roles (HR/COO/MD/Chairman/SuperAdmin) see "all-branches";
+  // everyone else sees "branch-scoped". Without this, an HR who was
+  // bumped from branch-scoped to global view in v213.50 saw a misleading
+  // "branch-scoped" tag despite seeing all five branches.
+  const isGlobalView = ['superadmin', 'coo', 'chairman', 'md', 'ceo', 'hr'].includes(
+    (user?.role || '').toLowerCase()
+  );
+  const scopeLabel = isGlobalView ? 'all-branches' : 'branch-scoped';
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <BackButton />
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Performance Review</Text>
-          <Text style={styles.headerSub}>{MONTHS_FULL[month-1]} {year} · branch-scoped</Text>
+          <Text style={styles.headerSub} data-testid="pr-scope-label">{MONTHS_FULL[month-1]} {year} · {scopeLabel}</Text>
         </View>
       </View>
 
