@@ -184,7 +184,12 @@ async def set_employee_targets_bulk(
         actor_role = (actor or {}).get("role", "").lower()
         actor_name = (actor or {}).get("name", "")
         actor_primary_branch = (actor or {}).get("branch_id", "") or ""
-        allowed = {"director", "coo", "chairman", "md", "superadmin"}
+        # v213.53 — HR added as an allowed role for setting sales targets.
+        # The Permission Center grants HR access to the page; without this
+        # the front-end let them onto the form but the backend POST then
+        # returned 403 ("Access Restricted" via API). Matched against the
+        # frontend gate in `employee-sales-targets.tsx`.
+        allowed = {"director", "coo", "chairman", "md", "superadmin", "hr"}
         if actor_role not in allowed:
             raise HTTPException(
                 status_code=403,
@@ -195,8 +200,9 @@ async def set_employee_targets_bulk(
     # Roles that may edit any branch (HQ-level). Directors are scoped to their
     # PRIMARY branch only — this prevents two directors sharing a branch (e.g.
     # SAMEER + SHINOJ both seeing BARSHA) from accidentally overwriting each
-    # other's targets.
-    bypass_branch_lock = {"superadmin", "coo", "chairman", "md"}
+    # other's targets. v213.53 — HR is a head-office role, so they bypass
+    # branch scoping (same as COO/MD/Chairman/SuperAdmin).
+    bypass_branch_lock = {"superadmin", "coo", "chairman", "md", "hr"}
 
     # ── Branch alias canonicaliser ────────────────────────────────────────
     # users.branch_id is stored in mixed-case ("AL Karama", "Al Barsha",

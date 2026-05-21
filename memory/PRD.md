@@ -22,6 +22,16 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.53 — Backend HR access to save sales targets — closes the v213.52 frontend/backend mismatch)
+  - **User confirmation** ("yes") to my v213.52 follow-up suggestion: clean up the remaining backend role-gate that would still block HR from SAVING targets even after the frontend let them onto the page.
+  - **Root cause**: `routes/sales_dashboard.py::save_employee_targets_bulk` had `allowed = {"director", "coo", "chairman", "md", "superadmin"}`. HR was missing. So the v213.52 frontend fix let HR see the form, but the backend POST 403'd silently.
+  - **Fix**:
+    A. `allowed` set → adds `"hr"` so HR can persist target changes.
+    B. `bypass_branch_lock` set → adds `"hr"` so HR (a head-office role) can edit across every branch the same way COO/MD/Chairman/SuperAdmin do.
+    C. Audit confirmed `/targets/scope` (`routes/targets.py:303`) already includes HR — pinned via regression test so a future cleanup doesn't drop it.
+  - **Tested**: 3 new pytest pass (`test_v213_53_hr_save_targets_backend.py`) + 12 v213_47-52 regression tests still pass.
+  - **Files**: `backend/routes/sales_dashboard.py`, `backend/tests/test_v213_53_hr_save_targets_backend.py`.
+
 - 2026-05-21 (v213.52 — DD/MM/YYYY frozen across user-facing date emissions + HR access on Set Sales Targets fixed)
   - **User reports** (with 4 screenshots showing a regression):
     1. *"why there is change in date format i had always asked, can u fix this bug once in for all i dont have to ask u again again can you freeze this command across everywhere onky with ddmmyyyy both in backend and frontend"* — the "Top Salespeople" PDF Window cell still showed `2026-05-01 → 2026-05-31`.
