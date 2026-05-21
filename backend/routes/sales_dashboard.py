@@ -2532,6 +2532,12 @@ async def get_dashboard_v2(
             match_filter["branch"] = effective_branches[0]
         else:
             match_filter["branch"] = {"$in": effective_branches}
+    else:
+        # v213.51 — User instruction: sales aggregations must NOT include
+        # the HO branch (head-office is not a retail store). Incentive
+        # calculations DO include HO and live in a separate code path
+        # (see routes/incentives.py).
+        match_filter["branch"] = {"$nin": ["HO", "HEAD OFFICE", "HEADOFFICE"]}
 
     if article_type:
         types = [t.strip().upper() for t in article_type.split(",") if t.strip()]

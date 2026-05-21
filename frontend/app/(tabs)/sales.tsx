@@ -4206,7 +4206,11 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
   // when proration is active, with an explicit "Monthly: …" caption.
   const targetFull = useGp ? (data.gp_target_full ?? data.gp_target ?? 0) : (data.target_full ?? data.target ?? 0);
   const isProrated = targetFull > 0 && Math.abs(targetFull - target) > 0.5;
-  const labelSuffix = useGp ? ' (GP)' : '';
+  // v213.51 — User feedback: drop the "(GP)" suffix from the row header
+  // ("please remove gp in that employee name"). The bar colour + actual/
+  // target numbers already convey whether GP or Sales mode is active —
+  // adding "(GP)" to every name was redundant clutter on small screens.
+  const labelSuffix = '';
   const pct = target > 0 ? Math.round((actual/target)*100) : 0;
   // Visual bar stays clamped to 0..100% — going wider would distort the
   // layout. The TEXT shows the real percentage (no cap), so directors can
@@ -4217,8 +4221,14 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
   const gap = target - actual;
   // Display name with employee code prefix when available — user asked for
   // "emp code not by name". Format: "046 — SAMBASIVA PAILA".
+  //
+  // v213.51 — Trim full names to FIRST TWO WORDS ("name for only 2 words")
+  // so card rows stay scannable. "SAYYED BINIYAMIN KEEKOTTE MADATHINGAL"
+  // → "SAYYED BINIYAMIN".
   const code = (data.employee_code || '').trim();
-  const displayName = code ? `${code} — ${data.name}` : data.name;
+  const _nameParts = String(data.name || '').trim().split(/\s+/);
+  const _shortName = _nameParts.slice(0, 2).join(' ');
+  const displayName = code ? `${code} — ${_shortName}` : _shortName;
   // "Source: <months> · uploaded <date> by <uploader>" caption — answers
   // the user's audit question "from where the target is getting calculated?"
   const monthsList: number[] = useGp ? (data.gp_target_months || []) : (data.sales_target_months || []);

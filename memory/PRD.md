@@ -22,6 +22,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.51 — Sales reports polish: HO excluded from sales, TOP BRANCH by GP, 2-word employee names, "(GP)" suffix dropped)
+  - **User feedback** (with screenshots of the Sales PDF cover-page chips and the Target-vs-Actual list):
+    1. "dont consider for sales ho, for incentive we should consider ho"
+    2. "in that report top branch we are considering the percentage for turnover, instead of consider same top branch consider on gp"
+    3. "in this report across everywhere employee name for only 2 words"
+    4. "please remove gp in that employee name and here also put only 2 words in employee name"
+  - **Fix scope**:
+    A. **HO excluded from sales** — `/v2/dashboard` default match filter now adds `branch: {"$nin": ["HO", "HEAD OFFICE", "HEADOFFICE"]}` when no explicit branch is selected. HO never has sales rows today, but this future-proofs the metric in case ops ever uploads HO-tagged invoices. Incentive endpoints intentionally keep HO in scope (HO staff still earn incentives on company-wide performance).
+    B. **TOP BRANCH ranked by GP** in the PDF cover-page chip — was `max(net_amount/sales_amount)`, now `max(profit)`. Share denominator switched from `_qi_total_sales` → `_qi_total_gp`. The user explicitly wants the report to reward profitability: a branch turning over AED 2M @ 4% margin is NOT the "top" branch — the AED 1.5M @ 11% branch is.
+    C. **TOP EARNER chip — 2-word name** ("SAYYED BINIYAMIN KEEKOTTE MADATHINGAL" → "SAYYED BINIYAMIN"). Was previously truncated with "..." past 18 chars; now uses the first two whitespace-separated tokens.
+    D. **Target vs Actual card** (sales.tsx::BreakdownItem): dropped the ` (GP)` suffix from row labels (the GP-vs-Sales mode is already conveyed by colour + numbers), AND trimmed `displayName` to first 2 words. Example: "166 — NITHESH KUMAR MAROLI (GP)" → "166 — NITHESH KUMAR".
+    E. **Performance Review** row (director/performance-review.tsx): salesperson cell now trimmed to first 2 words inline.
+  - **Tested**: 6 new pytest pass (`test_v213_51_top_branch_gp_and_name_trim.py`) including a live integration check that `/v2/dashboard` returns zero HO branches in `branch_breakdown`. 20 v213_47-50 regression tests still pass.
+  - **Files**: `backend/routes/sales_dashboard.py` (default $nin HO), `backend/reports/pdf_generator.py` (GP sort + 2-word name), `frontend/app/(tabs)/sales.tsx` (BreakdownItem), `frontend/app/director/performance-review.tsx`, `backend/tests/test_v213_51_top_branch_gp_and_name_trim.py`.
+
 - 2026-05-21 (v213.50 — HR role granted GLOBAL branch view; performance-review header reflects effective scope)
   - **User report**: gave HR access to Performance Review module but the page showed "No salespeople match this filter for April 2026" with a `branch-scoped` tag. Permission Center separately showed HR's store-visibility rule as "Own Branch — Can see only their own branch data".
   - **Root cause**: `helpers/branch_scope.py::GLOBAL_VIEW_ROLES` only included `{superadmin, coo, chairman, md, ceo}`. HR was missing. So HR user 110 (JIJI SAJITHA, branch=HO) got `allowed_branches=["HO"]`, and `/sales-dashboard/targets/performance-review` filtered out every salesperson (none are based in HO).

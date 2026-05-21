@@ -223,19 +223,31 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         _qi_avg_ticket = (_qi_total_sales / _qi_total_bills) if _qi_total_bills else 0
         _qi_studded_mix = (_qi_studded / _qi_total_sales * 100) if _qi_total_sales else 0
 
-        # Top branch by net sales (only meaningful when >1 branches in scope)
+        # v213.51 — Sales aggregations exclude HO branch (head-office is
+        # not a retail store and has no sales). Keep HO available for
+        # incentive calculations elsewhere (HO staff still earn incentives
+        # based on company-wide performance) — only the cover-page chips
+        # and per-branch comparison ignore it.
+        _sales_branches = [
+            b for b in (branches or [])
+            if str(b.get('branch') or '').upper().strip() not in ("HO", "HEAD OFFICE", "HEADOFFICE")
+        ]
+
+        # v213.51 — Top branch by GROSS PROFIT (was net sales). The user
+        # explicitly wants TOP BRANCH to reward profitability, not raw
+        # turnover. A branch that turns over AED 2M at 4% margin is NOT
+        # the "top" branch — a branch doing AED 1.5M at 11% margin is.
         _qi_top_branch = None
         _qi_top_branch_share = 0
-        if branches and len(branches) > 1:
-            _by_sales = sorted(
-                branches,
-                key=lambda x: -(x.get('net_amount', x.get('sales_amount', 0)) or 0),
+        if _sales_branches and len(_sales_branches) > 1:
+            _by_gp = sorted(
+                _sales_branches,
+                key=lambda x: -(x.get('profit', x.get('total_profit', x.get('gross_profit', 0))) or 0),
             )
-            if _by_sales:
-                top = _by_sales[0]
-                top_sales = top.get('net_amount', top.get('sales_amount', 0)) or 0
-                if _qi_total_sales:
-                    _qi_top_branch_share = (top_sales / _qi_total_sales * 100)
+            if _by_gp:
+                top = _by_gp[0]
+                top_gp = top.get('profit', top.get('total_profit', top.get('gross_profit', 0))) or 0
+                _qi_top_branch_share = (top_gp / _qi_total_gp * 100) if _qi_total_gp else 0
                 _qi_top_branch = top.get('branch', '')
 
         # Top employee by profit (only when we have salespeople data)
@@ -271,8 +283,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         if _qi_top_branch:
             chips.append(_chip("TOP BRANCH", f"{_qi_top_branch} · {_qi_top_branch_share:.0f}%", chip_value_style_green))
         if _qi_top_emp:
-            # Truncate long names so the chip doesn't push others off the row
-            _emp_short = _qi_top_emp if len(_qi_top_emp) <= 18 else (_qi_top_emp[:15] + "…")
+            # v213.51 — User wants employee names trimmed to first 2 words
+            # everywhere ("name for only 2 words"). "SAYYED BINIYAMIN KEEKOTTE
+            # MADATHINGAL" → "SAYYED BINIYAMIN".
+            _emp_parts = (_qi_top_emp or "").split()
+            _emp_short = " ".join(_emp_parts[:2]) if _emp_parts else _qi_top_emp
             chips.append(_chip("TOP EARNER", _emp_short, chip_value_style_amber))
 
         # v212.0 (16/05/2026): Gold Making Discount chip — only when the

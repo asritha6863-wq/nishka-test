@@ -347,7 +347,7 @@ export default function PerformanceReview() {
                     <View style={styles.rowMain}>
                       <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[r.status] }]} />
                       <View style={{ flex: 1.6, minWidth: 0 }}>
-                        <Text style={styles.rowName} numberOfLines={1}>{r.salesperson}</Text>
+                        <Text style={styles.rowName} numberOfLines={1}>{(r.salesperson || '').split(/\s+/).slice(0, 2).join(' ')}</Text>
                         <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
                       </View>
                       <View style={styles.numCol}>
