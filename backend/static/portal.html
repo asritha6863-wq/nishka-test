@@ -1109,6 +1109,9 @@ function uploadPage() {
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
             <button class="btn btn-outline" style="font-size:12px;padding:6px 12px" data-testid="cleanup-ghosts-btn" onclick="runTargetCleanup()">Clean ghost test rows</button>
             <button class="btn btn-outline" style="font-size:12px;padding:6px 12px" data-testid="backfill-empids-btn" onclick="runTargetBackfill()">Backfill missing employee IDs</button>
+            <a class="btn btn-outline" style="font-size:12px;padding:6px 12px;text-decoration:none;display:inline-flex;align-items:center;gap:4px" data-testid="release-notes-btn" href="/api/admin/release-notes/pdf" target="_blank" rel="noopener">
+              <i class="fa fa-file-pdf-o"></i> Release Notes PDF
+            </a>
           </div>
           <div id="target-admin-result" style="margin-top:8px;font-size:11px;color:#334155"></div>
         </div>

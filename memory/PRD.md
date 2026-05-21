@@ -22,6 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.54 — Leadership Release Notes PDF endpoint)
+  - **Feature add** (per user confirmation "yes" to the suggestion): a one-page leadership-ready PDF summary of recent platform changes so Chairman/MD/COO have a clean audit trail of what shipped, who's affected, and what to test post-deploy — without digging through git logs.
+  - **Implementation**:
+    A. **New router** `backend/routes/release_notes.py` with two endpoints:
+       * `GET /api/admin/release-notes/manifest` — JSON view of the curated `RELEASES` list (newest first, each entry: version/date/headline/affects/tests).
+       * `GET /api/admin/release-notes/pdf?limit=8` — streams a 5KB A4 PDF (ReportLab) with header (Nishka One · Generated DD/MM/YYYY HH:MM GST), per-release cards (version pill + headline + Affects + bulleted Tests), and footer.
+    B. **Curated release manifest** captures v213.46 → v213.53 (8 releases). Adding a new release = prepending one Python dict.
+    C. **Portal admin UI** — new "Release Notes PDF" anchor button (`data-testid="release-notes-btn"`) inside the existing "Data hygiene tools" expander so leadership can grab the PDF without curl.
+    D. All dates use the v213.52-frozen DD/MM/YYYY format — including the generated-on stamp and the filename (`NishkaOne_ReleaseNotes_21-05-2026.pdf`).
+  - **Tested**: 5 new pytest pass (`test_v213_54_release_notes_pdf.py`) including manifest schema, PDF magic-bytes (`%PDF-`), filename regex check, and size sanity (>1KB, <200KB). pdfplumber confirms all 8 release versions render correctly in the PDF body with intact DD/MM/YYYY dates.
+  - **Files**: `backend/routes/release_notes.py` (NEW), `backend/server.py` (router include), `backend/static/portal.html` (download button), `backend/tests/test_v213_54_release_notes_pdf.py`.
+
 - 2026-05-21 (v213.53 — Backend HR access to save sales targets — closes the v213.52 frontend/backend mismatch)
   - **User confirmation** ("yes") to my v213.52 follow-up suggestion: clean up the remaining backend role-gate that would still block HR from SAVING targets even after the frontend let them onto the page.
   - **Root cause**: `routes/sales_dashboard.py::save_employee_targets_bulk` had `allowed = {"director", "coo", "chairman", "md", "superadmin"}`. HR was missing. So the v213.52 frontend fix let HR see the form, but the backend POST 403'd silently.
