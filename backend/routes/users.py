@@ -1204,6 +1204,231 @@ async def clear_assign_reporting(req: BulkAssignRequest):
     
     return {"message": f"Cleared {req.field} for {result.modified_count} employees", "modified_count": result.modified_count}
 
+
+# v213.62 — Bulk branch assignment (director + manager) with dry-run.
+# Resolves names → employee_ids and lets the caller stage assignments per
+# branch with safe defaults: directors apply only to unassigned staff,
+# managers apply to ALL staff in the branch.
+
+class BranchAssignmentItem(BaseModel):
+    """One per branch the caller wants to mutate."""
+    branch: str  # branch_id (UPPER, e.g. "KARAMA", "BARSHA")
+    director: Optional[str] = None  # employee_id OR first-name match
+    manager: Optional[str] = None   # employee_id OR first-name match
+    director_unassigned_only: bool = True  # only fill empty director_id
+    manager_unassigned_only: bool = False  # default: overwrite all manager_id
+
+
+class BulkAssignByBranchRequest(BaseModel):
+    items: List[BranchAssignmentItem]
+    commit: bool = False  # default: dry-run preview
+
+
+def _canon_branch_key(s: str) -> str:
+    """Strip non-alnum + uppercase. "AL BARSHA" -> "ALBARSHA"."""
+    return "".join(ch for ch in (s or "").upper() if ch.isalnum())
+
+
+# Branch aliases used for matching staff to a branch (mirrors the canonical
+# map in sales_dashboard.py).
+_BRANCH_ALIAS_GROUPS = [
+    {"KARAMA", "ALKARAMA"},
+    {"BARSHA", "ALBARSHA"},
+    {"HAMDAN"},
+    {"MUSAFFAH", "MUSSAFAH", "MUSSAFFAH"},
+    {"MEENABAZAR", "MEENABAZAAR"},
+    {"HO", "HEADOFFICE"},
+    {"SAFARIMALLSHARJAH", "SAFARIMALL", "SHARJAH"},
+]
+
+
+def _branch_match_keys(target_branch: str) -> set:
+    """Return the set of all canonical branch tokens that should be
+    considered equivalent to `target_branch` when matching user records."""
+    key = _canon_branch_key(target_branch)
+    for group in _BRANCH_ALIAS_GROUPS:
+        if key in group:
+            return set(group)
+    return {key}
+
+
+async def _resolve_employee(token: str, target_branch_keys: set) -> Optional[dict]:
+    """Resolve a name OR employee_id token to a user document.
+
+    Resolution order:
+      1. Exact employee_id match.
+      2. Case-insensitive `name` regex (first-name match preferred when the
+         token is a single word and the target branch is known — this is
+         critical so "Sameer" returns Sameer-of-Karama not a Sameer in
+         another branch).
+      3. Falls back to any case-insensitive name contains-match.
+    """
+    if not token:
+        return None
+    token = str(token).strip()
+    if not token:
+        return None
+
+    # 1. Exact employee_id (case-insensitive)
+    direct = await db.users.find_one(
+        {"employee_id": {"$regex": f"^{re.escape(token)}$", "$options": "i"}},
+        {"_id": 0, "password": 0},
+    )
+    if direct:
+        return direct
+
+    # 2. Name regex (escape user input to prevent regex injection)
+    pattern = re.escape(token)
+    candidates = await db.users.find(
+        {"name": {"$regex": pattern, "$options": "i"}},
+        {"_id": 0, "password": 0},
+    ).to_list(50)
+    if not candidates:
+        return None
+
+    # Prefer a candidate whose branch matches the target branch, then prefer
+    # candidates whose role is a director/manager-tier role.
+    def _branch_key(u):
+        return _canon_branch_key(u.get("branch_id") or u.get("branch") or "")
+
+    def _score(u):
+        s = 0
+        if _branch_key(u) in target_branch_keys:
+            s += 10
+        role = (u.get("role") or "").lower()
+        if role in {"director", "cluster_director", "zonal_director", "manager", "hod", "coo", "md", "chairman"}:
+            s += 5
+        # Slight boost for exact first-name match
+        first = (u.get("name") or "").split()[0].upper()
+        if first == token.upper():
+            s += 3
+        return s
+
+    candidates.sort(key=_score, reverse=True)
+    return candidates[0]
+
+
+@router.post("/users/bulk-assign-by-branch")
+async def bulk_assign_by_branch(req: BulkAssignByBranchRequest):
+    """Stage (or commit) bulk director + reporting-manager assignments
+    across one or more branches.
+
+    Dry-run by default — returns the resolved director/manager per branch
+    and a preview of every employee that would be touched, with no DB
+    mutation. Call again with `commit=true` to actually apply.
+    """
+    if not req.items:
+        raise HTTPException(status_code=400, detail="items list is empty")
+
+    # Fetch every staff member once — the per-branch filter is in-memory.
+    all_users = await db.users.find(
+        {"$or": [
+            {"branch_id": {"$exists": True}},
+            {"branch": {"$exists": True}},
+        ]},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "branch": 1,
+         "director_id": 1, "manager_id": 1, "role": 1, "status": 1},
+    ).to_list(10000)
+
+    preview = []
+    director_updates: Dict[str, List[str]] = {}  # director_eid -> [employee_ids]
+    manager_updates: Dict[str, List[str]] = {}
+
+    for item in req.items:
+        branch_keys = _branch_match_keys(item.branch)
+        director_doc = await _resolve_employee(item.director, branch_keys) if item.director else None
+        manager_doc = await _resolve_employee(item.manager, branch_keys) if item.manager else None
+
+        branch_staff = [
+            u for u in all_users
+            if _canon_branch_key(u.get("branch_id") or u.get("branch") or "") in branch_keys
+        ]
+
+        # Skip directors/HQ leadership from being assigned UNDER themselves.
+        def _is_assignable(u):
+            role = (u.get("role") or "").lower()
+            # Don't overwrite hierarchy on senior roles
+            return role not in {"director", "cluster_director", "zonal_director",
+                                "coo", "md", "chairman", "hr", "superadmin", "hod"}
+
+        affected_director = []
+        affected_manager = []
+
+        if director_doc:
+            for u in branch_staff:
+                if not _is_assignable(u):
+                    continue
+                # Don't self-assign (director can't be their own director)
+                if u.get("employee_id") == director_doc.get("employee_id"):
+                    continue
+                if item.director_unassigned_only and (u.get("director_id") or "").strip():
+                    continue
+                affected_director.append(u.get("employee_id"))
+
+        if manager_doc:
+            for u in branch_staff:
+                if not _is_assignable(u):
+                    continue
+                if u.get("employee_id") == manager_doc.get("employee_id"):
+                    continue
+                if item.manager_unassigned_only and (u.get("manager_id") or "").strip():
+                    continue
+                affected_manager.append(u.get("employee_id"))
+
+        if director_doc and affected_director:
+            director_updates.setdefault(director_doc["employee_id"], []).extend(affected_director)
+        if manager_doc and affected_manager:
+            manager_updates.setdefault(manager_doc["employee_id"], []).extend(affected_manager)
+
+        preview.append({
+            "branch": item.branch,
+            "branch_staff_count": len(branch_staff),
+            "director_token": item.director,
+            "director_resolved": (
+                {"employee_id": director_doc["employee_id"], "name": director_doc.get("name"),
+                 "branch_id": director_doc.get("branch_id")}
+                if director_doc else None
+            ),
+            "director_will_assign": len(affected_director),
+            "director_unassigned_only": item.director_unassigned_only,
+            "manager_token": item.manager,
+            "manager_resolved": (
+                {"employee_id": manager_doc["employee_id"], "name": manager_doc.get("name"),
+                 "branch_id": manager_doc.get("branch_id")}
+                if manager_doc else None
+            ),
+            "manager_will_assign": len(affected_manager),
+            "manager_unassigned_only": item.manager_unassigned_only,
+            "director_lookup_failed": (item.director and not director_doc),
+            "manager_lookup_failed": (item.manager and not manager_doc),
+        })
+
+    applied = {"director_modified": 0, "manager_modified": 0}
+    if req.commit:
+        now_iso = datetime.utcnow().isoformat()
+        for director_eid, emp_ids in director_updates.items():
+            if not emp_ids:
+                continue
+            r = await db.users.update_many(
+                {"employee_id": {"$in": emp_ids}},
+                {"$set": {"director_id": director_eid, "updated_at": now_iso}},
+            )
+            applied["director_modified"] += r.modified_count
+        for manager_eid, emp_ids in manager_updates.items():
+            if not emp_ids:
+                continue
+            r = await db.users.update_many(
+                {"employee_id": {"$in": emp_ids}},
+                {"$set": {"manager_id": manager_eid, "updated_at": now_iso}},
+            )
+            applied["manager_modified"] += r.modified_count
+
+    return {
+        "committed": req.commit,
+        "applied": applied,
+        "preview": preview,
+    }
+
 @router.put("/users/{employee_id}")
 async def update_user(employee_id: str, update_data: UserUpdate, requested_by: Optional[str] = None):
     # Enforce RBAC permission if requested_by is provided

@@ -171,7 +171,18 @@ function _renderRoleMatrix() {
     html += '<i class="fas fa-'+(mod.icon||'cube')+'" style="width:16px;color:#C04365;margin-right:6px;font-size:12px"></i>';
     html += mod.label;
     if (mod.route) {
-      html += '<span style="margin-left:8px;font-size:10px;font-weight:400;color:#9CA3AF;font-family:monospace">'+mod.route+'</span>';
+      // v213.62 — Render route as a click-to-preview chip. Opens the
+      // matching mobile screen in a new tab when the route is a real path;
+      // shows as a static label for "(coming soon)" / portal-only routes.
+      const isReal = mod.route.startsWith('/');
+      if (isReal) {
+        html += '<a href="'+mod.route+'" target="_blank" rel="noopener" onclick="event.stopPropagation()" ' +
+                'data-testid="route-link-'+mod.key+'" ' +
+                'style="margin-left:8px;font-size:10px;font-weight:500;color:#6366F1;font-family:monospace;text-decoration:none;border:1px solid #E0E7FF;padding:1px 6px;border-radius:4px;background:#F5F3FF" ' +
+                'title="Open mobile screen in a new tab">'+mod.route+'</a>';
+      } else {
+        html += '<span style="margin-left:8px;font-size:10px;font-weight:400;color:#9CA3AF;font-family:monospace">'+mod.route+'</span>';
+      }
     }
     html += '</td>';
 
