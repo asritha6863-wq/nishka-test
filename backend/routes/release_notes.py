@@ -31,6 +31,16 @@ router = APIRouter(prefix="/api/admin/release-notes", tags=["Admin / Release Not
 # block — keep `headline` ≤ 90 chars and `affects` to 2-4 short tokens.
 RELEASES: list[dict] = [
     {
+        "version": "v213.59",
+        "date": "21/05/2026",
+        "headline": "Rogue Excel profit values sanitised (44 rows worth -92M cleaned) + gold/diamond data-coverage warning.",
+        "affects": ["All Users (analytics integrity)"],
+        "tests": [
+            "Monthly Trends — confirm no month shows wildly negative GP (e.g. -10.47M) anymore.",
+            "GET /api/excel-upload/data-coverage → confirms gold + diamond date ranges, emits gap_warning if one is behind.",
+        ],
+    },
+    {
         "version": "v213.58",
         "date": "21/05/2026",
         "headline": "Bulk Excel refresh endpoint — drop 9 months of Excels at once to hydrate stale category/sub_brand/collection columns across 27K rows.",

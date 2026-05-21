@@ -262,6 +262,75 @@ def get_cell(row, col_map, *keys, default=None):
 
 # ============== UPLOAD & SAVE ==============
 
+@router.get("/data-coverage")
+async def get_data_coverage():
+    """v213.59 — Reports which date ranges have gold-only data, diamond-only
+    data, and both. Useful when the user uploads only the Gold Excel and
+    forgets the Diamond Excel — the dashboard would otherwise silently
+    under-count diamond performance for the latest dates.
+    """
+    async def _range(filt):
+        cur = db.sales_invoices.aggregate([
+            {"$match": filt},
+            {"$group": {
+                "_id": None,
+                "min_date": {"$min": "$date"},
+                "max_date": {"$max": "$date"},
+                "rows": {"$sum": 1},
+            }},
+        ])
+        async for r in cur:
+            return {
+                "min_date": r.get("min_date"),
+                "max_date": r.get("max_date"),
+                "rows": r.get("rows", 0),
+                "min_date_ddmm": _to_ddmm(r.get("min_date")),
+                "max_date_ddmm": _to_ddmm(r.get("max_date")),
+            }
+        return {"min_date": None, "max_date": None, "rows": 0,
+                "min_date_ddmm": "", "max_date_ddmm": ""}
+
+    gold = await _range({"article_type": {"$in": ["GJW", "GCGB"]}})
+    diamond = await _range({"article_type": {"$in": ["DJW", "SJW", "PRJW", "UDJW", "PTJW"]}})
+
+    # Identify divergence: gold has data past diamond's latest, or vice versa.
+    gap_warning = None
+    if gold["max_date"] and diamond["max_date"]:
+        from datetime import datetime as _dt
+        try:
+            g_max = _dt.strptime(gold["max_date"], "%Y-%m-%d")
+            d_max = _dt.strptime(diamond["max_date"], "%Y-%m-%d")
+            delta_days = (g_max - d_max).days
+            if delta_days > 0:
+                gap_warning = {
+                    "type": "diamond_missing",
+                    "days_behind": delta_days,
+                    "message": (
+                        f"Gold data goes up to {gold['max_date_ddmm']} but Diamond data "
+                        f"stops at {diamond['max_date_ddmm']} ({delta_days} day{'s' if delta_days != 1 else ''} behind). "
+                        f"Upload the latest Diamond Excel to refresh diamond metrics."
+                    ),
+                }
+            elif delta_days < 0:
+                gap_warning = {
+                    "type": "gold_missing",
+                    "days_behind": -delta_days,
+                    "message": (
+                        f"Diamond data goes up to {diamond['max_date_ddmm']} but Gold data "
+                        f"stops at {gold['max_date_ddmm']} ({-delta_days} day{'s' if -delta_days != 1 else ''} behind). "
+                        f"Upload the latest Gold Excel to refresh gold metrics."
+                    ),
+                }
+        except Exception:
+            pass
+
+    return {
+        "gold": gold,
+        "diamond": diamond,
+        "gap_warning": gap_warning,
+    }
+
+
 @router.post("/upload-multi")
 async def upload_multiple_excels(
     files: List[UploadFile] = File(..., description="One or more JewelStep Excel files"),
@@ -417,6 +486,24 @@ async def upload_and_save(
             gross_wt = safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt"))
             net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
             profit = safe_float(get_cell(row, col_map, "Profit"))
+            # v213.59 — Sanity-check the Excel `Profit` column. Real-world
+            # JewelStep exports sometimes contain rogue formula artefacts
+            # (e.g. `-4,937,767` profit on a `5,348` sale) which then
+            # pollute every aggregation. If |profit| > 5×|net_amount| AND
+            # > 50K, recompute from the canonical making+stone formula.
+            # Falls back to 0 if the recomputation is still unusable.
+            _abs_p = abs(profit)
+            _abs_n = abs(net_amount) if net_amount else 0
+            if _abs_p > 50000 and (_abs_n == 0 or _abs_p > 5 * _abs_n):
+                _cm_tmp = safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
+                _mc_tmp = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
+                _sc_tmp = safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Collected", "Stone_Collected"))
+                _scost_tmp = safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost"))
+                _recomputed = (_cm_tmp - _mc_tmp) + (_sc_tmp - _scost_tmp)
+                if abs(_recomputed) > 5 * _abs_n and abs(_recomputed) > 50000:
+                    _recomputed = 0.0
+                profit = _recomputed
+
             collected_making = safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
             # v212.0 (16/05/2026): also ingest the GROSS "Making Amt." column so
             # we can compute Gold Making Discount = (making_amount − collected_making).

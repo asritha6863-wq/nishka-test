@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.59 — Rogue Excel profit sanitisation + gold/diamond data-coverage warning)
+  - **User reports** (3 issues, with screenshots):
+    1. **Monthly Trends showing GP = -10.47M for Feb 2026** — clearly wrong (headline KPI shows +4.7M). "frontend formula is not working in backend end".
+    2. **"Data till 20/05/2026 — if I upload only gold and forget diamond, what happens?"** — wants a warning system.
+    3. Category drill-down still showing only GOLD JEWELLERY (re-iteration of v213.58 issue — user hasn't run bulk-upload yet).
+  - **Root cause of #1**: Excel `Profit` column contains rogue formula artefacts. 44 rows in the DB had `|profit| > 5×|net_amount|` AND > 50K (e.g. profit=-4,937,767 on a sale of 5,348). These cumulative -92M dragged the Monthly Trends chart wildly negative, even though the headline KPI uses the canonical making+stone formula and stayed correct.
+  - **Fix scope**:
+    A. **One-shot DB cleanup**: 44 rogue rows recomputed from the canonical formula `(collected_making - making_cost) + (stone_collected - stone_cost)`. Original raw `profit` preserved in `profit_original` for audit. `profit_was_sanitised: True` flag added.
+    B. **Upload-time guard** in `excel_upload.py`: every parsed row checks `|profit| > 50K AND |profit| > 5×|net_amount|`. If true, recomputes from making+stone formula. If the formula result is ALSO unusable, clamps to 0. Future Excels can no longer pollute the DB.
+    C. **New `GET /api/excel-upload/data-coverage`** endpoint: returns gold and diamond min/max dates + row counts (with DD/MM/YYYY-formatted strings). Emits `gap_warning` with a human-readable message if one type lags behind the other — directly answers the user's "what if I forget diamond" question.
+  - **Tested**: 4 new pytest pass (`test_v213_59_profit_sanity_and_coverage.py`) — endpoint contract, gap-warning fires on simulated divergence, source-level check that sanitisation block exists, and a DB sentinel that asserts no row currently has rogue profit.
+  - **Files**: `backend/routes/excel_upload.py` (sanitisation block + new endpoint), `backend/routes/release_notes.py` (manifest), `backend/tests/test_v213_59_profit_sanity_and_coverage.py`.
+  - **Note on issue #3 (category drill-down)**: This is the same v213.58 issue — the user must use the bulk-upload endpoint `POST /api/excel-upload/upload-multi` with their 9 monthly Excels. Until they do, ~27K historical rows remain with stale `category="GOLD JEWELLERY"` fallback.
+
 - 2026-05-21 (v213.58 — Bulk Excel refresh endpoint — hydrate 27K stale historical rows in one drop)
   - **User report** (with new Excel + screenshot): even after the v213.48 dedup-with-refresh fix and the v213.48 re-upload, the production Stock Velocity Radar "By Category" view still showed only "GOLD JEWELLERY" (13,451 items) + "GOLD COINS & BARS" (326 items) for 22K — not the real Excel values (CASTING, SINGAPORE, RAJKOT, KOLKATA, UAE, KUWAITI, BOMBAY, TURKISH, ITALIAN, KERALA, etc.).
   - **Root cause** (data archaeology): DB has **26,865 22K rows with stale `category=GOLD JEWELLERY`** (99% of all 22K data), spanning Sep 2025 → May 2026. They were uploaded BEFORE the v213.48 fix existed, so the duplicate-dict-key bug silently stored `category_val` (which was empty for those older Excel formats) — the article-type fallback "GOLD JEWELLERY" lost the race. The v213.48 fix unblocks future uploads BUT historical data needed re-upload.
