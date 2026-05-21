@@ -2345,7 +2345,7 @@ async def _build_digest_html(year: int, month: int) -> tuple[str, dict]:
     </thead>
     <tbody>{''.join(rows)}</tbody>
   </table>
-  <p style="font-size:11px;color:#6B7280;margin-top:12px;text-align:center">Generated automatically by Nishka One · {(datetime.utcnow() + timedelta(hours=4)).strftime('%Y-%m-%d %H:%M GST')}</p>
+  <p style="font-size:11px;color:#6B7280;margin-top:12px;text-align:center">Generated automatically by Nishka One · {(datetime.utcnow() + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')}</p>
 </div>
 """
     return html, data
@@ -2592,7 +2592,7 @@ async def _build_discount_digest_html(top_n: int, min_invoices: int) -> tuple[st
     <tbody>{''.join(rows_html)}</tbody>
   </table>
   <p style="font-size:11px;color:#6B7280;margin-top:12px;text-align:center">
-    Configure recipients & schedule in Admin → Notification Center · Generated {(datetime.utcnow() + timedelta(hours=4)).strftime('%Y-%m-%d %H:%M GST')}
+    Configure recipients & schedule in Admin → Notification Center · Generated {(datetime.utcnow() + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')}
   </p>
 </div>
 """

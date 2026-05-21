@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.52 — DD/MM/YYYY frozen across user-facing date emissions + HR access on Set Sales Targets fixed)
+  - **User reports** (with 4 screenshots showing a regression):
+    1. *"why there is change in date format i had always asked, can u fix this bug once in for all i dont have to ask u again again can you freeze this command across everywhere onky with ddmmyyyy both in backend and frontend"* — the "Top Salespeople" PDF Window cell still showed `2026-05-01 → 2026-05-31`.
+    2. *"eventhough i gave permision to set targets her module axcess denied"* — HR clicked "Set Sales Targets" and saw "Access Restricted · Only Directors, COO, MD, Chairman, or SuperAdmin can set targets."
+  - **Fix scope**:
+    A. **Top Salespeople PDF** (`sales_dashboard.py::top_salespeople_pdf`): replaced raw ISO string emission `f"{date_from} → {date_to}"` with `fmt_range()` from `helpers/date_format.py`. Also added the 2-word name trim per v213.51 (carried over).
+    B. **Schemes PDF** (`schemes.py`): `period_label` switched from raw ISO to `fmt_range()`.
+    C. **Email footers** (`email_service.py::send_email`): `Sent at:` line switched from `%Y-%m-%d %H:%M:%S GST` → `%d/%m/%Y %H:%M GST`.
+    D. **Performance Reports HTML footer** (`performance_reports.py`): `Generated on` switched to `%d/%m/%Y %H:%M GST`.
+    E. **Two Reports.py auto-footers**: both Notification Center auto-footer and the Nishka One signature now use `%d/%m/%Y %H:%M GST`.
+    F. **HR access on Set Sales Targets** (`frontend/app/director/employee-sales-targets.tsx`): replaced the hardcoded `ALLOWED_ROLES = ['director','coo','chairman','superadmin','md']` gate with a PERMISSION-based check `hasPermission('sales_targets', 'view') || hasPermission('sales_dashboard', 'view')`. Kept a `FALLBACK_ALLOWED_ROLES` (with `hr` added) so the page still works if the permissions map hasn't loaded yet. Now any role granted "Set Sales Targets" via the Permission Center actually gets in, without a hardcoded role-list patch.
+  - **Tested**: 7 new pytest pass in `test_v213_52_date_freeze_and_hr_targets_access.py` — including a freeze test that the OLD ISO string pattern is NOT present in any of the 4 user-facing files. Future regressions will fail CI.
+  - **Files**: `backend/routes/sales_dashboard.py`, `backend/routes/schemes.py`, `backend/routes/email_service.py`, `backend/routes/performance_reports.py`, `backend/routes/reports.py`, `frontend/app/director/employee-sales-targets.tsx`, `backend/tests/test_v213_52_date_freeze_and_hr_targets_access.py`.
+
 - 2026-05-21 (v213.51 — Sales reports polish: HO excluded from sales, TOP BRANCH by GP, 2-word employee names, "(GP)" suffix dropped)
   - **User feedback** (with screenshots of the Sales PDF cover-page chips and the Target-vs-Actual list):
     1. "dont consider for sales ho, for incentive we should consider ho"

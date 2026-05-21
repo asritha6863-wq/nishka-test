@@ -698,7 +698,9 @@ async def export_branch_performance_pdf(
     )
     totals = data.get("totals") or {}
     employees = data.get("employees") or []
-    period_label = f"{data.get('date_from','')} → {data.get('date_to','')}"
+    # v213.52 — canonical UAE DD/MM/YYYY date range (was raw ISO).
+    from helpers.date_format import fmt_range
+    period_label = fmt_range(data.get('date_from'), data.get('date_to'))
 
     summary = [
         ("Total Sales (AED)",  f"{(totals.get('total_sales') or 0):,.0f}"),

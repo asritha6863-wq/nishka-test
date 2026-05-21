@@ -8209,6 +8209,7 @@ async def top_salespeople_pdf(
 ):
     """Renders the cross-branch Top Salespeople leaderboard as a PDF."""
     from helpers.pdf_table import generate_table_pdf
+    from helpers.date_format import fmt_range, fmt_date  # v213.52 — canonical DD/MM/YYYY
     from starlette.responses import Response
 
     data = await top_salespeople_leaderboard(
@@ -8218,20 +8219,27 @@ async def top_salespeople_pdf(
     rows_in = data.get("results") or []
     total_sales = sum(r.get("total_sales") or 0 for r in rows_in)
     total_gp = sum(r.get("total_gp") or 0 for r in rows_in)
+    # v213.52 — Period rendered via the canonical UAE DD/MM/YYYY helper
+    # so PDFs NEVER show ISO again. User reported this exact PDF.
+    period_label = fmt_range(data.get('date_from'), data.get('date_to'))
     kpis = [
         ("# Salespeople", f"{len(rows_in)}"),
         ("Total Sales (AED)", f"{total_sales:,.0f}"),
         ("Total GP (AED)", f"{total_gp:,.0f}"),
-        ("Window", f"{data.get('date_from','')} → {data.get('date_to','')}"),
+        ("Window", period_label),
         ("Ranked by", sort_by.upper()),
     ]
     columns = ["Rank", "Name", "ID", "Branch", "Sales", "GP", "GP %",
                "Pieces", "Bills"]
     rows = []
     for r in rows_in:
+        # v213.52 — Trim long names to first two whitespace tokens
+        # ("name for only 2 words" per user mandate).
+        _nm = (r.get("name") or "").strip()
+        _short = " ".join(_nm.split()[:2]) if _nm else ""
         rows.append([
             r.get("rank"),
-            (r.get("name") or "")[:30],
+            _short[:30],
             r.get("employee_id") or "—",
             (r.get("primary_branch") or "")[:10],
             float(r.get("total_sales") or 0),
@@ -8240,13 +8248,12 @@ async def top_salespeople_pdf(
             int(r.get("total_pieces") or 0),
             int(r.get("total_bills") or 0),
         ])
-    label = f"{data.get('date_from','')} → {data.get('date_to','')}"
     pdf_bytes = await asyncio.to_thread(
         generate_table_pdf,
         title=f"Top Salespeople — Company-wide ({sort_by.upper()} ranking)",
         columns=columns,
         rows=rows,
-        period_label=label,
+        period_label=period_label,
         summary_kpis=kpis,
         col_widths=[15, 55, 18, 22, 25, 22, 15, 15, 15],
         landscape_mode=True,

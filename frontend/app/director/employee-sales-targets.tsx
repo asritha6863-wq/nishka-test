@@ -72,7 +72,14 @@ interface Suggestion {
   }>;
 }
 
-const ALLOWED_ROLES = ['director','coo','chairman','superadmin','md'];
+// v213.52 — Role gate replaced with PERMISSION gate. We now trust the
+// Permission Center / per-user RBAC overrides as the source of truth so
+// admins can grant Set-Targets access to HR, Cluster Directors, or any
+// other role from the portal without touching code.
+//
+// Hardcoded roles kept as a SAFETY fallback for users who land on the
+// page before their RBAC settings load.
+const FALLBACK_ALLOWED_ROLES = ['director', 'coo', 'chairman', 'superadmin', 'md', 'hr'];
 
 const timeAgo = (iso?: string): string => {
   if (!iso) return '';
@@ -129,7 +136,15 @@ export default function EmployeeSalesTargets() {
   const [jumpCursor, setJumpCursor] = useState<number>(0);
 
   const userRole = (user?.role || '').toLowerCase();
-  const allowed = ALLOWED_ROLES.includes(userRole);
+  // v213.52 — Permission-first check. The Permission Center can now grant
+  // Set-Targets access to ANY role (HR was the original gap). The auth
+  // store's `hasPermission` flips true the moment the override loads, so
+  // the page renders immediately instead of showing "Access Restricted".
+  // Falls back to role-list when the permission map hasn't loaded yet.
+  const permissions = useAuthStore(s => s.permissions);
+  const hasPermission = useAuthStore(s => s.hasPermission);
+  const hasSalesTargetsPerm = hasPermission('sales_targets', 'view') || hasPermission('sales_dashboard', 'view');
+  const allowed = hasSalesTargetsPerm || FALLBACK_ALLOWED_ROLES.includes(userRole);
 
   const load = useCallback(async () => {
     try {
