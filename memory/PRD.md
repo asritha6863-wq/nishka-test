@@ -22,6 +22,15 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.49 — Download PDF/Excel + Email buttons restored on Turnover Breakdown modal for all leadership roles)
+  - **User report**: opened the Turnover Breakdown modal and asked "what happened to download of pdf and excel or mail of pdf and excel". The buttons were silently missing.
+  - **Root cause**: the React Native modal gates these controls behind `hasPermission('sales_dashboard', 'export') && activeType === 'turnover'`. `DEFAULT_RBAC_PERMISSIONS` only granted `'export'` to the **Chairman** role. Every other leadership role (Director, MD, COO, HR, HOD, Cluster Director, Zonal Director) had `sales_dashboard: ['view']` or empty — so the buttons silently disappeared without any error message.
+  - **Fix**: Auto-extend block at the bottom of `helpers/permissions.py` now grants `['view', 'export']` on both `sales_dashboard` AND `sales_reports` to every leadership role at module-import time. The sub-tile auto-extend (added in v213.47) then propagates `'export'` to all 7 sales sub-tiles (sales_turnover, branch_performance, branch_compare, top_salespeople, sales_targets, performance_review, incentive_audit).
+  - **007's existing override refreshed**: my v213.47 override captured `DEFAULT_RBAC_PERMISSIONS["superadmin"]` snapshot BEFORE the export grant — so 007 still lacked export until the override was re-upserted with the v213.49 snapshot.
+  - **`employee` role explicitly NOT granted** export (sanity check in pytest) — regular salespeople should never download the directors' full sales report.
+  - **Tested**: 4 new pytest pass (`test_v213_49_sales_export_perm.py`) including a sanity-check that `employee` does NOT get export. 13/13 v213_47/v213_48 regression tests still pass.
+  - **Files**: `backend/helpers/permissions.py`, `backend/tests/test_v213_49_sales_export_perm.py`. User 007 override updated in-place.
+
 - 2026-05-20 (v213.48 — Sales-Excel data-quality, dedup-with-refresh, employee dedup-by-emirates-id, UAE DD/MM/YYYY in upload response)
   - **User-reported bugs** (with screenshots + the actual production Excel):
     1. Stock Velocity Radar "By Category" tab showed only "GOLD JEWELLERY" — the real Excel `Category` column has 30+ values (ANDRA, BOMBAY, CASTING, KOLKATA, RAJKOT, etc.) but every row in the DB had `category=GOLD JEWELLERY` (the article-type fallback).

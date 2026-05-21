@@ -486,6 +486,29 @@ _SALES_DASHBOARD_SUBTILES = [
     "top_salespeople", "sales_targets", "performance_review",
     "incentive_audit",
 ]
+# v213.49 — Every leadership role NEEDS the `export` action on
+# `sales_dashboard` so the Turnover Breakdown modal renders the
+# Download PDF / Excel + Email buttons. Previously only Chairman had
+# this — Directors / MD / COO / HR were blocked from exporting and
+# the buttons silently disappeared without explanation.
+_LEADERSHIP_ROLES_WITH_EXPORT = {
+    "chairman", "md", "coo", "director", "hod",
+    "cluster_director", "zonal_director", "hr", "superadmin",
+}
+for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
+    if _role in _LEADERSHIP_ROLES_WITH_EXPORT:
+        _sd = list(_perms.get("sales_dashboard", []))
+        if "view" not in _sd:
+            _sd.append("view")
+        if "export" not in _sd:
+            _sd.append("export")
+        _perms["sales_dashboard"] = _sd
+        _sr = list(_perms.get("sales_reports", []))
+        if "view" not in _sr:
+            _sr.append("view")
+        if "export" not in _sr:
+            _sr.append("export")
+        _perms["sales_reports"] = _sr
 for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
     _parent = list(_perms.get("sales_dashboard", []))
     for _key in _SALES_DASHBOARD_SUBTILES:
