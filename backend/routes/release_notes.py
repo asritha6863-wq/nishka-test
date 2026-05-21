@@ -31,6 +31,16 @@ router = APIRouter(prefix="/api/admin/release-notes", tags=["Admin / Release Not
 # block — keep `headline` ≤ 90 chars and `affects` to 2-4 short tokens.
 RELEASES: list[dict] = [
     {
+        "version": "v213.58",
+        "date": "21/05/2026",
+        "headline": "Bulk Excel refresh endpoint — drop 9 months of Excels at once to hydrate stale category/sub_brand/collection columns across 27K rows.",
+        "affects": ["SuperAdmin", "HR"],
+        "tests": [
+            "POST /api/excel-upload/upload-multi with up to 30 files at once → response surfaces per-file + totals (rows_parsed, new_rows_inserted, duplicates_skipped, metadata_refreshed).",
+            "After bulk-upload of Sep 2025 → May 2026 Excels, Stock Velocity Radar 'By Category' should show real values (ANDRA / BOMBAY / CASTING / KOLKATA / etc.) instead of just GOLD JEWELLERY.",
+        ],
+    },
+    {
         "version": "v213.57",
         "date": "21/05/2026",
         "headline": "Growth Projection (+X% MoM bulk apply) + Apply Branch Curve now visible to Directors too.",

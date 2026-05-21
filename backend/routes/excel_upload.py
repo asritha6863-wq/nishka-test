@@ -4,7 +4,7 @@ Parses Gold and Diamond/Stone Excel exports, saves invoice-level data to DB,
 supports monthly accumulation with deduplication, and provides date-range queries.
 """
 from fastapi import APIRouter, HTTPException, UploadFile, File, Query
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime, timezone
 import uuid
 import logging
@@ -261,6 +261,70 @@ def get_cell(row, col_map, *keys, default=None):
 
 
 # ============== UPLOAD & SAVE ==============
+
+@router.post("/upload-multi")
+async def upload_multiple_excels(
+    files: List[UploadFile] = File(..., description="One or more JewelStep Excel files"),
+    created_by: str = Query("SYSTEM", description="User who uploaded"),
+):
+    """v213.58 — Bulk refresh multiple monthly Excels in one request.
+
+    Accepts up to ~20 files. Each file goes through the same dedup-with-
+    refresh pipeline as `/upload`, so existing rows have their metadata
+    (category / sub_category / sub_brand / collection / gender / metal_color
+    / supplier_name / product / barcode) refreshed in-place while
+    financial values stay immutable.
+
+    Use case: HR/SuperAdmin re-uploads 9 months of historical Gold Excels
+    in one drop to refresh every salesperson's analytics dimensions after
+    the v213.48 data-quality fix landed.
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="No files provided")
+    if len(files) > 30:
+        raise HTTPException(status_code=400, detail="Up to 30 files per request")
+
+    results = []
+    total_inserted = 0
+    total_refreshed = 0
+    total_dups = 0
+    total_parsed = 0
+    failed = []
+    for f in files:
+        try:
+            res = await upload_and_save(file=f, created_by=created_by)
+            results.append({
+                "file_name": res.get("file_name"),
+                "file_type": res.get("file_type"),
+                "total_rows_parsed": res.get("total_rows_parsed", 0),
+                "new_rows_inserted": res.get("new_rows_inserted", 0),
+                "duplicates_skipped": res.get("duplicates_skipped", 0),
+                "metadata_refreshed": res.get("metadata_refreshed", 0),
+                "date_range": res.get("date_range", {}),
+            })
+            total_parsed += res.get("total_rows_parsed", 0)
+            total_inserted += res.get("new_rows_inserted", 0)
+            total_refreshed += res.get("metadata_refreshed", 0)
+            total_dups += res.get("duplicates_skipped", 0)
+        except HTTPException as e:
+            failed.append({"file_name": f.filename, "error": e.detail})
+        except Exception as e:
+            failed.append({"file_name": f.filename, "error": str(e)})
+
+    return {
+        "success": True,
+        "files_processed": len(results),
+        "files_failed": len(failed),
+        "totals": {
+            "rows_parsed": total_parsed,
+            "new_rows_inserted": total_inserted,
+            "duplicates_skipped": total_dups,
+            "metadata_refreshed": total_refreshed,
+        },
+        "per_file": results,
+        "failed": failed,
+    }
+
 
 @router.post("/upload")
 async def upload_and_save(

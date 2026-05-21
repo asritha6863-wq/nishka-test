@@ -22,6 +22,18 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.58 — Bulk Excel refresh endpoint — hydrate 27K stale historical rows in one drop)
+  - **User report** (with new Excel + screenshot): even after the v213.48 dedup-with-refresh fix and the v213.48 re-upload, the production Stock Velocity Radar "By Category" view still showed only "GOLD JEWELLERY" (13,451 items) + "GOLD COINS & BARS" (326 items) for 22K — not the real Excel values (CASTING, SINGAPORE, RAJKOT, KOLKATA, UAE, KUWAITI, BOMBAY, TURKISH, ITALIAN, KERALA, etc.).
+  - **Root cause** (data archaeology): DB has **26,865 22K rows with stale `category=GOLD JEWELLERY`** (99% of all 22K data), spanning Sep 2025 → May 2026. They were uploaded BEFORE the v213.48 fix existed, so the duplicate-dict-key bug silently stored `category_val` (which was empty for those older Excel formats) — the article-type fallback "GOLD JEWELLERY" lost the race. The v213.48 fix unblocks future uploads BUT historical data needed re-upload.
+  - **Fix**: New `POST /api/excel-upload/upload-multi` endpoint (~50 LOC) that accepts up to 30 Excel files per request and runs each through the same `upload_and_save` pipeline. Each duplicate row gets its metadata REFRESHED in-place (category / sub_category / sub_brand / collection / gender / metal_color / supplier_name / product / barcode). Response surfaces per-file results + running totals.
+  - **User path forward**:
+    1. Gather the 9 monthly Gold Excels (Sep 2025 → May 2026)
+    2. Drop them into `POST /api/excel-upload/upload-multi`
+    3. Each file's dedup-with-refresh pass touches ~3K rows → 27K total refresh
+    4. After completion, "By Category" drill-down shows the real per-month category breakdown
+  - **Tested**: 5 new pytest pass (`test_v213_58_bulk_excel_refresh.py`) — endpoint exists, reuses single-file pipeline, aggregates `metadata_refreshed`, caps at 30 files, smoke-test verified parsed=inserted+dups accounting.
+  - **Files**: `backend/routes/excel_upload.py` (new endpoint + `List` import), `backend/routes/release_notes.py` (manifest), `backend/tests/test_v213_58_bulk_excel_refresh.py`.
+
 - 2026-05-21 (v213.57 — Growth Projection (+X% MoM bulk apply) + Apply Branch Curve now visible to Directors)
   - **User confirmation** ("yes and this options willl be there for dorectors also") to my v213.56 follow-up: build the +X% growth projection AND open both planning tools to Directors too.
   - **Frontend** (`frontend/app/director/employee-sales-targets.tsx`):
