@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder
 
 # API documentation metadata
 tags_metadata = [
@@ -116,6 +116,7 @@ app.include_router(incentive_nudge_scheduler.router)
 app.include_router(special_duty.router)
 app.include_router(system_status.router)
 app.include_router(release_notes.router)  # v213.54 — Leadership release notes PDF
+app.include_router(unassigned_director_reminder.router)  # v213.63 — Stale-unassigned reminder
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -366,6 +367,14 @@ async def startup_db_client():
         # salesperson with a meaningful next-slab target to chase).
         from routes.incentive_nudge_scheduler import start_incentive_nudge_scheduler
         start_incentive_nudge_scheduler()
+
+        # v213.63 — Start the Unassigned-Director Reminder scheduler.
+        # Daily at 08:30 UAE: scans for active salespeople whose
+        # `director_id` has been empty for 7+ days post-joining and
+        # notifies HR + SuperAdmin + the branch's existing directors so
+        # someone closes the loop.
+        from routes.unassigned_director_reminder import start_unassigned_director_reminder_scheduler
+        start_unassigned_director_reminder_scheduler()
 
         # Initialize Emergent Object Storage for audit archives
         try:
