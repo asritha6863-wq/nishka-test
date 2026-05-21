@@ -331,6 +331,57 @@ async def get_data_coverage():
     }
 
 
+# v213.64 — Per-branch coverage diagnostic. Answers "why is BARSHA showing
+# 0?" by listing every distinct branch in sales_invoices for the selected
+# month with its row count + max date. Surfaced on Compare Branches when
+# a side is zero so the user knows whether it's a missing-upload or a
+# branch-name mismatch.
+
+@router.get("/per-branch-coverage")
+async def per_branch_coverage(year: int, month: int):
+    from calendar import monthrange
+    sd = f"{year:04d}-{month:02d}-01"
+    ed = f"{year:04d}-{month:02d}-{monthrange(year, month)[1]:02d}"
+
+    cur = db.sales_invoices.aggregate([
+        {"$match": {"date": {"$gte": sd, "$lte": ed}}},
+        {"$group": {
+            "_id": {"$ifNull": ["$branch", "(missing)"]},
+            "rows": {"$sum": 1},
+            "max_date": {"$max": "$date"},
+            "min_date": {"$min": "$date"},
+            "total_amount": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "total_net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+        }},
+        {"$sort": {"rows": -1}},
+    ])
+    rows = []
+    async for r in cur:
+        branch_raw = r.get("_id") or "(missing)"
+        # Skip HO from the dashboard view (administrative, not retail).
+        bu = "".join(ch for ch in str(branch_raw).upper() if ch.isalnum())
+        if bu in {"HO", "HEADOFFICE"}:
+            continue
+        rows.append({
+            "branch": branch_raw,
+            "rows": r.get("rows", 0),
+            "min_date": r.get("min_date"),
+            "max_date": r.get("max_date"),
+            "min_date_ddmm": _to_ddmm(r.get("min_date")),
+            "max_date_ddmm": _to_ddmm(r.get("max_date")),
+            "total_amount": int(r.get("total_amount") or 0),
+            "total_net_amount": int(r.get("total_net_amount") or 0),
+        })
+    return {
+        "year": year,
+        "month": month,
+        "start": sd,
+        "end": ed,
+        "branches": rows,
+        "total_branches_with_data": len(rows),
+    }
+
+
 @router.post("/upload-multi")
 async def upload_multiple_excels(
     files: List[UploadFile] = File(..., description="One or more JewelStep Excel files"),

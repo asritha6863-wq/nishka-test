@@ -54,6 +54,10 @@ export default function BranchComparePage() {
   const [rightData, setRightData] = useState<Totals>(emptyTotals);
   const [leftRoster, setLeftRoster] = useState(0);
   const [rightRoster, setRightRoster] = useState(0);
+  // v213.64 — When a branch shows zero sales, show a diagnostic banner so
+  // the user can see whether the branch is missing from the uploaded Excel
+  // or has a different stored name (e.g. "AL BARSHA" vs "BARSHA").
+  const [coverage, setCoverage] = useState<any[]>([]);
 
   useEffect(() => {
     (async () => {
@@ -107,6 +111,19 @@ export default function BranchComparePage() {
       const [l, r] = await Promise.all([fetchOne(leftBranch), fetchOne(rightBranch)]);
       setLeftData(l.totals); setLeftRoster(l.roster);
       setRightData(r.totals); setRightRoster(r.roster);
+
+      // If either side is empty, fetch per-branch coverage so we can tell
+      // the user *why* (missing upload vs branch-name mismatch).
+      if ((l.totals.total_sales || 0) === 0 || (r.totals.total_sales || 0) === 0) {
+        try {
+          const cov = await api.get('/excel-upload/per-branch-coverage', {
+            params: { year, month: month > 0 ? month : new Date().getMonth() + 1 },
+          });
+          setCoverage(cov.data?.branches || []);
+        } catch { /* non-fatal */ }
+      } else {
+        setCoverage([]);
+      }
     } catch (e) {
       console.error('compare load', e);
     } finally {
@@ -269,6 +286,50 @@ export default function BranchComparePage() {
           </View>
         </View>
 
+        {/* v213.64 — Diagnostic banner when a side is empty */}
+        {(() => {
+          const leftZero = (leftData.total_sales || 0) === 0 && !!leftBranch;
+          const rightZero = (rightData.total_sales || 0) === 0 && !!rightBranch;
+          if ((!leftZero && !rightZero) || coverage.length === 0) return null;
+
+          const canon = (s: string) => String(s || '').toUpperCase().replace(/[^A-Z]/g, '');
+          const findCov = (br: string) => coverage.find((c: any) => {
+            const a = canon(c.branch);
+            const b = canon(br);
+            return a === b || a === 'AL' + b || a.replace('AL', '') === b;
+          });
+          const explain = (br: string) => {
+            const cov = findCov(br);
+            if (!cov) {
+              const others = coverage.map((c: any) => c.branch).filter(Boolean).slice(0, 5).join(', ');
+              return `No invoices uploaded for ${branchName(br)} in this period. Other branches with data: ${others || '(none)'}. Upload the matching Excel to fix this.`;
+            }
+            if (cov.rows > 0 && (cov.total_amount || 0) === 0) {
+              return `${cov.rows} invoices found for ${branchName(br)} but with zero amount (data may have been sanitized). Re-upload the Excel.`;
+            }
+            return `Found ${cov.rows} rows (${cov.min_date_ddmm}–${cov.max_date_ddmm}) in raw data but the dashboard query returned zero. Stored as "${cov.branch}" — check branch-name spelling match.`;
+          };
+
+          return (
+            <View testID="empty-data-diagnostic" style={styles.diagnostic}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                <Ionicons name="information-circle" size={18} color="#92400E" />
+                <Text style={styles.diagnosticTitle}>  Why is this empty?</Text>
+              </View>
+              {leftZero && (
+                <Text style={styles.diagnosticBody}>
+                  <Text style={{ fontWeight: '700' }}>{branchName(leftBranch)}: </Text>{explain(leftBranch)}
+                </Text>
+              )}
+              {rightZero && (
+                <Text style={styles.diagnosticBody}>
+                  <Text style={{ fontWeight: '700' }}>{branchName(rightBranch)}: </Text>{explain(rightBranch)}
+                </Text>
+              )}
+            </View>
+          );
+        })()}
+
         {loading ? (
           <View style={{ padding: 40, alignItems: 'center' }}>
             <ActivityIndicator size="large" color={Colors.primary} />
@@ -321,6 +382,11 @@ const styles = StyleSheet.create({
   headlineCell: { flex: 1, padding: 12, borderRadius: 12 },
   headlineBranch: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary },
   headlineRoster: { fontSize: 11, color: '#6B7280', marginTop: 2 },
+
+  // v213.64 — "Why is this empty?" diagnostic banner
+  diagnostic: { backgroundColor: '#FFFBEB', borderRadius: 10, padding: 12, marginBottom: 10, borderLeftWidth: 4, borderLeftColor: '#F59E0B' },
+  diagnosticTitle: { fontSize: 13, fontWeight: '800', color: '#92400E' },
+  diagnosticBody: { fontSize: 12, color: '#78350F', lineHeight: 17, marginTop: 4 },
 
   compareCard: { backgroundColor: '#FFF', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
