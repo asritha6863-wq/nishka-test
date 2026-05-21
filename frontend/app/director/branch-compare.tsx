@@ -58,6 +58,8 @@ export default function BranchComparePage() {
   // the user can see whether the branch is missing from the uploaded Excel
   // or has a different stored name (e.g. "AL BARSHA" vs "BARSHA").
   const [coverage, setCoverage] = useState<any[]>([]);
+  // v213.65 — Branch staleness map: branchId (canon) → days_since
+  const [staleness, setStaleness] = useState<Record<string, { days: number | null; lastDdmm: string }>>({});
 
   useEffect(() => {
     (async () => {
@@ -73,6 +75,22 @@ export default function BranchComparePage() {
           setRightBranch(bs[1].branch_id);
         }
       } catch (e) { console.error('load branches', e); }
+    })();
+
+    // v213.65 — Cross-time staleness for every branch (independent of the
+    // selected period). Renders as a chip next to each branch in both
+    // dropdowns so directors can spot stale-data branches before running
+    // a comparison.
+    (async () => {
+      try {
+        const s = await api.get('/excel-upload/branch-staleness');
+        const m: Record<string, { days: number | null; lastDdmm: string }> = {};
+        (s.data?.branches || []).forEach((b: any) => {
+          const canon = String(b.branch || '').toUpperCase().replace(/[^A-Z]/g, '');
+          m[canon] = { days: b.days_since, lastDdmm: b.max_date_ddmm || '' };
+        });
+        setStaleness(m);
+      } catch { /* non-fatal */ }
     })();
   }, []);
 
@@ -244,32 +262,62 @@ export default function BranchComparePage() {
           <View style={styles.branchCol}>
             <Text style={styles.branchLabel}>Branch A</Text>
             <ScrollView style={{ maxHeight: 130 }}>
-              {branches.map(b => (
-                <TouchableOpacity
-                  key={b.branch_id}
-                  onPress={() => setLeftBranch(b.branch_id)}
-                  style={[styles.branchChip, leftBranch === b.branch_id && styles.branchChipLeft]}
-                  testID={`compare-left-${b.branch_id}`}
-                >
-                  <Text style={[styles.branchChipText, leftBranch === b.branch_id && { color: '#FFF' }]}>{b.name}</Text>
-                </TouchableOpacity>
-              ))}
+              {branches.map(b => {
+                const k = String(b.branch_id || '').toUpperCase().replace(/[^A-Z]/g, '');
+                const st = staleness[k] || staleness['AL' + k] || staleness[k.replace('AL', '')];
+                return (
+                  <TouchableOpacity
+                    key={b.branch_id}
+                    onPress={() => setLeftBranch(b.branch_id)}
+                    style={[styles.branchChip, leftBranch === b.branch_id && styles.branchChipLeft]}
+                    testID={`compare-left-${b.branch_id}`}
+                  >
+                    <Text style={[styles.branchChipText, leftBranch === b.branch_id && { color: '#FFF' }]}>{b.name}</Text>
+                    {st && st.days != null && (
+                      <View style={[
+                        styles.staleChip,
+                        st.days <= 2 ? styles.staleFresh : st.days <= 7 ? styles.staleAging : styles.staleStale,
+                        leftBranch === b.branch_id && styles.staleChipOnActive,
+                      ]} testID={`stale-left-${b.branch_id}`}>
+                        <Text style={[styles.staleChipText, leftBranch === b.branch_id && { color: '#FFF' }]}>
+                          {st.days === 0 ? 'today' : st.days === 1 ? '1d ago' : `${st.days}d ago`}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
           </View>
           <View style={styles.vs}><Text style={styles.vsText}>VS</Text></View>
           <View style={styles.branchCol}>
             <Text style={[styles.branchLabel, { textAlign: 'right' }]}>Branch B</Text>
             <ScrollView style={{ maxHeight: 130 }}>
-              {branches.map(b => (
-                <TouchableOpacity
-                  key={b.branch_id}
-                  onPress={() => setRightBranch(b.branch_id)}
-                  style={[styles.branchChip, rightBranch === b.branch_id && styles.branchChipRight]}
-                  testID={`compare-right-${b.branch_id}`}
-                >
-                  <Text style={[styles.branchChipText, rightBranch === b.branch_id && { color: '#FFF' }]}>{b.name}</Text>
-                </TouchableOpacity>
-              ))}
+              {branches.map(b => {
+                const k = String(b.branch_id || '').toUpperCase().replace(/[^A-Z]/g, '');
+                const st = staleness[k] || staleness['AL' + k] || staleness[k.replace('AL', '')];
+                return (
+                  <TouchableOpacity
+                    key={b.branch_id}
+                    onPress={() => setRightBranch(b.branch_id)}
+                    style={[styles.branchChip, rightBranch === b.branch_id && styles.branchChipRight]}
+                    testID={`compare-right-${b.branch_id}`}
+                  >
+                    <Text style={[styles.branchChipText, rightBranch === b.branch_id && { color: '#FFF' }]}>{b.name}</Text>
+                    {st && st.days != null && (
+                      <View style={[
+                        styles.staleChip,
+                        st.days <= 2 ? styles.staleFresh : st.days <= 7 ? styles.staleAging : styles.staleStale,
+                        rightBranch === b.branch_id && styles.staleChipOnActive,
+                      ]} testID={`stale-right-${b.branch_id}`}>
+                        <Text style={[styles.staleChipText, rightBranch === b.branch_id && { color: '#FFF' }]}>
+                          {st.days === 0 ? 'today' : st.days === 1 ? '1d ago' : `${st.days}d ago`}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
           </View>
         </View>
@@ -373,10 +421,18 @@ const styles = StyleSheet.create({
   vs: { width: 32, alignItems: 'center', justifyContent: 'center' },
   vsText: { fontSize: 14, fontWeight: '800', color: '#6366F1' },
   branchLabel: { fontSize: 11, fontWeight: '700', color: '#6B7280', marginBottom: 6, textTransform: 'uppercase' },
-  branchChip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, marginBottom: 4, backgroundColor: '#F3F4F6' },
+  branchChip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, marginBottom: 4, backgroundColor: '#F3F4F6', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   branchChipLeft: { backgroundColor: '#3B82F6' },
   branchChipRight: { backgroundColor: '#EF4444' },
   branchChipText: { fontSize: 12, color: Colors.textPrimary, fontWeight: '600' },
+
+  // v213.65 — Staleness chip on each branch row
+  staleChip: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, marginLeft: 8 },
+  staleFresh: { backgroundColor: '#D1FAE5' },
+  staleAging: { backgroundColor: '#FEF3C7' },
+  staleStale: { backgroundColor: '#FEE2E2' },
+  staleChipOnActive: { backgroundColor: 'rgba(255,255,255,0.25)' },
+  staleChipText: { fontSize: 10, fontWeight: '700', color: '#1F2937' },
 
   headlineRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   headlineCell: { flex: 1, padding: 12, borderRadius: 12 },

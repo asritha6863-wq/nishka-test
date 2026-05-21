@@ -382,6 +382,48 @@ async def per_branch_coverage(year: int, month: int):
     }
 
 
+# v213.65 — Cross-time branch staleness. Returns the LATEST invoice date
+# for every branch so the UI can show a "Last upload N days ago" chip
+# without having to pin a year+month. Cheap aggregation that matches
+# every branch in `sales_invoices`.
+
+@router.get("/branch-staleness")
+async def branch_staleness():
+    from datetime import datetime as _dt
+    cur = db.sales_invoices.aggregate([
+        {"$group": {
+            "_id": {"$ifNull": ["$branch", "(missing)"]},
+            "max_date": {"$max": "$date"},
+            "rows": {"$sum": 1},
+        }},
+    ])
+    today = _dt.utcnow().date()
+    out = []
+    async for r in cur:
+        branch_raw = r.get("_id") or "(missing)"
+        bu = "".join(ch for ch in str(branch_raw).upper() if ch.isalnum())
+        if bu in {"HO", "HEADOFFICE"}:
+            continue
+        max_date_s = r.get("max_date")
+        days_since = None
+        if max_date_s:
+            try:
+                d = _dt.strptime(max_date_s[:10], "%Y-%m-%d").date()
+                days_since = (today - d).days
+            except Exception:
+                pass
+        out.append({
+            "branch": branch_raw,
+            "max_date": max_date_s,
+            "max_date_ddmm": _to_ddmm(max_date_s) if max_date_s else "",
+            "days_since": days_since,
+            "rows": r.get("rows", 0),
+        })
+    # Sort by oldest data first so the worst stragglers surface visually.
+    out.sort(key=lambda x: (x["days_since"] is None, -(x["days_since"] or 0)), reverse=True)
+    return {"branches": out}
+
+
 @router.post("/upload-multi")
 async def upload_multiple_excels(
     files: List[UploadFile] = File(..., description="One or more JewelStep Excel files"),
