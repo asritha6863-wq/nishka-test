@@ -31,6 +31,17 @@ router = APIRouter(prefix="/api/admin/release-notes", tags=["Admin / Release Not
 # block — keep `headline` ≤ 90 chars and `affects` to 2-4 short tokens.
 RELEASES: list[dict] = [
     {
+        "version": "v213.57",
+        "date": "21/05/2026",
+        "headline": "Growth Projection (+X% MoM bulk apply) + Apply Branch Curve now visible to Directors too.",
+        "affects": ["Director", "HR", "COO", "MD", "Chairman", "SuperAdmin"],
+        "tests": [
+            "Set Sales Targets → tap 'Growth Projection' → pick +15% → Preview → confirm per-branch ref vs suggested rows.",
+            "Apply → review staged targets → Save Targets.",
+            "As a Director, tap 'Apply Branch Curve' — confirm the button is visible (was HQ-only before).",
+        ],
+    },
+    {
         "version": "v213.56",
         "date": "21/05/2026",
         "headline": "Apply Branch Curve — HR / HQ users can lift one branch's per-rank GP-target curve onto another in a single click.",

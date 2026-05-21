@@ -1544,6 +1544,118 @@ async def get_branch_target_curve(
     }
 
 
+@router.get("/targets/growth-projection")
+async def get_growth_projection(
+    growth_pct: float = Query(..., description="MoM growth %, e.g. 15 = +15%"),
+    year: int = Query(..., description="Target year for the projection"),
+    month: int = Query(..., ge=1, le=12, description="Target month 1..12"),
+    ref_year: Optional[int] = Query(None, description="Reference year for actuals (default = previous month's year)"),
+    ref_month: Optional[int] = Query(None, description="Reference month for actuals (default = previous month)"),
+    branch: Optional[str] = Query(None, description="Filter to a single branch (Directors). Omit for all branches."),
+):
+    """v213.57 — Growth-based bulk target projection.
+
+    Pick a target MoM growth % (e.g. +15%), and the endpoint computes
+    `suggested_gp_target = ref_actual_gp × (1 + growth_pct/100)` for every
+    salesperson active in `(ref_year, ref_month)`. The same multiplier is
+    applied to `sales_amount` to produce a sales target.
+
+    HQ users (no `branch` filter) get every branch's projection in one
+    call. Directors pass their `branch_id` so they only see their own.
+
+    Why this matters: combined with `branch-curve`, HR can draft a full
+    quarterly plan in minutes — pick +15% growth, preview every branch's
+    new curve, apply per branch, save.
+    """
+    if growth_pct < -50 or growth_pct > 500:
+        raise HTTPException(status_code=400, detail="growth_pct must be between -50 and 500")
+
+    r_year = ref_year or year
+    r_month = ref_month or (month - 1 if month > 1 else 12)
+    if r_month == 12 and r_year == year and month == 1:
+        r_year -= 1
+
+    multiplier = 1.0 + (growth_pct / 100.0)
+
+    # Aggregate actuals from sales_invoices for the reference month.
+    date_from = f"{r_year:04d}-{r_month:02d}-01"
+    # Last day of month
+    from calendar import monthrange
+    last_day = monthrange(r_year, r_month)[1]
+    date_to = f"{r_year:04d}-{r_month:02d}-{last_day:02d}"
+
+    match_stage = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "branch": {"$nin": ["HO", "HEAD OFFICE", "HEADOFFICE"]},
+    }
+    if branch:
+        match_stage["branch"] = branch.upper()
+
+    pipeline = [
+        {"$match": match_stage},
+        {"$group": {
+            "_id": {"branch": "$branch", "sales_person": "$sales_person"},
+            "actual_gp": {"$sum": "$profit"},
+            "actual_sales": {"$sum": "$net_amount"},
+            "bills": {"$sum": 1},
+        }},
+        {"$match": {"actual_gp": {"$gt": 0}}},
+        {"$sort": {"actual_gp": -1}},
+    ]
+
+    by_branch: dict = {}
+    projections: list = []
+    async for r in db.sales_invoices.aggregate(pipeline):
+        b = r["_id"]["branch"]
+        sp = r["_id"]["sales_person"]
+        actual_gp = float(r.get("actual_gp") or 0)
+        actual_sales = float(r.get("actual_sales") or 0)
+        suggested_gp = round(actual_gp * multiplier, 0)
+        suggested_sales = round(actual_sales * multiplier, 0)
+        row = {
+            "branch": b,
+            "sales_person": sp,
+            "ref_actual_gp": round(actual_gp, 0),
+            "ref_actual_sales": round(actual_sales, 0),
+            "ref_bills": int(r.get("bills") or 0),
+            "suggested_gp_target_amount": suggested_gp,
+            "suggested_target_amount": suggested_sales,
+        }
+        projections.append(row)
+        by_branch.setdefault(b, {"count": 0, "total_ref_gp": 0, "total_suggested_gp": 0})
+        by_branch[b]["count"] += 1
+        by_branch[b]["total_ref_gp"] += actual_gp
+        by_branch[b]["total_suggested_gp"] += suggested_gp
+
+    if not projections:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No actuals found for {r_year}-{r_month:02d}"
+                   + (f" in {branch.upper()}" if branch else "")
+                   + ". Pick a different reference month.",
+        )
+
+    return {
+        "growth_pct": growth_pct,
+        "multiplier": multiplier,
+        "ref_year": r_year,
+        "ref_month": r_month,
+        "target_year": year,
+        "target_month": month,
+        "branch_filter": branch.upper() if branch else None,
+        "summary_by_branch": [
+            {
+                "branch": b,
+                "count": v["count"],
+                "ref_total_gp": round(v["total_ref_gp"], 0),
+                "suggested_total_gp": round(v["total_suggested_gp"], 0),
+            }
+            for b, v in sorted(by_branch.items())
+        ],
+        "projections": projections,
+    }
+
+
 
 
 @router.get("/targets/performance-review")

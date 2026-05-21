@@ -138,6 +138,14 @@ export default function EmployeeSalesTargets() {
   const [bcSourceMonth, setBcSourceMonth] = useState(Math.max(today.getMonth(), 1));
   const [bcLoading, setBcLoading] = useState(false);
   const [bcResult, setBcResult] = useState<any>(null);
+  // v213.57 — Growth-projection modal state. Project a flat MoM growth %
+  // onto every salesperson's actual GP from the reference month.
+  const [gpModalOpen, setGpModalOpen] = useState(false);
+  const [gpGrowthPct, setGpGrowthPct] = useState(15);
+  const [gpRefYear, setGpRefYear] = useState(today.getFullYear());
+  const [gpRefMonth, setGpRefMonth] = useState(Math.max(today.getMonth(), 1));
+  const [gpLoading, setGpLoading] = useState(false);
+  const [gpResult, setGpResult] = useState<any>(null);
 
 
   // Refs/state for the floating "Jump to next missing target" button.
@@ -1077,15 +1085,18 @@ export default function EmployeeSalesTargets() {
             );
           })()}
 
-          {/* v213.56 — Apply Branch Curve (HQ users only). Lifts the
-              per-rank GP-target curve from a source branch onto the
-              salespeople list of another branch. */}
-          {ROLES_BYPASS_LOCK.has(userRole) && (
+          {/* v213.56 — Apply Branch Curve.
+              v213.57 — Now visible to ALL roles (Directors included). The
+              Apply step still respects `canEditBranch`, so Directors can
+              only stage the projection onto their OWN branch's salespeople.
+              HQ users (HR/SuperAdmin/COO/MD/Chairman) get the full
+              cross-branch experience. */}
+          <View style={{ flexDirection: 'row', gap: 8, marginHorizontal: 12, marginBottom: 8 }}>
             <TouchableOpacity
               data-testid="apply-branch-curve-btn"
               onPress={() => { setBcResult(null); setBcModalOpen(true); }}
               style={{
-                marginHorizontal: 12, marginBottom: 8,
+                flex: 1,
                 paddingVertical: 10, paddingHorizontal: 14,
                 borderRadius: 10, backgroundColor: '#FDF4FF',
                 borderWidth: 1, borderColor: '#E879F9',
@@ -1093,14 +1104,37 @@ export default function EmployeeSalesTargets() {
               }}
             >
               <Ionicons name="git-branch-outline" size={16} color="#A21CAF" />
-              <Text style={{ color: '#86198F', fontWeight: '600', fontSize: 13, flex: 1 }}>
-                Apply Branch Curve
-              </Text>
-              <Text style={{ color: '#86198F', fontSize: 11 }}>
-                Lift another branch's per-rank GP target
-              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#86198F', fontWeight: '600', fontSize: 13 }}>
+                  Apply Branch Curve
+                </Text>
+                <Text style={{ color: '#86198F', fontSize: 10 }}>
+                  Lift another branch's per-rank GP target
+                </Text>
+              </View>
             </TouchableOpacity>
-          )}
+            <TouchableOpacity
+              data-testid="growth-projection-btn"
+              onPress={() => { setGpResult(null); setGpModalOpen(true); }}
+              style={{
+                flex: 1,
+                paddingVertical: 10, paddingHorizontal: 14,
+                borderRadius: 10, backgroundColor: '#ECFDF5',
+                borderWidth: 1, borderColor: '#34D399',
+                flexDirection: 'row', alignItems: 'center', gap: 8,
+              }}
+            >
+              <Ionicons name="trending-up-outline" size={16} color="#065F46" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#065F46', fontWeight: '600', fontSize: 13 }}>
+                  Growth Projection
+                </Text>
+                <Text style={{ color: '#065F46', fontSize: 10 }}>
+                  Apply +X% to last-month actuals
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </View>
 
           {/* Sticky save bar */}
           <View style={styles.saveBar}>
@@ -1350,6 +1384,176 @@ export default function EmployeeSalesTargets() {
                         <Ionicons name="checkmark-circle" size={16} color="#fff" />
                         <Text style={{ color: '#fff', fontWeight: '700' }}>
                           Apply projection ({bcResult.projections.length})
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
+
+          {/* v213.57 — Growth Projection modal. Apply a flat MoM growth %
+              to last-month actuals across selected branches. */}
+          <Modal
+            visible={gpModalOpen}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setGpModalOpen(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <View style={[styles.modalSheet, { maxHeight: '90%' }]} data-testid="growth-projection-modal">
+                <View style={styles.modalHead}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.modalTitle}>Growth Projection</Text>
+                    <Text style={styles.modalSub}>
+                      Multiply last-month actuals by a flat growth % to draft next month's targets in one click.
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setGpModalOpen(false)} data-testid="gp-close-btn">
+                    <Ionicons name="close" size={22} color={Colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+                <ScrollView style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+                  <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 4 }}>Target growth %</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                    {[5, 10, 15, 20, 25, 30].map(p => (
+                      <TouchableOpacity
+                        key={`gp-pct-${p}`}
+                        onPress={() => setGpGrowthPct(p)}
+                        style={{
+                          paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
+                          backgroundColor: gpGrowthPct === p ? '#065F46' : '#F1F5F9',
+                        }}
+                        data-testid={`gp-pct-${p}`}
+                      >
+                        <Text style={{ color: gpGrowthPct === p ? '#fff' : '#334155', fontSize: 13, fontWeight: '600' }}>
+                          +{p}%
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <TextInput
+                        keyboardType="numeric"
+                        value={String(gpGrowthPct)}
+                        onChangeText={(t) => setGpGrowthPct(parseFloat(t) || 0)}
+                        style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, padding: 6, fontSize: 13, width: 60, textAlign: 'center' }}
+                        data-testid="gp-pct-custom"
+                      />
+                      <Text style={{ color: '#64748B', fontSize: 13 }}>%</Text>
+                    </View>
+                  </View>
+
+                  <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 14 }}>
+                    Reference month (read actuals FROM)
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                    <TextInput
+                      keyboardType="numeric"
+                      value={String(gpRefYear)}
+                      onChangeText={(t) => setGpRefYear(parseInt(t) || today.getFullYear())}
+                      style={{ flex: 1, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, padding: 8, fontSize: 13 }}
+                      data-testid="gp-ref-year"
+                    />
+                    <TextInput
+                      keyboardType="numeric"
+                      value={String(gpRefMonth)}
+                      onChangeText={(t) => setGpRefMonth(Math.min(12, Math.max(1, parseInt(t) || 1)))}
+                      style={{ flex: 1, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, padding: 8, fontSize: 13 }}
+                      data-testid="gp-ref-month"
+                    />
+                  </View>
+
+                  <TouchableOpacity
+                    data-testid="gp-preview-btn"
+                    style={{
+                      marginTop: 14, paddingVertical: 10, borderRadius: 8,
+                      backgroundColor: '#0EA5E9', alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6,
+                    }}
+                    onPress={async () => {
+                      setGpLoading(true);
+                      try {
+                        // Directors auto-scope to their branch; HQ users see all.
+                        const params: any = {
+                          growth_pct: gpGrowthPct,
+                          year, month,
+                          ref_year: gpRefYear,
+                          ref_month: gpRefMonth,
+                        };
+                        if (!ROLES_BYPASS_LOCK.has(userRole) && user?.branch_id) {
+                          params.branch = user.branch_id;
+                        }
+                        const r = await api.get(`/sales-dashboard/targets/growth-projection`, { params });
+                        setGpResult(r.data);
+                      } catch (e: any) {
+                        Alert.alert('Preview failed', e?.response?.data?.detail || e?.message || 'Unknown error');
+                      } finally {
+                        setGpLoading(false);
+                      }
+                    }}
+                  >
+                    {gpLoading ? (
+                      <ActivityIndicator color="#fff" size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="eye-outline" size={16} color="#fff" />
+                        <Text style={{ color: '#fff', fontWeight: '700' }}>Preview projection</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+
+                  {gpResult && (
+                    <View style={{ marginTop: 14, padding: 10, backgroundColor: '#F8FAFC', borderRadius: 8 }}>
+                      <Text style={{ fontSize: 12, color: '#475569' }}>
+                        +{gpResult.growth_pct}% applied to {gpResult.ref_year}/{String(gpResult.ref_month).padStart(2,'0')} actuals.
+                      </Text>
+                      <View style={{ marginTop: 8, gap: 4 }}>
+                        {(gpResult.summary_by_branch || []).map((s: any) => (
+                          <View key={`gp-sum-${s.branch}`} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4 }}>
+                            <Text style={{ fontSize: 11, color: '#334155', flex: 1 }}>{s.branch} ({s.count})</Text>
+                            <Text style={{ fontSize: 11, color: '#64748B', flex: 1, textAlign: 'right' }}>
+                              {s.ref_total_gp.toLocaleString()}
+                            </Text>
+                            <Ionicons name="arrow-forward" size={11} color="#64748B" style={{ marginHorizontal: 4 }} />
+                            <Text style={{ fontSize: 11, color: '#065F46', flex: 1, fontWeight: '700', textAlign: 'right' }}>
+                              {s.suggested_total_gp.toLocaleString()}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+
+                      <TouchableOpacity
+                        data-testid="gp-apply-btn"
+                        onPress={() => {
+                          if (!gpResult) return;
+                          const newGp = { ...gpEdits };
+                          const newSales = { ...edits };
+                          let applied = 0;
+                          for (const p of gpResult.projections) {
+                            const sp = salespeople.find(s => s.sales_person === p.sales_person);
+                            if (!sp) continue;
+                            if (!canEditBranch(sp.branch)) continue;
+                            newGp[p.sales_person] = String(Math.round(p.suggested_gp_target_amount));
+                            newSales[p.sales_person] = String(Math.round(p.suggested_target_amount));
+                            applied += 1;
+                          }
+                          setGpEdits(newGp);
+                          setEdits(newSales);
+                          setGpModalOpen(false);
+                          Alert.alert(
+                            'Projection applied',
+                            `Staged ${applied} salespeople at +${gpResult.growth_pct}%. Review and tap "Save Targets".`
+                          );
+                        }}
+                        style={{
+                          marginTop: 12, paddingVertical: 10, borderRadius: 8,
+                          backgroundColor: '#065F46', alignItems: 'center',
+                          flexDirection: 'row', justifyContent: 'center', gap: 6,
+                        }}
+                      >
+                        <Ionicons name="checkmark-circle" size={16} color="#fff" />
+                        <Text style={{ color: '#fff', fontWeight: '700' }}>
+                          Apply +{gpResult.growth_pct}% projection ({gpResult.projections.length})
                         </Text>
                       </TouchableOpacity>
                     </View>

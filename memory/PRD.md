@@ -22,6 +22,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.57 — Growth Projection (+X% MoM bulk apply) + Apply Branch Curve now visible to Directors)
+  - **User confirmation** ("yes and this options willl be there for dorectors also") to my v213.56 follow-up: build the +X% growth projection AND open both planning tools to Directors too.
+  - **Frontend** (`frontend/app/director/employee-sales-targets.tsx`):
+    A. **Apply Branch Curve button** ungated — visible to ALL roles. The Apply step still respects `canEditBranch`, so Directors using the feature can only stage edits for THEIR own branch.
+    B. **New Growth Projection button + modal** (`data-testid="growth-projection-btn"` / `growth-projection-modal`). User picks a growth % (preset chips: +5/10/15/20/25/30 or custom), reference year+month, hits Preview → backend returns per-branch summary + per-person projections. Apply stages targets for every row where `canEditBranch` is True.
+    C. Director users automatically scope the growth-projection request to their own branch (passes `branch=user.branch_id`). HQ users see all branches.
+  - **Backend** (`routes/sales_dashboard.py`): new `GET /api/sales-dashboard/targets/growth-projection`:
+    * Inputs: `growth_pct` (-50 to 500), `year`, `month`, optional `ref_year` / `ref_month` (defaults to previous month), optional `branch` filter.
+    * Algorithm: aggregate `sales_invoices.profit` and `net_amount` per (branch, sales_person) over reference month, multiply by `(1 + pct/100)`. Filters HO automatically (per v213.51).
+    * Returns: `summary_by_branch` (per-branch ref/suggested totals) + `projections` (per-person details for staging).
+  - **Release Notes manifest** prepended with v213.57.
+  - **Tested**: 7 new pytest pass (`test_v213_57_growth_projection.py`) — endpoint multiplier math, HO exclusion, branch-filter for Directors, invalid-pct 400, no-actuals 404, frontend button visibility, modal testid wiring. Original v213.56 test renamed to confirm the button is now visible to ALL roles. All 14 v213.55-57 tests pass.
+  - **Files**: `backend/routes/sales_dashboard.py` (new endpoint), `frontend/app/director/employee-sales-targets.tsx` (button group + modal + state), `backend/routes/release_notes.py` (manifest), `backend/tests/test_v213_57_growth_projection.py`, `backend/tests/test_v213_56_apply_branch_curve.py` (test renamed for new behaviour).
+
 - 2026-05-21 (v213.56 — Apply Branch Curve — HQ users lift one branch's per-rank GP-target curve onto another in a single click)
   - **User confirmation** ("yes") to my v213.55 follow-up suggestion: build the "Apply branch curve" mode so HR can align target ambition across branches WITHOUT one-by-one tweaks during monthly planning sessions.
   - **Backend** (`routes/sales_dashboard.py`): new `GET /api/sales-dashboard/targets/branch-curve`:
