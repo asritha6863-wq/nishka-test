@@ -31,6 +31,17 @@ router = APIRouter(prefix="/api/admin/release-notes", tags=["Admin / Release Not
 # block — keep `headline` ≤ 90 chars and `affects` to 2-4 short tokens.
 RELEASES: list[dict] = [
     {
+        "version": "v213.56",
+        "date": "21/05/2026",
+        "headline": "Apply Branch Curve — HR / HQ users can lift one branch's per-rank GP-target curve onto another in a single click.",
+        "affects": ["HR", "SuperAdmin", "COO", "MD", "Chairman"],
+        "tests": [
+            "Set Sales Targets → tap 'Apply Branch Curve' → pick source=KARAMA, source-month=April → dest=MUSAFFAH → Preview → Apply.",
+            "Confirm dest salespeople get the source's rank-N GP target staged into the edit buffer.",
+            "Tap Save Targets — backend should accept the bulk write.",
+        ],
+    },
+    {
         "version": "v213.55",
         "date": "21/05/2026",
         "headline": "HR can now edit sales targets across ALL branches (frontend branch-lock bypass).",

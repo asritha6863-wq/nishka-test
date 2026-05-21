@@ -22,6 +22,24 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.56 — Apply Branch Curve — HQ users lift one branch's per-rank GP-target curve onto another in a single click)
+  - **User confirmation** ("yes") to my v213.55 follow-up suggestion: build the "Apply branch curve" mode so HR can align target ambition across branches WITHOUT one-by-one tweaks during monthly planning sessions.
+  - **Backend** (`routes/sales_dashboard.py`): new `GET /api/sales-dashboard/targets/branch-curve`:
+    * Inputs: `source_branch`, `dest_branch`, `year`, `month`, optional `source_year`/`source_month` (defaults to previous month).
+    * Algorithm (intentionally explainable to non-engineering leadership):
+      1. Read source-branch salespeople's GP targets from the chosen reference month, sort DESC → "curve" = [T1, T2, T3, …].
+      2. Read dest-branch salespeople from the target snapshot; if none, discover from `sales_invoices` last 60 days ranked by GP.
+      3. Map by rank: `dest[i].suggested_gp_target = curve[min(i, len-1)]`.
+      4. Sales target derived from source's per-rank GP-to-sales ratio (falls back to dest's existing ratio).
+    * Returns per-row `{employee_name, current_gp_target, suggested_gp_target, rank_mapped_from, source_rank_name}` so the modal can preview before applying.
+  - **Frontend** (`frontend/app/director/employee-sales-targets.tsx`):
+    * New "Apply Branch Curve" button (visible only to roles in `ROLES_BYPASS_LOCK`) with `data-testid="apply-branch-curve-btn"`.
+    * Full-screen modal (`data-testid="branch-curve-modal"`) with source-branch + dest-branch pickers, source year/month inputs, **Preview projection** button (shows top-10 with current → suggested values), and **Apply projection** button that stages the per-person GP + sales targets into the existing `gpEdits` / `edits` state. User then taps Save Targets to persist.
+    * Apply step only touches rows where `canEditBranch(sp.branch)` is true — so a Director using the feature can still only push the projection onto THEIR own branch.
+  - **Release Notes manifest** updated with v213.56 so the leadership PDF reflects the latest ship.
+  - **Tested**: 5 new pytest pass (`test_v213_56_apply_branch_curve.py`) — endpoint contract, 404 fallback, rank-descending invariant, frontend role-gate, frontend testid wiring. All v213_47-55 regression tests still green. Live curl projection: KARAMA April → MUSAFFAH May produced sensible per-rank suggestions (top 6 dest staff get 57,632, ranks 7-9 get 51,869, etc. — direct lift from KARAMA's curve).
+  - **Files**: `backend/routes/sales_dashboard.py` (new endpoint), `frontend/app/director/employee-sales-targets.tsx` (button + modal), `backend/routes/release_notes.py` (manifest), `backend/tests/test_v213_56_apply_branch_curve.py`.
+
 - 2026-05-21 (v213.55 — HR can edit sales targets across ALL branches — closes the final frontend gate)
   - **User report** (screenshot of Jiji's portal): the "Auto-fill 4" and "6 missing" floating FABs were visible, but every row was VIEW ONLY and "Save Targets" stayed disabled — making the page unusable for HR.
   - **Root cause**: `frontend/app/director/employee-sales-targets.tsx::ROLES_BYPASS_LOCK` was `new Set(['superadmin', 'coo', 'chairman', 'md'])`. HR's `branch_id="HO"` triggered `canEditBranch(sp.branch)` → False for every salesperson (no salespeople sit at HO), so all rows rendered as VIEW ONLY and the bulk-fill calculated 0 editable rows.

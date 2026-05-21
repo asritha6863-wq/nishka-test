@@ -1388,6 +1388,164 @@ async def get_target_suggestions(
 # their target, by how much, and which categories under-delivered. Surfaces
 # patterns that drive the monthly review meeting.
 
+@router.get("/targets/branch-curve")
+async def get_branch_target_curve(
+    source_branch: str = Query(..., description="Branch to lift the per-rank curve FROM (e.g. KARAMA)"),
+    dest_branch: str = Query(..., description="Branch to project targets ONTO (e.g. MUSAFFAH)"),
+    year: int = Query(..., description="Target year for the projection (e.g. 2026)"),
+    month: int = Query(..., ge=1, le=12, description="Target month 1..12"),
+    source_year: Optional[int] = Query(None, description="Year to read source-branch curve from (default = year)"),
+    source_month: Optional[int] = Query(None, description="Month to read source-branch curve from (default = month-1)"),
+):
+    """v213.56 — "Apply branch curve" projection.
+
+    Lifts the per-rank GP-target curve from a SOURCE branch (e.g. KARAMA in
+    April) and projects it onto the SALESPEOPLE LIST of the DEST branch
+    (e.g. MUSAFFAH in May). HR uses this for monthly planning sessions
+    when they want to align target ambition across branches WITHOUT
+    one-by-one tweaks.
+
+    Algorithm (intentionally simple — explainable to non-engineering
+    leadership):
+      1. Read source-branch salespeople's GP targets for (source_year,
+         source_month). Sort DESC → curve = [T1, T2, T3, …].
+      2. Read dest-branch salespeople from the latest target snapshot for
+         (year, month) — preserves whatever order ops uses. If no
+         snapshot, list all sales_invoices.sales_person rows tagged to
+         dest_branch and rank by last-30-day GP.
+      3. Map by rank: dest[i].suggested_gp_target = curve[min(i, len-1)].
+      4. The matching sales target uses the source-branch's per-rank
+         GP-to-sales ratio when available; falls back to dest's existing
+         sales target × (curve[i] / dest_current_gp[i]).
+    """
+    if not source_branch or not dest_branch:
+        raise HTTPException(status_code=400, detail="source_branch and dest_branch are required")
+
+    src_year = source_year or year
+    src_month = source_month or (month - 1 if month > 1 else 12)
+    if src_month == 12 and src_year == year and month == 1:
+        src_year -= 1
+
+    # 1. Source curve — GP targets descending.
+    source_targets: List[Dict] = []
+    async for doc in db[EMP_TARGETS_COL].find(
+        {"branch": source_branch.upper(), "year": src_year, "month": src_month},
+        {"_id": 0, "employee_id": 1, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1},
+    ):
+        source_targets.append(doc)
+    if not source_targets:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No source targets found for {source_branch.upper()} {src_year}-{src_month:02d}. "
+                   f"Pick a month where {source_branch.upper()} has saved targets first.",
+        )
+
+    source_curve = sorted(
+        source_targets,
+        key=lambda x: -(x.get("gp_target_amount") or 0),
+    )
+    # Drop zeros from the curve — they'd dilute the projection.
+    source_curve = [s for s in source_curve if (s.get("gp_target_amount") or 0) > 0]
+    if not source_curve:
+        raise HTTPException(
+            status_code=404,
+            detail=f"All {source_branch.upper()} {src_year}-{src_month:02d} targets are zero — no curve to lift.",
+        )
+
+    # Per-rank GP-to-sales ratio so we can derive a sales target too.
+    src_ratios: List[float] = []
+    for s in source_curve:
+        sales_t = s.get("target_amount") or 0
+        gp_t = s.get("gp_target_amount") or 0
+        src_ratios.append((gp_t / sales_t) if sales_t > 0 else 0.0)
+
+    # 2. Destination list — prefer the existing target snapshot to preserve
+    # the salesperson ORDER ops sees; fall back to invoice-driven discovery.
+    dest_rows: List[Dict] = []
+    async for doc in db[EMP_TARGETS_COL].find(
+        {"branch": dest_branch.upper(), "year": year, "month": month},
+        {"_id": 0, "employee_id": 1, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1},
+    ):
+        dest_rows.append(doc)
+
+    if not dest_rows:
+        # Discover from sales_invoices over last 60 days.
+        from datetime import datetime as _dt, timedelta as _td
+        cutoff = (_dt.now() - _td(days=60)).strftime("%Y-%m-%d")
+        pipeline = [
+            {"$match": {"branch": dest_branch.upper(), "date": {"$gte": cutoff}}},
+            {"$group": {
+                "_id": "$sales_person",
+                "gp_30d": {"$sum": "$profit"},
+                "sales_30d": {"$sum": "$net_amount"},
+            }},
+            {"$sort": {"gp_30d": -1}},
+        ]
+        async for r in db.sales_invoices.aggregate(pipeline):
+            dest_rows.append({
+                "employee_id": "",
+                "employee_name": r["_id"],
+                "target_amount": 0,
+                "gp_target_amount": 0,
+                "_gp_30d": r.get("gp_30d", 0),
+            })
+
+    if not dest_rows:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No salespeople found for {dest_branch.upper()} in {year}-{month:02d} or recent invoices.",
+        )
+
+    # 3. Sort destination by current GP target DESC so the rank mapping is
+    # meaningful (top performer maps to top of curve). Tie-break on existing
+    # sales target, then on the 30-day GP discovery proxy.
+    dest_rows.sort(
+        key=lambda x: (
+            -(x.get("gp_target_amount") or 0),
+            -(x.get("target_amount") or 0),
+            -(x.get("_gp_30d") or 0),
+        ),
+    )
+
+    # 4. Map per-rank.
+    projections: List[Dict] = []
+    n_src = len(source_curve)
+    for i, d in enumerate(dest_rows):
+        src_idx = min(i, n_src - 1)
+        src = source_curve[src_idx]
+        new_gp = float(src.get("gp_target_amount") or 0)
+        # Sales target — try the source's own ratio; fall back to dest's
+        # current ratio when source has none.
+        ratio = src_ratios[src_idx] if src_idx < len(src_ratios) and src_ratios[src_idx] > 0 else 0
+        new_sales = (new_gp / ratio) if ratio > 0 else float(d.get("target_amount") or 0)
+
+        projections.append({
+            "employee_id": d.get("employee_id") or "",
+            "employee_name": d.get("employee_name", ""),
+            "current_target_amount": float(d.get("target_amount") or 0),
+            "current_gp_target_amount": float(d.get("gp_target_amount") or 0),
+            "suggested_target_amount": round(new_sales, 0),
+            "suggested_gp_target_amount": round(new_gp, 0),
+            "rank_mapped_from": src_idx + 1,
+            "source_rank_name": src.get("employee_name", ""),
+            "source_rank_target": new_gp,
+        })
+
+    return {
+        "source_branch": source_branch.upper(),
+        "source_year": src_year,
+        "source_month": src_month,
+        "source_curve_size": n_src,
+        "dest_branch": dest_branch.upper(),
+        "dest_year": year,
+        "dest_month": month,
+        "dest_size": len(dest_rows),
+        "projections": projections,
+    }
+
+
+
+
 @router.get("/targets/performance-review")
 async def get_performance_review(
     year: int = Query(...),

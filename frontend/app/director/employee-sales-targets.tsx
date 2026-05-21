@@ -128,6 +128,17 @@ export default function EmployeeSalesTargets() {
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
+  // v213.56 — Branch-curve modal state (HR / SuperAdmin / COO / MD / Chairman).
+  // Lets HQ users project the per-rank GP-target curve from one branch
+  // onto another in a single click.
+  const [bcModalOpen, setBcModalOpen] = useState(false);
+  const [bcSourceBranch, setBcSourceBranch] = useState('KARAMA');
+  const [bcDestBranch, setBcDestBranch] = useState('MUSAFFAH');
+  const [bcSourceYear, setBcSourceYear] = useState(today.getFullYear());
+  const [bcSourceMonth, setBcSourceMonth] = useState(Math.max(today.getMonth(), 1));
+  const [bcLoading, setBcLoading] = useState(false);
+  const [bcResult, setBcResult] = useState<any>(null);
+
 
   // Refs/state for the floating "Jump to next missing target" button.
   const scrollRef = useRef<ScrollView>(null);
@@ -1066,6 +1077,31 @@ export default function EmployeeSalesTargets() {
             );
           })()}
 
+          {/* v213.56 — Apply Branch Curve (HQ users only). Lifts the
+              per-rank GP-target curve from a source branch onto the
+              salespeople list of another branch. */}
+          {ROLES_BYPASS_LOCK.has(userRole) && (
+            <TouchableOpacity
+              data-testid="apply-branch-curve-btn"
+              onPress={() => { setBcResult(null); setBcModalOpen(true); }}
+              style={{
+                marginHorizontal: 12, marginBottom: 8,
+                paddingVertical: 10, paddingHorizontal: 14,
+                borderRadius: 10, backgroundColor: '#FDF4FF',
+                borderWidth: 1, borderColor: '#E879F9',
+                flexDirection: 'row', alignItems: 'center', gap: 8,
+              }}
+            >
+              <Ionicons name="git-branch-outline" size={16} color="#A21CAF" />
+              <Text style={{ color: '#86198F', fontWeight: '600', fontSize: 13, flex: 1 }}>
+                Apply Branch Curve
+              </Text>
+              <Text style={{ color: '#86198F', fontSize: 11 }}>
+                Lift another branch's per-rank GP target
+              </Text>
+            </TouchableOpacity>
+          )}
+
           {/* Sticky save bar */}
           <View style={styles.saveBar}>
             <View style={{ flex: 1 }}>
@@ -1130,6 +1166,194 @@ export default function EmployeeSalesTargets() {
                       </Text>
                     </View>
                   ))}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
+
+          {/* v213.56 — Apply Branch Curve modal. HQ users pick a source
+              branch + month, preview the per-rank GP-target curve, then
+              one-click apply it to the destination branch's edits. */}
+          <Modal
+            visible={bcModalOpen}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setBcModalOpen(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <View style={[styles.modalSheet, { maxHeight: '90%' }]} data-testid="branch-curve-modal">
+                <View style={styles.modalHead}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.modalTitle}>Apply Branch Curve</Text>
+                    <Text style={styles.modalSub}>
+                      Lift the per-rank GP target curve from a source branch onto another branch's salespeople.
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setBcModalOpen(false)} data-testid="branch-curve-close-btn">
+                    <Ionicons name="close" size={22} color={Colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+                <ScrollView style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+                  <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 4 }}>Source branch (lift FROM)</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                    {['KARAMA','BARSHA','HAMDAN','MUSAFFAH','MEENA BAZAR'].map(b => (
+                      <TouchableOpacity
+                        key={`bc-src-${b}`}
+                        onPress={() => setBcSourceBranch(b)}
+                        style={{
+                          paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8,
+                          backgroundColor: bcSourceBranch === b ? '#86198F' : '#F1F5F9',
+                        }}
+                        data-testid={`bc-src-${b.replace(/\s/g, '-')}`}
+                      >
+                        <Text style={{ color: bcSourceBranch === b ? '#fff' : '#334155', fontSize: 12, fontWeight: '600' }}>{b}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 14 }}>Source month</Text>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                    <TextInput
+                      keyboardType="numeric"
+                      value={String(bcSourceYear)}
+                      onChangeText={(t) => setBcSourceYear(parseInt(t) || today.getFullYear())}
+                      style={{ flex: 1, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, padding: 8, fontSize: 13 }}
+                      data-testid="bc-src-year"
+                    />
+                    <TextInput
+                      keyboardType="numeric"
+                      value={String(bcSourceMonth)}
+                      onChangeText={(t) => setBcSourceMonth(Math.min(12, Math.max(1, parseInt(t) || 1)))}
+                      style={{ flex: 1, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, padding: 8, fontSize: 13 }}
+                      data-testid="bc-src-month"
+                    />
+                  </View>
+
+                  <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 14 }}>Destination branch (apply TO)</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                    {['KARAMA','BARSHA','HAMDAN','MUSAFFAH','MEENA BAZAR'].map(b => (
+                      <TouchableOpacity
+                        key={`bc-dst-${b}`}
+                        onPress={() => setBcDestBranch(b)}
+                        style={{
+                          paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8,
+                          backgroundColor: bcDestBranch === b ? '#15803D' : '#F1F5F9',
+                        }}
+                        data-testid={`bc-dst-${b.replace(/\s/g, '-')}`}
+                      >
+                        <Text style={{ color: bcDestBranch === b ? '#fff' : '#334155', fontSize: 12, fontWeight: '600' }}>{b}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  <TouchableOpacity
+                    data-testid="bc-preview-btn"
+                    style={{
+                      marginTop: 14, paddingVertical: 10, borderRadius: 8,
+                      backgroundColor: '#0EA5E9', alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6,
+                    }}
+                    onPress={async () => {
+                      if (bcSourceBranch === bcDestBranch) {
+                        Alert.alert('Pick different branches', 'Source and destination must differ.');
+                        return;
+                      }
+                      setBcLoading(true);
+                      try {
+                        const r = await api.get(`/sales-dashboard/targets/branch-curve`, {
+                          params: {
+                            source_branch: bcSourceBranch,
+                            dest_branch: bcDestBranch,
+                            year, month,
+                            source_year: bcSourceYear,
+                            source_month: bcSourceMonth,
+                          },
+                        });
+                        setBcResult(r.data);
+                      } catch (e: any) {
+                        Alert.alert('Preview failed', e?.response?.data?.detail || e?.message || 'Unknown error');
+                      } finally {
+                        setBcLoading(false);
+                      }
+                    }}
+                  >
+                    {bcLoading ? (
+                      <ActivityIndicator color="#fff" size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="eye-outline" size={16} color="#fff" />
+                        <Text style={{ color: '#fff', fontWeight: '700' }}>Preview projection</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+
+                  {bcResult && (
+                    <View style={{ marginTop: 14, padding: 10, backgroundColor: '#F8FAFC', borderRadius: 8 }}>
+                      <Text style={{ fontSize: 12, color: '#475569' }}>
+                        Source: {bcResult.source_branch} {bcResult.source_year}/{String(bcResult.source_month).padStart(2,'0')} ({bcResult.source_curve_size} ranks)
+                      </Text>
+                      <Text style={{ fontSize: 12, color: '#475569' }}>
+                        Dest: {bcResult.dest_branch} {bcResult.dest_year}/{String(bcResult.dest_month).padStart(2,'0')} ({bcResult.dest_size} salespeople)
+                      </Text>
+                      <View style={{ marginTop: 10, gap: 4 }}>
+                        {bcResult.projections.slice(0, 10).map((p: any, i: number) => (
+                          <View key={`bc-row-${i}`} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+                            <Text style={{ fontSize: 11, color: '#334155', flex: 2 }} numberOfLines={1}>
+                              {p.employee_name.split(/\s+/).slice(0, 2).join(' ')}
+                            </Text>
+                            <Text style={{ fontSize: 11, color: '#64748B', flex: 1, textAlign: 'right' }}>
+                              {p.current_gp_target_amount > 0 ? p.current_gp_target_amount.toLocaleString() : '—'}
+                            </Text>
+                            <Ionicons name="arrow-forward" size={12} color="#64748B" style={{ marginHorizontal: 4 }} />
+                            <Text style={{ fontSize: 11, color: '#15803D', flex: 1, fontWeight: '700', textAlign: 'right' }}>
+                              {p.suggested_gp_target_amount.toLocaleString()}
+                            </Text>
+                          </View>
+                        ))}
+                        {bcResult.projections.length > 10 && (
+                          <Text style={{ fontSize: 10, color: '#94A3B8', marginTop: 4, textAlign: 'center' }}>
+                            +{bcResult.projections.length - 10} more rows
+                          </Text>
+                        )}
+                      </View>
+
+                      <TouchableOpacity
+                        data-testid="bc-apply-btn"
+                        onPress={() => {
+                          if (!bcResult) return;
+                          const newGp = { ...gpEdits };
+                          const newSales = { ...edits };
+                          let applied = 0;
+                          for (const p of bcResult.projections) {
+                            const name = p.employee_name;
+                            // Only apply if the salesperson appears in the
+                            // currently-loaded destination list.
+                            const sp = salespeople.find(s => s.sales_person === name);
+                            if (!sp) continue;
+                            if (!canEditBranch(sp.branch)) continue;
+                            newGp[name] = String(Math.round(p.suggested_gp_target_amount));
+                            newSales[name] = String(Math.round(p.suggested_target_amount));
+                            applied += 1;
+                          }
+                          setGpEdits(newGp);
+                          setEdits(newSales);
+                          setBcModalOpen(false);
+                          Alert.alert(
+                            'Curve applied',
+                            `Projected targets staged for ${applied} salespeople. Review and tap "Save Targets" to persist.`
+                          );
+                        }}
+                        style={{
+                          marginTop: 12, paddingVertical: 10, borderRadius: 8,
+                          backgroundColor: '#15803D', alignItems: 'center',
+                          flexDirection: 'row', justifyContent: 'center', gap: 6,
+                        }}
+                      >
+                        <Ionicons name="checkmark-circle" size={16} color="#fff" />
+                        <Text style={{ color: '#fff', fontWeight: '700' }}>
+                          Apply projection ({bcResult.projections.length})
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </ScrollView>
               </View>
             </View>
