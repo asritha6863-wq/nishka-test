@@ -59,7 +59,10 @@ export default function BranchComparePage() {
     (async () => {
       try {
         const r = await branchAPI.getAllBranches();
-        const bs = (r.data || []).filter((b: any) => b.branch_id !== 'HEAD_OFFICE');
+        const bs = (r.data || []).filter((b: any) => {
+          const id = String(b.branch_id || '').toUpperCase().replace(/[^A-Z]/g, '');
+          return id !== 'HO' && id !== 'HEADOFFICE';
+        });
         setBranches(bs);
         if (bs.length >= 2) {
           setLeftBranch(bs[0].branch_id);

@@ -77,7 +77,10 @@ export default function DirectorSchemePerformancePage() {
   const loadBranches = async () => {
     try {
       const res = await branchAPI.getAllBranches();
-      const allBranches = (res.data || []).filter((b: any) => b.branch_id !== 'HEAD_OFFICE');
+      const allBranches = (res.data || []).filter((b: any) => {
+        const id = String(b.branch_id || '').toUpperCase().replace(/[^A-Z]/g, '');
+        return id !== 'HO' && id !== 'HEADOFFICE';
+      });
       setBranches(allBranches);
       
       // Set default branch based on user role

@@ -215,15 +215,27 @@ export default function EmployeeSalesTargets() {
       setSelectedClaim(new Set(unsList.map((s: any) => s.employee_id || s.name)));
       setCanSelfAssign(!!unassignedRes.data?.can_assign);
       setLastEdited(lastEditedRes.data?.rows || {});
-      setEdits({});
-      setGpEdits({});
+      // v213.62 — Do NOT wipe `edits`/`gpEdits` here. `load()` re-fires on
+      // Zustand auth refreshes and growth-slider ticks, which used to
+      // silently discard the user's Auto-fill input before they could save.
+      // We now reset edits only on explicit month/year change via the
+      // useEffect below.
     } catch (e) {
       console.log('employee-sales-targets load error', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [year, month, user, growthPct]);
+  }, [year, month, user?.employee_id, growthPct]);
+
+  // v213.62 — Clear staged edits ONLY when the active month/year flips.
+  // Decoupled from `load()` so Auto-fill / Apply-Curve / Growth-Projection
+  // edits survive any incidental reload (Zustand store mutation, slider
+  // tick, focus refresh).
+  useEffect(() => {
+    setEdits({});
+    setGpEdits({});
+  }, [year, month]);
 
   useEffect(() => { setLoading(true); load(); }, [load]);
   useFocusEffect(useCallback(() => { load(); }, [load]));

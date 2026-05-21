@@ -295,7 +295,10 @@ export default function ScoreDashboard() {
       const publishedForms = formsRes.data || [];
       const allBranches = [
         { branch_id: 'ALL', name: 'All Stores' },
-        ...(branchesRes.data || []).filter((b: any) => b.branch_id !== 'HEAD_OFFICE')
+        ...(branchesRes.data || []).filter((b: any) => {
+          const id = String(b.branch_id || '').toUpperCase().replace(/[^A-Z]/g, '');
+          return id !== 'HO' && id !== 'HEADOFFICE';
+        })
       ];
       setForms(publishedForms);
       setBranches(allBranches);

@@ -2,27 +2,27 @@
 // Replaces: Roles & Permissions + Module Permissions + User Permission Control
 
 const UPC_MODULES = [
-  {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'chart-line'},
-  {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt'},
-  {key:'form_assignments',label:'Form Assignments',rbac:'form_assignments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-signature'},
-  {key:'responses',label:'Responses',rbac:'responses',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'reply-all'},
-  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users'},
-  {key:'departments',label:'Departments',rbac:'departments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'sitemap'},
-  {key:'branches',label:'Branches',rbac:'branches',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'code-branch'},
-  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list'},
-  {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins'},
-  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clock'},
-  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'tasks'},
-  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'headset'},
-  {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'star'},
-  {key:'quarterly',label:'Quarterly Reviews',rbac:'quarterly',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'calendar-alt'},
-  {key:'workflows',label:'Workflow Builder',rbac:'workflows',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'project-diagram'},
-  {key:'reports',label:'Reports & Analytics',rbac:'sales_reports',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'pie-chart'},
-  {key:'incidents',label:'Incident Reports',rbac:'incidents',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'exclamation-triangle'},
-  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'address-book'},
-  {key:'walk_ins',label:'Walk-Ins',rbac:'walk_ins',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'walking'},
-  {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'user-cog'},
-  {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'shield-alt'},
+  {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'chart-line',route:'/(tabs)/sales'},
+  {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt',route:'/(tabs)/assessments'},
+  {key:'form_assignments',label:'Form Assignments',rbac:'form_assignments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-signature',route:'/forms-management'},
+  {key:'responses',label:'Responses',rbac:'responses',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'reply-all',route:'/forms-management/responses'},
+  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users',route:'/(tabs)/hr'},
+  {key:'departments',label:'Departments',rbac:'departments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'sitemap',route:'/hr/departments'},
+  {key:'branches',label:'Branches',rbac:'branches',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'code-branch',route:'/branches'},
+  {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list',route:'/(tabs)/sops'},
+  {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins',route:'/(tabs)/incentives'},
+  {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clock',route:'/attendance'},
+  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'tasks',route:'/tasks'},
+  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'headset',route:'/tickets'},
+  {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'star',route:'/(tabs)/assessments'},
+  {key:'quarterly',label:'Quarterly Reviews',rbac:'quarterly',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'calendar-alt',route:'/quarterly-reviews'},
+  {key:'workflows',label:'Workflow Builder',rbac:'workflows',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'project-diagram',route:'(coming soon)'},
+  {key:'reports',label:'Reports & Analytics',rbac:'sales_reports',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'pie-chart',route:'/(tabs)/analytics'},
+  {key:'incidents',label:'Incident Reports',rbac:'incidents',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'exclamation-triangle',route:'(coming soon)'},
+  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'address-book',route:'/crm'},
+  {key:'walk_ins',label:'Walk-Ins',rbac:'walk_ins',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'walking',route:'/walk-ins'},
+  {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'user-cog',route:'portal: Users'},
+  {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'shield-alt',route:'portal: Permission Center'},
 ];
 
 const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign'};
@@ -170,6 +170,9 @@ function _renderRoleMatrix() {
     html += '<i class="fas fa-'+(isExpanded?'chevron-down':'chevron-right')+'" style="width:14px;font-size:10px;color:#9CA3AF;margin-right:6px;transition:transform 0.2s"></i>';
     html += '<i class="fas fa-'+(mod.icon||'cube')+'" style="width:16px;color:#C04365;margin-right:6px;font-size:12px"></i>';
     html += mod.label;
+    if (mod.route) {
+      html += '<span style="margin-left:8px;font-size:10px;font-weight:400;color:#9CA3AF;font-family:monospace">'+mod.route+'</span>';
+    }
     html += '</td>';
 
     UPC_ROLES.forEach(role => {
