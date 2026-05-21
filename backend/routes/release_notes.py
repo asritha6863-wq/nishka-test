@@ -31,6 +31,25 @@ router = APIRouter(prefix="/api/admin/release-notes", tags=["Admin / Release Not
 # block — keep `headline` ≤ 90 chars and `affects` to 2-4 short tokens.
 RELEASES: list[dict] = [
     {
+        "version": "v213.55",
+        "date": "21/05/2026",
+        "headline": "HR can now edit sales targets across ALL branches (frontend branch-lock bypass).",
+        "affects": ["HR"],
+        "tests": [
+            "Log in as HR (Jiji 110) → Set Sales Targets → confirm every row is EDITABLE (was 'VIEW ONLY' for all branches except HO).",
+            "Tap 'Auto-fill N' → enter Smart Suggest values → 'Save Targets' should now activate.",
+        ],
+    },
+    {
+        "version": "v213.54",
+        "date": "21/05/2026",
+        "headline": "Leadership Release Notes PDF endpoint (one-page audit trail for Chairman / MD / COO).",
+        "affects": ["Chairman", "MD", "COO", "SuperAdmin"],
+        "tests": [
+            "Open admin portal → Data hygiene tools → click 'Release Notes PDF' → confirm DD/MM/YYYY filename and a 5KB A4 PDF download.",
+        ],
+    },
+    {
         "version": "v213.53",
         "date": "21/05/2026",
         "headline": "HR can now save sales targets end-to-end (closed the v213.52 frontend/backend mismatch).",

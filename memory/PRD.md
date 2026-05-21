@@ -22,6 +22,14 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
 ## Recent Changes
+- 2026-05-21 (v213.55 — HR can edit sales targets across ALL branches — closes the final frontend gate)
+  - **User report** (screenshot of Jiji's portal): the "Auto-fill 4" and "6 missing" floating FABs were visible, but every row was VIEW ONLY and "Save Targets" stayed disabled — making the page unusable for HR.
+  - **Root cause**: `frontend/app/director/employee-sales-targets.tsx::ROLES_BYPASS_LOCK` was `new Set(['superadmin', 'coo', 'chairman', 'md'])`. HR's `branch_id="HO"` triggered `canEditBranch(sp.branch)` → False for every salesperson (no salespeople sit at HO), so all rows rendered as VIEW ONLY and the bulk-fill calculated 0 editable rows.
+  - **Fix**: Added `'hr'` to the bypass set. HR is a head-office role — they need to edit ALL branches' targets (matches the v213.50 GLOBAL_VIEW_ROLES backend policy).
+  - **Tested**: 2 new pytest pass (`test_v213_55_hr_targets_bypass_branch_lock.py`). 15 v213_47-54 regression tests still pass.
+  - **Manifest updated**: `release_notes.py::RELEASES` prepended with v213.55 so the leadership PDF reflects the latest ship.
+  - **Files**: `frontend/app/director/employee-sales-targets.tsx`, `backend/routes/release_notes.py`, `backend/tests/test_v213_55_hr_targets_bypass_branch_lock.py`.
+
 - 2026-05-21 (v213.54 — Leadership Release Notes PDF endpoint)
   - **Feature add** (per user confirmation "yes" to the suggestion): a one-page leadership-ready PDF summary of recent platform changes so Chairman/MD/COO have a clean audit trail of what shipped, who's affected, and what to test post-deploy — without digging through git logs.
   - **Implementation**:

@@ -343,8 +343,12 @@ export default function EmployeeSalesTargets() {
   // Other rows are shown read-only with a clear badge so multiple directors
   // sharing a branch don't accidentally overwrite each other.
   const primaryBranchKey = useMemo(() => canonBranch(user?.branch_id), [user?.branch_id]);
-  // Roles that bypass the primary-branch lock entirely (HQ-wide editors)
-  const ROLES_BYPASS_LOCK = new Set(['superadmin', 'coo', 'chairman', 'md']);
+  // Roles that bypass the primary-branch lock entirely (HQ-wide editors).
+  // v213.55 — HR added per user request: "jiji should be able fix all sales
+  // targets of all branches". HR is a head-office role (branch=HO has no
+  // sales). Without bypass, HR could only edit HO salespeople — which is
+  // an empty set, so the page was unusable.
+  const ROLES_BYPASS_LOCK = new Set(['superadmin', 'coo', 'chairman', 'md', 'hr']);
   const bypassLock = ROLES_BYPASS_LOCK.has(userRole);
   const canEditBranch = useCallback((branch?: string) => {
     if (bypassLock) return true;
