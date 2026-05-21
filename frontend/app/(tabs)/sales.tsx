@@ -198,6 +198,9 @@ export default function SalesTab() {
   const [data, setData] = useState<any>(null);
   const [targets, setTargets] = useState<any>(null);
   const [trendData, setTrendData] = useState<any>(null);
+  // v213.60 — Data-coverage banner state. Loaded once on mount; user can dismiss per session.
+  const [coverageWarning, setCoverageWarning] = useState<any>(null);
+  const [coverageDismissed, setCoverageDismissed] = useState(false);
   const [error, setError] = useState('');
   const [expandedSection, setExpandedSection] = useState<string|null>(null);
   const [showBranchPicker, setShowBranchPicker] = useState(false);
@@ -229,6 +232,25 @@ export default function SalesTab() {
     const safety = setTimeout(() => setPivotDownloading(null), 5 * 60 * 1000);
     return () => { clearInterval(id); clearTimeout(safety); };
   }, [pivotDownloading]);
+  // v213.60 — Fetch gold/diamond data-coverage on mount. If one type lags
+  // behind the other, set `coverageWarning` so the dashboard renders a
+  // yellow banner with the gap message. Silent failure — banner just
+  // doesn't appear if the endpoint is unreachable.
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await api.get('/excel-upload/data-coverage');
+        if (!cancelled && r?.data?.gap_warning) {
+          setCoverageWarning(r.data.gap_warning);
+        }
+      } catch (e) {
+        // ignore — banner is opportunistic, not blocking
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   // Reset search/sort on each modal open.
   React.useEffect(() => {
     if (showPivotModal) {
@@ -500,6 +522,39 @@ export default function SalesTab() {
   return (
     <SafeAreaView style={s.container}>
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary}/>}>
+        {/* v213.60 — Data coverage banner. Surfaces a yellow alert when
+            gold and diamond data have diverged (e.g. user uploaded the
+            latest Gold Excel but forgot Diamond). Dismissable; auto-
+            re-appears next session if the gap persists. */}
+        {coverageWarning && !coverageDismissed && (
+          <View
+            style={{
+              marginHorizontal: 12, marginTop: 8,
+              backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1,
+              borderRadius: 10, padding: 10,
+              flexDirection: 'row', alignItems: 'center', gap: 8,
+            }}
+            data-testid="coverage-gap-banner"
+          >
+            <Ionicons name="warning-outline" size={18} color="#92400E" />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: '#78350F', fontWeight: '700', fontSize: 12 }}>
+                Data coverage gap
+              </Text>
+              <Text style={{ color: '#78350F', fontSize: 11, marginTop: 2 }}>
+                {coverageWarning.message}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setCoverageDismissed(true)}
+              data-testid="coverage-gap-dismiss"
+              style={{ padding: 4 }}
+            >
+              <Ionicons name="close" size={16} color="#92400E" />
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Header */}
         <View style={s.header} data-testid="sales-header">
           <View style={s.headerRow}>
