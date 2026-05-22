@@ -978,8 +978,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         # exports skip DTD because `dtd` is absent).
                         period_iter = []
                         if bd:
-                            dtd_lbl = br.get("dtd_label") or "DTD"
-                            period_iter.append((dtd_lbl, bds, bdg, "dtd"))
+                            # v213.78 — User explicitly does NOT want a date
+                            # appended to the DTD label. Always render "DTD"
+                            # only; the report header carries the actual
+                            # selected date range.
+                            period_iter.append(("DTD", bds, bdg, "dtd"))
                         period_iter.append(("MTD", bms, bmg, "mtd"))
                         period_iter.append(("YTD", bys, byg, "ytd"))
                         for label, s, g, period_key in period_iter:
@@ -1310,8 +1313,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     roll_style.append(("BACKGROUND", (4, r_idx), (4, r_idx), tier_bg.get(t, colors.white)))
                     roll_style.append(("TEXTCOLOR",  (4, r_idx), (4, r_idx), tier_fg.get(t, colors.black)))
                 roll_table.setStyle(TableStyle(roll_style))
-                elements.append(roll_table)
-                elements.append(Spacer(1, 6))
+                # v213.78 — Keep the 4-row roll-up table together so the
+                # GCGB row doesn't get orphaned on the next page (user
+                # complaint: "dont split the things for eg for discount").
+                elements.append(KeepTogether([roll_table, Spacer(1, 6)]))
 
                 # Per-branch breakdown — only when 2+ branches are in scope.
                 # Otherwise the roll-up above already tells the full story.
@@ -1832,8 +1837,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ("TOPPADDING", (0, 0), (-1, -1), 3),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ]))
-                # Keep the whole branch sub-table together so it doesn't split across pages with just 1-2 rows
-                elements.append(KeepTogether([t6, Spacer(1, 4)]))
+                # v213.78 — Drop the per-branch KeepTogether: when Musaffah
+                # has 10+ salespeople the table grows past a page worth of
+                # height, KeepTogether pushes it onto a fresh page leaving
+                # the previous one mostly empty (user-reported blank page 8).
+                # repeatRows=1 already keeps the header visible on continuation
+                # pages, which is the only thing we actually need.
+                elements.append(t6)
+                elements.append(Spacer(1, 4))
     elements.append(Spacer(1, 16))
 
     # v213.74 — Salespeople — DTD / MTD / YTD Achievement
@@ -1851,42 +1862,114 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         )
         sp_data: list = [[
             "Salesperson", "Branch", "Period",
-            "Sales", "Gross Profit",
+            "Sales", "Sales %", "Gross Profit", "GP %",
         ]]
-        sp_row_meta: list = []  # (start_row, end_row) per salesperson — used for ROWBACKGROUND zebra
-        for sp in salesperson_periodicity:
+        # v213.78 — Helper to format target achievement % with tier colour.
+        def _ach_pct(actual: float, target: float) -> tuple[str, str]:
+            if not target or target <= 0:
+                return ("—", "amber")
+            pct = (actual / target) * 100.0
+            if pct >= 100:
+                tier = "green"
+            elif pct >= 70:
+                tier = "amber"
+            else:
+                tier = "red"
+            return (f"{pct:.1f}%", tier)
+
+        # Track tier metadata for cell-level background colours
+        sp_pct_meta: list = []  # (row_idx, sales_col_tier, gp_col_tier)
+        for idx_sp, sp in enumerate(salesperson_periodicity):
             sp_name = (sp.get("sales_person") or "").title()
             sp_branch = (sp.get("branch") or "").title()
-            start_idx = len(sp_data)
-            sp_data.append([
+            dtd = sp.get("dtd") or {}
+            mtd = sp.get("mtd") or {}
+            ytd = sp.get("ytd") or {}
+            # DTD achievement % uses MTD-target prorated by days elapsed.
+            try:
+                from calendar import monthrange as _mr
+                _dt_ = (period_info.get("date_to") or "")
+                if len(_dt_) >= 10:
+                    _y_ = int(_dt_[0:4]); _m_ = int(_dt_[5:7]); _elapsed = int(_dt_[8:10])
+                    _days_in_month = _mr(_y_, _m_)[1]
+                else:
+                    _days_in_month = 30; _elapsed = 0
+                _pace = (_elapsed / _days_in_month) if _days_in_month else 0
+            except Exception:
+                _pace = 0
+            _dtd_sales_t = (mtd.get("sales_target") or 0) * _pace
+            _dtd_gp_t    = (mtd.get("gp_target") or 0) * _pace
+            dtd_s_pct, dtd_s_tier = _ach_pct(dtd.get("sales", 0), _dtd_sales_t)
+            dtd_g_pct, dtd_g_tier = _ach_pct(dtd.get("gp", 0), _dtd_gp_t)
+            mtd_s_pct, mtd_s_tier = _ach_pct(mtd.get("sales", 0), mtd.get("sales_target") or 0)
+            mtd_g_pct, mtd_g_tier = _ach_pct(mtd.get("gp", 0), mtd.get("gp_target") or 0)
+            ytd_s_pct, ytd_s_tier = _ach_pct(ytd.get("sales", 0), ytd.get("sales_target") or 0)
+            ytd_g_pct, ytd_g_tier = _ach_pct(ytd.get("gp", 0), ytd.get("gp_target") or 0)
+
+            row_dtd = [
                 Paragraph(sp_name, sp_name_style),
                 Paragraph(sp_branch, sp_name_style),
                 "DTD",
-                _dh_cell((sp.get("dtd") or {}).get("sales", 0), size=8),
-                _dh_cell((sp.get("dtd") or {}).get("gp", 0), size=8),
-            ])
-            sp_data.append([
-                "", "",
-                "MTD",
-                _dh_cell((sp.get("mtd") or {}).get("sales", 0), size=8),
-                _dh_cell((sp.get("mtd") or {}).get("gp", 0), size=8),
-            ])
-            sp_data.append([
-                "", "",
-                "YTD",
-                _dh_cell((sp.get("ytd") or {}).get("sales", 0), size=8),
-                _dh_cell((sp.get("ytd") or {}).get("gp", 0), size=8),
-            ])
-            sp_row_meta.append((start_idx, len(sp_data) - 1))
+                _dh_cell(dtd.get("sales", 0), size=8),
+                dtd_s_pct,
+                _dh_cell(dtd.get("gp", 0), size=8),
+                dtd_g_pct,
+            ]
+            sp_data.append(row_dtd)
+            sp_pct_meta.append((len(sp_data) - 1, dtd_s_tier, dtd_g_tier))
+
+            # v213.78 — Repeat name+branch on MTD/YTD rows too. Removing the
+            # 3-row SPAN allows the table to break across pages cleanly, but
+            # then orphaned MTD/YTD rows on a fresh page would have no name
+            # to identify them. Showing the name in every row is the
+            # simplest readable solution.
+            row_mtd = [Paragraph(sp_name, sp_name_style),
+                        Paragraph(sp_branch, sp_name_style),
+                        "MTD",
+                        _dh_cell(mtd.get("sales", 0), size=8),
+                        mtd_s_pct,
+                        _dh_cell(mtd.get("gp", 0), size=8),
+                        mtd_g_pct]
+            sp_data.append(row_mtd)
+            sp_pct_meta.append((len(sp_data) - 1, mtd_s_tier, mtd_g_tier))
+
+            row_ytd = [Paragraph(sp_name, sp_name_style),
+                        Paragraph(sp_branch, sp_name_style),
+                        "YTD",
+                        _dh_cell(ytd.get("sales", 0), size=8),
+                        ytd_s_pct,
+                        _dh_cell(ytd.get("gp", 0), size=8),
+                        ytd_g_pct]
+            sp_data.append(row_ytd)
+            sp_pct_meta.append((len(sp_data) - 1, ytd_s_tier, ytd_g_tier))
 
         if len(sp_data) > 1:  # has at least one salesperson row
-            t_sp = Table(sp_data, colWidths=[110, 70, 50, 100, 110], repeatRows=1)
+            # v213.78 — Add % columns + drop SPAN. Each row stays independent
+            # so the table can split across pages naturally; group boundaries
+            # are visualized with a heavier LINEBELOW every 3 rows.
+            t_sp = Table(
+                sp_data,
+                colWidths=[100, 60, 36, 80, 50, 80, 50],
+                repeatRows=1,
+            )
+            _tier_bg_sp = {
+                "green": colors.HexColor("#DCFCE7"),
+                "amber": colors.HexColor("#FEF3C7"),
+                "red":   colors.HexColor("#FEE2E2"),
+            }
+            _tier_fg_sp = {
+                "green": colors.HexColor("#065F46"),
+                "amber": colors.HexColor("#92400E"),
+                "red":   colors.HexColor("#991B1B"),
+            }
             style_cmds = [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                 ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                 ("FONTSIZE", (0, 0), (-1, -1), 8),
                 ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+                ("ALIGN", (4, 1), (4, -1), "CENTER"),
+                ("ALIGN", (6, 1), (6, -1), "CENTER"),
                 ("ALIGN", (0, 0), (1, -1), "LEFT"),
                 ("ALIGN", (2, 0), (2, -1), "CENTER"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -1894,16 +1977,20 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 ("TOPPADDING", (0, 0), (-1, -1), 3),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
             ]
-            # Zebra-stripe per salesperson block so each 3-row group reads
-            # as one record.
-            for idx, (s_row, e_row) in enumerate(sp_row_meta):
-                bg = colors.HexColor("#FFFFFF") if idx % 2 == 0 else colors.HexColor("#F9FAFB")
-                style_cmds.append(("BACKGROUND", (0, s_row), (-1, e_row), bg))
-                # Span name + branch across the 3 period rows of each salesperson
-                style_cmds.append(("SPAN", (0, s_row), (0, e_row)))
-                style_cmds.append(("SPAN", (1, s_row), (1, e_row)))
+            # Zebra-stripe per salesperson (each block is 3 consecutive rows)
+            for idx_sp in range(len(salesperson_periodicity)):
+                start_row = 1 + idx_sp * 3
+                end_row = start_row + 2
+                bg = colors.HexColor("#FFFFFF") if idx_sp % 2 == 0 else colors.HexColor("#F9FAFB")
+                style_cmds.append(("BACKGROUND", (0, start_row), (-1, end_row), bg))
                 # Bottom border on the last row of the group
-                style_cmds.append(("LINEBELOW", (0, e_row), (-1, e_row), 0.8, colors.HexColor("#94A3B8")))
+                style_cmds.append(("LINEBELOW", (0, end_row), (-1, end_row), 0.8, colors.HexColor("#94A3B8")))
+            # Apply tier background to the two % cells per row
+            for r_idx, s_tier, g_tier in sp_pct_meta:
+                style_cmds.append(("BACKGROUND", (4, r_idx), (4, r_idx), _tier_bg_sp.get(s_tier, colors.white)))
+                style_cmds.append(("TEXTCOLOR", (4, r_idx), (4, r_idx), _tier_fg_sp.get(s_tier, colors.black)))
+                style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg_sp.get(g_tier, colors.white)))
+                style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg_sp.get(g_tier, colors.black)))
             t_sp.setStyle(TableStyle(style_cmds))
             elements.append(t_sp)
             elements.append(Spacer(1, 12))

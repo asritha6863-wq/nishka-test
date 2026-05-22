@@ -21,6 +21,40 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - **UDJW (Uncut Diamond)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 - **PTJW (Platinum)**: Profit = raw Profit (Net - Cost). Disc % = Net Disc %
 
+
+## Recent Changes
+- 2026-05-22 (v213.78 — PDF cleanup: DTD label, blank page, discount split, salesperson branch filter + Achievement %)
+  - **User report** (frustrated, 4 screenshots + PDF):
+    1. *"why there is date in dtd which i dont need, you are still following my wrong command i had asked u several times not to insert wrong date format, right now i dont need any date there"* — the per-branch Targets table on page 2 had DTD rows labelled `2026-05-21` (ISO date) instead of just `DTD`.
+    2. *"dont split the things for eg for discount"* — the Gold Making Discount roll-up (Combined / GJW / GCGB) was getting page-broken so the GCGB row appeared alone at the top of page 3.
+    3. *"salespeople dtd mtd and ytd is not filtering according to the branches and additional what i required is their target performance just the percentage of achievement"* — even with a branch filter active, the Salespeople DTD/MTD/YTD section showed people from every branch, AND the section never carried target-achievement %.
+    4. *"unnecessary there is empty page after 7"* — page 8 of the 11-page PDF rendered completely blank.
+  - **Root causes**:
+    1. `pdf_generator.py` per-branch table at L981 read `br.get("dtd_label")` which was set to the raw ISO `date_from` string in `sales_dashboard.py` (L6440-6443, L6467-6470). The v213.40.1 fix had only stripped the date from the CONSOLIDATED table, not the per-branch tables (regression introduced in v213.73).
+    2. `roll_table` for Gold Making Discount was emitted at L1313 without `KeepTogether` — Reportlab page-broke between row 2 (GJW) and row 3 (GCGB) when the page boundary fell mid-table.
+    3. `_salesperson_periodicity_breakdown` was called with `allowed_branches=None` (sales_dashboard.py L6493) so it ignored the user's active branch filter.
+    4. The per-branch Employee Rankings table (L1836) was wrapped in `KeepTogether([t6, Spacer])` — when MUSAFFAH had 10+ salespeople the whole block was taller than a page's remaining space, so Reportlab pushed it onto a fresh page and left the previous one mostly empty. Same for the Salespeople DTD/MTD/YTD table which used 3-row SPAN cells that couldn't split across pages.
+  - **Fix scope**:
+    A. **DTD label freeze** (`pdf_generator.py` L979-985): per-branch table now hardcodes `"DTD"` regardless of `dtd_label`. No more ISO dates.
+    B. **Gold Making Discount KeepTogether** (`pdf_generator.py` L1313): roll-up table wrapped in `KeepTogether` so Combined+GJW+GCGB always render on the same page.
+    C. **Drop KeepTogether on per-branch Employee Rankings** (`pdf_generator.py` L1836): table flows naturally with `repeatRows=1` which keeps the header visible on continuation pages. Eliminates the blank page.
+    D. **Drop SPAN on Salespeople DTD/MTD/YTD table** (`pdf_generator.py` L1913): name+branch repeated on every row so the table can split cleanly across pages without orphaned rows.
+    E. **Branch filter wired through** (`sales_dashboard.py` L6488): passes `period_info["branches_selected"]` to `_salesperson_periodicity_breakdown` as `allowed_branches`. Inside the function, branches are expanded through `get_all_variants(...)` so canonical + alias spellings all match.
+    F. **Per-salesperson target lookup + Achievement %** (`sales_dashboard.py` L6602-6692, `pdf_generator.py` L1860-1980): periodicity rows now carry `sales_target` + `gp_target` for MTD (current month) and YTD (sum Jan→current). PDF renders two new % columns (`Sales %`, `GP %`) per period row with green/amber/red tier colouring. DTD % uses the MTD-target prorated by elapsed days.
+  - **Verified by 6 new pytest** (`test_v213_78_pdf_cleanup.py`, 6/6 PASS):
+    * No ISO date appears in any DTD row across the full PDF ✓
+    * Zero blank pages in the all-branches PDF ✓
+    * Zero blank pages in the KARAMA-only PDF ✓
+    * Combined + GJW + GCGB all on the same page ✓
+    * Salespeople section carries Sales % AND GP % columns ✓
+    * KARAMA-filtered PDF lists ONLY KARAMA salespeople in the periodicity section ✓
+  - **Files**: `backend/reports/pdf_generator.py`, `backend/routes/sales_dashboard.py`, `backend/tests/test_v213_78_pdf_cleanup.py`.
+
+- 2026-05-22 (v213.77 — IN PROGRESS — Centralized Email Settings hub)
+  - Backend READY: `routes/email_settings.py`, `helpers/email_settings.py`, `routes/morning_brief_scheduler.py` all live on `/api/email-settings*`. Tested via localhost curl ✓
+  - Frontend FILE READY: `backend/static/js/email-settings.js` created but NOT yet wired into `portal.html` (sidebar + script tag + switch case).
+  - Resume point: insert `<script src=".../email-settings.js">` line in portal.html, add `_add('email-settings', 'Email Settings')` to the sidebar, and `case 'email-settings': await renderEmailSettings(c); break;` to the dispatcher.
+
 ## Recent Changes
 - 2026-05-21 (v213.59 — Rogue Excel profit sanitisation + gold/diamond data-coverage warning)
   - **User reports** (3 issues, with screenshots):

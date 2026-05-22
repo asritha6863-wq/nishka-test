@@ -6486,11 +6486,19 @@ async def export_sales_report(
     if format == "pdf":
         try:
             if not lite and period_info.get("is_partial_month"):
+                # v213.78 — Filter the salesperson DTD/MTD/YTD aggregation
+                # by the user's selected branches. Previously this passed
+                # `allowed_branches=None` which returned salespeople from
+                # every branch even when the user had filtered the report
+                # to a single branch (user-reported regression).
+                _sp_branches = period_info.get("branches_selected") or None
+                if _sp_branches and isinstance(_sp_branches, list) and len(_sp_branches) == 0:
+                    _sp_branches = None
                 salesperson_periodicity = await _salesperson_periodicity_breakdown(
                     year=ty, month=tm,
                     date_from=period_info.get("date_from"),
                     date_to=period_info.get("date_to"),
-                    allowed_branches=None,
+                    allowed_branches=_sp_branches,
                 )
                 category_periodicity = await _category_periodicity_breakdown(
                     year=ty, month=tm,
@@ -6572,6 +6580,18 @@ async def _salesperson_periodicity_breakdown(
         "branch": {"$nin": list(excluded_branches)},
     }
     if allowed_branches is not None:
+        # v213.78 — expand each selected branch through known aliases so
+        # "KARAMA" / "AL KARAMA" / "KARAMA BRANCH" rows are all matched
+        # (consistent with how the rest of the dashboard treats branches).
+        try:
+            from helpers.branch_aliases import get_all_variants
+            expanded: set = set()
+            for b in allowed_branches:
+                expanded.update([v.upper() for v in get_all_variants(b)])
+            if expanded:
+                allowed_branches = list(expanded)
+        except Exception:
+            pass
         match_filter["branch"] = {"$in": allowed_branches, "$nin": list(excluded_branches)}
 
     pipeline = [
@@ -6597,20 +6617,74 @@ async def _salesperson_periodicity_breakdown(
         {"$limit": 25},
     ]
     out: list = []
+    raw_rows: list = []
     async for row in db[SALES_COL].aggregate(pipeline):
         sp = (row.get("_id") or {}).get("sp") or ""
         br = (row.get("_id") or {}).get("br") or ""
         if not sp:
             continue
+        raw_rows.append((sp, br, row))
+
+    # v213.78 — Per-salesperson targets so the PDF can render achievement %
+    # alongside the raw sales/GP figures. Pulls MTD target from the current
+    # month's `employee_sales_targets` row, YTD target = sum(Jan..current)
+    # of the SAME employee_name+branch.
+    sp_keys = {(sp, br) for sp, br, _ in raw_rows}
+    targets_by_key: dict = {}
+    if sp_keys:
+        # Match by employee_name only (no need for branch since name is
+        # unique enough across the dataset, and branch tags drift).
+        names = list({sp for sp, br, _ in raw_rows if sp})
+        cursor = db["employee_sales_targets"].find(
+            {
+                "year": int(year),
+                "month": {"$lte": int(month), "$gte": 1},
+                "employee_name": {"$in": names},
+            },
+            {"_id": 0, "employee_name": 1, "branch": 1, "month": 1,
+             "target_amount": 1, "gp_target_amount": 1},
+        )
+        async for t in cursor:
+            nm = (t.get("employee_name") or "").strip()
+            br_t = (t.get("branch") or "").strip().upper()
+            m_t = int(t.get("month") or 0)
+            sales_t = float(t.get("target_amount") or 0)
+            gp_t = float(t.get("gp_target_amount") or 0)
+            bucket = targets_by_key.setdefault((nm, br_t), {"mtd_sales": 0.0,
+                                                              "mtd_gp": 0.0,
+                                                              "ytd_sales": 0.0,
+                                                              "ytd_gp": 0.0})
+            bucket["ytd_sales"] += sales_t
+            bucket["ytd_gp"]    += gp_t
+            if m_t == int(month):
+                bucket["mtd_sales"] = sales_t
+                bucket["mtd_gp"]    = gp_t
+
+    for sp, br, row in raw_rows:
+        # Lookup target by exact (name, branch) then by (name, any) fallback.
+        br_u = (br or "").strip().upper()
+        tgt = targets_by_key.get((sp, br_u))
+        if not tgt:
+            # Fallback: same name, any branch (handles canonicalisation gaps)
+            for (nm_t, br_t), v in targets_by_key.items():
+                if nm_t == sp:
+                    tgt = v
+                    break
+        tgt = tgt or {"mtd_sales": 0.0, "mtd_gp": 0.0,
+                       "ytd_sales": 0.0, "ytd_gp": 0.0}
         out.append({
             "sales_person": sp,
             "branch": br,
             "dtd": {"sales": float(row.get("dtd_sales") or 0),
                      "gp":    float(row.get("dtd_gp") or 0)},
             "mtd": {"sales": float(row.get("mtd_sales") or 0),
-                     "gp":    float(row.get("mtd_gp") or 0)},
+                     "gp":    float(row.get("mtd_gp") or 0),
+                     "sales_target": tgt["mtd_sales"],
+                     "gp_target": tgt["mtd_gp"]},
             "ytd": {"sales": float(row.get("ytd_sales") or 0),
-                     "gp":    float(row.get("ytd_gp") or 0)},
+                     "gp":    float(row.get("ytd_gp") or 0),
+                     "sales_target": tgt["ytd_sales"],
+                     "gp_target": tgt["ytd_gp"]},
         })
     return out
 
