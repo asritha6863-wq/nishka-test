@@ -87,8 +87,28 @@ async def create_branch(branch_data: BranchCreate):
 
 
 @router.put("/branches/{branch_id}")
-async def update_branch(branch_id: str, update_data: Dict):
+async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True):
+    """Update a branch master record. When `manager_id` or `director_id`
+    is supplied, the new value is cascaded to every active staff member
+    whose `branch_id` matches — so admins do not need to also run Bulk
+    Branch Assignment for the routine "I set the branch approvers"
+    flow. Pass `?cascade=false` to skip the cascade.
+    """
+    # v213.68 — Tolerate any case/whitespace/alias spelling for the URL
+    # branch_id ("KARAMA" / "AL Karama" / "al-karama" all find the same
+    # masters doc).
+    canon_key = "".join(ch for ch in (branch_id or "").upper() if ch.isalnum())
     existing = await db.masters.find_one({"master_type": "branch", "metadata.branch_id": branch_id})
+    if not existing:
+        all_branches = await db.masters.find({"master_type": "branch"}, {"_id": 0}).to_list(200)
+        for b in all_branches:
+            meta = b.get("metadata") or {}
+            stored = meta.get("branch_id", "")
+            stored_canon = "".join(ch for ch in str(stored).upper() if ch.isalnum())
+            value_canon = "".join(ch for ch in str(b.get("value", "")).upper() if ch.isalnum())
+            if stored_canon == canon_key or value_canon == canon_key:
+                existing = b
+                break
     if not existing:
         raise HTTPException(status_code=404, detail="Branch not found")
 
@@ -107,8 +127,74 @@ async def update_branch(branch_id: str, update_data: Dict):
     if set_fields:
         await db.masters.update_one({"item_id": existing["item_id"]}, {"$set": set_fields})
 
+    # v213.68 — Cascade Manager/Director assignments to all active staff
+    # of this branch. This is what users expect when they fill the Branch
+    # Management approver fields: "I set Sunil Kumar as Barsha manager,
+    # therefore every Barsha staff should report to Sunil Kumar."
+    cascade_summary = {"director_modified": 0, "manager_modified": 0, "skipped_senior": 0}
+    if cascade and ("manager_id" in update_data or "director_id" in update_data):
+        SENIOR_ROLES = {
+            "director", "cluster_director", "zonal_director",
+            "coo", "md", "chairman", "hr", "superadmin", "hod",
+        }
+        # Build the full set of branch_id variants this branch is known by
+        # so the cascade catches every active staff member regardless of
+        # legacy spelling stored on their user document.
+        existing_meta = existing.get("metadata") or {}
+        stored_branch_id = existing_meta.get("branch_id", "")
+        canonical_value = existing.get("value", "")
+        branch_aliases = {branch_id, stored_branch_id, canonical_value}
+        branch_aliases.discard("")
+
+        from routes.sales_dashboard import BRANCH_CANONICAL_MAP
+        target_canon_key = "".join(ch for ch in canonical_value.upper() if ch.isalnum())
+        for alias, target in BRANCH_CANONICAL_MAP.items():
+            if "".join(ch for ch in target.upper() if ch.isalnum()) == target_canon_key:
+                branch_aliases.add(alias)
+                branch_aliases.add(alias.title())
+
+        staff_query = {
+            "$and": [
+                {"$or": [
+                    {"branch_id": {"$in": list(branch_aliases)}},
+                    {"branch": {"$in": list(branch_aliases)}},
+                ]},
+                {"$or": [
+                    {"status": {"$exists": False}},
+                    {"status": {"$ne": "inactive"}},
+                ]},
+                {"role": {"$nin": list(SENIOR_ROLES)}},
+            ]
+        }
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if "manager_id" in update_data:
+            new_mgr = (update_data.get("manager_id") or "").strip()
+            if new_mgr:
+                # Don't make someone their own manager.
+                self_excluded = {**staff_query, "employee_id": {"$ne": new_mgr}}
+                r = await db.users.update_many(
+                    self_excluded,
+                    {"$set": {"manager_id": new_mgr, "updated_at": now_iso}},
+                )
+                cascade_summary["manager_modified"] = r.modified_count
+
+        if "director_id" in update_data:
+            new_dir = (update_data.get("director_id") or "").strip()
+            if new_dir:
+                self_excluded = {**staff_query, "employee_id": {"$ne": new_dir}}
+                r = await db.users.update_many(
+                    self_excluded,
+                    {"$set": {"director_id": new_dir, "updated_at": now_iso}},
+                )
+                cascade_summary["director_modified"] = r.modified_count
+
     updated = await db.masters.find_one({"item_id": existing["item_id"]}, {"_id": 0})
-    return _master_to_branch(updated)
+    out = _master_to_branch(updated)
+    if cascade:
+        out["cascade"] = cascade_summary
+    return out
 
 
 @router.delete("/branches/{branch_id}")
@@ -117,6 +203,120 @@ async def delete_branch(branch_id: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Branch not found")
     return {"message": "Branch deleted successfully"}
+
+
+# v213.68 — Canonical-branch-name migration.
+#
+# The PROD DB accumulated multiple spellings of the same branch across the
+# years ("Al Barsha", "ALBARSHA", "Al-Karama", "MUSSAFAH ", etc.). Even with
+# the v213.67 robust matcher in front of every read query, the underlying
+# data is still messy — which inflates aggregations, prevents simple SQL
+# joins, and makes "Top branches" reports unreliable.
+#
+# This endpoint scans every collection that stores a branch name and
+# rewrites every non-canonical value to its canonical form:
+#
+#   BARSHA, HAMDAN, KARAMA, MUSAFFAH, HO, MEENA BAZAR, SAFARI MALL-SHARJAH
+#
+# Use `?commit=false` (default) to preview what would change; pass
+# `?commit=true` to apply the rewrite.
+
+# Branches we KEEP as-is — they're either canonical already or we want to
+# leave them untouched (e.g. third-party stores).
+_KEEP_CANONICAL = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH", "HO", "MEENA BAZAR", "SAFARI MALL-SHARJAH"}
+
+
+def _canon_branch(raw: str) -> str:
+    """Best-effort canonicalisation of a stored branch string."""
+    from routes.sales_dashboard import BRANCH_CANONICAL_MAP
+
+    s = (raw or "").strip().upper()
+    if not s:
+        return s
+    # Direct alias hit ("AL BARSHA" -> "BARSHA").
+    if s in BRANCH_CANONICAL_MAP:
+        return BRANCH_CANONICAL_MAP[s]
+    # Strip non-alphanumerics + match against canonical buckets.
+    canon_key = "".join(ch for ch in s if ch.isalnum())
+    for alias, target in BRANCH_CANONICAL_MAP.items():
+        if "".join(ch for ch in alias if ch.isalnum()) == canon_key:
+            return target
+    # "ALKARAMA" (no space) -> strip leading AL -> KARAMA
+    if canon_key.startswith("AL") and len(canon_key) > 2:
+        stripped = canon_key[2:]
+        if stripped in _KEEP_CANONICAL:
+            return stripped
+    # Already canonical?
+    if s in _KEEP_CANONICAL:
+        return s
+    if canon_key in {"".join(ch for ch in c if ch.isalnum()) for c in _KEEP_CANONICAL}:
+        # e.g. "MEENABAZAR" matches "MEENA BAZAR"
+        for c in _KEEP_CANONICAL:
+            if "".join(ch for ch in c if ch.isalnum()) == canon_key:
+                return c
+    # Unknown branch — leave the original value untouched.
+    return s
+
+
+@router.post("/branches/canonicalize-migration")
+async def canonicalize_branch_names(commit: bool = False):
+    """Scan every collection that stores a branch name and rewrite all
+    non-canonical spellings to the canonical form. Dry-run by default."""
+    targets = [
+        # (collection, field-name, optional-extra-match)
+        ("sales_invoices", "branch", None),
+        ("scheme_incentives", "store_branch", None),
+        ("users", "branch_id", None),
+        ("users", "branch", None),
+        ("employee_sales_targets", "branch", None),
+        ("masters", "metadata.branch_id", {"master_type": "department"}),
+        ("attendance_logs", "branch", None),
+    ]
+
+    per_collection_summary: list = []
+    total_would_change = 0
+    total_committed = 0
+
+    for collection_name, field, extra_match in targets:
+        col = db[collection_name]
+        try:
+            distinct_values = await col.distinct(field, extra_match or {})
+        except Exception:
+            distinct_values = []
+
+        per_value_plan: dict = {}
+        for v in distinct_values:
+            if not isinstance(v, str) or not v:
+                continue
+            canon = _canon_branch(v)
+            if canon != v:
+                # Count how many rows would be touched in this collection.
+                count_q = {**(extra_match or {}), field: v}
+                count = await col.count_documents(count_q)
+                per_value_plan[v] = {"to": canon, "rows": count}
+                total_would_change += count
+
+        # Apply (when commit=true)
+        if commit and per_value_plan:
+            for original, plan in per_value_plan.items():
+                update_q = {**(extra_match or {}), field: original}
+                r = await col.update_many(update_q, {"$set": {field: plan["to"]}})
+                plan["modified"] = r.modified_count
+                total_committed += r.modified_count
+
+        per_collection_summary.append({
+            "collection": collection_name,
+            "field": field,
+            "non_canonical_values_found": len(per_value_plan),
+            "rewrite_plan": per_value_plan,
+        })
+
+    return {
+        "committed": commit,
+        "total_rows_would_change": total_would_change,
+        "total_rows_committed": total_committed,
+        "details": per_collection_summary,
+    }
 
 
 HEAD_OFFICE_BRANCH_ID = "HEADOFFICE"
