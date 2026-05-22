@@ -3589,8 +3589,10 @@ async def get_dashboard_v2(
     all_articles = await db[SALES_COL].distinct("article_type")
     available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a and a not in HIDDEN_ARTICLES]
 
-    # Available branches for filter — only branches with actual data in the current period
-    # Use date range + role visibility (NOT user's branch selection) so dropdown always shows all valid options
+    # Available branches for filter — branches with actual data in the
+    # current period PLUS every active branch master (so newly-created
+    # branches surface in the dropdown immediately, even before the first
+    # Excel upload).
     avail_match = {"date": {"$gte": date_from, "$lte": date_to}}
     if allowed_branches is not None:
         if len(allowed_branches) == 1:
@@ -3602,6 +3604,27 @@ async def get_dashboard_v2(
     for b in avail_branches_raw:
         if b:
             branches_with_data.add(normalize_branch(b))
+
+    # v213.69 — Also surface every active configured branch master.
+    # Without this, new branches like "SILVER-MUSSAFAH" never appear in
+    # Sales Turnover filters until somebody uploads invoices for them.
+    masters_branches = await db["masters"].find(
+        {
+            "master_type": "branch",
+            "$or": [
+                {"metadata.is_active": {"$exists": False}},
+                {"metadata.is_active": True},
+            ],
+        },
+        {"_id": 0, "value": 1, "metadata": 1},
+    ).to_list(500)
+    for m in masters_branches:
+        # Prefer the canonical-cased `value` (e.g. "SILVER-MUSSAFAH"),
+        # fall back to the legacy `metadata.branch_id` when value missing.
+        label = m.get("value") or (m.get("metadata") or {}).get("branch_id") or ""
+        if label:
+            branches_with_data.add(normalize_branch(label))
+
     available_branches = sorted(branches_with_data)
 
     # Access level

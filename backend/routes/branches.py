@@ -269,7 +269,13 @@ async def canonicalize_branch_names(commit: bool = False):
         ("users", "branch_id", None),
         ("users", "branch", None),
         ("employee_sales_targets", "branch", None),
-        ("masters", "metadata.branch_id", {"master_type": "department"}),
+        # v213.69 — Actually target the branches collection too. The
+        # earlier version filtered on master_type=department by mistake,
+        # so the leftover "Al Barsha" / "AL Karama" labels remained in
+        # the Branch Management subtitle line. Cover both the canonical
+        # value (display title) and the legacy metadata.branch_id (subtitle).
+        ("masters", "value", {"master_type": "branch"}),
+        ("masters", "metadata.branch_id", {"master_type": "branch"}),
         ("attendance_logs", "branch", None),
     ]
 

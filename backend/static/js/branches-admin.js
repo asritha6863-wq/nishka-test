@@ -1,0 +1,249 @@
+// ==================== BRANCHES ADMIN ====================
+// v213.69 — Lightweight portal CRUD for branches. Lists every branch
+// with Manager + Director assignments and lets SuperAdmins add/edit/
+// delete. Saving Manager or Director also cascades to all staff in
+// that branch (server-side, see PUT /api/branches/{id}?cascade=true).
+
+let _brAllUsers = null;
+
+async function renderBranchesAdmin(c) {
+  c.innerHTML = `
+    <div style="max-width:1100px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
+        <div>
+          <h2 style="margin:0;color:#1E1B2E;font-size:22px;font-weight:700">Branches</h2>
+          <p style="color:#6B7280;font-size:13px;margin:4px 0 0">
+            Add, edit and assign Manager + Director per branch. Manager / Director changes
+            auto-cascade to every active staff member of the branch.
+          </p>
+        </div>
+        <button id="br-add-btn" data-testid="br-add-btn" onclick="_brOpenEdit(null)"
+          style="padding:10px 18px;background:#C04365;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px">
+          <i class="fas fa-plus" style="margin-right:6px"></i>Add Branch
+        </button>
+      </div>
+      <div id="br-list" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
+    <div id="br-modal-host"></div>
+  `;
+  await _brRefresh();
+}
+
+async function _brLoadUsersOnce() {
+  if (_brAllUsers) return _brAllUsers;
+  const r = await fetch(API + '/users?limit=1000');
+  const data = await r.json();
+  _brAllUsers = data.users || data || [];
+  return _brAllUsers;
+}
+
+function _brFindUser(eid) {
+  if (!eid || !_brAllUsers) return null;
+  return _brAllUsers.find(u => u.employee_id === eid);
+}
+
+async function _brRefresh() {
+  const host = document.getElementById('br-list');
+  if (!host) return;
+  host.innerHTML = '<div style="padding:14px;color:#6B7280">Loading branches…</div>';
+  await _brLoadUsersOnce();
+  const r = await fetch(API + '/branches');
+  const branches = await r.json();
+
+  let h = '';
+  branches.forEach(b => {
+    const mgr = _brFindUser(b.manager_id);
+    const dir = _brFindUser(b.director_id);
+    h += `
+      <div class="card" data-testid="br-row-${b.branch_id}" style="padding:14px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${b.name || b.branch_id}</div>
+          <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}</div>
+          <div style="display:flex;gap:18px;margin-top:10px;flex-wrap:wrap">
+            <div style="font-size:12px;color:#4B5563">
+              <i class="fas fa-user-tie" style="margin-right:6px;color:#3B82F6"></i>
+              <span style="font-weight:600">Manager:</span>
+              <span style="margin-left:6px">${mgr ? mgr.name + ' <span style=\"color:#9CA3AF\">('+mgr.employee_id+')</span>' : '<i style="color:#DC2626">Not Assigned</i>'}</span>
+            </div>
+            <div style="font-size:12px;color:#4B5563">
+              <i class="fas fa-user-shield" style="margin-right:6px;color:#10B981"></i>
+              <span style="font-weight:600">Director:</span>
+              <span style="margin-left:6px">${dir ? dir.name + ' <span style=\"color:#9CA3AF\">('+dir.employee_id+')</span>' : '<i style="color:#DC2626">Not Assigned</i>'}</span>
+            </div>
+            <div style="font-size:12px;color:${b.is_active === false ? '#DC2626' : '#10B981'};font-weight:700;text-transform:uppercase;letter-spacing:0.3px">
+              ${b.is_active === false ? 'Inactive' : 'Active'}
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button onclick="_brOpenEdit(${JSON.stringify(b).replace(/"/g,'&quot;')})"
+            data-testid="br-edit-${b.branch_id}"
+            style="padding:6px 14px;background:transparent;color:#6366F1;border:1px solid #C7D2FE;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">
+            <i class="fas fa-edit" style="margin-right:4px"></i>Edit
+          </button>
+          <button onclick="_brDelete('${b.branch_id}', '${(b.name||'').replace(/'/g,'')}')"
+            data-testid="br-del-${b.branch_id}"
+            style="padding:6px 14px;background:transparent;color:#DC2626;border:1px solid #FCA5A5;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">
+            <i class="fas fa-trash" style="margin-right:4px"></i>Delete
+          </button>
+        </div>
+      </div>
+    `;
+  });
+  if (!branches.length) {
+    h = '<div style="padding:30px;text-align:center;color:#9CA3AF">No branches yet. Click "Add Branch" to create one.</div>';
+  }
+  host.innerHTML = h;
+}
+
+function _brOpenEdit(branch) {
+  const isNew = !branch;
+  const b = branch || { branch_id: '', name: '', location: '', manager_id: '', director_id: '', is_active: true };
+  const userOptions = (_brAllUsers || [])
+    .filter(u => u.employee_id)
+    .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+    .map(u => `<option value="${u.employee_id}">${u.name} (${u.employee_id})</option>`)
+    .join('');
+
+  document.getElementById('br-modal-host').innerHTML = `
+    <div onclick="if(event.target===this)_brCloseModal()" style="position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:9999;display:flex;align-items:center;justify-content:center">
+      <div style="background:#FFFFFF;border-radius:12px;width:480px;max-width:90vw;padding:22px;box-shadow:0 12px 32px rgba(0,0,0,0.2)">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
+          <h3 style="margin:0;color:#1E1B2E;font-size:18px;font-weight:700">${isNew ? 'Add Branch' : 'Edit Branch'}</h3>
+          <button onclick="_brCloseModal()" style="background:none;border:none;font-size:18px;color:#9CA3AF;cursor:pointer">×</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div>
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Branch ID *</label>
+            <input id="br-f-branch-id" data-testid="br-f-branch-id" value="${b.branch_id}" ${isNew ? '' : 'readonly'}
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:monospace;${isNew ? '' : 'background:#F3F4F6;color:#6B7280'}" />
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Display Name *</label>
+            <input id="br-f-name" data-testid="br-f-name" value="${b.name || ''}"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" />
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Location</label>
+            <input id="br-f-location" data-testid="br-f-location" value="${b.location || ''}"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" />
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Manager</label>
+            <select id="br-f-manager" data-testid="br-f-manager"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;background:#FFF">
+              <option value="">— Not Assigned —</option>
+              ${userOptions}
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Director</label>
+            <select id="br-f-director" data-testid="br-f-director"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;background:#FFF">
+              <option value="">— Not Assigned —</option>
+              ${userOptions}
+            </select>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#374151;cursor:pointer">
+            <input type="checkbox" id="br-f-active" ${b.is_active === false ? '' : 'checked'} />
+            <span>Active</span>
+          </label>
+        </div>
+
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
+          <button onclick="_brCloseModal()" style="padding:9px 18px;background:transparent;color:#6B7280;border:1px solid #E5E7EB;border-radius:8px;cursor:pointer;font-size:13px">Cancel</button>
+          <button onclick="_brSave(${isNew})" data-testid="br-save-btn" style="padding:9px 22px;background:#10B981;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px">
+            <i class="fas fa-save" style="margin-right:6px"></i>Save
+          </button>
+        </div>
+        <div id="br-modal-status" style="margin-top:10px;font-size:12px"></div>
+      </div>
+    </div>
+  `;
+  // Pre-select dropdowns
+  setTimeout(() => {
+    if (b.manager_id) document.getElementById('br-f-manager').value = b.manager_id;
+    if (b.director_id) document.getElementById('br-f-director').value = b.director_id;
+  }, 50);
+}
+
+function _brCloseModal() {
+  document.getElementById('br-modal-host').innerHTML = '';
+}
+
+async function _brSave(isNew) {
+  const status = document.getElementById('br-modal-status');
+  status.innerHTML = '<span style="color:#6B7280">Saving…</span>';
+  const branch_id = document.getElementById('br-f-branch-id').value.trim();
+  const payload = {
+    name: document.getElementById('br-f-name').value.trim(),
+    location: document.getElementById('br-f-location').value.trim(),
+    manager_id: document.getElementById('br-f-manager').value,
+    director_id: document.getElementById('br-f-director').value,
+    is_active: document.getElementById('br-f-active').checked,
+  };
+  if (!branch_id || !payload.name) {
+    status.innerHTML = '<span style="color:#DC2626">Branch ID and Display Name are required.</span>';
+    return;
+  }
+  try {
+    let r;
+    if (isNew) {
+      r = await fetch(API + '/branches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch_id, ...payload }),
+      });
+    } else {
+      r = await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '?cascade=true', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    }
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+    const cas = data.cascade ? ` (cascaded: ${data.cascade.manager_modified} managers + ${data.cascade.director_modified} directors)` : '';
+    status.innerHTML = '<span style="color:#10B981;font-weight:600">Saved.' + cas + '</span>';
+    setTimeout(() => { _brCloseModal(); _brRefresh(); }, 800);
+  } catch (e) {
+    status.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>';
+  }
+}
+
+async function _brDelete(branch_id, name) {
+  if (!confirm(`Delete branch ${name || branch_id}? This cannot be undone.`)) return;
+  try {
+    const r = await fetch(API + '/branches/' + encodeURIComponent(branch_id), { method: 'DELETE' });
+    if (!r.ok) {
+      const d = await r.json();
+      throw new Error(d.detail || ('HTTP ' + r.status));
+    }
+    await _brRefresh();
+  } catch (e) {
+    alert('Delete failed: ' + e.message);
+  }
+}
+
+// v213.69 — Canonicalize-migration trigger (one-click DB cleanup)
+async function _brRunCanonicalize() {
+  if (!confirm('Run canonical-name migration?\n\nThis will rewrite every non-canonical branch spelling (e.g. "Al Barsha" → "BARSHA", "Mussafah" → "MUSAFFAH") across ALL collections. Always preview first.')) return;
+  const target = document.getElementById('br-canon-status');
+  target.innerHTML = 'Running preview…';
+  try {
+    const pr = await fetch(API + '/branches/canonicalize-migration?commit=false', { method: 'POST' });
+    const preview = await pr.json();
+    if (!confirm('Preview: ' + preview.total_rows_would_change + ' rows will be rewritten across ' +
+                 preview.details.filter(d => d.non_canonical_values_found > 0).length + ' collections.\n\nCommit?')) {
+      target.innerHTML = 'Cancelled.';
+      return;
+    }
+    const cr = await fetch(API + '/branches/canonicalize-migration?commit=true', { method: 'POST' });
+    const commit = await cr.json();
+    target.innerHTML = '<span style="color:#10B981;font-weight:600">Committed ' + commit.total_rows_committed + ' rows.</span>';
+    setTimeout(() => _brRefresh(), 1200);
+  } catch (e) {
+    target.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>';
+  }
+}
