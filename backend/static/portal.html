@@ -976,14 +976,19 @@ async function dashboardPage() {
   let expiringDocs = {summary:{total_expiring:0,expired:0,critical:0,warning:0},documents:[]};
   let securityAlerts = {total_alerts:0,alerts:[]};
   let payrollReminders = {reminders:[],reminder_count:0,current_payroll:null};
+  // v213.72 — SMTP circuit breaker health, surfaced as a one-click widget
+  // so SuperAdmin can iterate on M365 credentials without waiting 30 min
+  // between attempts.
+  let smtpCb = null;
   try {
-    const [u,f,b,ed,sa,pr] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24'),fetch(API+'/payroll/reminders')]);
+    const [u,f,b,ed,sa,pr,sm] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24'),fetch(API+'/payroll/reminders'),fetch(API+'/permission-audits/smtp-circuit-breaker')]);
     const users = u.ok ? await u.json().catch(()=>[]) : [];
     const forms = f.ok ? await f.json().catch(()=>[]) : [];
     const branches = b.ok ? await b.json().catch(()=>[]) : [];
     expiringDocs = ed.ok ? await ed.json().catch(()=>expiringDocs) : expiringDocs;
     securityAlerts = sa.ok ? await sa.json().catch(()=>securityAlerts) : securityAlerts;
     payrollReminders = pr.ok ? await pr.json().catch(()=>payrollReminders) : payrollReminders;
+    smtpCb = sm.ok ? await sm.json().catch(()=>null) : null;
     stats = {users:Array.isArray(users)?users.filter(function(u){return u.is_active!==false}).length:0,forms:Array.isArray(forms)?forms.length:0,branches:Array.isArray(branches)?branches.length:0,responses:0};
   } catch(e) { console.error('Dashboard load error:', e); }
   
@@ -1061,6 +1066,59 @@ async function dashboardPage() {
     payrollReminderHtml += '</div></div>';
   }
   
+  // v213.72 — SMTP Health widget. Shows the M365 SMTP circuit breaker
+  // state with a one-click Reset (so SuperAdmin doesn't have to wait
+  // up to 30 minutes for the cooldown after fixing credentials).
+  let smtpHtml = '';
+  if (smtpCb) {
+    const isOpen = !!smtpCb.open;
+    const fails = smtpCb.consecutive_failures || 0;
+    const openUntil = smtpCb.open_until || null;
+    let retryHuman = '';
+    if (openUntil) {
+      try {
+        const ms = new Date(openUntil).getTime() - Date.now();
+        if (ms > 0) {
+          const m = Math.floor(ms / 60000);
+          retryHuman = m + ' min';
+        }
+      } catch {}
+    }
+    const bg = isOpen ? '#FEE2E2' : (fails > 0 ? '#FFF3CD' : '#D1FAE5');
+    const fg = isOpen ? '#991B1B' : (fails > 0 ? '#856404' : '#065F46');
+    const stateLabel = isOpen ? 'BLOCKED' : (fails > 0 ? 'DEGRADED' : 'HEALTHY');
+    smtpHtml = '<div class="card" data-testid="smtp-health-widget" style="border-left:4px solid '+fg+';margin-top:16px;background:'+bg+'">' +
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">' +
+      '<div style="flex:1;min-width:300px">' +
+        '<h3 style="margin:0 0 8px;color:'+fg+';display:flex;align-items:center;gap:8px">' +
+          '<i class="fas fa-envelope"></i> SMTP Health · ' +
+          '<span style="font-family:monospace;font-size:13px;padding:2px 10px;border-radius:12px;background:'+fg+';color:#FFF">'+stateLabel+'</span>' +
+        '</h3>' +
+        '<div style="font-size:13px;color:'+fg+';line-height:1.7">' +
+          (isOpen
+            ? '<b>Circuit breaker OPEN</b> after '+fails+' consecutive M365 auth failures. ' +
+              'All audit reminders, weekly radar, and PDF email dispatches are paused. ' +
+              (retryHuman ? 'Auto-retry in ' + retryHuman + '.' : '') +
+              '<br/><b>Fix:</b> open <code>Admin → Email Settings</code>, enter a valid M365 email + <b>App Password</b>, then click <b>Reset SMTP CB</b> below.'
+            : (fails > 0
+                ? fails + ' failed attempt(s) since last success — one more failure and the breaker will open.'
+                : 'All recent sends succeeded. M365 credentials are valid.')
+          ) +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px;min-width:140px">' +
+        '<button data-testid="smtp-cb-reset-btn" onclick="_smtpCbReset()" style="padding:8px 16px;background:'+fg+';color:#FFF;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:12px">' +
+          '<i class="fas fa-power-off" style="margin-right:6px"></i>Reset SMTP CB' +
+        '</button>' +
+        '<button onclick="navigate(\'admin-email\')" style="padding:6px 14px;background:transparent;color:'+fg+';border:1px solid '+fg+';border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">' +
+          'Email Settings' +
+        '</button>' +
+      '</div>' +
+      '</div>' +
+      '<div id="smtp-cb-toast" style="margin-top:10px;font-size:12px;color:'+fg+';display:none"></div>' +
+    '</div>';
+  }
+
   return `
     <div class="stats-grid">
       <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Active Employees</div></div>
@@ -1069,6 +1127,7 @@ async function dashboardPage() {
       <div class="stat-box" style="${expiringDocs.summary.total_expiring > 0 ? 'border:2px solid #EF4444;background:#FFF5F5' : ''}"><div class="num" style="${expiringDocs.summary.total_expiring > 0 ? 'color:#EF4444' : ''}">${expiringDocs.summary.total_expiring}</div><div class="label">Expiring Documents</div></div>
       ${securityAlerts.total_alerts > 0 ? '<div class="stat-box" style="border:2px solid #DC3545;background:#FEF2F2"><div class="num" style="color:#DC3545">'+securityAlerts.total_alerts+'</div><div class="label">Security Alerts</div></div>' : ''}
     </div>
+    ${smtpHtml}
     ${securityHtml}
     ${expiryHtml}
     ${payrollReminderHtml}
@@ -1081,6 +1140,31 @@ async function dashboardPage() {
       </div>
     </div>
     <div class="card"><h3>Recent Activity</h3><p style="color:#999">Activity log will appear here once data is uploaded.</p></div>`;
+}
+
+// v213.72 — SMTP circuit-breaker one-click reset. After SuperAdmin fixes
+// the M365 App Password, this clears the cooldown so the very next
+// audit-reminder send tries the new credentials instead of waiting 30 min.
+async function _smtpCbReset() {
+  const toast = document.getElementById('smtp-cb-toast');
+  if (toast) {
+    toast.style.display = 'block';
+    toast.textContent = 'Resetting circuit breaker…';
+  }
+  try {
+    const r = await fetch(API + '/permission-audits/smtp-circuit-breaker/reset', { method: 'POST' });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+    if (toast) {
+      toast.textContent = 'SMTP CB reset. Next email send will retry M365 immediately. Refreshing widget…';
+    }
+    setTimeout(() => {
+      // Re-render the dashboard page to pick up the new state.
+      if (typeof navigate === 'function') navigate('dashboard');
+    }, 900);
+  } catch (e) {
+    if (toast) toast.textContent = 'Reset failed: ' + e.message;
+  }
 }
 
 function uploadPage() {
