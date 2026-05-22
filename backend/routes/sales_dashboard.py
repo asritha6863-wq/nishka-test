@@ -2682,6 +2682,43 @@ def get_all_variants(canonical: str) -> list:
     return list(variants)
 
 
+# v213.70 — Inactive-branch suppression. Branches admin marks a branch
+# inactive when it's closed / discontinued; from that moment the branch's
+# historical invoices must stop polluting Top-Branch, Top-Earner and
+# Compare-Branches aggregations (it's a business-rule "soft delete").
+# Result is cached for 60 seconds so the master collection isn't hit on
+# every dashboard request.
+import time as _t
+_INACTIVE_CACHE: dict = {"expires": 0.0, "values": set()}
+
+
+async def get_inactive_branch_aliases() -> set:
+    """Return every alias spelling for branches whose master record is
+    explicitly inactive. The cache is keyed on wall-clock seconds — short
+    TTL keeps the dashboard responsive while still picking up
+    Branches-admin toggles within ~1 minute."""
+    now = _t.time()
+    if _INACTIVE_CACHE["expires"] > now:
+        return _INACTIVE_CACHE["values"]
+
+    inactive = set()
+    cursor = db["masters"].find(
+        {"master_type": "branch", "metadata.is_active": False},
+        {"_id": 0, "value": 1, "metadata": 1},
+    )
+    async for m in cursor:
+        canonical = (m.get("value") or "").strip().upper()
+        legacy = ((m.get("metadata") or {}).get("branch_id") or "").strip().upper()
+        if canonical:
+            inactive.add(canonical)
+            inactive.update(get_all_variants(canonical))
+        if legacy:
+            inactive.add(legacy)
+    _INACTIVE_CACHE["values"] = inactive
+    _INACTIVE_CACHE["expires"] = now + 60.0
+    return inactive
+
+
 @router.get("/v2/dashboard")
 async def get_dashboard_v2(
     employee_id: str = Query(...),
@@ -2814,7 +2851,11 @@ async def get_dashboard_v2(
         # the HO branch (head-office is not a retail store). Incentive
         # calculations DO include HO and live in a separate code path
         # (see routes/incentives.py).
-        match_filter["branch"] = {"$nin": ["HO", "HEAD OFFICE", "HEADOFFICE"]}
+        # v213.70 — Inactive branches (closed / discontinued via Branches
+        # admin) are likewise excluded from every aggregation.
+        excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+        excluded_branches.update(await get_inactive_branch_aliases())
+        match_filter["branch"] = {"$nin": list(excluded_branches)}
 
     if article_type:
         types = [t.strip().upper() for t in article_type.split(",") if t.strip()]
@@ -3624,6 +3665,13 @@ async def get_dashboard_v2(
         label = m.get("value") or (m.get("metadata") or {}).get("branch_id") or ""
         if label:
             branches_with_data.add(normalize_branch(label))
+
+    # v213.70 — Final pass: strip inactive branches even if their historical
+    # invoices are still in the collection. Branches admin = source of truth.
+    _inactive = await get_inactive_branch_aliases()
+    if _inactive:
+        inactive_norm = {normalize_branch(b) for b in _inactive}
+        branches_with_data = {b for b in branches_with_data if b not in inactive_norm}
 
     available_branches = sorted(branches_with_data)
 

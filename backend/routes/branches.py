@@ -127,6 +127,15 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
     if set_fields:
         await db.masters.update_one({"item_id": existing["item_id"]}, {"$set": set_fields})
 
+    # v213.70 — Invalidate the inactive-branch cache so the new is_active
+    # flip takes effect on the very next dashboard read (instead of waiting
+    # up to 60 s for the TTL to expire).
+    try:
+        from routes.sales_dashboard import _INACTIVE_CACHE
+        _INACTIVE_CACHE["expires"] = 0.0
+    except Exception:
+        pass
+
     # v213.68 — Cascade Manager/Director assignments to all active staff
     # of this branch. This is what users expect when they fill the Branch
     # Management approver fields: "I set Sunil Kumar as Barsha manager,
