@@ -6437,6 +6437,38 @@ async def export_sales_report(
                         targets_data["totals"]["dtd_label"] = period_info.get("date_from") or ""
                     else:
                         targets_data["totals"]["dtd_label"] = f"{_df} → {_dt_}"
+
+                # v213.73 — Repeat the same DTD/MTD split for every branch
+                # row. Previously only `targets_data.totals` was split, so
+                # the per-branch table on the PDF only had MTD+YTD AND the
+                # value labelled "MTD" was actually the partial range total
+                # (DTD-shaped) — which is exactly what the user noticed:
+                # branch-wise MTD looked too small to be 1st-of-month → today.
+                natural_branches = (natural_payload or {}).get("branches") or []
+                natural_by_key = {}
+                for nb in natural_branches:
+                    key = (nb.get("branch") or "").strip().upper()
+                    if key:
+                        natural_by_key[key] = nb
+                _dtd_promoted = 0
+                for br in (targets_data.get("branches") or []):
+                    key = (br.get("branch") or "").strip().upper()
+                    nb = natural_by_key.get(key)
+                    if not nb or not nb.get("mtd"):
+                        continue
+                    # Promote range-scoped mtd → dtd, install natural-month
+                    # mtd in its place.
+                    br["dtd"] = br.get("mtd")
+                    br["mtd"] = nb.get("mtd")
+                    if _df == _dt_:
+                        br["dtd_label"] = period_info.get("date_from") or ""
+                    else:
+                        br["dtd_label"] = f"{_df} → {_dt_}"
+                    _dtd_promoted += 1
+                if _dtd_promoted:
+                    logger.info(
+                        f"[v213.73] Branch-wise DTD/MTD split applied to {_dtd_promoted} branches."
+                    )
             except Exception as _dte:
                 logger.warning(f"export-report: failed to fetch natural-month MTD (DTD/MTD split skipped, non-fatal): {_dte}")
     except Exception as _te:

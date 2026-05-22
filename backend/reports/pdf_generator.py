@@ -792,6 +792,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         textColor=colors.HexColor("#FFFFFF"), alignment=0,
                     )
                     for br in br_targets:
+                        # v213.73 — Surface DTD on the per-branch table too
+                        # (was previously only MTD + YTD which made the
+                        # branch-wise table inconsistent with the
+                        # consolidated DTD/MTD/YTD table at the top).
+                        bd = br.get("dtd") or {}
+                        bds = bd.get("sales") or {}
+                        bdg = bd.get("gp") or {}
                         bm = br.get("mtd") or {}
                         by = br.get("ytd") or {}
                         bms = bm.get("sales") or {}
@@ -801,6 +808,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         # Skip rendering a branch that has no targets and no
                         # actuals — keeps the report compact.
                         _has_data = any([
+                            (bds.get('target') or 0) > 0, (bds.get('actual') or 0) > 0,
+                            (bdg.get('target') or 0) > 0, (bdg.get('actual') or 0) > 0,
                             (bms.get('target') or 0) > 0, (bms.get('actual') or 0) > 0,
                             (bmg.get('target') or 0) > 0, (bmg.get('actual') or 0) > 0,
                             (bys.get('target') or 0) > 0, (bys.get('actual') or 0) > 0,
@@ -827,11 +836,20 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             ],
                         ]
                         br_tier_meta_rows: list = []  # (row_idx, sales_tier, gp_tier, delta_tier)
-                        for label, s, g in (("MTD", bms, bmg), ("YTD", bys, byg)):
+                        # v213.73 — DTD row now rendered first when present
+                        # (partial-range exports get DTD/MTD/YTD; full-month
+                        # exports skip DTD because `dtd` is absent).
+                        period_iter = []
+                        if bd:
+                            dtd_lbl = br.get("dtd_label") or "DTD"
+                            period_iter.append((dtd_lbl, bds, bdg, "dtd"))
+                        period_iter.append(("MTD", bms, bmg, "mtd"))
+                        period_iter.append(("YTD", bys, byg, "ytd"))
+                        for label, s, g, period_key in period_iter:
                             # Skip empty halves (e.g. brand-new branch w/o YTD)
                             if not (s or g):
                                 continue
-                            _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, "mtd" if label == "MTD" else "ytd")
+                            _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, period_key)
                             per_rows.append([
                                 Paragraph(f"<b>{label}</b>", tgt_label_style),
                                 Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
