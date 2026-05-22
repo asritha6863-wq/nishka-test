@@ -31,6 +31,105 @@ def _fmt(n):
 
 
 def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None):
+    # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
+    # sentences highlighting the most interesting movers across the
+    # already-aggregated DTD/MTD/YTD data so leadership doesn't have to
+    # hunt for the story inside the dense tables. Each sentence is
+    # scored by significance + magnitude; only the top 3 ship.
+    def _spotlight_lines(_period_info: dict, _branches: list, _cats: list, _sps: list) -> list:
+        try:
+            from datetime import datetime as _dt
+            _df = (_period_info or {}).get("date_from") or ""
+            _dt_ = (_period_info or {}).get("date_to") or ""
+            _today = _dt.utcnow().date()
+
+            def _days(a: str, b: str) -> int:
+                try:
+                    da = _dt.strptime(a[:10], "%Y-%m-%d").date()
+                    db = _dt.strptime(b[:10], "%Y-%m-%d").date()
+                    return max(1, (db - da).days + 1)
+                except Exception:
+                    return 1
+
+            dtd_days = _days(_df, _dt_) if (_df and _dt_) else 1
+            # MTD: from 1st of selected month to date_to (or today if missing)
+            _yy = int((_period_info or {}).get("year") or _today.year)
+            _mm = int((_period_info or {}).get("month") or _today.month)
+            mtd_days = _days(f"{_yy:04d}-{_mm:02d}-01", _dt_ or _today.isoformat())
+            ytd_days = _days(f"{_yy:04d}-01-01", _dt_ or _today.isoformat())
+
+            lines: list = []  # (score, sentence)
+
+            # --- (1) Category over-performance: which category's DTD GP-rate
+            # most exceeds its YTD-normalised pace?
+            for c in (_cats or []):
+                ytd_gp = (c.get("ytd") or {}).get("gp", 0) or 0
+                dtd_gp = (c.get("dtd") or {}).get("gp", 0) or 0
+                if ytd_gp <= 0 or dtd_gp <= 0:
+                    continue
+                ytd_daily_pace = ytd_gp / ytd_days
+                dtd_daily_pace = dtd_gp / dtd_days
+                if ytd_daily_pace <= 0:
+                    continue
+                ratio = dtd_daily_pace / ytd_daily_pace
+                if ratio < 1.20:
+                    continue
+                lines.append((
+                    ratio,
+                    f"<b>{c.get('label') or c.get('category')}</b> is running at "
+                    f"<b>{ratio:.1f}\u00D7</b> its YTD-normalised daily GP pace this range "
+                    f"(DTD AED {dtd_gp:,.0f} vs YTD daily AED {ytd_daily_pace:,.0f})."
+                ))
+
+            # --- (2) Branch outperformance: which branch's DTD sales beat
+            # the same-period peer by the largest margin?
+            br_dtd_sales = []
+            for br in (_branches or []):
+                bd = br.get("dtd") or {}
+                bds = bd.get("sales") or {}
+                actual = (bds.get("actual") or 0)
+                if actual > 0:
+                    br_dtd_sales.append((br.get("branch") or "—", actual))
+            if len(br_dtd_sales) >= 2:
+                br_dtd_sales.sort(key=lambda x: -x[1])
+                top_b, top_v = br_dtd_sales[0]
+                second_b, second_v = br_dtd_sales[1]
+                if second_v > 0:
+                    edge = top_v / second_v
+                    if edge >= 1.20:
+                        lines.append((
+                            edge,
+                            f"<b>{(top_b or '').title()}</b> outperformed <b>{(second_b or '').title()}</b> "
+                            f"by <b>{(edge - 1) * 100:.0f}%</b> on DTD sales "
+                            f"(AED {top_v:,.0f} vs AED {second_v:,.0f})."
+                        ))
+
+            # --- (3) Salesperson star: highest DTD GP per day in the range.
+            best_sp = None
+            best_rate = 0.0
+            for sp in (_sps or [])[:15]:  # top-25 input → only inspect top-15
+                dtd_gp = (sp.get("dtd") or {}).get("gp", 0) or 0
+                if dtd_gp <= 0:
+                    continue
+                rate = dtd_gp / dtd_days
+                if rate > best_rate:
+                    best_rate = rate
+                    best_sp = sp
+            if best_sp and best_rate > 0:
+                name = (best_sp.get("sales_person") or "").title()
+                branch = (best_sp.get("branch") or "").title()
+                lines.append((
+                    best_rate / 1000.0,  # use the absolute rate for ranking magnitude
+                    f"Top single-seller this range: <b>{name}</b> ({branch}) — "
+                    f"AED {(best_sp.get('dtd') or {}).get('gp', 0):,.0f} GP across "
+                    f"{dtd_days} day{'s' if dtd_days != 1 else ''}."
+                ))
+
+            # Rank by score (desc) and return top 3 sentences.
+            lines.sort(key=lambda t: -t[0])
+            return [s for _, s in lines[:3]]
+        except Exception:
+            return []
     # v213.34 refactor: ARTICLE_LABELS lives in routes.sales_dashboard alongside
     # the rest of the article-type domain logic. A deferred (function-local)
     # import keeps `reports.pdf_generator` free of any top-level dependency on
@@ -605,6 +704,44 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     tgt_style_cmds.append(("TEXTCOLOR", (7, r_idx), (7, r_idx), _tier_fg.get(d_tier, colors.black)))
                 tgt_table.setStyle(TableStyle(tgt_style_cmds))
                 elements.append(Paragraph("Targets — Sales & GP Achievement", section_style))
+
+                # v213.76 — Smart Variance Spotlight: 1–3 sentence callout
+                # at the very top of the Targets section. Picks the most
+                # interesting movers from the DTD/MTD/YTD data we already
+                # aggregate. Empty when no partial range (DTD missing) or
+                # when nothing stands out — never adds noise.
+                _spot_lines = _spotlight_lines(
+                    period_info,
+                    (targets_data or {}).get("branches") or [],
+                    category_periodicity or [],
+                    salesperson_periodicity or [],
+                )
+                if _spot_lines:
+                    _spot_para_style = ParagraphStyle(
+                        "Spotlight", parent=styles["Normal"], fontSize=9,
+                        leading=12, textColor=colors.HexColor("#0F172A"),
+                        leftIndent=10, rightIndent=10, spaceAfter=4,
+                    )
+                    _spot_header_style = ParagraphStyle(
+                        "SpotlightHeader", parent=styles["Normal"],
+                        fontName="Helvetica-Bold", fontSize=9,
+                        leading=12, textColor=colors.HexColor("#7C2D12"),
+                        leftIndent=10, spaceAfter=4,
+                    )
+                    _spot_rows = [[Paragraph("⚡ Smart Variance Spotlight", _spot_header_style)]]
+                    for _ln in _spot_lines:
+                        _spot_rows.append([Paragraph("• " + _ln, _spot_para_style)])
+                    _spot_tbl = Table(_spot_rows, colWidths=[520])
+                    _spot_tbl.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFF7ED")),
+                        ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#F59E0B")),
+                        ("TOPPADDING", (0, 0), (-1, -1), 6),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ]))
+                    elements.append(KeepTogether([_spot_tbl, Spacer(1, 8)]))
 
                 # v211.9 (16/05/2026) — "Best / Worst MTD" highlighter bar.
                 # User-approved enhancement: above the Targets table, render a
